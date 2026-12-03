@@ -8,6 +8,7 @@ import { AgentHooks, reconcileHooks } from "../server/agent-hooks";
 import { tools } from "../server/mcp.mjs";
 import { workspace } from "./fixtures";
 import { rm } from "./support/store-temp-dir";
+import { stopSaid } from "./support/stop-said";
 
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "follow-hook-"));
@@ -69,14 +70,14 @@ test("a missing sidebar sync continues once; confirmation avoids it and later sh
   try {
     const original = await readFile(join(f.directory, "state.json"), "utf8");
     await f.run({ hook_event_name: "UserPromptSubmit" });
-    const stop = await f.run({ hook_event_name: "Stop", stop_hook_active: false }); assert.equal(stop.decision, "block"); assert.match(stop.reason, /metadata bookkeeping only/);
-    await f.run({ hook_event_name: "UserPromptSubmit", prompt: stop.reason }); assert.equal(await f.run({ hook_event_name: "Stop" }), null);
+    const stop = await f.run({ hook_event_name: "Stop", stop_hook_active: false }); assert.equal(stop.decision, undefined, "never a block on Claude (invariant 246)"); assert.match(stopSaid(stop)!, /metadata bookkeeping only/);
+    await f.run({ hook_event_name: "UserPromptSubmit", prompt: stopSaid(stop) }); assert.equal(await f.run({ hook_event_name: "Stop" }), null);
     await f.run({ hook_event_name: "UserPromptSubmit" }); await f.hooks.confirm(f.w.id, f.w.mainAgentId, "Sidebar matches current work");
     await f.run({ hook_event_name: "PostToolUse", tool_name: "mcp__paseo__follow_sync_workspace", tool_input: { summary: "x" } });
     assert.equal(await f.run({ hook_event_name: "Stop" }), null);
     await tick();
     await f.run({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "gt submit --publish" } });
-    assert.equal((await f.run({ hook_event_name: "Stop" })).decision, "block");
+    assert.ok(stopSaid(await f.run({ hook_event_name: "Stop" })));
     assert.equal(await readFile(join(f.directory, "state.json"), "utf8"), original);
   } finally { await f.close(); }
 });

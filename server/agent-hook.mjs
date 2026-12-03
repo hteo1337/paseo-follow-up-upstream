@@ -353,7 +353,18 @@ async function main() {
   // Follow-up. The inbox reports this one as the Finished reason (server/inbox-classifier.ts finishedReply).
   if (typeof event.last_assistant_message === "string" && event.last_assistant_message.trim()) await save(join(directory, "hook-state", `bookkeeping-${agentId}.json`), { at: Date.now(), reply: event.last_assistant_message.slice(0, 4000) }).catch(() => undefined);
   const reasons = [detached ? detachedNotice : null, decision.due.length ? dueBlock(decision.due, native) : null, decision.sync ? (inPrompt.has("workspace") ? `${stopReason} ${syncBookkeeping} ${say(syncCall)}` : `${stopReason} ${syncBookkeeping}\n\n` + context()) : null, decision.nudge ? say(nudgeReason) : null].filter(Boolean);
-  process.stdout.write(JSON.stringify({ decision: "block", reason: reasons.join("\n\n") }) + "\n");
+  process.stdout.write(JSON.stringify(stopOutput(env("PROVIDER"), event, reasons.join("\n\n"))) + "\n");
+}
+/**
+ * Invariant 246, a-turn-end-reminder-is-never-an-error: how the Stop hook keeps a turn going. Claude Code shows any
+ * `decision: "block"` to the user as "Stop hook error occurred", while Stop's `additionalContext` continues the turn
+ * with the same words and shows nothing (proven on Claude Code 2.1.323). Codex's Stop hook can only block, and its
+ * continuation is a hidden hook prompt Paseo doesn't draw. Codex is told by its provider or by the `turn_id` its Stop
+ * input carries (Claude Code's has none), so a Codex-based provider never gets a field it would ignore.
+ */
+export function stopOutput(provider, event, text) {
+  const codex = provider === "codex" || typeof event?.turn_id === "string";
+  return codex ? { decision: "block", reason: text } : { hookSpecificOutput: { hookEventName: "Stop", additionalContext: text } };
 }
 // Tests import shouldNudge without running the hook; the worker imports workspaceInstructions the same way.
 if (env("HOOK_IMPORT") !== "1" && !globalThis.followUpHookLibrary) main().catch(() => {});

@@ -14,6 +14,7 @@ import { briefShare, finishIsQuiet, Inbox, type AgentInfo, type Directory, type 
 import { pr, snapshot, workspace } from "./fixtures";
 import { shipped } from "./support/shipped";
 import { needsYouInstruction as NEEDS_YOU_INSTRUCTION, nudgeReason as NEEDS_YOU_NUDGE } from "../shared/agent-text.mjs";
+import { stopSaid } from "./support/stop-said";
 
 const T0 = "2026-11-08T10:00:00.000Z";
 const at = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString();
@@ -525,7 +526,7 @@ test("R2: the installed hook nudges an untracked Claude Code root agent once per
   const h = await hookHome(t, { enable_inbox: true, enable_brief_nudge: true, pending: [] });
   assert.equal(await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "do it" }), "", "untracked agents get no sidebar instructions");
   const first = JSON.parse(await h.fire({ hook_event_name: "Stop" }));
-  assert.equal(first.decision, "block"); assert.equal(first.reason, NEEDS_YOU_NUDGE);
+  assert.equal(first.decision, undefined, "never a block on Claude (invariant 246)"); assert.equal(stopSaid(first), NEEDS_YOU_NUDGE);
   assert.equal(await h.fire({ hook_event_name: "Stop", stop_hook_active: true }), "", "the continuation stops");
   assert.equal(await h.fire({ hook_event_name: "Stop" }), "", "at most one nudge per turn");
   await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "next" });
@@ -541,7 +542,7 @@ test("one-turn-end-decision: the installed hook nudges an untracked Codex root a
   const codex = { FOLLOW_UP_BRIEF: "codex", FOLLOW_UP_PROVIDER: "codex" };
   await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "do it", turn_id: "t1" }, codex);
   const first = JSON.parse(await h.fire({ hook_event_name: "Stop", turn_id: "t1", stop_hook_active: false, last_assistant_message: "Done." }, codex));
-  assert.equal(first.decision, "block"); assert.equal(first.reason, NEEDS_YOU_NUDGE);
+  assert.equal(first.decision, "block", "Codex continues only through a block (invariant 246)"); assert.equal(first.reason, NEEDS_YOU_NUDGE);
   assert.equal(await h.fire({ hook_event_name: "Stop", turn_id: "t1", stop_hook_active: true }, codex), "", "Codex's continuation stops");
 });
 test("R2: setting off or inbox off means the hook stays silent for untracked agents", async t => {
