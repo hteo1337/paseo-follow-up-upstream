@@ -25,7 +25,8 @@ import { StackBar, STALE_MS } from "./header";
  */
 export const CHECKED_WORDS_MIN = 1240;
 
-export function ViewRHeader({ workspace: w, theme, compact, now, wide, width, onHome, titleLead, titleTail, actions, resize, more, onRefresh, refreshing, onAuto, autoPending, notice, moves, onOpenPr, onPart, needs }: {
+export function ViewRHeader({ slim, workspace: w, theme, compact, now, wide, width, onHome, titleLead, titleTail, actions, resize, more, onRefresh, refreshing, onAuto, autoPending, notice, moves, onOpenPr, onPart, needs }: {
+  /** Prototype (proto/view-r-panel): the narrow head in two short lines, the stack bar as its bottom edge. */ slim?: boolean;
   workspace: Workspace; theme: Theme; compact: boolean; now: number;
   /** One row (the view is at least 760 px wide). */ wide: boolean;
   /** The view's width: "Checked 1m" in words from CHECKED_WORDS_MIN. */ width: number;
@@ -97,6 +98,28 @@ export function ViewRHeader({ workspace: w, theme, compact, now, wide, width, on
     </View>
     {after}
   </View>;
+  if (slim) {
+    // What waits first, so the one line never cuts the count that needs the developer.
+    const urgent = [...parts].sort((a, b) => Number(!(a.tone === "warning" || a.tone === "danger")) - Number(!(b.tone === "warning" || b.tone === "danger")));
+    return <View testID="follow-up-head-narrow" style={{ paddingTop: compact ? 0 : 2 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 32, paddingHorizontal: compact ? 12 : 8 }}>
+        {home}
+        {titleLead}
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", paddingLeft: home ? 0 : 4 }}>{titleText(1)}</View>
+        <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, marginRight: compact ? -8 : -2 }}>{tools}</View>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 40 : 28, paddingLeft: compact ? 16 : 12, paddingRight: compact ? 12 : 8 }}>
+        <Text accessibilityLiveRegion="polite" numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0, color: c.foregroundMuted }]}>
+          {urgent.map((part, i) => <Text key={part.text} {...press(part.tone, part.text)} style={toneOf(part.tone) ? { color: toneOf(part.tone), fontWeight: "600" } : { color: c.foreground }}>{i ? <Text style={{ color: c.foregroundMuted, fontWeight: "400" }}>{" · "}</Text> : null}{part.text}</Text>)}
+        </Text>
+        {refresh}
+        {auto}
+      </View>
+      {after}
+      <View style={{ paddingTop: 4 }}><StackBar workspace={w} theme={theme} height={3} onOpen={compact ? undefined : onOpenPr} /></View>
+      <View style={{ height: 1, backgroundColor: c.border }} />
+    </View>;
+  }
   return <View testID="follow-up-head-narrow" style={{ paddingHorizontal: compact ? 12 : 8, paddingTop: compact ? 0 : 4, paddingBottom: 6, gap: compact ? 0 : 2, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 32 }}>
       {home}

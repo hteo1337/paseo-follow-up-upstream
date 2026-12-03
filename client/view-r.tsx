@@ -56,7 +56,7 @@ type Open =
   | { kind: "task"; id: string } | { kind: "tasks-done" }
   | { kind: "spec" } | { kind: "link"; key: string } | { kind: "links-all" }
   | { kind: "agent"; id: string; node?: AgentTreeNode } | { kind: "subagents"; id: string }
-  | { kind: "overview" };
+  | { kind: "overview" } | { kind: "list"; section: IndexSection };
 type Row = { key: string; section: IndexSection; icon: string; color: string; title: string; meta?: string | null; metaColor?: string; open: Open; a11y?: string; muted?: boolean; depth?: number; expanded?: boolean };
 
 export const INDEX_W = (width: number) => width >= 1400 ? 320 : width >= 1100 ? 300 : 272;
@@ -76,7 +76,7 @@ export type ReaderParts = {
 };
 
 const openKey = (o: Open): string => o.kind === "need" ? `need:${o.item.key}` : o.kind === "card" ? `card:${o.id}` : o.kind === "pr" ? `pr:${o.key}` : o.kind === "stack" ? `stack:${o.stack}`
-  : o.kind === "task" ? `task:${o.id}` : o.kind === "link" ? `link:${o.key}` : o.kind === "agent" ? `agent:${o.id}` : o.kind === "subagents" ? `subagents:${o.id}` : o.kind;
+  : o.kind === "task" ? `task:${o.id}` : o.kind === "link" ? `link:${o.key}` : o.kind === "agent" ? `agent:${o.id}` : o.kind === "subagents" ? `subagents:${o.id}` : o.kind === "list" ? `list:${o.section}` : o.kind;
 
 export function ViewR({ workspace: w, theme, compact, now, place, wide, width, header, top, rows, openAgent, browserReady, parts, jump }: {
   /** The header's "5 need you" / "1 to fix", pressed: select the first ask, or the first PR to fix. */
@@ -91,6 +91,9 @@ export function ViewR({ workspace: w, theme, compact, now, place, wide, width, h
   const [selKey, setSelKey] = useState<string | null>(null);
   const [opened, setOpened] = useState<Open | null>(null);
   const [narrowOpen, setNarrowOpen] = useState(false);
+  // Prototype (proto/view-r-panel, renders only): the panel layout the harness picks (A rows, B grid, C tabs).
+  const [proto] = useState(panelProto);
+  const [pane, setPane] = useState<string | null>(null);
   const lastNeed = useRef(0);
   const readerRef = useRef<View>(null);
   const byKey = new Map(index.rows.map(r => [r.key, r]));
@@ -174,21 +177,28 @@ export function ViewR({ workspace: w, theme, compact, now, place, wide, width, h
   const advance = () => { const i = needs.findIndex(r => r.key === sel?.key); const next = needs[i + 1] ?? needs[i - 1] ?? null; lastNeed.current = Math.max(0, i); if (next) pick(next); else { setSelKey(null); setOpened({ kind: "overview" }); } };
   const sectionRows = sel ? index.rows.filter(r => r.section === sel!.section) : [];
   const reader = <View ref={readerRef} testID="follow-up-reader" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>
-    <Reader key={sel?.key ?? openKey(open)} open={open} workspace={w} theme={theme} compact={compact} now={now} place={place} wide={wide} rows={rows} cards={index.cards} linked={index.linked}
+    <Reader key={sel?.key ?? openKey(open)} open={open} listRows={sec => protoRows(index, w, theme, sec)} workspace={w} theme={theme} compact={compact} now={now} place={place} wide={wide} rows={rows} cards={index.cards} linked={index.linked}
       openAgent={openAgent} browserReady={browserReady} parts={parts} onAnswered={advance} onPick={(o) => { const r = index.rows.find(x => openKey(x.open) === openKey(o)) ?? null; pick(r, o); }}
-      nav={!wide ? { back: () => setNarrowOpen(false), prev: at > 0 ? () => step(-1) : null, next: at < index.rows.length - 1 ? () => step(1) : null, where: sel && SECTION_LABEL[sel.section] ? `${SECTION_LABEL[sel.section]} · ${sectionRows.indexOf(sel) + 1} of ${sectionRows.length}` : "Overview" } : null}
+      nav={!wide ? { back: () => setNarrowOpen(false), prev: at > 0 ? () => step(-1) : null, next: at < index.rows.length - 1 ? () => step(1) : null, where: sel && SECTION_LABEL[sel.section] ? `${SECTION_LABEL[sel.section]} · ${sectionRows.indexOf(sel) + 1} of ${sectionRows.length}` : open.kind === "list" ? `${SECTION_LABEL[open.section]} · all` : open.kind === "prs-all" ? "Pull requests · all" : "Overview" } : null}
       position={sel?.section === "needs" && needs.length > 1 && needs.includes(sel) ? { at: needs.indexOf(sel) + 1, of: needs.length, prev: needs.indexOf(sel) > 0 ? () => pick(needs[needs.indexOf(sel!) - 1]!) : null, next: needs.indexOf(sel) < needs.length - 1 ? () => pick(needs[needs.indexOf(sel!) + 1]!) : null } : null} />
   </View>;
+  const protoBody = proto ? <ProtoBody proto={proto} index={index} w={w} theme={theme} compact={compact} wide={wide} selected={sel?.key ?? null} pane={pane} setPane={setPane}
+    onPick={r => pick(r)} openOpen={o => pick(null, o)} editLinks={parts.editLinks} /> : null;
   const list = <IndexList index={index} selected={sel?.key ?? null} theme={theme} compact={compact} onPick={r => pick(r)} wide={wide} openAll={() => pick(null, { kind: "prs-all" })} />;
   if (wide) return <View testID="follow-up-view-r" style={{ flex: 1, minHeight: 0 }}>
     {place !== "panel" && top}
     {header}
     <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
       <View testID="follow-up-index" style={{ width: INDEX_W(width), flexShrink: 0, borderRightWidth: 1, borderRightColor: c.border, backgroundColor: c.surface0 }}>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16 }}>{list}</ScrollView>
+        {protoBody ?? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16 }}>{list}</ScrollView>}
       </View>
       {reader}
     </View>
+  </View>;
+  if (protoBody) return <View testID="follow-up-view-r" style={{ flex: 1, minHeight: 0 }}>
+    {(!compact || place !== "panel") && top}
+    {narrowOpen ? <View style={{ flex: 1, minHeight: 0 }}>{header}{reader}</View>
+      : <View style={{ flex: 1, minHeight: 0 }}>{header}<View testID="follow-up-index" style={{ flex: 1, minHeight: 0 }}>{protoBody}</View></View>}
   </View>;
   return <View testID="follow-up-view-r" style={{ flex: 1, minHeight: 0 }}>
     {(!compact || place !== "panel") && top}
@@ -365,7 +375,8 @@ function IndexRow({ row: r, selected, theme, compact, lines = 1, onPress }: { ro
   </Pressable>;
 }
 
-function Reader({ open, workspace: w, theme, compact, now, place, wide, rows, cards, linked, openAgent, browserReady, parts, onAnswered, onPick, nav, position }: {
+function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide, rows, cards, linked, openAgent, browserReady, parts, onAnswered, onPick, nav, position }: {
+  listRows: (s: IndexSection) => Row[];
   open: Open; workspace: Workspace; theme: Theme; compact: boolean; now: number; place: ViewPlace; wide: boolean; rows: readonly InboxRow[];
   cards: Index["cards"]; linked: Index["linked"]; openAgent?: (id: string) => void; browserReady: boolean; parts: ReaderParts;
   onAnswered: () => void; onPick: (o: Open) => void;
@@ -503,6 +514,13 @@ function Reader({ open, workspace: w, theme, compact, now, place, wide, rows, ca
         <View style={{ marginHorizontal: compact ? -16 : -12 }}>
           <RecentSteps agentId={id} name={main ? "the main agent" : who} theme={theme} compact={compact} steps={wide ? 18 : 10} place={place} reply={!beside} prs={w.prs} openAgent={openAgent} />
         </View></>;
+      break;
+    }
+    case "list": {
+      // Prototype: a section's whole list ("N more"), each row opening its item.
+      const all = listRows(open.section);
+      body = <>{head("List", c.foreground, SECTION_LABEL[open.section] || "All", `${all.filter(r => !r.key.startsWith("more:")).length} in all`)}
+        <View style={{ marginHorizontal: compact ? -8 : -6 }}>{all.map(r => <IndexRow key={r.key} row={r} selected={false} theme={theme} compact={compact} lines={r.section === "needs" ? 2 : 1} onPress={() => onPick(r.open)} />)}</View></>;
       break;
     }
     case "overview": {
@@ -683,3 +701,229 @@ function PrRepairs({ w, prKey, now, theme, compact, onPick }: { w: Workspace; pr
 }
 
 export type { Row as ViewRRow };
+
+// ─── Prototype: three side-panel layouts (proto/view-r-panel, renders only, not for merge) ───────────────────────────
+// The harness picks one with localStorage "follow-up.panel-proto" = a | b | c (a client switch, no setting, no tests).
+// A. Rows, tamed: Needs you first, the goal, Spec and linked, Pull requests, Tasks; Agents last and folded; every
+//    section at most 5 rows (6+: the 4 most urgent and "N more", which opens the whole list in the reader).
+// B. Launcher grid: Needs you's top 3 in fixed slots, then a fixed 2-column grid of tiles (count and the most urgent
+//    state in words); a tile opens its list in place of the grid, with Back; Spec opens the spec itself.
+// C. Tabs: the goal and Spec on one fixed line, a fixed tab bar (Needs you | PRs | Links | Agents | Tasks), one list at
+//    a time, Needs you first; the list scrolls inside, the bar never moves.
+export type PanelProto = "a" | "b" | "c";
+export function panelProto(): PanelProto | null {
+  try {
+    const v = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem("follow-up.panel-proto");
+    return v === "a" || v === "b" || v === "c" ? v : null;
+  } catch { return null; }
+}
+const CAP = 5;
+
+/** A section's whole list, for a pane (B, C) and the reader's "N more" (A). */
+function protoRows(index: Index, w: Workspace, theme: Theme, s: IndexSection): Row[] {
+  const c = theme.colors;
+  const rows = index.rows.filter(r => r.section === s && r.open.kind !== "overview");
+  if (s === "links") return [
+    ...(w.spec?.url ? rows.filter(r => r.key === "spec") : []),
+    ...index.linked.map((i): Row => ({ key: `link:${i.key}`, section: "links", icon: `kind:${i.kind}`, color: c.foregroundMuted, title: i.title ?? i.key, open: { kind: "link", key: i.key } })),
+  ];
+  if (s === "tasks") return [...rows.filter(r => r.icon === "CircleAlert"), ...rows.filter(r => r.icon !== "CircleAlert" && r.key !== "tasks-done"), ...rows.filter(r => r.key === "tasks-done")];
+  return rows;
+}
+/** At most CAP rows: past it, the CAP-1 most urgent and "N more". */
+function capped(rows: Row[], s: IndexSection, theme: Theme, open: Open): Row[] {
+  if (rows.length <= CAP) return rows;
+  const shown = rows.slice(0, CAP - 1);
+  return [...shown, { key: `more:${s}`, section: s, icon: "Ellipsis", color: theme.colors.foregroundMuted, title: `${rows.length - shown.length} more`, open, a11y: `${rows.length - shown.length} more ${SECTION_LABEL[s] || ""}, the whole list in the reader` }];
+}
+
+type ProtoProps = {
+  proto: PanelProto; index: Index; w: Workspace; theme: Theme; compact: boolean; wide: boolean; selected: string | null;
+  pane: string | null; setPane: (p: string | null) => void; onPick: (r: Row) => void; openOpen: (o: Open) => void; editLinks: () => void;
+};
+function ProtoBody(p: ProtoProps) {
+  return p.proto === "a" ? <ProtoRowsView {...p} /> : p.proto === "b" ? <ProtoGrid {...p} /> : <ProtoTabs {...p} />;
+}
+
+function toneInk(c: Theme["colors"], tone: "danger" | "warning" | "plain") {
+  return tone === "danger" ? c.statusDanger : tone === "warning" ? readable(c.statusWarning, c) : c.foregroundMuted;
+}
+
+function ProtoHead({ label, count, state, tone, theme, compact, fold, right }: { label: string; count?: number; state?: string | null; tone?: "danger" | "warning" | "plain"; theme: Theme; compact: boolean; fold?: { open: boolean; toggle: () => void }; right?: ReactNode }) {
+  const c = theme.colors; const t = text(c, compact);
+  const inner = <>
+    {fold && <Icon name={fold.open ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />}
+    <Text accessibilityRole="header" style={t.section}>{label}</Text>
+    {!!count && <Text style={[t.section, { color: label === "Needs you" ? readable(c.statusWarning, c) : c.foregroundMuted, fontVariant: ["tabular-nums"] }]}>{count}</Text>}
+    {(!fold || !fold.open) && !!state && <Text numberOfLines={1} style={[t.small, { flexShrink: 1, color: toneInk(c, tone ?? "plain") }]}>{state}</Text>}
+  </>;
+  const style = { flex: 1, minWidth: 0, flexDirection: "row" as const, alignItems: "center" as const, gap: 6, paddingLeft: compact ? 16 : 14, paddingRight: 8, minHeight: compact ? 40 : 26, borderRadius: 6 };
+  return <View style={{ flexDirection: "row", alignItems: "center" }}>
+    {fold ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: fold.open }} aria-expanded={fold.open} accessibilityLabel={`${label}${count ? `, ${count}` : ""}${state ? `, ${state}` : ""}`} onPress={fold.toggle}
+      style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), ...style, backgroundColor: (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>{inner}</Pressable>
+      : <View style={style}>{inner}</View>}
+    {right}
+  </View>;
+}
+
+function HeadLink({ label, a11y, onPress, theme, compact }: { label: string; a11y: string; onPress: () => void; theme: Theme; compact: boolean }) {
+  const c = theme.colors; const t = text(c, compact);
+  return <Pressable accessibilityRole="button" accessibilityLabel={a11y} onPress={onPress}
+    style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), paddingHorizontal: 8, minHeight: compact ? 40 : 26, justifyContent: "center", borderRadius: 6, marginRight: compact ? 8 : 6, backgroundColor: (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
+    <Text style={[t.small, { color: c.foreground }]}>{label}</Text>
+  </Pressable>;
+}
+
+/** A. Rows, tamed. */
+function ProtoRowsView({ index, w, theme, compact, wide, selected, onPick, openOpen }: ProtoProps) {
+  const order: IndexSection[] = ["needs", "goal", "links", "prs", "tasks", "cards", "agents"];
+  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12, paddingTop: wide ? 4 : 0 }}>
+    {order.map(s => <ProtoRowsSection key={s} s={s} index={index} w={w} theme={theme} compact={compact} wide={wide} selected={selected} onPick={onPick} openOpen={openOpen} />)}
+  </ScrollView>;
+}
+function ProtoRowsSection({ s, index, w, theme, compact, wide, selected, onPick, openOpen }: { s: IndexSection; index: Index; w: Workspace; theme: Theme; compact: boolean; wide: boolean; selected: string | null; onPick: (r: Row) => void; openOpen: (o: Open) => void }) {
+  const c = theme.colors; const t = text(c, compact);
+  const fold = useFold(`view-r-a.${s}`, s !== "agents");
+  if (s === "goal") {
+    const goal = index.rows.find(r => r.section === "goal");
+    return goal ? <View style={{ marginTop: compact ? 8 : 6 }}><IndexRow row={goal} selected={selected === goal.key} theme={theme} compact={compact} lines={wide ? 2 : 1} onPress={() => onPick(goal)} /></View> : null;
+  }
+  // Spec and linked keeps its own three-and-more (the spec, three linked, "N more"): five rows at most already.
+  const all = s === "links" ? index.rows.filter(r => r.section === "links") : protoRows(index, w, theme, s);
+  if (!all.length && s !== "needs") return null;
+  const rows = s === "links" ? all : capped(all, s, theme, s === "prs" ? { kind: "prs-all" } : { kind: "list", section: s });
+  const sum = index.summary(s);
+  return <View style={{ marginTop: compact ? 12 : 8 }}>
+    <ProtoHead label={SECTION_LABEL[s]} count={sum.count} state={sum.state} tone={sum.tone} theme={theme} compact={compact} fold={fold}
+      right={s === "prs" && fold.open ? <HeadLink label="All" a11y="All pull requests, in the reader" onPress={() => openOpen({ kind: "prs-all" })} theme={theme} compact={compact} /> : null} />
+    {fold.open && !rows.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 6 }]}>Nothing needs you right now</Text>}
+    {fold.open && rows.map(r => <IndexRow key={r.key} row={r} selected={selected === r.key} theme={theme} compact={compact} lines={s === "needs" && !r.key.startsWith("more:") ? 2 : 1} onPress={() => onPick(r)} />)}
+  </View>;
+}
+
+/** Needs you's top N in fixed slots (B): the block is as tall at 0, 2 or 20 entries, so nothing under it moves. */
+function NeedsSlots({ index, w, theme, compact, selected, onPick, slots }: { index: Index; w: Workspace; theme: Theme; compact: boolean; selected: string | null; onPick: (r: Row) => void; slots: number }) {
+  const c = theme.colors; const t = text(c, compact);
+  const all = protoRows(index, w, theme, "needs");
+  const sum = index.summary("needs");
+  const rowH = compact ? 64 : 50;
+  const moreH = compact ? 40 : 28;
+  return <View style={{ marginTop: compact ? 8 : 6 }}>
+    <ProtoHead label="Needs you" count={sum.count} theme={theme} compact={compact} />
+    <View style={{ height: slots * rowH + moreH }}>
+      {!all.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 8 }]}>Nothing needs you right now</Text>}
+      {all.slice(0, slots).map(r => <View key={r.key} style={{ height: rowH, overflow: "hidden" }}>
+        <IndexRow row={r} selected={selected === r.key} theme={theme} compact={compact} lines={2} onPress={() => onPick(r)} />
+      </View>)}
+      {all.length > slots && <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: moreH, justifyContent: "center" }}>
+        <IndexRow row={{ key: "more:needs", section: "needs", icon: "Ellipsis", color: c.foregroundMuted, title: `${all.length - slots} more`, open: { kind: "list", section: "needs" }, a11y: `${all.length - slots} more that need you, the whole list in the reader` }}
+          selected={selected === "more:needs"} theme={theme} compact={compact} lines={1} onPress={() => onPick({ key: "more:needs", section: "needs", icon: "Ellipsis", color: c.foregroundMuted, title: "", open: { kind: "list", section: "needs" } })} />
+      </View>}
+    </View>
+  </View>;
+}
+
+type TileDef = { key: string; label: string; icon: string; count: number | null; words: string | null; tone: "danger" | "warning" | "plain" };
+function tiles(index: Index, w: Workspace): TileDef[] {
+  const prs = index.summary("prs"); const agents = index.summary("agents"); const tasks = index.summary("tasks");
+  const linkedN = index.linked.length;
+  const done = followUpObligations(w).filter(o => o.status === "done" || o.status === "waived").length;
+  const kinds = [...new Set(index.linked.map(i => i.kind === "linear" ? "issues" : i.kind === "artifact" ? "artifacts" : i.kind === "doc" ? "docs" : "links"))];
+  return [
+    { key: "prs", label: "Pull requests", icon: "GitPullRequest", count: prs.count, words: prs.state, tone: prs.tone },
+    { key: "spec", label: "Spec", icon: "FileText", count: null, words: w.spec?.url ? w.spec.title || "Opens the spec" : "No spec yet", tone: "plain" },
+    { key: "links", label: "Links", icon: "Link", count: linkedN, words: linkedN ? kinds.slice(0, 3).join(", ") : "Nothing linked", tone: "plain" },
+    { key: "agents", label: "Agents", icon: "Bot", count: agents.count, words: agents.state, tone: "plain" },
+    { key: "tasks", label: "Tasks", icon: "ListChecks", count: tasks.count, words: [tasks.state ?? (tasks.count ? "open" : "none open"), done ? `${done} done` : null].filter(Boolean).join(" · "), tone: tasks.tone },
+    { key: "overview", label: "Overview", icon: "Target", count: null, words: w.goal?.trim() || "The goal and what it waits on", tone: "plain" },
+  ];
+}
+
+/** B. Launcher grid. */
+function ProtoGrid(p: ProtoProps) {
+  const { index, w, theme, compact, selected, onPick, openOpen, pane, setPane } = p;
+  const c = theme.colors; const t = text(c, compact);
+  if (pane) return <PaneList {...p} section={pane as IndexSection} back={() => setPane(null)} />;
+  const press = (k: string) => {
+    if (k === "spec") { if (w.spec?.url) openLinkQuietly(w.spec.url, { workspaceId: w.id }); else openOpen({ kind: "spec" }); return; }
+    if (k === "overview") { openOpen({ kind: "overview" }); return; }
+    setPane(k);
+  };
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    <NeedsSlots index={index} w={w} theme={theme} compact={compact} selected={selected} onPick={onPick} slots={3} />
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: compact ? 12 : 10, paddingTop: compact ? 12 : 10 }}>
+      {tiles(index, w).map(d => <Pressable key={d.key} accessibilityRole="button" accessibilityLabel={`${d.label}${d.count != null ? `, ${d.count}` : ""}${d.words ? `, ${d.words}` : ""}`} onPress={() => press(d.key)}
+        style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexBasis: "47%", flexGrow: 1, height: compact ? 84 : 72, padding: compact ? 12 : 10, gap: 4, borderRadius: 8, borderWidth: 1, borderColor: c.border,
+          backgroundColor: (s as { pressed?: boolean }).pressed ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface2 : c.surface1 })}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+          <Icon name={d.icon} size={14} color={d.tone === "plain" ? c.foregroundMuted : toneInk(c, d.tone)} />
+          <Text numberOfLines={1} style={[t.label, { flex: 1, fontWeight: "600" }]}>{d.label}</Text>
+          {d.key === "spec" && !!w.spec?.url && <Icon name="ArrowUpRight" size={13} color={c.foregroundMuted} />}
+        </View>
+        {/* "20 · 1 to fix": the count in place, then the most urgent state in words. */}
+        <Text numberOfLines={2} style={[t.small, { color: c.foregroundMuted }]}>
+          {d.count != null && <Text style={{ color: c.foreground, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{d.count}</Text>}
+          {d.count != null && !!d.words && " · "}
+          {!!d.words && <Text style={{ color: toneInk(c, d.tone) }}>{d.words}</Text>}
+        </Text>
+      </Pressable>)}
+    </View>
+  </View>;
+}
+
+/** A section's whole list in the panel (B's tile, C's tab body), each row opening its item in the reader. */
+function PaneList({ index, w, theme, compact, selected, onPick, openOpen, section, back }: ProtoProps & { section: IndexSection; back?: () => void }) {
+  const c = theme.colors; const t = text(c, compact);
+  const rows = protoRows(index, w, theme, section);
+  const sum = index.summary(section);
+  const label = section === "links" ? "Spec and linked" : SECTION_LABEL[section];
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    {back && <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 6, minHeight: compact ? 48 : 36, borderBottomWidth: 1, borderBottomColor: c.border }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back to everything in this workspace" onPress={back}
+        style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 2, minHeight: compact ? 44 : 28, paddingHorizontal: 6, borderRadius: 6, backgroundColor: (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
+        <Icon name="ChevronLeft" size={16} color={c.foreground} /><Text style={[t.label, { fontWeight: "500" }]}>Back</Text>
+      </Pressable>
+      <Text numberOfLines={1} style={[t.label, { flex: 1, fontWeight: "600" }]}>{label} <Text style={{ color: c.foregroundMuted, fontWeight: "400" }}>{sum.count || rows.length}</Text></Text>
+      {!!sum.state && <Text numberOfLines={1} style={[t.small, { color: toneInk(c, sum.tone), marginRight: 6, flexShrink: 1 }]}>{sum.state}</Text>}
+    </View>}
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingBottom: 16 }}>
+      {!rows.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 8 }]}>{section === "needs" ? "Nothing needs you right now" : "Nothing here yet"}</Text>}
+      {rows.map(r => <IndexRow key={r.key} row={r} selected={selected === r.key} theme={theme} compact={compact} lines={section === "needs" ? 2 : 1} onPress={() => onPick(r)} />)}
+      {section === "prs" && rows.length > 0 && <View style={{ flexDirection: "row", paddingHorizontal: compact ? 8 : 6, paddingTop: 6 }}><HeadLink label="All pull requests, base to top" a11y="All pull requests, in the reader" onPress={() => openOpen({ kind: "prs-all" })} theme={theme} compact={compact} /></View>}
+      {section === "links" && <View style={{ flexDirection: "row", paddingHorizontal: compact ? 8 : 6, paddingTop: 6 }}><HeadLink label="Edit spec and linked" a11y="Edit spec and linked" onPress={() => openOpen({ kind: "links-all" })} theme={theme} compact={compact} /></View>}
+    </ScrollView>
+  </View>;
+}
+
+/** C. Tabs. */
+function ProtoTabs(p: ProtoProps) {
+  const { index, w, theme, compact, selected, onPick, openOpen, pane, setPane } = p;
+  const c = theme.colors; const t = text(c, compact);
+  const tab = (pane ?? "needs") as IndexSection;
+  const goal = index.rows.find(r => r.section === "goal");
+  const tabsDef: { s: IndexSection; label: string }[] = [{ s: "needs", label: "Needs you" }, { s: "prs", label: "PRs" }, { s: "links", label: "Links" }, { s: "agents", label: "Agents" }, { s: "tasks", label: "Tasks" }];
+  const countOf = (s: IndexSection) => s === "links" ? index.linked.length : index.summary(s).count;
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    {/* The goal (opens the overview) and the spec, one fixed line above the bar. */}
+    <View style={{ flexDirection: "row", alignItems: "center", paddingTop: compact ? 4 : 4, paddingRight: compact ? 8 : 6 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>{goal && <IndexRow row={goal} selected={selected === goal.key} theme={theme} compact={compact} lines={1} onPress={() => onPick(goal)} />}</View>
+      {!!w.spec?.url && <Pressable accessibilityRole="button" accessibilityLabel={`Open the spec: ${w.spec.title || "Spec"}`} onPress={() => w.spec?.url && openLinkQuietly(w.spec.url, { workspaceId: w.id })}
+        style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, minHeight: compact ? 40 : 28, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: (s as { hovered?: boolean }).hovered ? c.surface2 : c.surface1 })}>
+        <Icon name="FileText" size={13} color={c.foreground} /><Text style={[t.small, { color: c.foreground }]}>Spec</Text>
+      </Pressable>}
+    </View>
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", marginTop: 4, paddingHorizontal: compact ? 4 : 4, borderBottomWidth: 1, borderBottomColor: c.border }}>
+      {tabsDef.map(d => {
+        const on = d.s === tab; const n = countOf(d.s); const sum = index.summary(d.s);
+        const ink = d.s === "needs" && n ? readable(c.statusWarning, c) : sum.tone === "danger" ? c.statusDanger : c.foregroundMuted;
+        return <Pressable key={d.s} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} accessibilityLabel={`${d.label}, ${n}${sum.state ? `, ${sum.state}` : ""}`} onPress={() => setPane(d.s)}
+          style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flex: d.s === "needs" ? 1.35 : 1, minWidth: 0, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 4, minHeight: compact ? 44 : 34,
+            borderBottomWidth: 2, borderBottomColor: on ? c.foreground : "transparent", backgroundColor: (s as { hovered?: boolean }).hovered && !on ? c.surface1 : "transparent" })}>
+          <Text numberOfLines={1} style={[t.small, { color: on ? c.foreground : c.foregroundMuted, fontWeight: on ? "600" : "500" }]}>{d.label}</Text>
+          <Text style={[t.small, { color: ink, fontWeight: "600", fontVariant: ["tabular-nums"] }]}>{n}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <PaneList {...p} section={tab} />
+  </View>;
+}
