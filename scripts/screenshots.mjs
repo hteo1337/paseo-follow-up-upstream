@@ -1323,9 +1323,14 @@ const RP_STATES = [
       { title: "Saved card migration dry run", prompt: "Dry-run the saved card migration.", steps: [msg("Dry run moved 120 k cards in 9 min.")] },
       { title: "Token format check", parent: 1, prompt: "Check the token format the migration writes.", steps: [msg("Tokens match the new gateway's format.")] },
     ] },
-  { key: "rp-small", title: "Fix the receipt footer link", minute: 205, prompt: "Fix the broken link in the receipt footer.",
+  { key: "rp-small", title: "Fix the receipt footer link", minute: 205, prompt: "Fix the broken link in the receipt footer.", flag: false,
+    // Each turn ends with needs_you done, so no turn-end check lands in the chat as a prompt.
+    earlier: [{ prompt: "Find out why the receipt footer link is broken.", steps: [
+      rpc("follow.needs-you", { kind: "done", ask: "Nothing needed: the help page it pointed at was removed last week." }),
+      msg("The footer points at /help/receipts, which was removed last week.")] }],
     steps: [rpc("follow.register-pr", { repo: "acme/storefront", number: 3201, stack: "Receipt footer" }),
       rpc("follow.ask-question", { title: "Point the footer at the help center or the contact page?", question: "The old link is gone. Which page should the receipt footer open?", options: [{ letter: "A", label: "Help center" }, { letter: "B", label: "Contact page" }], recommend: "A" }),
+      rpc("follow.needs-you", { kind: "done", ask: "Nothing else needed: Q1 waits on your call and #3201 is approved." }),
       msg("#3201 fixes the link and is approved; one call for you on where it points.")] },
 ];
 /** The fake GitHub's PRs for RP_STATES. */
@@ -10201,8 +10206,15 @@ async function viewRPanelShots({ shoot: shootAny, call, seeded, out }) {
   const big = seeded.workspaces.find(w => w.key === "rp-big"); const small = seeded.workspaces.find(w => w.key === "rp-small");
   await call("follow.workspace-spec", { workspaceId: big.workspaceId, action: "set", url: "https://docs.acme.dev/payments/gateway-v2-spec", title: "Gateway v2 cutover spec" });
   for (let i = 0; i < 60; i++) { const w = (await call("follow.get", { workspaceId: big.workspaceId }))?.workspace; if ((w?.questions ?? []).filter(q => !q.answer).length >= 14 && (w?.obligations ?? []).length >= 35) break; await new Promise(r => setTimeout(r, 1000)); }
-  await actPlanned(call, big.agentId, "set_display", { values: { enable_new_workspace_view: true } });
+  // Three agent cards on the big workspace, so each layout shows where cards go.
+  for (const [id, title, blocks] of [
+    ["cutover-timeline", "Cutover timeline · by region", [{ type: "list", items: [{ state: "done", text: "Staff accounts" }, { state: "running", text: "EU, 10% of orders", detail: "1,240 payments so far" }, { state: "todo", text: "US" }, { state: "todo", text: "Everyone else" }] }]],
+    ["authorize-latency", "Authorize latency, last 24 h", [{ type: "chart", kind: "bars", labels: ["00", "06", "12", "18"], series: [{ name: "p95 ms", values: [180, 165, 212, 190] }] }]],
+    ["decline-map", "Decline codes, old to new", [{ type: "table", columns: ["Old", "New", "Plain words"], rows: [["05", "do_not_honor", "Your bank declined it"], ["51", "insufficient_funds", "Not enough money"], ["54", "expired_card", "The card has expired"]] }]],
+  ]) await call("follow.show", { agentId: big.agentId, id, title, blocks });
+  await actPlanned(call, big.agentId, "set_display", { values: { enable_new_workspace_view: true, enable_cards: true } });
   const PANEL = { width: 1440, height: 1125 };
+  const SHORT = { width: 1440, height: 800 };
   const TAB = { width: 1440, height: 1125 };
   const scroll = {};
   const view = (page, place) => page.locator(`[data-testid="follow-up-view-${place}"]`).filter({ visible: true }).first();
@@ -10230,23 +10242,40 @@ async function viewRPanelShots({ shoot: shootAny, call, seeded, out }) {
     scroll[name] = await view(page, "panel").evaluate(root => [...root.querySelectorAll("*"), root].filter(el => { const s = getComputedStyle(el); return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1; })
       .map(el => ({ over: el.scrollHeight - el.clientHeight, height: el.clientHeight })));
   };
-  for (const dir of ["today", "a", "b", "c"]) {
-    const init = `try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); ${dir === "today" ? 'localStorage.removeItem("follow-up.panel-proto");' : `localStorage.setItem("follow-up.panel-proto", "${dir}");`} } catch {}`;
-    const shoot = (name, vp, theme, drive) => shootAny(`${dir}--${name}`, vp, theme, drive, { init });
+  const shooter = dir => (name, vp, theme, drive) => shootAny(`${dir}--${name}`, vp, theme, drive, {
+    init: `try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); localStorage.setItem("follow-up.panel-proto", "${dir === "tab" ? "a" : dir}"); } catch {}` });
+  for (const dir of ["a", "c", "d"]) {
+    const shoot = shooter(dir);
     for (const theme of ["light", "dark"]) {
       await shoot(`panel-big-rest-${theme}`, PANEL, theme, async page => { await openPanel(page, big.title); await rest(page); await sideways(page, "panel-big-rest"); await measure(page, `${dir} panel-big-rest ${theme}`); });
-      if (dir === "today") continue;
+      // One click into the PRs: A opens the first stack in place, C its PRs tab, D its PRs tile.
       await shoot(`panel-big-prs-${theme}`, PANEL, theme, async page => {
         await openPanel(page, big.title);
-        if (dir === "a") await index(page).getByRole("button", { name: "All pull requests, in the reader" }).first().click();
-        else if (dir === "b") await index(page).getByRole("button", { name: /^Pull requests, / }).first().click();
-        else await index(page).getByRole("tab", { name: /^PRs, / }).first().click();
+        if (dir === "a") await index(page).getByRole("button", { name: /^Stack Gateway webhooks/ }).first().click();
+        else if (dir === "c") await index(page).getByRole("tab", { name: /^PRs, / }).first().click();
+        else await index(page).getByRole("button", { name: /^PRs · / }).first().click();
         await page.waitForTimeout(1500); await rest(page);
+      });
+      // Agents with their own Open chat (an agent's chat in two clicks): A unfolds Agents, C its tab, D its tile.
+      await shoot(`panel-big-agents-${theme}`, PANEL, theme, async page => {
+        await openPanel(page, big.title);
+        if (dir === "a") { await index(page).getByRole("button", { name: /^Agents(,|$)/ }).first().click(); await index(page).getByRole("button", { name: /^Open chat: / }).first().scrollIntoViewIfNeeded(); }
+        else if (dir === "c") await index(page).getByRole("tab", { name: /^Agents, / }).first().click();
+        else await index(page).getByRole("button", { name: /^Agents · / }).first().click();
+        await index(page).getByRole("button", { name: /^Open chat: / }).first().waitFor({ timeout: 20_000 });
+        await page.waitForTimeout(800); await rest(page);
       });
       await shoot(`panel-small-rest-${theme}`, PANEL, theme, async page => { await openPanel(page, small.title); await rest(page); await measure(page, `${dir} panel-small-rest ${theme}`); });
       await shoot(`panel-phone-rest-${theme}`, PHONE, theme, async page => { await openPhone(page, big.title); await sideways(page, "panel-phone-rest"); });
-      await shoot(`tab-big-${theme}`, TAB, theme, async page => { await openTab(page, big.title); await rest(page); await sideways(page, "tab-big"); });
+      if (dir === "d") await shoot(`panel-short-rest-${theme}`, SHORT, theme, async page => {
+        await openPanel(page, big.title); await page.setViewportSize(SHORT); await page.waitForTimeout(1500); await rest(page); await measure(page, `d panel-short-rest ${theme}`);
+        const dock = await page.locator('[data-testid="follow-up-dock"]').filter({ visible: true }).first().boundingBox();
+        if (!dock || dock.y + dock.height > SHORT.height + 1) throw new Error(`d short: the dock is off screen (${JSON.stringify(dock)})`);
+      });
     }
   }
+  // The tab view with what carries over from the panel: A's five-row cap with "N more", Agents last and folded, and
+  // each section's state in words beside its count ("20 · 1 to fix").
+  for (const theme of ["light", "dark"]) await shooter("tab")(`tab-big-${theme}`, TAB, theme, async page => { await openTab(page, big.title); await rest(page); await sideways(page, "tab-big"); });
   await fs.writeFile(join(out, "panel-scroll.json"), JSON.stringify(scroll, null, 2));
 }

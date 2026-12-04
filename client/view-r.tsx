@@ -183,7 +183,7 @@ export function ViewR({ workspace: w, theme, compact, now, place, wide, width, h
       position={sel?.section === "needs" && needs.length > 1 && needs.includes(sel) ? { at: needs.indexOf(sel) + 1, of: needs.length, prev: needs.indexOf(sel) > 0 ? () => pick(needs[needs.indexOf(sel!) - 1]!) : null, next: needs.indexOf(sel) < needs.length - 1 ? () => pick(needs[needs.indexOf(sel!) + 1]!) : null } : null} />
   </View>;
   const protoBody = proto ? <ProtoBody proto={proto} index={index} w={w} theme={theme} compact={compact} wide={wide} selected={sel?.key ?? null} pane={pane} setPane={setPane}
-    onPick={r => pick(r)} openOpen={o => pick(null, o)} editLinks={parts.editLinks} /> : null;
+    onPick={r => pick(r)} openOpen={o => pick(null, o)} editLinks={parts.editLinks} openAgent={openAgent} /> : null;
   const list = <IndexList index={index} selected={sel?.key ?? null} theme={theme} compact={compact} onPick={r => pick(r)} wide={wide} openAll={() => pick(null, { kind: "prs-all" })} />;
   if (wide) return <View testID="follow-up-view-r" style={{ flex: 1, minHeight: 0 }}>
     {place !== "panel" && top}
@@ -709,12 +709,16 @@ export type { Row as ViewRRow };
 // B. Launcher grid: Needs you's top 3 in fixed slots, then a fixed 2-column grid of tiles (count and the most urgent
 //    state in words); a tile opens its list in place of the grid, with Back; Spec opens the spec itself.
 // C. Tabs: the goal and Spec on one fixed line, a fixed tab bar (Needs you | PRs | Links | Agents | Tasks), one list at
-//    a time, Needs you first; the list scrolls inside, the bar never moves.
-export type PanelProto = "a" | "b" | "c";
+//    a time, Needs you first; the list scrolls inside, the bar never moves. Cards sit in the Agents tab, above the agents.
+// D. Needs you + dock: the goal on one line, Needs you filling the panel's height (every entry that fits, "N more" past
+//    it), and a fixed dock of one-line tiles at the bottom (PRs, Spec, Links, Agents, Tasks, Cards); a tile opens its
+//    list in place of Needs you, with Back, and the dock stays put. On a short window Needs you shows fewer entries.
+// A, C and D: a stack row opens its PRs in place under it; an agent row has its own Open chat.
+export type PanelProto = "a" | "b" | "c" | "d";
 export function panelProto(): PanelProto | null {
   try {
     const v = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem("follow-up.panel-proto");
-    return v === "a" || v === "b" || v === "c" ? v : null;
+    return v === "a" || v === "b" || v === "c" || v === "d" ? v : null;
   } catch { return null; }
 }
 const CAP = 5;
@@ -740,22 +744,57 @@ function capped(rows: Row[], s: IndexSection, theme: Theme, open: Open): Row[] {
 type ProtoProps = {
   proto: PanelProto; index: Index; w: Workspace; theme: Theme; compact: boolean; wide: boolean; selected: string | null;
   pane: string | null; setPane: (p: string | null) => void; onPick: (r: Row) => void; openOpen: (o: Open) => void; editLinks: () => void;
+  openAgent?: (id: string) => void;
+  /** Stacks opened in place (A, C, D). */ stacks?: readonly string[]; toggleStack?: (stack: string) => void;
 };
 function ProtoBody(p: ProtoProps) {
-  return p.proto === "a" ? <ProtoRowsView {...p} /> : p.proto === "b" ? <ProtoGrid {...p} /> : <ProtoTabs {...p} />;
+  const [stacks, setStacks] = useState<readonly string[]>([]);
+  const q = { ...p, stacks, toggleStack: (st: string) => setStacks(prev => prev.includes(st) ? prev.filter(x => x !== st) : [...prev, st]) };
+  return p.proto === "a" ? <ProtoRowsView {...q} /> : p.proto === "b" ? <ProtoGrid {...p} /> : p.proto === "c" ? <ProtoTabs {...q} /> : <ProtoDock {...q} />;
+}
+
+/** A stack row's PRs in place under it, base to top (A, C, D), each opening in the reader. */
+function expandRows(rows: Row[], w: Workspace, theme: Theme, open: readonly string[] | undefined): Row[] {
+  if (!open) return rows;
+  const c = theme.colors;
+  return rows.flatMap(r => {
+    if (r.open.kind !== "stack") return [r];
+    const st = r.open.stack; const on = open.includes(st);
+    const head: Row = { ...r, expanded: on, a11y: `${r.a11y ?? r.title}, ${on ? "open" : "opens its PRs here"}` };
+    if (!on) return [head];
+    return [head, ...stackOrder(w.prs.filter(p => p.stack === st)).map((p): Row => {
+      const tone = prTone(p); const word = prWord(compactPrStatus(p).label);
+      return { key: `pr:${p.key}`, section: "prs", icon: tone === "merged" ? "GitMerge" : tone === "draft" ? "GitPullRequestDraft" : "GitPullRequest", color: toneColor(c, tone), depth: 1,
+        title: p.snapshot?.title ?? `#${p.number}`, meta: `#${p.number} · ${word}`, metaColor: tone === "danger" || tone === "warning" || tone === "approved" ? toneColor(c, tone) : undefined,
+        a11y: `#${p.number} ${p.snapshot?.title ?? ""}, ${word}`, open: { kind: "pr", key: p.key } };
+    })];
+  });
+}
+
+/** One row of a prototype list: a stack row opens its PRs in place; an agent row carries its own Open chat. */
+function ProtoRow({ row: r, p, lines = 1 }: { row: Row; p: ProtoProps; lines?: number }) {
+  const { theme, compact, selected, onPick, openAgent, toggleStack } = p;
+  const press = () => r.open.kind === "stack" && toggleStack ? toggleStack(r.open.stack) : onPick(r);
+  const row = <IndexRow row={r} selected={selected === r.key} theme={theme} compact={compact} lines={lines} onPress={press} />;
+  if (r.open.kind !== "agent" || !openAgent) return row;
+  const id = r.open.id;
+  return <View style={{ flexDirection: "row", alignItems: "center" }}>
+    <View style={{ flex: 1, minWidth: 0 }}>{row}</View>
+    <View style={{ marginRight: compact ? 4 : 2 }}><IconButton icon="MessageSquare" label={`Open chat: ${r.title}`} tooltip onPress={() => openAgent(id)} theme={theme} compact={compact} /></View>
+  </View>;
 }
 
 function toneInk(c: Theme["colors"], tone: "danger" | "warning" | "plain") {
   return tone === "danger" ? c.statusDanger : tone === "warning" ? readable(c.statusWarning, c) : c.foregroundMuted;
 }
 
-function ProtoHead({ label, count, state, tone, theme, compact, fold, right }: { label: string; count?: number; state?: string | null; tone?: "danger" | "warning" | "plain"; theme: Theme; compact: boolean; fold?: { open: boolean; toggle: () => void }; right?: ReactNode }) {
+function ProtoHead({ label, count, state, tone, theme, compact, fold, right, words }: { label: string; count?: number; state?: string | null; tone?: "danger" | "warning" | "plain"; theme: Theme; compact: boolean; fold?: { open: boolean; toggle: () => void }; right?: ReactNode; words?: boolean }) {
   const c = theme.colors; const t = text(c, compact);
   const inner = <>
     {fold && <Icon name={fold.open ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />}
     <Text accessibilityRole="header" style={t.section}>{label}</Text>
     {!!count && <Text style={[t.section, { color: label === "Needs you" ? readable(c.statusWarning, c) : c.foregroundMuted, fontVariant: ["tabular-nums"] }]}>{count}</Text>}
-    {(!fold || !fold.open) && !!state && <Text numberOfLines={1} style={[t.small, { flexShrink: 1, color: toneInk(c, tone ?? "plain") }]}>{state}</Text>}
+    {(words || !fold || !fold.open) && !!state && <Text numberOfLines={1} style={[t.small, { flexShrink: 1, color: toneInk(c, tone ?? "plain") }]}>{state}</Text>}
   </>;
   const style = { flex: 1, minWidth: 0, flexDirection: "row" as const, alignItems: "center" as const, gap: 6, paddingLeft: compact ? 16 : 14, paddingRight: 8, minHeight: compact ? 40 : 26, borderRadius: 6 };
   return <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -775,13 +814,14 @@ function HeadLink({ label, a11y, onPress, theme, compact }: { label: string; a11
 }
 
 /** A. Rows, tamed. */
-function ProtoRowsView({ index, w, theme, compact, wide, selected, onPick, openOpen }: ProtoProps) {
+function ProtoRowsView(p: ProtoProps) {
   const order: IndexSection[] = ["needs", "goal", "links", "prs", "tasks", "cards", "agents"];
-  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12, paddingTop: wide ? 4 : 0 }}>
-    {order.map(s => <ProtoRowsSection key={s} s={s} index={index} w={w} theme={theme} compact={compact} wide={wide} selected={selected} onPick={onPick} openOpen={openOpen} />)}
+  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12, paddingTop: p.wide ? 4 : 0 }}>
+    {order.map(s => <ProtoRowsSection key={s} s={s} p={p} />)}
   </ScrollView>;
 }
-function ProtoRowsSection({ s, index, w, theme, compact, wide, selected, onPick, openOpen }: { s: IndexSection; index: Index; w: Workspace; theme: Theme; compact: boolean; wide: boolean; selected: string | null; onPick: (r: Row) => void; openOpen: (o: Open) => void }) {
+function ProtoRowsSection({ s, p }: { s: IndexSection; p: ProtoProps }) {
+  const { index, w, theme, compact, wide, selected, onPick, openOpen } = p;
   const c = theme.colors; const t = text(c, compact);
   const fold = useFold(`view-r-a.${s}`, s !== "agents");
   if (s === "goal") {
@@ -791,13 +831,14 @@ function ProtoRowsSection({ s, index, w, theme, compact, wide, selected, onPick,
   // Spec and linked keeps its own three-and-more (the spec, three linked, "N more"): five rows at most already.
   const all = s === "links" ? index.rows.filter(r => r.section === "links") : protoRows(index, w, theme, s);
   if (!all.length && s !== "needs") return null;
-  const rows = s === "links" ? all : capped(all, s, theme, s === "prs" ? { kind: "prs-all" } : { kind: "list", section: s });
+  const rows = expandRows(s === "links" ? all : capped(all, s, theme, s === "prs" ? { kind: "prs-all" } : { kind: "list", section: s }), w, theme, p.stacks);
   const sum = index.summary(s);
   return <View style={{ marginTop: compact ? 12 : 8 }}>
-    <ProtoHead label={SECTION_LABEL[s]} count={sum.count} state={sum.state} tone={sum.tone} theme={theme} compact={compact} fold={fold}
+    {/* The section's most urgent state in words beside its count, open or folded ("20 · 1 to fix"). */}
+    <ProtoHead label={SECTION_LABEL[s]} count={sum.count} state={s === "needs" ? null : sum.state} words tone={sum.tone} theme={theme} compact={compact} fold={fold}
       right={s === "prs" && fold.open ? <HeadLink label="All" a11y="All pull requests, in the reader" onPress={() => openOpen({ kind: "prs-all" })} theme={theme} compact={compact} /> : null} />
     {fold.open && !rows.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 6 }]}>Nothing needs you right now</Text>}
-    {fold.open && rows.map(r => <IndexRow key={r.key} row={r} selected={selected === r.key} theme={theme} compact={compact} lines={s === "needs" && !r.key.startsWith("more:") ? 2 : 1} onPress={() => onPick(r)} />)}
+    {fold.open && rows.map(r => <ProtoRow key={r.key} row={r} p={p} lines={s === "needs" && !r.key.startsWith("more:") ? 2 : 1} />)}
   </View>;
 }
 
@@ -872,11 +913,16 @@ function ProtoGrid(p: ProtoProps) {
 }
 
 /** A section's whole list in the panel (B's tile, C's tab body), each row opening its item in the reader. */
-function PaneList({ index, w, theme, compact, selected, onPick, openOpen, section, back }: ProtoProps & { section: IndexSection; back?: () => void }) {
+function PaneList(p: ProtoProps & { section: IndexSection; back?: () => void; cardsIn?: boolean }) {
+  const { index, w, theme, compact, selected, onPick, openOpen, section, back, cardsIn } = p;
   const c = theme.colors; const t = text(c, compact);
-  const rows = protoRows(index, w, theme, section);
+  const rows = expandRows(protoRows(index, w, theme, section), w, theme, p.stacks);
+  // C: the agents' cards above the agents in the Agents tab.
+  const cardRows = cardsIn && section === "agents" ? protoRows(index, w, theme, "cards") : [];
+  const sub = (label: string, n: number) => <Text accessibilityRole="header" style={[t.section, { paddingHorizontal: compact ? 16 : 14, paddingTop: 8, paddingBottom: 2 }]}>{label} <Text style={{ color: c.foregroundMuted }}>{n}</Text></Text>;
   const sum = index.summary(section);
   const label = section === "links" ? "Spec and linked" : SECTION_LABEL[section];
+  void selected; void onPick;
   return <View style={{ flex: 1, minHeight: 0 }}>
     {back && <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 6, minHeight: compact ? 48 : 36, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to everything in this workspace" onPress={back}
@@ -888,7 +934,8 @@ function PaneList({ index, w, theme, compact, selected, onPick, openOpen, sectio
     </View>}
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingBottom: 16 }}>
       {!rows.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 8 }]}>{section === "needs" ? "Nothing needs you right now" : "Nothing here yet"}</Text>}
-      {rows.map(r => <IndexRow key={r.key} row={r} selected={selected === r.key} theme={theme} compact={compact} lines={section === "needs" ? 2 : 1} onPress={() => onPick(r)} />)}
+      {cardRows.length > 0 && <>{sub("Cards", cardRows.length)}{cardRows.map(r => <ProtoRow key={r.key} row={r} p={p} />)}{sub("Agents", index.summary("agents").count)}</>}
+      {rows.map(r => <ProtoRow key={r.key} row={r} p={p} lines={section === "needs" ? 2 : 1} />)}
       {section === "prs" && rows.length > 0 && <View style={{ flexDirection: "row", paddingHorizontal: compact ? 8 : 6, paddingTop: 6 }}><HeadLink label="All pull requests, base to top" a11y="All pull requests, in the reader" onPress={() => openOpen({ kind: "prs-all" })} theme={theme} compact={compact} /></View>}
       {section === "links" && <View style={{ flexDirection: "row", paddingHorizontal: compact ? 8 : 6, paddingTop: 6 }}><HeadLink label="Edit spec and linked" a11y="Edit spec and linked" onPress={() => openOpen({ kind: "links-all" })} theme={theme} compact={compact} /></View>}
     </ScrollView>
@@ -924,6 +971,93 @@ function ProtoTabs(p: ProtoProps) {
         </Pressable>;
       })}
     </View>
-    <PaneList {...p} section={tab} />
+    <PaneList {...p} section={tab} cardsIn />
+  </View>;
+}
+
+/**
+ * D's Needs you: every entry that fits the height it is given, "N more" past it. Each row is measured; rows that don't
+ * fit stay laid out (so their heights are known), clipped and hidden, and "N more" sits right under the last whole one.
+ */
+function NeedsFill(p: ProtoProps) {
+  const { index, w, theme, compact } = p;
+  const c = theme.colors; const t = text(c, compact);
+  const all = protoRows(index, w, theme, "needs");
+  const sum = index.summary("needs");
+  const [box, setBox] = useState(0);
+  const [hs, setHs] = useState<Record<string, number>>({});
+  const moreH = compact ? 44 : 30;
+  let fit = all.length; let y = 0;
+  if (box && all.every(r => hs[r.key])) {
+    const total = all.reduce((n, r) => n + hs[r.key]!, 0);
+    if (total > box) {
+      fit = 0; y = 0;
+      for (const r of all) { if (y + hs[r.key]! + moreH > box) break; y += hs[r.key]!; fit++; }
+    }
+  }
+  const more = all.length - fit;
+  const moreRow: Row = { key: "more:needs", section: "needs", icon: "Ellipsis", color: c.foregroundMuted, title: `${more} more`, open: { kind: "list", section: "needs" }, a11y: `${more} more that need you, the whole list in the reader` };
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    <ProtoHead label="Needs you" count={sum.count} theme={theme} compact={compact} />
+    <View onLayout={e => setBox(Math.floor(e.nativeEvent.layout.height))} style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+      {!all.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 8 }]}>Nothing needs you right now</Text>}
+      {all.map((r, i) => <View key={r.key} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setHs(prev => prev[r.key] === h ? prev : { ...prev, [r.key]: h }); }}
+        aria-hidden={i >= fit} pointerEvents={i >= fit ? "none" : "auto"} style={{ opacity: i >= fit ? 0 : 1 }}>
+        <ProtoRow row={r} p={p} lines={2} />
+      </View>)}
+      {more > 0 && <View style={{ position: "absolute", left: 0, right: 0, top: y, height: moreH, justifyContent: "center", backgroundColor: c.surface0 }}>
+        <ProtoRow row={moreRow} p={p} />
+      </View>}
+    </View>
+  </View>;
+}
+
+type DockTile = { key: string; label: string; icon: string; count: number | null; words: string | null; tone: "danger" | "warning" | "plain"; grow: number };
+/** D's dock: one-line tiles in two fixed rows, the same at any count; a tile opens its list in place of Needs you. */
+function Dock(p: ProtoProps) {
+  const { index, w, theme, compact, pane, setPane, openOpen } = p;
+  const c = theme.colors;
+  const prs = index.summary("prs"); const agents = index.summary("agents"); const tasks = index.summary("tasks"); const cards = index.summary("cards");
+  const tilesDef: DockTile[][] = [
+    [{ key: "prs", label: "PRs", icon: "GitPullRequest", count: prs.count, words: prs.tone === "plain" ? null : prs.state, tone: prs.tone, grow: 1.7 },
+      { key: "spec", label: "Spec", icon: "FileText", count: null, words: null, tone: "plain", grow: 1 },
+      { key: "links", label: "Links", icon: "Link", count: index.linked.length, words: null, tone: "plain", grow: 1 }],
+    [{ key: "agents", label: "Agents", icon: "Bot", count: agents.count, words: null, tone: "plain", grow: 1 },
+      { key: "tasks", label: "Tasks", icon: "ListChecks", count: tasks.count, words: tasks.tone === "plain" ? null : tasks.state, tone: tasks.tone, grow: 1 },
+      { key: "cards", label: "Cards", icon: "LayoutList", count: cards.count, words: null, tone: "plain", grow: 1 }],
+  ];
+  const press = (k: string) => {
+    if (k === "spec") { if (w.spec?.url) openLinkQuietly(w.spec.url, { workspaceId: w.id }); else openOpen({ kind: "spec" }); return; }
+    setPane(pane === k ? null : k);
+  };
+  const fs = compact ? 13 : 12;
+  return <View testID="follow-up-dock" style={{ flexShrink: 0, gap: 6, paddingHorizontal: compact ? 10 : 8, paddingTop: 8, paddingBottom: compact ? 10 : 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0 }}>
+    {tilesDef.map((line, i) => <View key={i} style={{ flexDirection: "row", gap: 6 }}>
+      {line.map(d => {
+        const on = pane === d.key;
+        const label = [d.label, d.count != null ? String(d.count) : null, d.words].filter(Boolean).join(" · ");
+        return <Pressable key={d.key} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={d.key === "spec" ? `Spec: ${w.spec?.title || "no spec yet"}, opens the doc` : `${label}, the list here`} onPress={() => press(d.key)}
+          style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flex: d.grow, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, height: compact ? 44 : 32, paddingHorizontal: 8, borderRadius: 7, borderWidth: 1,
+            borderColor: on ? c.foregroundMuted : c.border, backgroundColor: on ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface2 : c.surface1 })}>
+          <Icon name={d.icon} size={13} color={d.tone === "plain" ? c.foregroundMuted : toneInk(c, d.tone)} />
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: fs, lineHeight: 16, color: c.foreground, fontWeight: on ? "600" : "500" }}>
+            {d.label}{d.count != null && <Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>{` ${d.count}`}</Text>}
+            {!!d.words && <Text style={{ color: toneInk(c, d.tone), fontWeight: "500" }}>{` · ${d.words}`}</Text>}
+          </Text>
+          {d.key === "spec" && <Icon name="ArrowUpRight" size={12} color={c.foregroundMuted} />}
+        </Pressable>;
+      })}
+    </View>)}
+  </View>;
+}
+
+/** D. Needs you + dock. */
+function ProtoDock(p: ProtoProps) {
+  const { index, theme, compact, selected, pane, setPane } = p;
+  const goal = index.rows.find(r => r.section === "goal");
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    {goal && <View style={{ paddingTop: 4 }}><IndexRow row={goal} selected={selected === goal.key} theme={theme} compact={compact} lines={1} onPress={() => p.onPick(goal)} /></View>}
+    {pane ? <PaneList {...p} section={pane as IndexSection} back={() => setPane(null)} /> : <NeedsFill {...p} />}
+    <Dock {...p} />
   </View>;
 }
