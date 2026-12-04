@@ -1473,6 +1473,22 @@ const RP_STATES = [
       rpc("follow.ask-question", { title: "Point the footer at the help center or the contact page?", question: "The old link is gone. Which page should the receipt footer open?", options: [{ letter: "A", label: "Help center" }, { letter: "B", label: "Contact page" }], recommend: "A" }),
       rpc("follow.needs-you", { kind: "done", ask: "Nothing else needed: Q1 waits on your call and #3201 is approved." }),
       msg("#3201 fixes the link and is approved; one call for you on where it points.")] },
+  // Nothing needs you, but work is moving: two agents running, one PR in checks, one waiting on review.
+  { key: "rp-working", title: "Add order notes to the packing slip", minute: 210, prompt: "Show the shopper's order note on the packing slip.", waitFor: "running", flag: false,
+    steps: [rpc("follow.enroll", { goal: "Print the shopper's order note on every packing slip" }),
+      rpc("follow.register-pr", { repo: "acme/storefront", number: 3301, stack: "Packing slip notes" }),
+      rpc("follow.register-pr", { repo: "acme/storefront", number: 3302, stack: "Order note field" }),
+      msg("#3302 is in review; #3301's checks are running. Laying out the note on the slip next."), tool("Edit", { type: "edit", filePath: "slips/packing.tsx" }), { hold: true }],
+    helpers: [{ title: "Slip print preview", prompt: "Render packing slips with long notes to check they wrap.", waitFor: "running", steps: [bash("pnpm slips:preview --long-notes", "rendered 12 slips"), { hold: true }] }] },
+  // Nothing needs you and nothing is moving: the agent is idle and every PR merged.
+  { key: "rp-quiet", title: "Tidy the shipping rate cache", minute: 90, prompt: "Expire shipping rates after an hour instead of a day.", flag: false,
+    steps: [rpc("follow.enroll", { goal: "Shipping rates expire after an hour" }),
+      rpc("follow.register-pr", { repo: "acme/storefront", number: 3311, stack: "Rate cache" }),
+      rpc("follow.register-pr", { repo: "acme/storefront", number: 3312, stack: "Rate cache metrics" }),
+      // One task still waits (on a day of data), so the workspace isn't finished and no "declare Done" send is queued.
+      rpc("follow.obligation", { title: "Check the rate cache hit rate after a day", status: "waiting" }),
+      rpc("follow.needs-you", { kind: "done", ask: "Nothing needed: #3311 and #3312 merged and rates now expire after an hour." }),
+      msg("Both PRs merged; rates expire after an hour now.")] },
 ];
 /** The fake GitHub's PRs for RP_STATES. */
 const rpPrs = () => {
@@ -1480,13 +1496,15 @@ const rpPrs = () => {
     3111: "Verify webhook signatures", 3112: "Store webhook events", 3113: "Replay missed webhooks", 3114: "Webhook metrics", 3115: "Drop legacy webhook handler",
     3121: "Refund through the new gateway", 3122: "Partial refunds", 3123: "Refund emails", 3124: "Refund reconciliation job",
     3131: "Admin payment view", 3132: "Admin refund button", 3133: "Admin gateway filter",
-    3141: "Bump the payments SDK", 3142: "Fix currency rounding on refunds", 3143: "Log gateway latency", 3201: "Point the receipt footer at a live page" };
+    3141: "Bump the payments SDK", 3142: "Fix currency rounding on refunds", 3143: "Log gateway latency", 3201: "Point the receipt footer at a live page",
+    3301: "Print the order note on packing slips", 3302: "Add an order note field to checkout", 3311: "Expire shipping rates after an hour", 3312: "Count shipping rate cache hits" };
   const state = {
     3101: { state: "MERGED" }, 3102: { state: "MERGED" }, 3103: { approved: true, reviewed: ["ravi"] }, 3104: { reviewers: ["ravi"], checks: [failed("unit (gateway)"), ok("lint")] }, 3105: { draft: true, checks: [running("test"), ok("lint")] },
     3111: { state: "MERGED" }, 3112: { approved: true, reviewed: ["kofi"] }, 3113: { reviewers: ["kofi"] }, 3114: { reviewers: ["kofi"], conflict: true }, 3115: { draft: true },
     3121: { reviewers: [] }, 3122: { reviewers: ["ravi"] }, 3123: { reviewers: ["ravi"] }, 3124: { draft: true },
     3131: { reviewers: [] }, 3132: { reviewers: ["kofi"] }, 3133: { reviewers: ["kofi"] },
     3141: { approved: true, reviewed: ["ravi"] }, 3142: { approved: true, reviewed: ["kofi"] }, 3143: { reviewers: [] }, 3201: { approved: true, reviewed: ["ravi"] },
+    3301: { reviewers: [], checks: [running("test"), running("lint")] }, 3302: { reviewers: ["kofi"] }, 3311: { state: "MERGED" }, 3312: { state: "MERGED" },
   };
   const base = {};
   for (const [, numbers] of RP_STACKS) numbers.forEach((n, i) => { if (i) base[n] = `branch-${numbers[i - 1]}`; });
@@ -11166,40 +11184,46 @@ async function viewRPanelShots({ shoot: shootAny, call, seeded, out }) {
     scroll[name] = await view(page, "panel").evaluate(root => [...root.querySelectorAll("*"), root].filter(el => { const s = getComputedStyle(el); return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1; })
       .map(el => ({ over: el.scrollHeight - el.clientHeight, height: el.clientHeight })));
   };
+  // Round 3: D with its dock at the bottom (as in round 2) and at the top, on four workspaces: big (20 need you),
+  // small (2), empty-working (nothing needs you, work moving) and empty-quiet (nothing needs you, nothing moving).
+  const working = seeded.workspaces.find(w => w.key === "rp-working"); const quiet = seeded.workspaces.find(w => w.key === "rp-quiet");
+  const gap = {};
+  // Blank space at rest: from the last thing drawn in Needs you's box to the box's end (the dock above or below it).
+  const blank = async (page, name) => {
+    gap[name] = await view(page, "panel").evaluate(root => {
+      const box = root.querySelector('[data-testid="follow-up-needs-fill"]'); if (!box) return null;
+      const b = box.getBoundingClientRect(); let bottom = b.top;
+      for (const el of box.querySelectorAll("*")) { const r = el.getBoundingClientRect(); if (!r.height) continue; let hid = false; for (let e = el; e && e !== box; e = e.parentElement) if (getComputedStyle(e).opacity === "0") { hid = true; break; } if (hid) continue; if (!el.textContent?.trim() && !el.querySelector("svg") && el.tagName !== "svg") continue; bottom = Math.max(bottom, Math.min(r.bottom, b.bottom)); }
+      return { box: Math.round(b.height), used: Math.round(bottom - b.top), blank: Math.round(b.bottom - bottom) };
+    });
+  };
   const shooter = dir => (name, vp, theme, drive) => shootAny(`${dir}--${name}`, vp, theme, drive, {
-    init: `try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); localStorage.setItem("follow-up.panel-proto", "${dir === "tab" ? "a" : dir}"); } catch {}` });
-  for (const dir of ["a", "c", "d"]) {
+    init: `try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); localStorage.setItem("follow-up.panel-proto", "d"); localStorage.setItem("follow-up.panel-dock", "${dir}"); } catch {}` });
+  for (const dir of ["top", "bottom"]) {
     const shoot = shooter(dir);
     for (const theme of ["light", "dark"]) {
-      await shoot(`panel-big-rest-${theme}`, PANEL, theme, async page => { await openPanel(page, big.title); await rest(page); await sideways(page, "panel-big-rest"); await measure(page, `${dir} panel-big-rest ${theme}`); });
-      // One click into the PRs: A opens the first stack in place, C its PRs tab, D its PRs tile.
+      for (const [state, ws] of [["big-rest", big], ["small-rest", small], ["empty-working", working], ["empty-quiet", quiet]]) {
+        await shoot(`panel-${state}-${theme}`, PANEL, theme, async page => {
+          await openPanel(page, ws.title); await rest(page); await sideways(page, `panel-${state}`);
+          await measure(page, `${dir} panel-${state} ${theme}`); await blank(page, `${dir} ${state} ${theme}`);
+          if (state.startsWith("empty")) await page.locator('[data-testid="follow-up-nothing-needs-you"]').filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+        });
+      }
+      // One click into the PRs: the PRs tile opens the list in place of Needs you.
       await shoot(`panel-big-prs-${theme}`, PANEL, theme, async page => {
-        await openPanel(page, big.title);
-        if (dir === "a") await index(page).getByRole("button", { name: /^Stack Gateway webhooks/ }).first().click();
-        else if (dir === "c") await index(page).getByRole("tab", { name: /^PRs, / }).first().click();
-        else await index(page).getByRole("button", { name: /^PRs · / }).first().click();
-        await page.waitForTimeout(1500); await rest(page);
+        await openPanel(page, big.title); await index(page).getByRole("button", { name: /^PRs · / }).first().click(); await page.waitForTimeout(1500); await rest(page);
       });
-      // Agents with their own Open chat (an agent's chat in two clicks): A unfolds Agents, C its tab, D its tile.
-      await shoot(`panel-big-agents-${theme}`, PANEL, theme, async page => {
-        await openPanel(page, big.title);
-        if (dir === "a") { await index(page).getByRole("button", { name: /^Agents(,|$)/ }).first().click(); await index(page).getByRole("button", { name: /^Open chat: / }).first().scrollIntoViewIfNeeded(); }
-        else if (dir === "c") await index(page).getByRole("tab", { name: /^Agents, / }).first().click();
-        else await index(page).getByRole("button", { name: /^Agents · / }).first().click();
-        await index(page).getByRole("button", { name: /^Open chat: / }).first().waitFor({ timeout: 20_000 });
-        await page.waitForTimeout(800); await rest(page);
-      });
-      await shoot(`panel-small-rest-${theme}`, PANEL, theme, async page => { await openPanel(page, small.title); await rest(page); await measure(page, `${dir} panel-small-rest ${theme}`); });
-      await shoot(`panel-phone-rest-${theme}`, PHONE, theme, async page => { await openPhone(page, big.title); await sideways(page, "panel-phone-rest"); });
-      if (dir === "d") await shoot(`panel-short-rest-${theme}`, SHORT, theme, async page => {
-        await openPanel(page, big.title); await page.setViewportSize(SHORT); await page.waitForTimeout(1500); await rest(page); await measure(page, `d panel-short-rest ${theme}`);
-        const dock = await page.locator('[data-testid="follow-up-dock"]').filter({ visible: true }).first().boundingBox();
-        if (!dock || dock.y + dock.height > SHORT.height + 1) throw new Error(`d short: the dock is off screen (${JSON.stringify(dock)})`);
+      await shoot(`panel-phone-big-rest-${theme}`, PHONE, theme, async page => { await openPhone(page, big.title); await sideways(page, "panel-phone-big-rest"); });
+      await shoot(`panel-phone-empty-working-${theme}`, PHONE, theme, async page => { await openPhone(page, working.title); await sideways(page, "panel-phone-empty-working"); });
+      // The phone's other bottom bars (the reply bar, Sign off/Later) live in the reader; open a question to see whether the dock meets them.
+      await shoot(`panel-phone-big-question-${theme}`, PHONE, theme, async page => {
+        await openPhone(page, big.title);
+        await index(page).getByText(RP_QUESTIONS[0][0]).first().click(); await page.waitForTimeout(2000);
+        const dock = await page.locator('[data-testid="follow-up-dock"]').filter({ visible: true }).count();
+        gap[`${dir} phone-question ${theme} dock-visible`] = dock;
       });
     }
   }
-  // The tab view with what carries over from the panel: A's five-row cap with "N more", Agents last and folded, and
-  // each section's state in words beside its count ("20 · 1 to fix").
-  for (const theme of ["light", "dark"]) await shooter("tab")(`tab-big-${theme}`, TAB, theme, async page => { await openTab(page, big.title); await rest(page); await sideways(page, "tab-big"); });
+  await fs.writeFile(join(out, "panel-gap.json"), JSON.stringify(gap, null, 2));
   await fs.writeFile(join(out, "panel-scroll.json"), JSON.stringify(scroll, null, 2));
 }

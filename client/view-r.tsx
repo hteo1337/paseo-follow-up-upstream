@@ -337,7 +337,9 @@ function useIndexRows(w: Workspace, theme: Theme, now: number, inboxRows: readon
   const sections = indexSections(wide);
   const rank = (r: Row) => sections.indexOf(r.section);
   const sorted = out.map((r, i) => [r, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
-  return { all: sorted, rows: sorted, cards, linked: items, sections, summary: (s: IndexSection) => sectionSummary(s, w, now, { rows: inboxRows, cards: cards.current, links: items.length + (w.spec?.url ? 1 : 0), needs: needsYou(w, now), permissions: parts.permissionCount, brief: !!parts.brief, tasks }) };
+  // Prototype (D's empty Needs you): the workspace's latest activity, for "last activity 2h ago".
+  const lastAt = inboxRows.filter(r => r.workspaceId === w.id).map(r => r.lastActivityAt ?? "").sort().pop() || null;
+  return { now, lastAt, all: sorted, rows: sorted, cards, linked: items, sections, summary: (s: IndexSection) => sectionSummary(s, w, now, { rows: inboxRows, cards: cards.current, links: items.length + (w.spec?.url ? 1 : 0), needs: needsYou(w, now), permissions: parts.permissionCount, brief: !!parts.brief, tasks }) };
 }
 
 type Index = ReturnType<typeof useIndexRows>;
@@ -751,6 +753,10 @@ export function panelProto(): PanelProto | null {
     return v === "a" || v === "b" || v === "c" || v === "d" ? v : null;
   } catch { return null; }
 }
+/** D's dock: "top" puts the tiles right under the header, above Needs you; anything else keeps it at the bottom. */
+export function dockTop(): boolean {
+  try { return (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem("follow-up.panel-dock") === "top"; } catch { return false; }
+}
 const CAP = 5;
 
 /** A section's whole list, for a pane (B, C) and the reader's "N more" (A). */
@@ -1028,9 +1034,10 @@ function NeedsFill(p: ProtoProps) {
   const more = all.length - fit;
   const moreRow: Row = { key: "more:needs", section: "needs", icon: "Ellipsis", color: c.foregroundMuted, title: `${more} more`, open: { kind: "list", section: "needs" }, a11y: `${more} more that need you, the whole list in the reader` };
   return <View style={{ flex: 1, minHeight: 0 }}>
-    <ProtoHead label="Needs you" count={sum.count} theme={theme} compact={compact} />
-    <View onLayout={e => setBox(Math.floor(e.nativeEvent.layout.height))} style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-      {!all.length && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingVertical: 8 }]}>Nothing needs you right now</Text>}
+    {/* Nothing waiting: the "Nothing needs you" line stands in for the head. */}
+    {all.length > 0 && <ProtoHead label="Needs you" count={sum.count} theme={theme} compact={compact} />}
+    <View testID="follow-up-needs-fill" onLayout={e => setBox(Math.floor(e.nativeEvent.layout.height))} style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+      {!all.length && <NothingNeedsYou {...p} />}
       {all.map((r, i) => <View key={r.key} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setHs(prev => prev[r.key] === h ? prev : { ...prev, [r.key]: h }); }}
         aria-hidden={i >= fit} pointerEvents={i >= fit ? "none" : "auto"} style={{ opacity: i >= fit ? 0 : 1 }}>
         <ProtoRow row={r} p={p} lines={2} />
@@ -1039,6 +1046,33 @@ function NeedsFill(p: ProtoProps) {
         <ProtoRow row={moreRow} p={p} />
       </View>}
     </View>
+  </View>;
+}
+
+/**
+ * D with nothing waiting: never a blank box. "Nothing needs you", then what is moving now, in the Agents and Pull
+ * requests lists' own rows (running agents with their status line, then PRs waiting on checks or review), at most 5;
+ * with nothing moving either, only the line and the last activity's age.
+ */
+const MOVING_CAP = 5;
+function NothingNeedsYou(p: ProtoProps) {
+  const { index, w, theme, compact } = p;
+  const c = theme.colors; const t = text(c, compact);
+  const agents = index.rows.filter(r => r.section === "agents" && r.open.kind === "agent" && r.icon === "LoaderCircle");
+  const prs = w.prs.filter(x => prTone(x) === "pending").map((x): Row => {
+    const word = prWord(compactPrStatus(x).label);
+    return { key: `pr:${x.key}`, section: "prs", icon: "GitPullRequest", color: toneColor(c, "pending"), title: x.snapshot?.title ?? `#${x.number}`, meta: word, a11y: `#${x.number} ${x.snapshot?.title ?? ""}, ${word}`, open: { kind: "pr", key: x.key } };
+  });
+  const moving = [...agents, ...prs].slice(0, MOVING_CAP);
+  // One unit ("2h ago", not "1h 29m ago"), so the line fits a panel.
+  const last = index.lastAt ? ago(index.lastAt, index.now).replace(/^(\S+) \S+ ago$/, "$1 ago") : null;
+  const line = moving.length || !last ? "Nothing needs you" : `Nothing needs you · last activity ${last}`;
+  return <View testID="follow-up-nothing-needs-you">
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 16 : 14, paddingTop: 6, paddingBottom: moving.length ? 6 : 8 }}>
+      <Icon name="Check" size={14} color={c.foregroundMuted} />
+      <Text numberOfLines={1} style={[t.label, { flexShrink: 1, color: c.foregroundMuted }]}>{line}</Text>
+    </View>
+    {moving.map(r => <ProtoRow key={r.key} row={r} p={p} />)}
   </View>;
 }
 
@@ -1061,7 +1095,8 @@ function Dock(p: ProtoProps) {
     setPane(pane === k ? null : k);
   };
   const fs = compact ? 13 : 12;
-  return <View testID="follow-up-dock" style={{ flexShrink: 0, gap: 6, paddingHorizontal: compact ? 10 : 8, paddingTop: 8, paddingBottom: compact ? 10 : 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0 }}>
+  const top = dockTop();
+  return <View testID="follow-up-dock" style={{ flexShrink: 0, gap: 6, paddingHorizontal: compact ? 10 : 8, paddingTop: 8, paddingBottom: compact ? 10 : 8, ...(top ? { borderBottomWidth: 1, borderBottomColor: c.border } : { borderTopWidth: 1, borderTopColor: c.border }), backgroundColor: c.surface0 }}>
     {tilesDef.map((line, i) => <View key={i} style={{ flexDirection: "row", gap: 6 }}>
       {line.map(d => {
         const on = pane === d.key;
@@ -1085,9 +1120,12 @@ function Dock(p: ProtoProps) {
 function ProtoDock(p: ProtoProps) {
   const { index, theme, compact, selected, pane, setPane } = p;
   const goal = index.rows.find(r => r.section === "goal");
+  const top = dockTop();
+  // Top: the tiles right under the header, then the goal and Needs you (or the open list) below them.
   return <View style={{ flex: 1, minHeight: 0 }}>
+    {top && <Dock {...p} />}
     {goal && <View style={{ paddingTop: 4 }}><IndexRow row={goal} selected={selected === goal.key} theme={theme} compact={compact} lines={1} onPress={() => p.onPick(goal)} /></View>}
     {pane ? <PaneList {...p} section={pane as IndexSection} back={() => setPane(null)} /> : <NeedsFill {...p} />}
-    <Dock {...p} />
+    {!top && <Dock {...p} />}
   </View>;
 }
