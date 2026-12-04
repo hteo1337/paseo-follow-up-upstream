@@ -85,10 +85,11 @@ Paseo app (web, desktop, phone)          Paseo daemon (host)                    
 | Batches, repairs, tasks, questions, spec, Done, status invariants | `server/engine.ts`, `shared/status.ts`, `shared/send-decision.ts`, `shared/task-rows.ts`, `shared/send-words.ts`, `shared/task-status.ts`, `shared/status-invariants.ts`, `shared/spin.ts`, `server/status-check.ts`, `server/tasks.ts`, `server/obligations.ts`, `server/batch-archive.ts`, `server/questions.ts`, `server/spec.ts`, `server/delivery.ts`, `server/message-queue.ts`, `shared/queue.ts`, `server/session-guard.ts`, `shared/follow-up.ts`, `shared/model.ts`, `shared/questions.ts`, `shared/put-in-chat.ts`, `shared/spec.ts`, `shared/task-trigger.ts`, `server/scheduled-tasks.ts`, `shared/task-due.ts`, `shared/task-view.ts`, `shared/task-dup.ts`, `shared/communication.ts`, `shared/activity.ts` | [workspaces](docs/workspaces.md) |
 | What each agent is working on now (the agent line on the panel and Home rows; sync_workspace `milestone`, `workspace_now`); what a PR's checks are doing (`checksState`) | `shared/now.ts`, `shared/pr-status.ts`, `client/now-lines.tsx` | [workspaces](docs/workspaces.md#what-each-agent-is-working-on) |
 | Agent peek: an agent's current turn on hover (panel lines, Home rows) or a phone sheet; `TurnView` rows, "timeline already on screen" | `shared/turn.ts`, `shared/peek.ts`, `client/turn-view.tsx`, `client/on-screen.tsx`, `server/transcript.ts` | [client](docs/client.md#agent-peek) |
-| Needs-you inbox, brief, Home | `server/inbox.ts`, `server/brief-timeline.ts`, `server/inbox-classifier.ts`, `shared/message-sender.ts`, `server/inbox-directory.ts`, `server/turn-timeline.ts`, `shared/inbox.ts`, `shared/brief.ts`, `shared/headline.ts`, `shared/optimistic-answers.ts`, `shared/optimistic-removals.ts`, `client/pending-removals.ts`, `shared/home.ts`, `shared/home-arrange.ts`, `shared/sending.ts`, `shared/needs-block.ts`, `shared/search.ts`, `shared/sort.ts`, `shared/attention.ts`, `server/dismiss.ts`, `client/dismiss.tsx`, `shared/catch-up.ts`, `client/catch-up.tsx`, `client/more-context.tsx`, `client/question-context.tsx`, `shared/question-draft.ts`, `client/question-draft.ts`, `shared/dictation.ts`, `client/dictation.tsx`, `server/context-requests.ts`, `shared/your-questions.ts`, `client/chat-seen.tsx` | [needs-you](docs/needs-you.md) |
+| Needs-you inbox, brief, Home | `server/inbox.ts`, `server/brief-timeline.ts`, `server/inbox-classifier.ts`, `shared/message-sender.ts`, `server/inbox-directory.ts`, `server/turn-timeline.ts`, `shared/inbox.ts`, `shared/brief.ts`, `shared/headline.ts`, `shared/optimistic-answers.ts`, `shared/optimistic-removals.ts`, `client/pending-removals.ts`, `shared/home.ts`, `shared/home-arrange.ts`, `shared/sending.ts`, `shared/needs-block.ts`, `shared/search.ts`, `shared/sort.ts`, `shared/attention.ts`, `server/dismiss.ts`, `client/dismiss.tsx`, `shared/catch-up.ts`, `client/catch-up.tsx`, `client/more-context.tsx`, `client/question-context.tsx`, `shared/question-draft.ts`, `client/question-draft.ts`, `shared/dictation.ts`, `client/dictation.tsx`, `server/context-requests.ts`, `shared/your-questions.ts`, `client/chat-seen.tsx`, `shared/row-chips.ts`, `client/row-chips.tsx` | [needs-you](docs/needs-you.md) |
 | Summary (internal id `about`), Rename title with AI | `server/about.ts`, `server/transcript.ts`, `shared/about.ts`, `server/rename.ts`, `shared/rename.ts` | [ai-roles](docs/ai-roles.md) |
 | Dispatch (New before 2.4): start work from an issue, PR, link or words | `shared/dispatch.ts`, `shared/issue-workspace.ts`, `shared/linear-issues.ts`, `shared/new-view.ts`, `server/dispatch.ts`, `server/linear-issues.ts`, `client/new.tsx`, `client/action-row.tsx`, `client/new-entry.tsx`, `shared/new-name.ts`, `shared/new-settings.ts`, `client/new-settings.tsx` | [dispatch](docs/dispatch.md) |
 | Morning brief: the whole Linear queue (sweep, snapshot, changes since you last read it), the brief's Since block, the queue screen, raised issues in Needs you | `shared/linear-queue.ts`, `server/linear-queue.ts`, `shared/brief-since.ts`, `client/brief-since.tsx` | [morning-brief](docs/morning-brief.md) |
+| The daily brief: the day's headline, today's meetings on a line, Needs you today (Home's brief pane, `daily_brief`) | `shared/daily-brief.ts`, `client/daily-brief.tsx` | [morning-brief](docs/morning-brief.md#the-daily-brief) |
 | Settings → Compass (was Morning brief): this week's plan (from Compass, a link, off; the one-time import and the move into Compass), the queue's settings and the brief's When | `shared/morning-brief.ts`, `server/morning-brief.ts`, `client/morning-brief-settings.tsx` | [morning-brief](docs/morning-brief.md#settings) |
 | The brief's sources: recipes matched by tools, discovery, health, switches, Retry, Ask for unknown sources; the one mcpproxy call site (tool-read only) | `shared/brief-sources.ts`, `server/brief-sources.ts`, `server/source-tools.ts`, `shared/ask.ts`, `server/ask.ts` | [morning-brief](docs/morning-brief.md#sources) |
 | Compass: the one place for priority inputs (Settings → Compass: its sources and the built-in inputs, each with a role), the sources that set the developer's priorities (who, places, roles, reading notes, glossary), their reads, notes and matching, plans on arrival; pinned context on screen (the panel's Why it matters, Home's reason line, Catch up's line) | `shared/compass.ts`, `server/compass.ts`, `client/compass-settings.tsx`, `client/why-it-matters.tsx` | [compass](docs/compass.md) |
@@ -110,6 +111,7 @@ Paseo app (web, desktop, phone)          Paseo daemon (host)                    
 | The Chat section's body (steady height, read-back, Show more) and the reply box's draft (shared with the agent's composer) and growing height | `shared/turn-clamp.ts`, `client/composers.ts`, `client/draft-text.ts`, `client/reply-draft.ts`, `shared/reply-draft.ts`, `client/grow.ts`, `shared/grow.ts` | [client](docs/client.md#chat-section), [client](docs/client.md#the-reply-draft) |
 | UI | `index.client.tsx`, `client/`, `client/kept.ts`, `client/last-known.ts`, `shared/last-known.ts`, `client/row-badges.tsx`, `shared/row-badges.ts`, `client/host-slot.tsx`, `client/dialog-frame.tsx`, `shared/dialog-fit.ts`, `client/field.tsx`, `shared/placeholder-fit.ts`, `client/keyboard.tsx`, `client/scroll-allowlist.ts`, `client/split.tsx`, `shared/split.ts`, `client/pane-allowlist.ts`, `client/search-key.ts`, `shared/search-key.ts`, `client/search-focus.ts`, `shared/search-focus.ts`, `shared/send-shortcut.ts`, `shared/home-keys.ts`, `client/open-link.ts`, `shared/link-open.ts`, `shared/markdown.ts`, `client/text-image.tsx`, `client/full-window.tsx` | [client](docs/client.md), [images in agent text](docs/client.md#images-in-agent-text) |
 | Chat card for agents and workspaces an agent creates | `shared/created.ts`, `server/created-items.ts`, `client/created.tsx` | [client](docs/client.md#created-agent-and-workspace-cards) |
+| Chat cards for Follow-up's moments (a card shown, a question asked, a question asked in chat) and the frame every chat card shares | `shared/moments.ts`, `client/moments.tsx`, `client/timeline-card.tsx`, `client/view-at.ts` | [client](docs/client.md#follow-up-s-moments-in-the-chat) |
 | Pasted images in every field whose words reach an agent (caps, the store, who takes them, the one component) | `shared/images.ts`, `server/image-store.ts`, `server/image-support.ts`, `client/image-attach.tsx`, `client/unsent-images.ts` | [client](docs/client.md#pasted-images), [rpcs-and-tools](docs/rpcs-and-tools.md#pasted-images) |
 | Shared copy and errors, scale bounds, paged lists | `shared/presentation.ts`, `shared/errors.ts`, `shared/tool-result.ts`, `shared/scale.ts`, `shared/paged.ts`, `shared/history.ts`, `shared/finished.ts`, `server/bounded-reply.ts`, `client/paged-list.tsx` | [client](docs/client.md) |
 | Tests, checks and README screenshots | `tests/`, `scripts/`, `scripts/screenshots.mjs`, `button-visibility.test.mjs` | [testing](docs/testing.md) |
@@ -152,7 +154,13 @@ These are product rules. Each has tests, and breaking one is a bug even when the
      readings at the new level, with the probe that shows the old code moved too.
      **Seed dates are ages** (`seed-dates-are-ages`): every date the harness seeds (merged PRs, review comments, due
      dates) is an age from the run's start, never a fixed day, or the measured cold start moves with the calendar.
-     **`REALISTIC_IDLE_BUDGET_MB` idle RSS** (245: CI's median 230 plus `IDLE_SPREAD_SDS` (3) standard deviations, `scripts/scale-budget.mjs`, checked against `tests/fixtures/ci-idle-rss.txt`).
+     **`REALISTIC_IDLE_BUDGET_MB` idle RSS** (248.1: CI's median 231 plus `IDLE_SPREAD_SDS` (3) standard deviations, `scripts/scale-budget.mjs`, checked against `tests/fixtures/ci-idle-rss.txt`).
+     **Readings count every attempt** (`readings-count-every-attempt`, `runAttempts`): a re-run replaces the attempt
+     GitHub shows, so reading only the latest dropped the very attempts that failed (2026-12-04: #492's 248 hid behind
+     its re-run's 236) and the derived spread never saw its own tail. **The idle reading names its settles**
+     (`idle-reading-names-its-settles`): the worker's HeapSettler drops RSS ~40 MB when it runs (harness: 233 → 193 MB
+     inside a 240 s window), so `scale-diag` carries `idleSettles` (seconds from the window's start, and the drop) and a
+     low reading can be told from a settled one.
      **The idle budget follows main** (`idle-budget-follows-main`): CI's `scale-drift` job (every push to main,
      `scripts/scale-readings.mjs --drift`) fails when the median of main's latest `DRIFT_WINDOW` (15) idle readings
      sits over `DRIFT_LIMIT_MB` (5) from `CI_IDLE_P50_MB`, either way (`idleDriftVerdict`). Then find what grew, or, for
@@ -982,7 +990,7 @@ These are product rules. Each has tests, and breaking one is a bug even when the
 
 62. **A settings link lands on its category** (`settings-link-lands-on-its-category`). Paseo 0.16 draws a plugin's
    settings screens as tabs on its plugin page, so there each settings category (General, Following, Reviewers,
-   Agents, Inbox & display, in that order) is its own screen and Follow-up draws no tabs of its own; 0.15 lists every
+   Agents, Chats & display, in that order) is its own screen and Follow-up draws no tabs of its own; 0.15 lists every
    screen as a ••• menu row, so it keeps one screen with Follow-up's tabs (`client/settings-screens.ts`, detected from
    the 0.16 client API). General keeps the old id `projects`, so saved links land on the first tab. Every link into
    settings passes its category to `openSettings`, which remembers it and opens the screen that shows it; nothing
@@ -1252,7 +1260,7 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    reaching `dependencyStage` (or one closing unmerged), else a re-check date (the agent's `recheck`, else 3 days after
    its last update). A task blocked on a question the developer answered or closed is the agent's again
    (`waitsOnDeveloper`, `coveredBy`): it comes due at the answer ("Due · Q7 answered"), whatever its PRs say, and gets
-   no default re-check while it waits; one still waiting on an open question stays exempt. A due task is a nudge to its owner at the Stop hook: at most 3 a turn end, each at most twice for
+   no default re-check while it waits; one still waiting on an open question stays exempt. A due task is a nudge to its owner at the turn end (the reply to its `sync_workspace` or `needs_you`, else the Stop hook; invariant 246): at most 3 a turn end, each at most twice for
    the same fact and once a day, zero words when nothing is due (`taskDue`, `pickNudges`, `shared/task-due.ts`). It is
    never an auto-send and never a done: two unanswered nudges make it stale, still listed, and only a supersede by id
    waives a task for the agent. Finished tasks leave storage 30 days after `finishedAt` unless something still reads
@@ -1667,20 +1675,17 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    the agent's start). No return in the session_open hook hands out the bridge without the tools. Before, discovery
    found no agent, and the hook returned the bridge alone: no tools until the next session. Guarded by
    `tests/first-session-tools.test.ts` and `scripts/check-native-tools.mjs` (`npm run test:native`, the real host).
-119. **Every setup step has something to do** (`every-setup-step-has-something-to-do`). Setup shows a step only when
-   this host gives it something to set (`setupSteps`, `shared/onboarding.ts`), from facts setup already reads: without
-   the GitHub CLI signed in, Shipping and Reviewers go (there's no PR to ship or review); with no repository seen,
-   Shipping goes; a copy not installed from npm skips Updates (it updates from its checkout); with no provider in Paseo,
-   Helper agents goes and the checks step's one Agents row says what to set up. A fact not known yet keeps the step
-   (invariant 7); the count ("2 of 5") and Back follow the steps shown, and a flow saved on a skipped step resumes on
-   the next one shown (`shownStep`). Everything a skipped step sets stays in Settings. Setup never reads as broken:
-   a provider Paseo is still loading is "still checking" (re-checked every 3 s for up to a minute), never "no provider
-   ready", and with none at all there's one note, not an alarm per provider. 2026-11-25, the developer: onboarding is
-   the gate before sharing Follow-up; tried as a stranger (a packed tarball on a fresh PASEO_HOME with no gh, no
-   mcpproxy, and Claude only, Codex only, another provider only or none), a host without GitHub walked two empty
-   GitHub steps and a host with no provider saw red on every helper. Guarded by `tests/onboarding.test.ts` and
-   `scripts/screenshots.mjs --only onboarding --variant <no-gh|claude|codex|other|none>` (every step shown, desktop
-   and 390×844, light and dark; writes `onboarding-<variant>.json`).
+119. **Every setup step has something to do** (`every-setup-step-has-something-to-do`). Since 2.7 setup is the welcome
+   page and one step (invariant 243), so no step can be empty; what stays is that setup never reads as broken: a
+   provider Paseo is still loading is "still checking" (re-checked every 3 s for up to a minute), never "no provider
+   ready", and with none at all there's one Agents note, not an alarm per provider; GitHub missing or signed out is an
+   optional row with how to turn it on. A step a 2.6 setup saved (checks, defaults, shipping, reviewers, updates,
+   helpers, tour) resumes on the one step (`stepSchema`, `LEGACY_STEPS`). 2026-11-25, the developer: onboarding is the
+   gate before sharing Follow-up; tried as a stranger (a packed tarball on a fresh PASEO_HOME with no gh, no mcpproxy,
+   and Claude only, Codex only, another provider only or none), a host without GitHub walked two empty GitHub steps
+   and a host with no provider saw red on every helper. Guarded by `tests/onboarding.test.ts` and
+   `scripts/screenshots.mjs --only onboarding --variant <no-gh|claude|codex|other|none>` (both pages, desktop and
+   390×844, light and dark; writes `onboarding-<variant>.json`).
 
 120. **Release notes show what they're written with** (`release-notes-show-their-bold`). What's new and every
    version's notes render a line's `**bold**` as semibold runs (`inlineRuns`, `shared/changelog.ts`), links read as
@@ -1731,15 +1736,16 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    link away), then the steps, then a done page. It opens on whichever Follow-up surface mounts first (Home, the
    workspace panel, the sidebar item), once per app session, like What's new (`SetupGate`, `client/setup-gate.tsx`;
    the rules are `setupPopup`, `finishSetupLine` and `setupOwner` in `shared/setup-popup.ts`). Close (X) puts it away on
-   this device only (`follow-up.setup.closed` in the device's view state): the server hears nothing, setup stays on its
-   step, and Home shows one "Finish setup" line that opens the popup again on that step. Setup ending (finished,
-   skipped, by the developer or an agent) and Set up again clear the Close. The steps keep their ids and moves, so
-   agents' `onboarding_status`, `onboarding_checks` and `set_onboarding` are unchanged; existing installs and upgrades
+   every device (the host's `close`, invariant 244; `follow-up.setup.closed` in the device's view state is the older
+   per-device Close, still honoured and told to the host once): setup stays on its step, and Home shows one "Finish
+   setup" line that opens the popup again on that step. Setup ending (finished, skipped, by the developer or an agent)
+   and Set up again clear the Close. Agents' `onboarding_status`, `onboarding_checks` and `set_onboarding` (which
+   gained `close`) keep their actions, and an older step name reads as the one step (invariant 243); existing installs and upgrades
    see no popup and keep What's new. The desktop dialog has one height for every page, so moving between steps never
    resizes it; its copy names no agent provider. 2026-11-26, the developer: a first install should get "a proper,
    professional welcome popup with the logo" instead of the plain release notes, and setup should live in that popup,
    not Home's panel. Before, a first install saw setup take Home's place, with nothing on the other surfaces. Guarded
-   by `tests/setup-popup.test.ts` and `scripts/screenshots.mjs --only setup-popup` (welcome, two steps, the tour, done;
+   by `tests/setup-popup.test.ts` and `scripts/screenshots.mjs --only setup-popup` (welcome, the one step, done;
    desktop and 390×844, light and dark).
 124. **Your question always gets its answer** (`your-question-always-gets-its-answer`). A question the developer asks an
    agent (Your questions' field, `/ask` in its chat, More context, an agent's `ask_context`, or typed in the agent's own
@@ -2469,7 +2475,7 @@ These are product rules. Each has tests, and breaking one is a bug even when the
 193. **A feature turned off costs agents nothing** (`settings-turn-features-off-for-agents`). A 2.6 feature an agent
    drives has a Display switch, on by default (an unreadable or older document reads on, invariant 7): cards
    (`enable_cards`, `show_card`) and questions asked in chat (`enable_chat_questions`, `note_question`), in Settings →
-   Agents → Questions (Agent cards, Questions you ask in chat). Off, the tool is in no session's list and refuses a call (`featuresOff`, one table,
+   Chats & display → In your chats (Agent cards, Questions you ask in chat; Agents → Questions until 2.7). Off, the tool is in no session's list and refuses a call (`featuresOff`, one table,
    `FEATURE_TOOLS` in `shared/agent-text.mjs`, read by `toolList`, the native attach, the per-call check, the bridge and
    the hook through `brief.json`), no paragraph or sentence that names it reaches the agent (workspace text, the
    bridge's instructions), and nothing of it is drawn (cards: `useCardsOn`). A new feature that adds a tool and words
@@ -2477,6 +2483,44 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    gates every chat open's side-panel step (`rowOpenSteps`' `dock`). 2026-12-01, the developer before 2.6.0 stable:
    "I want users to be able to turn off the custom agent panels for example, and to configure if the sidebar opens the
    follow-up tab or not". Guarded by `tests/feature-switches.test.ts`.
+194. **Every workspace row copies its name and id** (`every-workspace-row-copies-its-name-and-id`). The shared row menu
+   (`rowMenu`, `shared/row-menu.ts`) lists Copy workspace name and Copy workspace ID on every row with a workspace,
+   tracked or not, before Copy branch name, so Home, search results, the sidebar view (right-click, long-press,
+   Shift+F10) and the workspace view's ⋯ all have them; each copies and says so in a toast. Paseo's own sidebar menu
+   takes no plugin items (checked against `@getpaseo/plugin` 0.18.2), so Follow-up's menu is where they live.
+   2026-12-01, the developer: "Copy workspace name (or id if that's a thing), in the context menu of right clicking on
+   the workspace". Guarded by `tests/row-menu.test.ts`.
+195. **Follow-up's moments in a chat are live cards** (`follow-up-moments-are-live-cards`). Three of Follow-up's
+   moments in an agent's chat draw as a compact card in the created card's frame (`TimelineCard`,
+   `client/timeline-card.tsx`), never a raw tool call: a card the agent showed (`show_card`), a question it asked
+   (`ask_question`) and a question the developer asked in chat (`note_question`). One pure parser decides
+   (`followChatItem`, `shared/moments.ts`), and a card reads its state live from the stores the client already keeps
+   (the live list's `shownCards` and `questions`, Your questions' requests), so it makes no request of its own: Waiting
+   for you, then Answered with the choice or Withdrawn; Asking, then Answered and kept (never the answer again: it is right
+   below in the chat). A tap opens the thing
+   in the workspace's Follow-up view (the card; the question in Needs you, docked beside the chat as Show Follow-up beside
+   the chat says; Your questions). With the new workspace view on (invariant 220) the tap opens its reader at the
+   question's or card's row (`openViewAt`, `viewAtRow`), and a chat question, with no Your questions there, is words
+   only and never names it ("answered in this chat"); a removed card, a settled question or one
+   not read yet is words only. Never noisy, one item per moment: each card, question or request draws once, at its
+   first call, and its finished follow-on calls fold into it (`foldsIntoMoment`; the transform returns no items, so
+   Paseo's group neither shows nor counts them): a re-show or remove of a drawn card, a repeated ask, `record_answer`,
+   `withdraw_question`, a repeated note, the `context_reply` that answers it. Running, failed and refused calls, and
+   calls for a moment no card stands for, stay in Paseo's group; routine tools stay routine. The off switches
+   (invariant 193) hold at both ends: Agent cards off draws no card item and Questions you ask in chat off no question
+   item, in the transform (`featuresOff`) and at render. 2026-12-01, the developer: "More nice timeline items for
+   follow-up stuff, when creating a custom panel for example, or user questions, I really like the new agent and new
+   workspace timeline items". Guarded by `tests/moment-cards.test.ts`, `tests/chat-grouping.test.ts` and
+   `scripts/check-moment-cards.mjs` (renders).
+197. **The brief is one model** (`the-brief-is-one-model`). Home's brief pane and `daily_brief` read one pure function,
+   `dailyBrief` (`shared/daily-brief.ts`), over the same inputs: Home's model (its Needs you, in Home's order), the
+   "Nobody's on it" rows the worker already pushes, and today's meetings. Every line names where it goes (a Home row,
+   or Start… for an issue nobody's on) and the agent tool that acts on it, so nothing on the brief is human-only. The
+   meetings are the ones the ranker's morning read already fetched, kept in `ranker.json` (`calendar`, today's only):
+   the brief reads no calendar of its own and has no timer (the-brief-has-one-timer); the client re-reads them when the
+   queue or a ranking moves. No calendar read today means no day line, never an empty one. 2026-12-01, the developer:
+   "Better daily brief, with what I need to do today ... more like the daily brief schedule I had, connected well to
+   all the other related follow-up features". Guarded by `tests/daily-brief.test.ts`.
 
 198. **Reads kept for the session follow the installed version** (`install-scoped-reads-follow-the-installed-version`).
    Paseo re-evaluates a plugin's client on its catalog event, but an app that misses that event (its connection drops
@@ -2504,6 +2548,26 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    Paseo doesn't offer, which the SDK alone could never show. Guarded by `tests/i18n.test.ts` (a test-only locale
    switches the moves, every key has a translator's note, every locale file has only known keys, the export is
    current) and `tests/agent-parity.test.ts` ([docs/translations.md](docs/translations.md)).
+200. **Needs-you chips: read before you pick** (`needs-you-chips-read-before-you-pick`). A Needs-you row answers its
+   headline ask with one line of chips (`rowChips`, `shared/row-chips.ts`): a question's options, an action card's
+   Done, Sign off, Open #N. A question row's line always ends with Read, whose width is reserved before any option's
+   (`fitChips`), so it is never pushed off the line; it opens the question card itself (`QuestionBody`, the one every
+   surface answers with, invariant 41), never a summary of it: in the row's peek on desktop Home (`PeekHost`, one host
+   for agent turns and questions, `questionPeekId`; a question row peeks its question on rest or focus, Read pins it
+   with peekStep's `pin`), and as a sheet on a phone and in the sidebar view (`lines={false}`: a row's own tap still
+   opens the row). Nothing is hover-only: click, tap and keyboard focus reach the same card; one peek at a time; Esc
+   closes and returns focus to the row. The card reads the list's copy of the question (`livePeekQuestion`): no read per
+   row and none on open. A pick, Done or Sign off waits out a 6 s Undo window on the client and only then runs the
+   card's own RPC (Undo, a reload or a closed tab sends nothing), and the clicked row holds its place
+   (`keepInPlace`) reading "Sending … [Undo]", then "Sent"; that row's Undo is the only one on every surface (no toast
+   over the list; Ctrl+Z still undoes). In the new workspace view (invariant 220) each index Needs-you question row
+   carries the same line (`needChips`, on `needsEntries`' rows: no row or count of its own, invariant 224); its Read
+   opens the row in the reader. A line draws no chip until it is measured. 2026-12-02, the developer on the 11-29 chips: "you see a small
+   snippet of text for the question and the answers ... For this to be usable it needs to actually give the full info
+   to the user, a lot of the time we have large questions with lots of text." Guarded by `tests/needs-you-chips.test.ts`
+   (rules, the fit at phone and sidebar widths, the pin, the phone's Undo, the index) and `tests/home-cost.test.ts`
+   (Home with 20 rows: the chips and Read's open make 0 reads; the first frame draws main's texts).
+
 202. **Every remove is instant** (`every-remove-is-instant`). Whatever the developer removes (a shown card's ⋯ → Remove,
    the Needs-you x on any workspace item) is gone on the click, everywhere: the click puts it in
    `client/pending-removals.ts` before the request, and every surface reads its workspaces through one overlay,
@@ -2569,6 +2633,25 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    by the brief. Guarded by `tests/answer-draft-kept.test.ts` (the real `QuestionBody` and `BriefCard` under the native
    stand-in, remounted in turn), `tests/pick-note-ui.test.ts` and `INVARIANTS`.
 
+206. **One question block** (`one-question-block`). A question looks and behaves the same in the chat and in the
+   workspace view: the chat's card for one open question draws `QuestionBody` (`client/questions.tsx`), the component
+   Needs you, Home's pane, the pill, the dialog, Catch up and phones draw, so they share one draft (invariant 205). The
+   block is compact: options are letter badges (A-E also picks while focus is in the block), the note opens inside the
+   picked option (one quiet line until it has words or the caret, so a pick adds no height) and Something else's answer
+   inside its own card (one field, Add image an icon in it), the line about what the agent does shows only when it
+   stopped, builds ahead or the question is big (`blockState`; the view's header already says stopped, so the view's
+   block doesn't), the context has
+   no task line (the task's row already says it waits on the question), a link the question's text names shows its
+   title and isn't repeated below (`questionText`, `shared/questions.ts`), More context and ⋯ (Put in chat, Copy) are
+   icons at the end of the Send row, and no hint line sits under the buttons: a disabled Send says why when hovered or
+   pressed. A card with several decisions keeps the brief's own form. 2026-12-02, the developer: "the question block in
+   the follow-up panel looks a bit different than the one on chat, I kinda prefer it in chat where it shows the option
+   letter", "the whole 'Your answer' block can be part of the 'Something else' option section", "The 'More context'
+   could be an icon button", "'Write your answer, then send it' - why is this written?", "The artifact link is also in
+   the question and in the 'attachment'". Guarded by `tests/one-question-block.test.ts`, `INVARIANTS` and
+   `scripts/screenshots.mjs --only question-block` (the side panel, the 1440 tab, the chat and a 390 phone, light and
+   dark; logs each block's height and element counts as `qb-cost`).
+
 207. **Spinners turn in step** (`spinners-turn-in-step`). Every spinner on a page shows the same angle at the same
    moment, wherever it is (Home's rows, the sidebar view, Agent's tasks, any other `Spinner`), and one that mounts
    later joins the shared phase instead of starting its own turn. On the web each `Spinner` (`client/motion.tsx`)
@@ -2608,7 +2691,6 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    developer: Needs you showed "#N is ready to merge" with a Merge button for PRs on a registry repository only its bot
    and maintainers can merge. Guarded by `tests/who-merges.test.ts`, `tests/pr-workflow.test.ts` and `INVARIANTS`
    ([docs/prs.md](docs/prs.md#who-merges)).
-
 209. **A settled Done check is not queued again** (`a-settled-done-check-is-not-queued-again`). A sent Done check
    that settles without a declaration stays delivered for the same completion condition. Its row reads “Done not
    declared” and includes any recorded acknowledgment. Ask to finish again in the row menu sends a new check in that one
@@ -2617,9 +2699,11 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    `tests/done-check.test.ts` and
    `INVARIANTS` ([docs/workspaces.md](docs/workspaces.md)).
 210. **PR-linked asks expire** (`pr-linked-asks-expire`). An agent's open Review or Action that links PRs stops
-   asking once every linked PR is known merged or closed: the brief closes as "No longer needed · the PR moved on" and
-   the finish it flagged leaves Needs you. An unread or open PR keeps the ask; a link that is no PR neither blocks nor
-   expires it. Decisions and asks with questions settle through their own lifecycle. Guarded by
+   asking once every linked PR is known merged or closed and one of them did so after the `needs_you` call, by GitHub's
+   `closedAt` (never Follow-up's own `mergedAt`): the brief closes as "No longer needed · the PR moved on" and the
+   finish it flagged leaves Needs you. An ask about PRs that had already ended ("Check production after #12") stays, as
+   does one whose close time GitHub hasn't given yet. An unread or open PR keeps the ask; a link that is no PR neither
+   blocks nor expires it. Decisions and asks with questions settle through their own lifecycle. Guarded by
    `tests/ask-expires-with-pr.test.ts` and `INVARIANTS` ([docs/needs-you.md](docs/needs-you.md)).
 212. **A waiting task names its blocker** (`a-waiting-task-names-its-blocker`). A waiting task's line is derived from
    what it already stores, never from a field the agent fills in: the agent recorded on it (`workingAgentId`, not the
@@ -2665,7 +2749,10 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    directory snapshot the worker holds), and opening its "N subagents" row reads `follow.agent-tree` (`Inbox.tree`,
    `agentTree` in `server/inbox.ts`): every live descendant, nested to any depth, from the same snapshot. No daemon
    request and no timeline read (invariant 1); archived and background agents (invariant 9) aren't listed. Any
-   subagent opens in the reader, whose Chat reads through `follow.agent-turn`. Guarded by `tests/view-r.test.ts`.
+   subagent opens in the reader, whose Chat reads through `follow.agent-turn`. The "N subagents" row only folds and
+   unfolds: the reader keeps what it shows (`readerFor`, `shared/view-r.ts`) and a click leaves the highlight where it
+   was, so the highlighted row matches the reader (`rowSelect`); j/k may step onto it and Enter folds it there. The
+   agent row above it opens that agent's chat. Guarded by `tests/view-r.test.ts`.
 222. **An added check is repaired** (`an-added-check-is-repaired`). A failing optional check is no repair until the
    developer adds it: Add to repairs beside it in the PR reader (`AddToRepairs`, `client/pr-sheet.tsx`), or an
    agent's `add_repair`, sets `follow.control` `repairCheck`, kept on the PR (`repairChecks`). While it fails it joins
@@ -2681,6 +2768,105 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    open or folded, the header's "N need you", the overview's "N things need you") is `needsCount` of one list,
    `needsEntries` (`shared/view-r.ts`): one entry per index row, the tool asks as one row, then the brief, then
    `needsYou`'s items. Guarded by `tests/view-r.test.ts`.
+240. **Running and needs you are separate** (`running-and-needs-you-are-separate`). Whether a workspace's agents run
+   and what it needs from the developer are two facts, worked out once in `buildHome` (`shared/home.ts`): the group
+   places a row by what it needs, and `runningIn` counts its running root agents (at least one while it reads busy),
+   stamped on every row as `running`. One row per workspace: a workspace in Needs you keeps its other root agents'
+   Working rows off the list, and its row says "· 2 running" after its line, with Working's spinner (`runningMark`,
+   `RunningMark` in `client/home-list.tsx`, on Home, the sidebar view and phones); the order inside Needs you doesn't
+   move. A group counts its own rows; a summary's "N running" counts every workspace with a running agent
+   (`HomeModel.running`), whichever group it's in. Whether one agent runs is one rule, `agentRunning`
+   (`shared/inbox.ts`), which the new workspace view's Agents row ("2 working", beside its Needs-you count) reads too. 2026-12-03, the developer: "workspaces can also be running and also
+   need me. Right now, it's either that or either this". Guarded by `tests/running-and-needs-you.test.ts`.
+242. **Off means fully off** (`off-means-fully-off`). Every switch that takes a Follow-up feature away takes all of it:
+   nothing drawn, no background work, no model calls and no words to agents for that feature, and a switch that can't
+   be read means on (invariant 7). Summaries (`enable_summaries`): `AboutService` answers `off` to every read and
+   starts no job, on open, ahead of time (the 10-minute pass doesn't even list Needs you), on Rewrite or an agent's
+   wait, nor one already collecting when it was turned off; no client reads `follow.workspace-about`, the panel's
+   Summary row and the row menu's Rewrite summary are gone, `workspace_about` joins `FEATURE_TOOLS` (never listed,
+   refused on call), and no saved sentence reaches Compass's index or Rename (the new workspace view, invariant 220, shows the goal and never reads a Summary). Cards in chats (`enable_chat_cards`): the
+   worker appends no brief card to any chat (a brief that arrives while off is dropped, never held to arrive later),
+   Follow-up's timeline transformers leave Paseo's own rows, and a card appended earlier draws nothing; Needs you, Home
+   and the pill still show everything. The composer pill (`enable_composer_pill`) registers nothing with Paseo, and a
+   Display value read before the button layer subscribed decides from the first registration (2026-12-03: it started
+   on, so a kept document saying off could flash the pill). The switches live where what they touch lives: Settings →
+   Chats & display → In your chats (the pill, Cards in chats, Ask agents to state what they need, Agent cards,
+   Questions you ask in chat), Where it shows (sidebar item, header button, Needs-you inbox), and Settings → Agents for
+   jobs that spend model usage on their own, each with its cost in plain words (`ROLE_COST`). Every one is a Display
+   field, so agents set it with `set_display`, and every field defaults on, so upgrades keep today's behaviour.
+   2026-12-03: a user asked how to switch Summaries off, and neither the Summary nor the chat's brief card had a switch. Guarded by `tests/off-means-fully-off.test.ts`, `tests/about.test.ts` and `tests/brief-timeline.test.ts`.
+
+243. **Setup asks only what must be chosen** (`setup-asks-only-what-must-be-chosen`). First-run setup is the welcome page
+   and one step (`ONBOARDING_STEPS`): what Follow-up needs to work (the checks: GitHub signed in, optional; a provider;
+   tools), then the choices that change the developer's chats (Cards in chats, the composer pill, Ask agents to state
+   what they need, Trust bypass agents), then the ones that spend their model usage without a click (Follow every
+   workspace, Auto-send repairs, and the Summaries and AI priority job rows, `SETUP_JOBS`, each saying its cost). Every
+   choice writes what Settings writes (`CHOICE_WRITES`), and the step ends with where everything else is: shipping and
+   reviewers in Following, models and the Overseer in Agents, updates (installed on their own after a fresh install's
+   setup, `updatesConsent`) in General, where it shows in Chats & display. Nothing else is asked up front. Auto-send
+   still holds until setup ends, and acts only on what appears after it's on (invariant 203). AI priority starts off on
+   a fresh install and keeps its value on an upgrade (`rankerEnabled`: unset `enable_ranker` reads the install kind;
+   a saved value always wins), so setup shows it off, with its switch and cost. 2026-12-03, the
+   developer: "think what's also needed to be added in the setup of the plugin"; setup had seven steps, five of them
+   for things a new user doesn't need to choose before using it, and none for what Follow-up adds to their chats.
+   Guarded by `tests/onboarding.test.ts`, `tests/setup-popup.test.ts`, `tests/job-rows.test.ts` and
+   `tests/fresh-install-defaults.test.ts`.
+244. **Setup never shows twice** (`setup-never-shows-twice`). Setup's popup opens only when the host says setup is under
+   way and nobody put it away, never while either is unknown: no host answer yet, or this device's saved Close still
+   loading (`setupPopup` with `closed` undefined, `setupClosed` in `client/setup-ui.ts`; the phone's device document
+   arrives after the first paint). Close is the host's (`close` in `applyOnboarding`, `onboarding.json` `closed`), so a
+   Close on one device holds on every device. A finished or skipped setup goes back to under way only on an explicit
+   restart (Set up Follow-up again, or an agent's confirmed `set_onboarding restart`), which records `reopenedAt`;
+   `start`, `step` and `close` never reopen it, and closing a reopened setup without finishing it puts the host back as
+   it was (`reopenedFrom`: done or skipped, no Finish setup line), so a Set up again closed half way never keeps
+   popping on another device. Every status change is logged with the action that made it. A record a
+   settled setup was put back to its welcome page in before `reopenedAt` existed is repaired once at worker start
+   (`repairReopened`: settled, on intro, no recorded restart → done). The ⌘K "Follow-up: Set up again" row matches only
+   words about setting up again, never "checks", "gh" or "welcome". 2026-12-03, the developer: on the phone "every time
+   the plugin loads ... the follow-up setup, like, welcome to follow-up. It's really annoying"; the host record of a
+   setup finished weeks before read active on its welcome page (exactly what Set up again writes, with nothing saying
+   who asked; no agent called it, and Settings → General's first row is Set up again, right above the release notes,
+   whose welcome page links What's new), the desktop had put the popup away on its own device only, and the phone's gate decided before its
+   device document loaded. Guarded by `tests/setup-never-shows-twice.test.ts` and `tests/setup-popup.test.ts`.
+245. **Review-comment wording follows the setting** (`review-comment-wording-follows-the-setting`). Shipping PRs' Review
+   comments row (first; Fix with, the command, follows it and hides under Off) holds what agents do with review
+   comments, default and per repository (`reviewComments`,
+   `shared/pr-workflow.ts`; agents set it with `set_pr_workflow`): Fix and reply (`reply`, the default, so an upgrade
+   keeps its text byte for byte), Fix only (`fix`) or Off (`off`). Under Fix only no repair title, hook, bridge or batch
+   text asks the agent to reply to or resolve a thread (`THREAD_REPLY_WORDS`); it is told to push the fix and leave every
+   GitHub comment to people (`FIX_ONLY_LINE`, one home in `shared/agent-text.mjs`). Under Off Follow-up makes no
+   review-comment repair at all (`tasksFor`), and the threads stay on the PR row for people. A workspace whose
+   repositories differ gets the strictest text (`workspaceReviewComments`). 2026-12-03: some teams want every GitHub
+   review comment human-written, and the only knob was which command fixes them. Guarded by
+   `tests/review-comments.test.ts`.
+
+246. **A turn-end reminder is never an error** (`a-turn-end-reminder-is-never-an-error`). Follow-up's turn-end words
+   never show to the developer as an error. Claude Code draws every Stop hook `decision: "block"` as "Stop hook error
+   occurred" (its `stop-hook-error` notification, which Paseo shows under the agent's last message), so: a tracked
+   agent's due tasks ride on its turn-end calls' replies (`sync_workspace`, `needs_you`: `due`, `AgentHooks.dueFor`,
+   the receipt the hook and the turn-end event share), and a turn that made those calls ends with no Stop output; the
+   last-resort reminder (a skipped sync or `needs_you`) continues a Claude turn through Stop's `additionalContext`
+   (`stopOutput`, `server/agent-hook.mjs`), which shows nothing; Codex, whose Stop hook can only block and whose
+   continuation Paseo doesn't draw, keeps the block; never twice in one turn. 2026-12-03, the developer saw the yellow
+   bar under agents' last messages and asked whether it was Follow-up. Guarded by
+   `tests/turn-end-not-an-error.test.ts` ([docs/hooks.md](docs/hooks.md)).
+247. **A turn-end check never interrupts** (`a-turn-end-check-never-interrupts`, `our-send-is-never-the-developer-s-stop`).
+   A queued turn-end check (`turn-end:<agent>`, a provider without the hook, `server/turn-end.ts`) is about one turn: it
+   never goes into a running turn (Paseo steers a message in and force-cancels a turn that doesn't settle within 2 s),
+   and once the agent started a newer turn it is dropped, since that turn's own end is checked (`turnEndDelivery`, in
+   the queue's `message` channel; by turn id, or, for a turn end Paseo reports without one, by a turn started after
+   the check was queued). A cancel that follows Follow-up's own send to that agent within `OUR_SEND_CANCEL_MS`
+   reads as `replaced`, never the developer's Stop (`ourSendCanceled`, `MessageQueue.lastSendTo`), even before the
+   newer turn is seen. 2026-12-03 harness: the check went into the developer's next turn, Paseo force-canceled it, the
+   newer turn wasn't visible yet, and the workspace was held with "You stopped the main agent". Guarded by
+   `tests/turn-end-never-interrupts.test.ts` ([docs/workspaces.md](docs/workspaces.md), [docs/hooks.md](docs/hooks.md)).
+251. **A done card is never answered** (`a-done-card-is-never-answered`). An agent's turn-end needs_you kind=done asked
+   nothing, so nothing answers it: a developer message leaves the done brief as it was (`briefStep`, `shared/brief.ts`),
+   and the chat draws an agent's unflagged done brief as the one muted "Nothing needed" line in every state (`quietDone`,
+   checked before `BriefCardBody` turns a closed brief into a Past card), so a version stored before this fix never reads
+   "You replied · Answered" either. 2026-12-04, the side-panel prototype's small workspace: the first turn's "Nothing
+   needed" card turned into "You replied · Answered 12:25 PM" when the next task was sent. Guarded by
+   `tests/done-brief.test.ts` and the status invariant of the same id.
 
 ## Bugs
 

@@ -9,7 +9,7 @@ import { TICK_MS } from "./shared/poll";
 import { PluginMove } from "./server/plugin-move";
 import { moveData, dataDirs, writeLegacyHeartbeat, type DataMove } from "./server/data-move";
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
-import { displayPreferences } from "./shared/display";
+import { displayPreferences, rankerEnabled } from "./shared/display";
 import { DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, awaitingSend, collapseDuplicateQuestions, questionPreferences, signedOffAnswers, type QuestionMode } from "./shared/questions";
 import { answerRecipients, askQuestion, coverNote, needsYouQuestions, recordAnswer, syncTaskQuestions, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
@@ -22,7 +22,8 @@ import { ValueFeed, WorkspacesFeed } from "./server/feeds";
 import { ContextRequests, contextRecipient, questionRecipient } from "./server/context-requests";
 import { agentQuestionPrompt, noteQuestionNext, questionHistory, questionsByWorkspace, questionTask } from "./shared/your-questions";
 import { agentContextPrompt, contextFor, deckCards, type ContextVia } from "./shared/catch-up";
-import { buildHome } from "./shared/home";
+import { briefPane, buildHome } from "./shared/home";
+import { dailyBrief } from "./shared/daily-brief";
 import { workspaceNow } from "./shared/now";
 import { needsYou } from "./shared/attention";
 import type { SortMode } from "./shared/sort";
@@ -78,7 +79,8 @@ import { Wait, waitStatus, type WaitPaseoConfig } from "./server/wait";
 import { removeGlobalRegistrations } from "./server/mcp-registrations";
 import { TrustBypass } from "./server/trust-bypass";
 import { scopes } from "./server/scopes";
-import { TurnEnd } from "./server/turn-end";
+import { TurnEnd, isTurnEndItem, turnEndDelivery, turnEndItemId } from "./server/turn-end";
+import { ourSendCanceled } from "./shared/status";
 import { updateObligation } from "./server/obligations";
 import { Inbox, INBOX_WRITE_MS, type GuardPause } from "./server/inbox";
 import { BriefTimeline } from "./server/brief-timeline";
@@ -317,7 +319,7 @@ export default function contribute(server: PluginServerContext) {
     },
   });
   engine.scheduledTasks = scheduledTasks;
-  engine.wording = { reviewFix: repo => commandName(prWorkflow.reviewFix(repo)) };
+  engine.wording = { reviewFix: repo => commandName(prWorkflow.reviewFix(repo)), reviewComments: repo => prWorkflow.reviewComments(repo) };
   actions.settleTasks = w => engine.settleTasks(w);
   const governor = new Governor();
   const linkedStore = new LinkedStore(directory);
@@ -346,6 +348,8 @@ export default function contribute(server: PluginServerContext) {
   const usage = new UsageReader(paseoHome);
   // Unknown is not off: an unreadable document keeps the inbox on with its defaults.
   const inboxSettings = async () => { try { const state = await displaySettings.read(); if (state.status === "ready") return state.values; } catch {} return displayPreferences.schema.parse({}); };
+  /** Display `enable_summaries` (off-means-fully-off): false only on an explicit off. */
+  const summariesOn = async () => (await inboxSettings()).enable_summaries !== false;
   // The brief's timeline rows need a plugin session; the handler contexts carry one. Rows wait until one is seen.
   type PaseoApi = PluginHandlerContext["paseo"];
   let api: PaseoApi | null = null;
@@ -358,6 +362,7 @@ export default function contribute(server: PluginServerContext) {
       if (!api) throw new Error("The plugin session isn't ready");
       await api.agents.ref(agentId).timeline.append({ type: "plugin", id: brief.id, kind: BRIEF_KIND, version: BRIEF_VERSION, data: brief });
     },
+    enabled: async () => (await inboxSettings()).enable_chat_cards !== false,
   });
   // Discovery already reads agent metadata. Its updates are the retry signal, including idle agents reloaded
   // without a turn. No per-agent observer, poll or timeline read is added.
@@ -450,6 +455,12 @@ export default function contribute(server: PluginServerContext) {
       if (!rows) return { defer: "Paseo unreachable" };
       const agent = rows.agents.find(r => r.agent.id === item.ref.agentId)?.agent;
       if (!agent || agent.archivedAt) return { cancel: "The agent was archived, so the message wasn't sent." };
+      // Invariant 247: a turn-end check never interrupts a running turn, and one a newer turn followed is dropped.
+      if (isTurnEndItem(item.id)) {
+        const startedAt = turnStartedAt.get(item.ref.agentId!);
+        const held = turnEndDelivery({ turnId: item.ref.turnId ?? null, latestTurn: startedTurns.get(item.ref.agentId!) ?? null, running: runningTurns.has(item.ref.agentId!) || agent.status === "running", startedSince: startedAt !== undefined && startedAt > Date.parse(item.createdAt) });
+        if (held) return held;
+      }
       return { target: { workspaceId: null, recipients: [item.ref.agentId!] } };
     },
     // No card of its own: one that didn't go out (Failed, or Queued past MESSAGE_STUCK_MS) shows in its workspace's
@@ -514,7 +525,7 @@ export default function contribute(server: PluginServerContext) {
     saveReceipt: async (workspaceId, receipt) => { if (/^[\w-]+$/.test(workspaceId)) await writeFile(join(directory, "hook-state", `task-nudges-${workspaceId}.json`), JSON.stringify(receipt), { mode: 0o600 }); },
     send: async (agentId, workspaceId, text, turnId) => {
       const messageId = randomUUID();
-      queue.enqueue({ id: `turn-end:${agentId}:${turnId ?? messageId}`, kind: "message", key: workspaceId, ref: { agentId }, messageId, text, priority: "now", state: "queued" });
+      queue.enqueue({ id: turnEndItemId(agentId, turnId, messageId), kind: "message", key: workspaceId, ref: { agentId, ...(turnId ? { turnId } : {}) }, messageId, text, priority: "now", state: "queued" });
     },
     print: async agentId => {
       const w = agentTrackedWorkspace(await store.snapshot(), agentId);
@@ -537,13 +548,13 @@ export default function contribute(server: PluginServerContext) {
   };
   /**
    * What the bridge and the Stop hook read: is the inbox on, may agents be nudged, who has a prompt showing, and the
-   * switches that take a feature from agents (shared/agent-text.mjs featuresOff: enable_cards, enable_chat_questions).
+   * switches that take a feature from agents (shared/agent-text.mjs featuresOff: enable_cards, enable_chat_questions, enable_summaries).
    */
   const writeBriefState = async () => {
     const values = await inboxSettings();
     const path = join(directory, "brief.json");
     const temporary = `${path}.${randomUUID()}`;
-    await writeFile(temporary, JSON.stringify({ enable_inbox: values.enable_inbox, enable_brief_nudge: values.enable_brief_nudge, enable_cards: values.enable_cards, enable_chat_questions: values.enable_chat_questions, pending: inbox.pendingPermissions(), at: Date.now() }), { mode: 0o600 });
+    await writeFile(temporary, JSON.stringify({ enable_inbox: values.enable_inbox, enable_brief_nudge: values.enable_brief_nudge, enable_cards: values.enable_cards, enable_chat_questions: values.enable_chat_questions, enable_summaries: values.enable_summaries, pending: inbox.pendingPermissions(), at: Date.now() }), { mode: 0o600 });
     await rename(temporary, path);
   };
   let inboxError: string | null = null;
@@ -578,6 +589,10 @@ export default function contribute(server: PluginServerContext) {
   let stopped = false;
   /** Each agent's latest started turn, so a turn end can tell it was already replaced (holdOnTurnEnd). */
   const startedTurns = new Map<string, string>();
+  /** Each agent's turn running now, from the turn events (invariant 247: a turn-end check waits for it). */
+  const runningTurns = new Map<string, string>();
+  /** When each agent's latest turn started (invariant 247: a turn end Paseo reports without a turn id). */
+  const turnStartedAt = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let hookTimer: ReturnType<typeof setInterval> | null = null;
   let dueTimer: ReturnType<typeof setInterval> | null = null;
@@ -921,7 +936,8 @@ export default function contribute(server: PluginServerContext) {
       current.milestones = { ...current.milestones, [agentId]: { ...next, at: new Date().toISOString() } };
     });
     await agentHooks.confirm(w.id, agentId, summary);
-    return { workspaceId: w.id, synced: true as const };
+    const due = await agentHooks.dueFor(w, agentId);
+    return { workspaceId: w.id, synced: true as const, ...(due ? { due } : {}) };
   });
   handle(rpc.workspaceNowRpc, async ({ agentId }, { paseo }) => {
     await requireReady();
@@ -1290,16 +1306,17 @@ export default function contribute(server: PluginServerContext) {
     if (refresh) prWorkflow.onChanged();
     return view;
   });
-  handle(rpc.setPrWorkflowRpc, async ({ repo, setting, default: fallback, mergeMethod, reviewFix, review, deploy }) => {
+  handle(rpc.setPrWorkflowRpc, async ({ repo, setting, default: fallback, mergeMethod, reviewFix, reviewComments, review, deploy }) => {
     await requireReady();
     if ((setting !== undefined || mergeMethod !== undefined || review !== undefined || deploy !== undefined || (reviewFix !== undefined && repo)) && !repo) throw new Error("Name the repository (owner/name) to change.");
     await prWorkflow.mutate(config => {
       if (fallback !== undefined) config.default = fallback;
-      if (!repo) { if (reviewFix) config.reviewFix = reviewFix; return; }
+      if (!repo) { if (reviewFix) config.reviewFix = reviewFix; if (reviewComments) config.reviewComments = reviewComments; return; }
       const own = config.repos[repoKey(repo)] ??= {};
       if (setting !== undefined) { if (setting === null) delete own.workflow; else own.workflow = setting; }
       if (mergeMethod !== undefined) { if (mergeMethod === null) delete own.mergeMethod; else own.mergeMethod = mergeMethod; }
       if (reviewFix !== undefined) { if (reviewFix === null) delete own.reviewFix; else own.reviewFix = reviewFix; }
+      if (reviewComments !== undefined) { if (reviewComments === null) delete own.reviewComments; else own.reviewComments = reviewComments; }
       if (review !== undefined) { if (review === null || review === "team") delete own.review; else own.review = review; }
       if (deploy !== undefined) { if (deploy === null) delete own.deploy; else own.deploy = deploy; }
     });
@@ -1485,6 +1502,19 @@ export default function contribute(server: PluginServerContext) {
       return { key: c.key, kind: c.kind, workspaceId: c.s.workspaceId, agentId: c.s.agentId, title: c.s.title, line: c.s.line, questionId: c.questionId ?? null,
         item: c.item && "title" in c.item ? String((c.item as { title?: unknown }).title ?? "") || null : null, context: r ? { id: r.id, state: r.state, target: r.target } : null };
     }) };
+  });
+  // The daily brief (invariant 197, the-brief-is-one-model): the same dailyBrief() Home's pane draws, over the same
+  // inputs. Its meetings are the ones the morning read kept (ranker.json `calendar`): no calendar read of its own.
+  handle(rpc.dailyBriefRpc, async () => {
+    await requireReady();
+    const now = Date.now();
+    const [state, list, paseoList, priorities, settings, context, queue, kept, clock] = await Promise.all([store.snapshot(), inbox.list(), paseoWorkspaces(), priorityStore.read(), inboxSettings(),
+      contextRequests.list(), nobodyOnIt().catch(() => undefined), ranker?.calendarToday(now).catch(() => null) ?? Promise.resolve(null), briefClock()]);
+    const tracked = state.workspaces.filter(w => w.enable_tracking);
+    const model = buildHome({ rows: list.rows, tracked, paseo: paseoList, now, sort: (settings as { home_sort?: SortMode }).home_sort, priorities, questions: context });
+    const meetings = kept?.events ?? null;
+    return { meetings, meetingsAt: kept?.at ?? null, timeZone: clock.timeZone,
+      brief: dailyBrief({ model, pane: briefPane({ model, rows: list.rows, tracked, now }), nobody: queue?.needs ?? [], meetings, now, timeZone: clock.timeZone }) };
   });
   handle(rpc.contextListRpc, async ({ workspaceId, state, query }) => {
     const all = await contextRequests.list(workspaceId ? { workspaceId } : {});
@@ -1870,7 +1900,8 @@ export default function contribute(server: PluginServerContext) {
     usageAllows: async () => usageAllows((await usage.read()).accounts) });
   // The ranker behind Home's Priority sort (1.4.0-beta.0). Its provider, model and limits come from the ranker role
   // in Settings → Agents. Inputs are read-only: Follow-up's state, mcpproxy, gh, the plan.
-  const rankerOn = async () => (await inboxSettings()).enable_ranker !== false;
+  const installKind = () => onboarding.init().then(f => f.install, () => null);
+  const rankerOn = async () => rankerEnabled(await inboxSettings(), await installKind());
   const rankerRole = async () => {
     const r = await agentSettings.role("ranker");
     return { provider: r.provider, model: r.model, thinking: r.thinking, dailyCap: r.dailyCap ?? RANKER_ROLE_DEFAULT.dailyCap, maxPromptChars: r.maxPromptChars ?? RANKER_ROLE_DEFAULT.maxPromptChars, cadenceMinutes: r.cadenceMinutes ?? RANKER_ROLE_DEFAULT.cadenceMinutes };
@@ -1910,7 +1941,8 @@ export default function contribute(server: PluginServerContext) {
     role: async () => { const r = await agentSettings.role("about"); return { provider: r.provider, model: r.model, thinking: r.thinking, label: providerName(r.provider) }; },
     clock: briefClock, sweepAt: async () => (await morningBrief!.settings()).sweepAt,
     index: async () => {
-      const [rows, holders, aboutFile, linked] = await Promise.all([overseer!.workstreams(), issueHolders(), aboutStore.read(), linkedOf()]);
+      // Summaries off (off-means-fully-off): a saved sentence stays on disk but reaches no job.
+      const [rows, holders, aboutFile, linked] = await Promise.all([overseer!.workstreams(), issueHolders(), summariesOn().then(on => on ? aboutStore.read() : { entries: {} as Record<string, { gist?: string }> }), linkedOf()]);
       const titles = new Map(linked.map(([id, l]) => [id, l.items.flatMap(i => i.title ? [i.title] : [])]));
       return {
         workspaces: rows.map(w => ({ id: w.workspaceId, title: w.title, summary: aboutFile.entries[w.workspaceId]?.gist ?? null, branch: w.branch, linked: titles.get(w.workspaceId) ?? [], prs: [] })),
@@ -2028,6 +2060,7 @@ export default function contribute(server: PluginServerContext) {
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id && w.enable_tracking && !w.archived) ?? null,
     context: aboutContext, usage: () => usage.read(),
     firstMessage: async agentId => { await historyCache.load(); return historyCache.get(agentId)?.history.goal ?? null; }, roomForBackground: async () => governor.allowsBackground(), roomOnDemand: async () => governor.allowsExtras(),
+    enabled: summariesOn,
   });
   handle(rpc.workspaceAboutRpc, async ({ workspaceId, open, refresh }, { paseo }) => { await requireReady(); seen(paseo); return about.view(workspaceId, { open, refresh }); });
   // Rename title with AI (server/rename.ts): stored data only, Summaries' model, Paseo's own workspace title.
@@ -2040,7 +2073,7 @@ export default function contribute(server: PluginServerContext) {
       const rows = await gateway.directory.read().catch(() => null);
       const row = rows?.workspaces.find(x => x.id === workspaceId) as { gitRuntime?: { currentBranch?: string | null } | null } | undefined;
       if (!w && !row) return null;
-      const summary = currentSummary((await aboutStore.read()).entries[workspaceId])?.gist ?? null;
+      const summary = await summariesOn() ? currentSummary((await aboutStore.read()).entries[workspaceId])?.gist ?? null : null;
       const links = (await linkedStore.read()).workspaces[workspaceId]?.items ?? [];
       // Agent titles from the cached list (no fetch_agent, no timeline): never wakes an agent.
       const agents = (rows?.agents ?? []).map(r => r.agent).filter(a => a.workspaceId === workspaceId && !a.archivedAt && a.title).map(a => a.title!);
@@ -2062,6 +2095,8 @@ export default function contribute(server: PluginServerContext) {
     await ready;
     if (stopped || loadError) return;
     try {
+      // Summaries off: no pass at all, not even the list it would start from.
+      if (!await summariesOn()) throw new Error("off");
       const rows = (await inbox.list()).rows.filter(r => r.needs && !r.snooze);
       const state = await store.snapshot();
       // Needs you only, and never dormant workspaces.
@@ -2125,7 +2160,7 @@ export default function contribute(server: PluginServerContext) {
     agents: async workspaceId => ((await gateway.directory.read().catch(() => null))?.agents ?? []).map(r => r.agent).filter(a => a.workspaceId === workspaceId && !a.background)
       .map(a => ({ id: a.id, title: a.title ?? null, provider: a.provider, status: a.status, archived: !!a.archivedAt, lastActivityAt: a.lastUserMessageAt ?? a.createdAt })),
   });
-  const agentActions = new AgentActions({ timeZone: () => clientTimeZone, autoSendsHeld: () => !governor.allowsBackground(), store, prActions: actions, engine, inbox, priorities: priorityStore, about, agentSettings, wait: { status: currentWait }, outsideRuns, prWorkflows: () => prWorkflowView(), rpc: rpcBridge, display: displayBridge, report: { run: (caller, args) => reportKit.reporter.run(caller, args) }, agentTitle: async id => (await api?.agents.ref(id).refresh().catch(() => null))?.agent?.title ?? null,
+  const agentActions = new AgentActions({ timeZone: () => clientTimeZone, autoSendsHeld: () => !governor.allowsBackground(), store, prActions: actions, engine, inbox, priorities: priorityStore, about, agentSettings, wait: { status: currentWait }, outsideRuns, prWorkflows: () => prWorkflowView(), rpc: rpcBridge, display: displayBridge, installKind: () => onboarding.init().then(f => f.install, () => null), report: { run: (caller, args) => reportKit.reporter.run(caller, args) }, agentTitle: async id => (await api?.agents.ref(id).refresh().catch(() => null))?.agent?.title ?? null,
     pins: {
       async read(workspaceId) {
         const w = await api?.workspaces.ref(workspaceId).refresh().catch(() => null) as { name?: string; title?: string | null; pinnedAt?: string | null } | null | undefined;
@@ -2346,7 +2381,8 @@ export default function contribute(server: PluginServerContext) {
     await rename(temporary, needsYouPath(agentId));
     // The caller is running, so its Needs-you row is live: an archived (gone) row would hide the brief this turn makes.
     if (!restated && call.kind !== "done") { await inbox.reopen(agentId).catch(() => false); feeds.inbox(); }
-    return { ok: true as const, briefId: `brief:${turn?.turnId ?? record.at}`,
+    const due = tracked ? await agentHooks.dueFor(tracked, agentId) : undefined;
+    return { ok: true as const, briefId: `brief:${turn?.turnId ?? record.at}`, ...(due ? { due } : {}),
       ...(restated ? { note: DISMISSED_ASK_NOTE }
         : stillArchived && call.kind !== "done" ? { note: ARCHIVED_NEEDS_YOU_NOTE }
         : dismissed.length ? { note: `The developer dismissed ${dismissed.join(", ")}: ${dismissed.length === 1 ? "it no longer matters, so it was" : "they no longer matter, so they were"} left off the card. Don't raise ${dismissed.length === 1 ? "it" : "them"} again.` } : {}) };
@@ -2390,8 +2426,8 @@ export default function contribute(server: PluginServerContext) {
     await requireReady();
     const before = await onboarding.init();
     const view = await onboarding.act(action, step ?? null);
-    // A fresh install passing the Updates step, or skipping setup, takes Install automatically (see updatesConsent).
-    if (updatesConsent({ install: before.install, settled: !!before.settledAt, action, from: before.step, to: step ?? null }) && !(await updatesStore.read()).mode)
+    // A fresh install finishing or skipping setup takes Install automatically (see updatesConsent).
+    if (updatesConsent({ install: before.install, settled: !!before.settledAt, action }) && !(await updatesStore.read()).mode)
       await updater.setSettings({ mode: "auto" }).catch(() => undefined);
     return view;
   });
@@ -2423,7 +2459,7 @@ export default function contribute(server: PluginServerContext) {
       const add = (provider: string, name: string) => { (use[provider] ??= []).push(name); };
       if (on.enable_overseer !== false) add(roles.overseer.provider, "the Overseer");
       add(roles.about.provider, "Summaries");
-      if (on.enable_ranker !== false) add(roles.ranker.provider, "AI priority");
+      if (rankerEnabled(on, await onboarding.init().then(f => f.install, () => null))) add(roles.ranker.provider, "AI priority");
       return use;
     },
     // Setup asks Codex too when Paseo has it on, so the "Codex hooks" row shows before any Codex agent runs; a provider
@@ -2523,7 +2559,8 @@ export default function contribute(server: PluginServerContext) {
     // superseded hold lifts, the owned workspace's Done ends, the main agent's archived workspace reopens (invariant
     // 111), and a dormant workspace becomes active again.
     server.on("agent.turn_started", async event => {
-      if (event.turnId) startedTurns.set(event.agent.id, event.turnId);
+      turnStartedAt.set(event.agent.id, Date.now());
+      if (event.turnId) { startedTurns.set(event.agent.id, event.turnId); runningTurns.set(event.agent.id, event.turnId); }
       engine.outsideTurnStarted(event.agent.id);
       await ready;
       if (stopped || loadError) return;
@@ -2586,6 +2623,7 @@ export default function contribute(server: PluginServerContext) {
       return withTools({ ...request, env: { ...request.env, FOLLOW_UP_CLI: bridge, FOLLOW_UP_CLIENT_ENTRY: clientEntry(), ...(recovery ? { FOLLOW_UP_RECOVERY: "1" } : {}), ...(main ? { FOLLOW_UP_BRIEF: main } : {}) } }, recovery, main, root && !recovery);
     })),
     server.on("agent.turn_ended", async (event, { paseo, signal }) => {
+      if (!event.turnId || runningTurns.get(event.agent.id) === event.turnId) runningTurns.delete(event.agent.id);
       await ready;
       if (stopped || loadError) return;
       const interruption = event.outcome.kind === "canceled" || event.outcome.kind === "failed" ? { turnId: event.turnId, at: new Date().toISOString(), kind: event.outcome.kind } : null;
@@ -2609,7 +2647,9 @@ export default function contribute(server: PluginServerContext) {
       const newerTurn = !!started && started !== event.turnId;
       // Smart Session's own record of a /compact it just delivered: the canceled turn was that compaction.
       const compaction = event.outcome.kind === "canceled" && await compactionJustDelivered(event.agent.id, Date.parse(interruption!.at)).catch(() => false);
-      const nudged = await turnEnded(store, event.agent.id, event.outcome, event.turnId ?? null, items, { interruption, guarded, newerTurn, compaction });
+      // Invariant 247: a cancel right after Follow-up's own send to this agent is that send's, never the developer's Stop.
+      const ourSend = event.outcome.kind === "canceled" && ourSendCanceled(queue.lastSendTo(event.agent.id), Date.parse(interruption!.at));
+      const nudged = await turnEnded(store, event.agent.id, event.outcome, event.turnId ?? null, items, { interruption, guarded, newerTurn, compaction, ourSend });
       if (nudged) void engine.nudge(nudged);
       // An outside run's ask the agent was answered on: re-read its run, and an answer it still shows open comes back once.
       await engine.outsideTurnEnded(event.agent.id).catch(() => undefined);

@@ -33,6 +33,8 @@ export const ROW_ACTIONS = {
   clear_hold: { tool: "clear_hold" },
   open_chat: { exempt: "Navigation: shows the agent's chat and changes nothing." },
   ask_overseer: { tool: "overseer_ask", note: "Pre-fills the omnibox; the developer's Enter sends it through follow.overseer-ask." },
+  copy_name: { exempt: "Copies text to the clipboard and changes nothing; workspace_status gives agents the title." },
+  copy_id: { exempt: "Copies text to the clipboard and changes nothing; agents already address workspaces by id." },
   copy_branch: { exempt: "Copies text to the clipboard and changes nothing." },
   rewrite_summary: { tool: "workspace_about" },
   rename_ai: { tool: "ai_rename" },
@@ -56,7 +58,7 @@ export type RowMenuItem = {
   action: RowActionId;
   label: string;
   icon: string;
-  /** The action's argument: a Later choice, a question or batch id, a branch. */
+  /** The action's argument: a Later choice, a question or batch id, text to copy (a name, an id, a branch). */
   arg?: string;
   /** Supporting text under the label (a question's title). */
   hint?: string;
@@ -166,13 +168,15 @@ export type RowMenuInput = {
    * lists Follow-up settings.
    */
   settings?: boolean;
+  /** Display `enable_summaries`: false leaves Rewrite summary out (off-means-fully-off). Absent is on. */
+  summaries?: boolean;
 };
 
 const MAX_ANSWERS = 2;
 
 /** The row's menu, in sections: triage, answer, fix, go, copy and tidy. Only what applies to this row is listed. */
 export function rowMenu(input: RowMenuInput): RowMenuSection[] {
-  const { s, flagged, snoozedUntil, w, needs = [], branch, canAsk, workspaceLater, archive, pinnedAt, settings, now = new Date(), t = english } = input;
+  const { s, flagged, snoozedUntil, w, needs = [], branch, canAsk, workspaceLater, archive, pinnedAt, settings, summaries, now = new Date(), t = english } = input;
   const sections: RowMenuSection[] = [];
   const add = (key: string, items: (RowMenuItem | null | false | undefined)[]) => {
     const kept = items.filter((x): x is RowMenuItem => !!x);
@@ -228,9 +232,12 @@ export function rowMenu(input: RowMenuInput): RowMenuSection[] {
   // 5. Copy and tidy.
   const multiRootOther = !!w && !!s.agent && !!s.agentId && s.agentId !== w.mainAgentId;
   add("tidy", [
+    // Invariant 194: every row with a workspace copies its name and id, tracked or not.
+    !!s.workspaceId && { key: "copy_name", action: "copy_name", label: "Copy workspace name", icon: "Copy", arg: s.title },
+    !!s.workspaceId && { key: "copy_id", action: "copy_id", label: "Copy workspace ID", icon: "Hash", arg: s.workspaceId },
     !!branch && { key: "copy_branch", action: "copy_branch", label: "Copy branch name", icon: "GitBranch", arg: branch },
     !!s.workspaceId && { key: "rename_ai", action: "rename_ai", label: "Rename title with AI…", icon: "Sparkles" },
-    !!w && { key: "rewrite_summary", action: "rewrite_summary", label: "Rewrite summary", icon: "RefreshCw" },
+    !!w && summaries !== false && { key: "rewrite_summary", action: "rewrite_summary", label: "Rewrite summary", icon: "RefreshCw" },
     multiRootOther && { key: "make_main", action: "make_main", label: `Make ${s.agent} the main agent…`, icon: "Crown", arg: s.agentId!,
       confirm: `Make ${s.agent} the main agent of ${s.title}? It takes over the goal, tasks, questions and Done.` },
     !!w?.enable_tracking && { key: "stop_following", action: "stop_following", label: "Stop following…", icon: "EyeOff",

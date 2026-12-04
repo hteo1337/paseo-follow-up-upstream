@@ -3,7 +3,7 @@ import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
 import { AGENT_ROLES, savedRoleSchema } from "../shared/agent-settings";
-import { ONBOARDING_ACTIONS, ONBOARDING_STEPS } from "../shared/onboarding";
+import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/pr-workflow";
 import { prStatsInputSchema, setPrStatsInputSchema, statsRepoName } from "../shared/pr-stats-settings";
 import { reviewerListSchema } from "../shared/reviewers";
@@ -85,7 +85,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "onboarding_status", rpc: "follow.onboarding", kind: "read", input: none },
   { name: "onboarding_checks", rpc: "follow.onboarding-checks", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
   { name: "set_onboarding", rpc: "follow.set-onboarding", kind: "planned", before: { rpc: "follow.onboarding" },
-    input: z.strictObject({ action: z.enum(ONBOARDING_ACTIONS).optional(), step: z.enum(ONBOARDING_STEPS).optional(), ...confirm }) },
+    input: z.strictObject({ action: z.enum(ONBOARDING_ACTIONS).optional(), step: stepSchema.optional(), ...confirm }) },
   // Home: Priority sort, provider limits, the Overseer
   { name: "priorities", rpc: "follow.priorities", kind: "read", input: none },
   { name: "rank_status", rpc: "follow.rank-status", kind: "read", input: none },
@@ -97,6 +97,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "overseer_ask", rpc: "follow.overseer-ask", kind: "planned", input: z.strictObject({ text: z.string().trim().min(1).max(2000).optional(), images: imagePaths, ...confirm }) },
   // Catch up's deck; Your questions and More context (ask, read, act); the asked agent answers with context_reply
   { name: "catch_up_deck", rpc: "follow.catch-up-deck", kind: "read", input: none },
+  { name: "daily_brief", rpc: "follow.daily-brief", kind: "read", input: none },
   // Questions still asking in full; settled ones (answers up to 4000 characters, read or not) as the newest few and a count:
   // 30 days of unread answers would run past TOOL_BUDGET. state=open narrows to the unread ones, and offset/limit pages them.
   { name: "context_requests", rpc: "follow.context-list", kind: "read", input: z.strictObject({ workspaceId: id.optional(), state: z.enum(["all", "open", "tasks"]).optional(), query: z.string().max(200).optional(), ...pageInput }), toRpc: ({ offset: _o, limit: _l, ...a }) => a,
@@ -226,6 +227,8 @@ export const DISPLAY_TOOLS = ["display_settings", "set_display"] as const;
  */
 export const PARITY: Record<string, { tools: readonly string[]; note?: string } | { exempt: string } | { pending: string }> = {
   "follow.list": { tools: ["list_prs", "workspace_status"] },
+  // The daily brief (invariant 197): daily_brief answers from the same dailyBrief(); each line's click is its `tool`.
+  "follow.daily-brief": { tools: ["daily_brief", "answer_question", "merge", "sign_off", "dispatch", "inbox_act"] },
   "follow.get": { tools: ["list_prs", "workspace_status"] },
   // The Activity card's pages: workspace_status pages the same history (questions, batches) with its own offset.
   "follow.activity": { tools: ["workspace_status"] },
