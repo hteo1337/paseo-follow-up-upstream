@@ -1545,7 +1545,9 @@ const QL_LAYOUT_STATES = [
         "Canary on two nodes for a day, then the rest of the fleet in one go",
         "Ten percent of nodes an hour, stopping automatically if drops rise",
         "Everything tonight in the maintenance window, with a rollback script ready"]),
-      msg("The eviction fix is ready behind a flag. Six calls for you, Q4 and Q5 decide the design.")] },
+      msg("The eviction fix is ready behind a flag. Six calls for you, Q4 and Q5 decide the design."),
+      // The chat's card for Q5 (--ql-fit renders it): the turn ends by pointing at it.
+      rpc("follow.needs-you", { kind: "decision", ask: "Pick how the cache stores expiry", questions: ["Q5"] })] },
 ];
 /** view-r's eight cards: [id, title, hours before now, blocks]. Six current (one the open question points at), two old. */
 const R_CARDS = () => {
@@ -12235,6 +12237,39 @@ async function questionLayoutShots({ shoot: shootAny, call, seeded }) {
   const spec = QL_LAYOUT_STATES[0];
   const ws = seeded.workspaces.find(w => w.key === spec.key);
   for (let i = 0; i < 60; i++) { const w = (await call("follow.get", { workspaceId: ws.workspaceId }))?.workspace; if ((w?.questions ?? []).filter(q => !q.answer).length >= 6) break; await new Promise(r => setTimeout(r, 1000)); }
+  const fit = argv.includes("--ql-fit");
+  // --ql-fit: one shot that can't be had must not cost the rest of the run (they queue for an hour).
+  const tryShoot = async (...a) => { try { await shoot(...a); } catch (e) { log(`question-layout: ${a[0]} skipped: ${e?.message?.split("\n")[0]}`); } };
+  // Every option row's height (top to next top, so a gap between cards counts) in the first visible group with Q5's A.
+  const rowHeights = async (page, n) => {
+    const h = await page.evaluate(() => {
+      // The question block's rows are radios ("A. …"); the chat's brief card answers on a tap ("Answer A: …").
+      const radios = [...document.querySelectorAll('[role="radio"], [role="button"], button')].filter(r => r.offsetParent && /^([A-E]\. |Answer [A-E]: )/.test(r.getAttribute("aria-label") ?? ""));
+      const first = radios.findIndex(r => /^(A\. |Answer A: )A column on entries/.test(r.getAttribute("aria-label") ?? ""));
+      if (first < 0) return null;
+      const rows = radios.slice(first, first + 5).map(r => r.getBoundingClientRect().top);
+      return rows.slice(1).map((t, i) => Math.round(t - rows[i]));
+    });
+    log(`question-layout: ${n}: option pitch ${h ? `${h.join(", ")} px (mean ${Math.round(h.reduce((a, b) => a + b, 0) / h.length)})` : "not found"}`);
+  };
+  // The sheet (the old view's Questions tab opens a question in it) and the chat's card, before the new view is on.
+  if (fit && !process.env.QL_ONLY) for (const theme of ["light", "dark"]) {
+    await tryShoot(`ql-q5-sheet-${theme}`, { width: 1440, height: 900 }, theme, async page => {
+      await openChat(page, spec.title, spec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
+      // Activity's rows open the sheet; its Questions tab when it's there, else the Timeline's Q5 row.
+      await page.getByText(/^Q5 · How should the cache store expiry\?/).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => undefined);
+      const tab = page.getByRole("tab", { name: /^Questions/ }).filter({ visible: true }).first();
+      if (await tab.count()) await tab.click({ timeout: 5000 }).catch(() => undefined);
+      const row = page.getByRole("button", { name: /^Q5,/ }).filter({ visible: true }).first();
+      if (await row.count()) await row.click(); else await page.getByText(/^Q5 · How should the cache store expiry\?/).filter({ visible: true }).last().click();
+      await page.getByRole("radio", { name: /^A\. A column on entries/ }).last().waitFor({ timeout: 30_000 }); await page.waitForTimeout(800); await rowHeights(page, `q5-sheet-${theme}`);
+    });
+    await tryShoot(`ql-q5-chat-${theme}`, { width: 1440, height: 1100 }, theme, async page => {
+      await openChat(page, spec.title, spec.prompt);
+      const a = page.getByRole("radio", { name: /^A\. A column on entries/ }).or(page.getByRole("button", { name: /A column on entries/ })).filter({ visible: true }).last();
+      await a.waitFor({ timeout: 60_000 }); await a.scrollIntoViewIfNeeded(); await page.mouse.move(1400, 20); await page.waitForTimeout(800); await rowHeights(page, `q5-chat-${theme}`);
+    });
+  }
   await actPlanned(call, ws.agentId, "set_display", { values: { enable_new_workspace_view: true } });
   const view = (page, place) => page.locator(`[data-testid="follow-up-view-${place}"]`).filter({ visible: true }).first();
   const index = page => page.locator('[data-testid="follow-up-index"]').filter({ visible: true }).first();
@@ -12254,12 +12289,36 @@ async function questionLayoutShots({ shoot: shootAny, call, seeded }) {
   const pick = async (page, n) => {
     // By its title, not "Qn · title": how the number is drawn beside a title may change (question-number-quiet).
     const title = new RegExp(QL_TITLES[n - 1].replace(/[.*+?^${}()|[\]\\#]/g, "\\$&"));
+    // Needs you folds past four rows: open the fold when the row is under it.
+    if (!await index(page).getByRole("button", { name: title }).first().isVisible().catch(() => false)) {
+      const more = index(page).getByText(/^\d+ more$/).filter({ visible: true }).first();
+      if (await more.count()) { await more.click(); await page.waitForTimeout(800); }
+      // The fold opens Needs you's whole list in the reader: the row is picked from there.
+      const listed = reader(page).getByText(title).filter({ visible: true }).first();
+      if (await listed.count()) { await listed.click(); await page.waitForTimeout(1500); await reader(page).getByRole("radio", { name: /^A\. / }).first().waitFor({ timeout: 20_000 }); return; }
+    }
     await index(page).getByRole("button", { name: title }).first().click({ position: { x: 60, y: 12 } }); await page.waitForTimeout(1500);
     await reader(page).getByText(title).first().waitFor({ timeout: 20_000 }); await reader(page).getByRole("radio", { name: /^A\. / }).first().waitFor({ timeout: 20_000 });
   };
   const which = async (page, name) => { const paper = await reader(page).locator('[data-testid="follow-up-question-newspaper"]').count(); log(`question-layout: ${name}: ${paper ? "newspaper" : "stacked or split"}`); };
-  const cases = [1, 2, 3, 4, 5, 6];
+  // --ql-fit: the fit review only (Q1, Q5, Q6 at 1440; Q5 in the side panel and on the phone; light and dark).
+  // QL_ONLY=6: those cases alone, without the sheet and chat shots (a rerun of one case).
+  const only1 = process.env.QL_ONLY ? process.env.QL_ONLY.split(",").map(Number) : null;
+  const cases = only1 ?? (fit ? [1, 5, 6] : [1, 2, 3, 4, 5, 6]);
   for (const n of cases) {
+    if (fit) {
+      for (const theme of ["light", "dark"]) {
+        await tryShoot(`ql-q${n}-tab-1440-${theme}`, { width: 1440, height: 900 }, theme, async page => { await openTab(page, { width: 1440, height: 900 }); await pick(page, n); await rest(page); await sideways(page, `q${n} tab 1440`); await which(page, `q${n}-tab-1440-${theme}`); if (n === 5) await rowHeights(page, `q5-tab-${theme}`); });
+        if (n !== 5) continue;
+        await tryShoot(`ql-q5-panel-${theme}`, { width: 1440, height: 900 }, theme, async page => { await openPanel(page, { width: 1440, height: 900 }); await pick(page, 5); await rest(page); await sideways(page, "q5 panel"); await rowHeights(page, `q5-panel-${theme}`); });
+        await tryShoot(`ql-q5-phone-${theme}`, PHONE, theme, async page => { await openPhone(page); await pick(page, 5); await sideways(page, "q5 phone"); await rowHeights(page, `q5-phone-${theme}`); });
+        // Scrolled to the answers: where they are once they follow the question (and where they were, pinned).
+        await tryShoot(`ql-q5-phone-answers-${theme}`, PHONE, theme, async page => { await openPhone(page); await pick(page, 5); await page.getByRole("radiogroup", { name: /Options for Q5/ }).filter({ visible: true }).first().evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(600); });
+        // Scrolled to the end: Later and Reply under the answers (they pinned with them before).
+        await tryShoot(`ql-q5-phone-end-${theme}`, PHONE, theme, async page => { await openPhone(page); await pick(page, 5); const later = page.getByRole("button", { name: /^Leave Q5 for later/ }).filter({ visible: true }).first(); await later.evaluate(el => el.scrollIntoView({ block: "end" })); await page.waitForTimeout(600); log(`question-layout: q5-phone-end-${theme}: Later ${await later.isVisible() ? "shows" : "missing"}`); });
+      }
+      continue;
+    }
     for (const theme of ["light", "dark"]) await shoot(`ql-q${n}-tab-1440-${theme}`, { width: 1440, height: 900 }, theme, async page => { await openTab(page, { width: 1440, height: 900 }); await pick(page, n); await rest(page); await sideways(page, `q${n} tab 1440`); await which(page, `q${n}-tab-1440-${theme}`); });
     await shoot(`ql-q${n}-tab-1100-light`, { width: 1100, height: 800 }, "light", async page => { await openTab(page, { width: 1100, height: 800 }); await pick(page, n); await rest(page); await sideways(page, `q${n} tab 1100`); await which(page, `q${n}-tab-1100`); });
     await shoot(`ql-q${n}-panel-1440-light`, { width: 1440, height: 900 }, "light", async page => { await openPanel(page, { width: 1440, height: 900 }); await pick(page, n); await rest(page); await sideways(page, `q${n} panel`); await which(page, `q${n}-panel`); });
@@ -12354,7 +12413,8 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
     await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click();
     await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
-  const pickRow = async (page, name) => { await index(page).getByRole("button", { name }).first().click(); await page.waitForTimeout(1500); };
+  // On the title line: a question row's centre is its answer chip, and a click there sends that answer.
+  const pickRow = async (page, name) => { await index(page).getByRole("button", { name }).first().click({ position: { x: 48, y: 10 } }); await page.waitForTimeout(1500); };
   const fold = async (page, label) => {
     const head = index(page).getByRole("button", { name: new RegExp(`^${label}(,|$)`) }).first();
     if (await head.getAttribute("aria-expanded") !== "false") { await head.click(); await page.waitForTimeout(300); }
@@ -12418,7 +12478,103 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
       await keys(page); await page.keyboard.press("b"); await page.waitForTimeout(600);
       if (await reader(page).getByRole("radio", { name: /^B\. / }).first().getAttribute("aria-checked") !== "true") throw new Error("r-keys: b didn't pick B");
     });
+    // rt: the tab feedback (invariants 269-271, 207). The index on the right, its divider, one Back, only what isn't settled.
+    // RT_BEFORE=1 (the before render, on a build without these): a missed check is logged and the shot still saves.
+    const miss = message => { if (process.env.RT_BEFORE) log(`[before] ${message}`); else throw new Error(message); };
+    // Follow-up's Back only: on the phone Paseo's own screen header has a "Back" arrow too.
+    const backs = page => page.locator('[data-testid^="follow-up-view-"]').getByRole("button", { name: "Back", exact: true }).filter({ visible: true });
+    const oneBack = async (page, name) => { const n = await backs(page).count(); if (n !== 1) miss(`${name}: ${n} Back buttons on screen, want one`); };
+    const handle = page => page.locator('[data-testid="follow-up-index-split-handle"]').filter({ visible: true }).first();
+    const sideOf = async page => { const [r, i] = await Promise.all([reader(page).boundingBox(), index(page).boundingBox()]); return { reader: r, index: i }; };
+    const indexRight = async (page, name) => { const { reader: r, index: i } = await sideOf(page); if (!r || !i || i.x < r.x + r.width - 2) miss(`${name}: the index isn't right of the reader (${JSON.stringify({ r, i })})`); };
+    const resetSplit = async page => { if (await handle(page).count()) { await handle(page).focus(); await page.keyboard.press("Enter"); await page.waitForTimeout(400); } };
+    // 1. The tab: the index on the right of the reader.
+    await shoot(`rt-tab-${theme}`, TAB, theme, async page => { await openTab(page); await resetSplit(page); await indexRight(page, "rt-tab"); await rest(page); await sideways(page, "rt-tab"); });
+    // 2. The tab with Paseo's file explorer open (its workspace header toggle, data-testid="workspace-explorer-toggle").
+    await shoot(`rt-tab-explorer-${theme}`, TAB, theme, async page => {
+      await openTab(page); await resetSplit(page);
+      const toggle = page.locator('[data-testid="workspace-explorer-toggle"]').filter({ visible: true }).first();
+      await toggle.click({ timeout: 15_000 }); await page.waitForTimeout(1500);
+      await indexRight(page, "rt-tab-explorer"); await rest(page); await sideways(page, "rt-tab-explorer");
+    });
+    // 3. The divider dragged ~200 px left (a wider index), kept over a reload; ← twice on the focused handle widens it.
+    await shoot(`rt-divider-${theme}`, TAB, theme, async page => {
+      await openTab(page); await resetSplit(page);
+      const before = (await index(page).boundingBox()).width;
+      const h = await handle(page).boundingBox(); const x = h.x + h.width / 2, y = h.y + h.height / 2;
+      await page.mouse.move(x, y); await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(x - 20 * i, y); await page.mouse.up(); await page.waitForTimeout(1200);
+      const dragged = (await index(page).boundingBox()).width;
+      if (dragged < before + 150) miss(`rt-divider: the drag left the index at ${dragged}px (was ${before}px)`);
+      await page.reload(); await view(page, "tab").waitFor({ timeout: 60_000 }).catch(async () => { await openTab(page); }); await page.waitForTimeout(2500);
+      const kept = (await index(page).boundingBox()).width;
+      if (Math.abs(kept - dragged) > 12) miss(`rt-divider: after a reload the index is ${kept}px, dragged to ${dragged}px`);
+      await handle(page).focus(); const v0 = Number(await handle(page).getAttribute("aria-valuenow"));
+      await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft"); await page.waitForTimeout(500);
+      const v1 = Number(await handle(page).getAttribute("aria-valuenow"));
+      if (!(v1 > v0)) miss(`rt-divider: ArrowLeft twice left aria-valuenow at ${v1} (was ${v0})`);
+      log(`rt-divider-${theme}: index ${before}px -> dragged ${dragged}px -> after reload ${kept}px; aria-valuenow ${v0} -> ${v1}`);
+      await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); await page.waitForTimeout(500);
+      await handle(page).evaluate(el => el.blur()); await rest(page);
+    });
+    // 4. One Back that follows history: Q1 -> its linked card -> Back (Q1) -> Back (the overview).
+    const toCard = async page => {
+      await openTab(page); await resetSplit(page); await pickRow(page, /^Q1 · /);
+      await reader(page).getByText(/Where retry state could live/).first().click({ timeout: 20_000 }); await page.waitForTimeout(1500);
+      await reader(page).getByText(/Where retry state could live/).first().waitFor({ timeout: 10_000 });
+    };
+    await shoot(`rt-back-card-${theme}`, TAB, theme, async page => { await toCard(page); await oneBack(page, "rt-back-card"); await rest(page); });
+    await shoot(`rt-back-question-${theme}`, TAB, theme, async page => {
+      await toCard(page); await backs(page).first().click(); await page.waitForTimeout(1500);
+      await reader(page).getByRole("radio", { name: /^A\. / }).first().waitFor({ timeout: 10_000 });
+      await reader(page).getByText(/^Q1 · /).first().waitFor({ timeout: 5_000 });
+      await oneBack(page, "rt-back-question"); await rest(page);
+    });
+    await shoot(`rt-back-overview-${theme}`, TAB, theme, async page => {
+      await toCard(page); await backs(page).first().click(); await page.waitForTimeout(1200); await backs(page).first().click(); await page.waitForTimeout(1500);
+      log(`rt-back-overview-${theme}: ${await backs(page).count()} Back after two presses`); await rest(page);
+    });
+    // 5. The side panel at Paseo's default sidebar width: a row open in the reader, then the PRs tile's list.
+    const tile = (page, label) => page.locator('[data-testid="follow-up-dock"]').filter({ visible: true }).first().getByRole("button", { name: new RegExp(`^${label}\\b.*the list here$`) }).first();
+    const showAll = page => page.getByText(/^Show all \d+$/).filter({ visible: true });
+    const narrow = (prefix, vp, open) => {
+      shoots.push([`${prefix}-back-row-${theme}`, vp, async page => { await open(page); await pickRow(page, /^Q1 · /); await oneBack(page, `${prefix}-back-row`); await sideways(page, `${prefix}-back-row`); }]);
+      shoots.push([`${prefix}-back-tile-${theme}`, vp, async page => { await open(page); await tile(page, "PRs").click({ timeout: 15_000 }); await page.waitForTimeout(1200); await oneBack(page, `${prefix}-back-tile`); await sideways(page, `${prefix}-back-tile`); }]);
+      // The PRs list: this seed has no settled top-level PR (the merged one is in a stack), so "Show all N" may not show.
+      shoots.push([`${prefix}-unsettled-panel-${theme}`, vp, async page => {
+        await open(page); await tile(page, "PRs").click({ timeout: 15_000 }); await page.waitForTimeout(1200);
+        log(`${prefix}-unsettled-panel-${theme}: ${await showAll(page).count()} "Show all N" under the PRs list`); await sideways(page, `${prefix}-unsettled-panel`);
+      }]);
+      // The Tasks list: three open, the done one behind "Show all 4".
+      shoots.push([`${prefix}-unsettled-tasks-${theme}`, vp, async page => {
+        await open(page); await tile(page, "Tasks").click({ timeout: 15_000 }); await page.waitForTimeout(1200);
+        if (!await showAll(page).count()) miss(`${prefix}-unsettled-tasks: no "Show all N" under the Tasks list`);
+        await sideways(page, `${prefix}-unsettled-tasks`);
+      }]);
+    };
+    const shoots = [];
+    narrow("rt-narrow", TAB, async page => { await openPanel(page); await rest(page); });
+    narrow("rt-phone", PHONE, openPhone);
+    for (const [name, vp, drive] of shoots) await shoot(name.replace(/^rt-narrow-unsettled-/, "rt-unsettled-"), vp, theme, async page => { await drive(page); await rest(page); });
+    // 6. The tab's Pull requests and Tasks: open ones only, each section ending with "Show all N".
+    const unsettledTab = async (page, name) => {
+      for (const label of ["Agents", "Spec and linked", "Cards"]) await fold(page, label).catch(() => {});
+      const n = await index(page).getByText(/^Show all \d+$/).filter({ visible: true }).count();
+      log(`${name}: ${n} "Show all N" row(s) in the index`);
+      if (n < 1) miss(`${name}: no "Show all N" row in the index (Tasks has a done one)`);
+    };
+    await shoot(`rt-unsettled-tab-${theme}`, TAB, theme, async page => { await openTab(page); await resetSplit(page); await unsettledTab(page, "rt-unsettled-tab"); await rest(page); });
+        // 8. A working agent's icon in the tab's Agents section: the shared Spinner (accessibilityLabel "Working").
+    await shoot(`rt-agents-${theme}`, TAB, theme, async page => {
+      await openTab(page); await resetSplit(page); await pickRow(page, subsRow);
+      await index(page).getByRole("button", { name: /^Index size check/ }).first().waitFor({ timeout: 20_000 });
+      await index(page).getByRole("button", { name: /^Agents(,|$)/ }).first().evaluate(el => el.scrollIntoView({ block: "start" }));
+      const spinning = await index(page).locator('[aria-label="Working"]').filter({ visible: true }).count();
+      log(`rt-agents-${theme}: ${spinning} Spinner(s) in the index`);
+      if (!spinning) miss("rt-agents: no working agent's Spinner in the index");
+      await rest(page);
+    });
   }
+
   // 9. A PR with a failing optional check: Add to repairs beside it (both themes first), then after the click.
   const addBtn = page => reader(page).getByRole("button", { name: /^Add e2e \(visual\) to the repairs for #2160/ }).first();
   for (const theme of ["light", "dark"]) await shoot(`r-pr-optional-${theme}`, TAB, theme, async page => { await openTab(page); await pickRow(page, /^#2160 /); await addBtn(page).waitFor({ timeout: 20_000 }); await rest(page); });
