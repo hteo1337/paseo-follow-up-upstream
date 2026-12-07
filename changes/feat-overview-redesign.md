@@ -1,1 +1,1 @@
-- The Overview leads with the goal and Now, then the next ask, answerable from its chips; PRs and working agents form a second column on a wide screen, a third holds the main agent, and on an ultrawide that column sits beside a question or card.
+- The Overview leads with the goal and the next ask, answerable from its chips; on a wide screen the pull requests and working agents sit in a column beside it.
