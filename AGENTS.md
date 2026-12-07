@@ -3635,7 +3635,10 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    context's ask open until closed); a card reads up to `READER_CARD_MAX` with its reply box beside it; other pages
    keep `READER_TEXT_MAX` (`shared/question-layout.ts`, `questionColumns`). The Overview takes two columns from a 1000 px
    reader and three from 1700 (the goal and next ask, what the work waits on, the main agent); on an ultrawide that same
-   column sits beside a question or card, and slack still wider than a pane is split either side (`readerLayout`). The index is 380 px from a 1600 px view. 1440
+   column sits beside a question or card, and slack still wider than a pane is split either side (`readerLayout`).
+   A PR, task or agent page keeps its measure with that column beside it; above 2560 it takes centred margins (nothing
+   unrelated to the page fills them), Back with the content. Each agent shows once: the column leaves the agents to an
+   open Agents section in the index. The index is 380 px from a 1600 px view. 1440
    and narrower read as before. `scripts/screenshots.mjs` shoots every desktop shot again at each `--wide` size
    (default 2000×1050; `-w<width>` names), so every render check sees a wide screen. 2026-12-07, the developer on a
    2000×1050 window: the reader was capped and left-aligned, then a ~500 px empty band, then the column, the page

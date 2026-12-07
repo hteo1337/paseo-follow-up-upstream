@@ -1151,6 +1151,13 @@ export const INVARIANTS: Invariant[] = [
         const band = Math.round((width - l.used) / (l.center ? 2 : 1));
         if (band > PANE_PX) return `the ${page} leaves a ${band}px empty band in a ${width}px reader`;
       }
+      // A page of running text (a PR, a task, an agent) at 2000 and 2560, what the work waits on beside it. Above 2560 it
+      // takes centred margins instead: nothing unrelated to the page fills them.
+      for (const width of WIDE_READERS) {
+        const l = readerLayout("text", width, true);
+        const band = Math.round((width - l.used) / (l.center ? 2 : 1));
+        if (band > PANE_PX) return `a PR, task or agent page leaves a ${band}px empty band in a ${width}px reader`;
+      }
       return null;
     },
   },

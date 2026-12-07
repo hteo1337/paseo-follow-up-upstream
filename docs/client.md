@@ -313,16 +313,17 @@ detail pane (`place` "home"), the right side panel (`follow-up`, "panel") and a 
 The new view's reader (`client/view-r.tsx`) uses a large monitor's width in columns, never in longer lines (invariant
 301, `wide-screens-use-their-width`; the numbers live in `shared/question-layout.ts`):
 
-| Reader content width | A question | A card | The Overview | Other pages |
+| Reader content width | A question | A card | The Overview | A PR, task or agent page |
 | --- | --- | --- | --- | --- |
 | under 1000 (a 1440 window) | stacked, or the newspaper (a lead, then the rest beside the answers) | full width | one column | up to 760 |
 | 1000 to 1099 | as above | full width | what the work waits on beside the rest | up to 760 |
-| 1100 to 1299 (a 2000 window) | its text at 680, the answers at 440-480 beside it, the note unfolded | up to 1100, the reply box beside it | as above | up to 760 |
-| 1300 to 1699 | as above, plus its context in a third column (note, links, PR, More context's ask open) | as above | as above | up to 760 |
-| 1700 and up (2560 and wider) | as above; on an ultrawide what the work waits on beside it | as above, the same | three: the goal and next ask, what the work waits on, the main agent | up to 760 |
+| 1100 to 1299 (a 2000 window) | its text at 680, the answers at 440-480 beside it, the note unfolded | up to 1100, the reply box beside it | as above | 760; from 1140, what the work waits on beside it |
+| 1300 to 1699 | as above, plus its context in a third column (note, links, PR, More context's ask open) | as above | as above | as above |
+| 1700 and up (2560 and wider) | as above; on an ultrawide what the work waits on beside it | as above, the same | three: the goal and next ask, what the work waits on, the main agent | as above, centred with margins on an ultrawide |
 
 The numbers and the rule live in `readerLayout` (`shared/question-layout.ts`): slack still wider than a pane is split
-either side. The index beside the reader is 380 px from a 1600 px view (`indexDefaultFraction`).
+either side, Back with it. What the work waits on lists the agents at work only while the index's Agents section is
+folded or the index isn't beside the reader, so each agent shows once. The index beside the reader is 380 px from a 1600 px view (`indexDefaultFraction`).
 
 ### A card that can't be drawn
 

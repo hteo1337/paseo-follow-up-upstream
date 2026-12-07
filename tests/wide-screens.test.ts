@@ -74,8 +74,20 @@ test("wide: the Overview, a card and a question leave no band wider than a pane,
     assert.equal(readerLayout(page, WIDE_READERS[1]!, true).side, 0, `${page}: no side column at 2560`);
     assert.ok(readerLayout(page, ULTRA_READER, true).side >= STATE_MIN, `${page}: the side column at 3440`);
   }
-  // Pages of running text keep their measure and never move: 1c gives them their columns.
-  assert.deepEqual(readerLayout("text", ULTRA_READER, true), { cap: READER_TEXT_MAX, cols: 1, side: 0, used: READER_TEXT_MAX, center: false });
+  // A page of running text (a PR, a task, an agent) keeps its measure, with what the work waits on beside it: no band
+  // wider than a pane at 2000 and 2560. Narrow, it reads as before.
+  for (const width of WIDE_READERS) {
+    const l = readerLayout("text", width, true);
+    assert.equal(l.cap, READER_TEXT_MAX, "the text keeps its measure");
+    assert.ok(l.side >= STATE_MIN, `text in a ${width}px reader: the side column`);
+    assert.ok((width - l.used) / (l.center ? 2 : 1) <= PANE_PX, `text in a ${width}px reader: a band`);
+  }
+  // Above 2560 (an ultrawide) a running-text page keeps its measure and takes margins either side: nothing unrelated
+  // to the page is put there to fill it (2026-12-07 decision); Back moves with the centred content.
+  const ultra = readerLayout("text", ULTRA_READER, true);
+  assert.equal(ultra.center, true, "centred on an ultrawide");
+  assert.equal(ultra.cap, READER_TEXT_MAX);
+  assert.deepEqual(readerLayout("text", 1000, false), { cap: READER_TEXT_MAX, cols: 1, side: 0, used: READER_TEXT_MAX, center: false });
 });
 
 test("wide: the index is one pane on a wide view, as before below it", () => {

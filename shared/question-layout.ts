@@ -230,7 +230,8 @@ export type ReaderLayout = {
 };
 /**
  * How a wide reader lays out a page (invariant 301): a question takes its columns, a card its reply beside it, the
- * Overview two or three columns; beside a question or card, what the work waits on once it fits; any slack still wider
+ * Overview two or three columns; beside any other page (a question, a card, a PR, a task, an agent), what the work
+ * waits on once it fits; any slack still wider
  * than a pane is split either side, so no empty band is wider than one pane. Narrow (`wide` false): one column at
  * READER_TEXT_MAX, as before.
  */
@@ -238,8 +239,9 @@ export function readerLayout(page: ReaderPage, width: number, wide: boolean): Re
   const cols: 1 | 2 | 3 = wide && page === "overview" ? width >= OVERVIEW_THREE_MIN ? 3 : width >= OVERVIEW_TWO_MIN ? 2 : 1 : 1;
   const cap = page === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : page === "question" && wide ? QUESTION_ROW_MAX
     : cols === 3 ? 2 * READER_TEXT_MAX + STATE_MAX + 2 * STATE_GAP : cols === 2 ? READER_TEXT_MAX + STATE_GAP + STATE_MAX : READER_TEXT_MAX;
-  const side = wide && (page === "question" || page === "card") && width >= cap + STATE_GAP + STATE_MIN ? Math.min(STATE_MAX, width - cap - STATE_GAP) : 0;
+  // Beside a question, a card or a page of running text (a PR, a task, an agent): what the work waits on, once it fits.
+  const side = wide && cols === 1 && width >= cap + STATE_GAP + STATE_MIN ? Math.min(STATE_MAX, width - cap - STATE_GAP) : 0;
   const used = Math.min(width, cap) + (side ? STATE_GAP + side : 0);
-  const center = wide && page !== "text" && width - used > PANE_PX;
+  const center = wide && width - used > PANE_PX;
   return { cap, cols, side, used, center };
 }

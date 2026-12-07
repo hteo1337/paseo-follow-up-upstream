@@ -320,7 +320,7 @@ export function ViewR({ workspace: w, theme, compact, now, place, wide, width, h
   // Its own boundary (invariant 266): a page that throws draws one line, under the one Back on a narrow view.
   const readerBody = <CardBoundary key={sel?.key ?? openKey(open)} theme={theme} compact={compact} name={`reader:${sel?.key ?? openKey(open)}`} report={{ part: "reader", section: sel?.section ?? open.kind }}
       after={!full ? <BackButton theme={theme} compact={compact} onPress={back} /> : null}>
-    <Reader open={open} listRows={sec => listRows(index, w, theme, sec)} workspace={w} theme={theme} compact={compact} now={now} place={place} wide={wide} rows={rows} cards={index.cards} linked={index.linked} res={index.res}
+    <Reader open={open} listRows={sec => listRows(index, w, theme, sec)} workspace={w} theme={theme} compact={compact} now={now} place={place} wide={wide} rail={full} rows={rows} cards={index.cards} linked={index.linked} res={index.res}
       openAgent={openAgent} browserReady={browserReady} parts={parts} onAnswered={advance} onChip={onChip} onPick={(o) => { const r = index.rows.find(x => openKey(x.open) === openKey(o)) ?? null; pick(r, o); }}
       back={readerBack}
       nav={!full ? { prev: at > 0 ? () => step(-1) : null, next: at < index.rows.length - 1 ? () => step(1) : null, where: sel?.open.kind === "found" ? `${SECTION_LABEL.resources} · found` : sel && sectionLabel ? `${sectionLabel} · ${walkAt!.at} of ${walkAt!.of}` : open.kind === "list" ? `${SECTION_LABEL[open.section]} · all` : open.kind === "prs-all" ? "Pull requests · all" : "Overview" } : null}
@@ -702,11 +702,12 @@ function resourceMenu(res: NonNullable<Row["res"]>, hasUrl: boolean): RowMenuIte
   ];
 }
 
-function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide, rows, cards, linked, res, openAgent, browserReady, parts, onAnswered, onPick, onChip, back, nav, position }: {
+function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide, rail, rows, cards, linked, res, openAgent, browserReady, parts, onAnswered, onPick, onChip, back, nav, position }: {
   /** A section's whole list, for "N more" (the tab's capped sections and the panel's Needs you). */ listRows: (s: IndexSection) => Row[];
   open: Open; workspace: Workspace; theme: Theme; compact: boolean; now: number; place: ViewPlace; wide: boolean; rows: readonly InboxRow[];
   cards: Index["cards"]; linked: Index["linked"]; res: Index["res"]; openAgent?: (id: string) => void; browserReady: boolean; parts: ReaderParts;
   onAnswered: () => void; onPick: (o: Open) => void;
+  /** The index is on screen beside the reader (the wide tab's column, or the side panel's). */ rail: boolean;
   /** A Needs-you chip pressed on the Overview's next ask: answered in place, as on its index row. */ onChip: OnChip;
   /** The view's one Back (invariant 270): one step of its history; null at the start of the tab (the overview). */
   back: (() => void) | null;
@@ -937,7 +938,7 @@ function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide
         {top ? <View style={{ marginHorizontal: compact ? -8 : -6 }}><IndexRow row={top} selected={false} theme={theme} compact={compact} lines={2} onPress={() => onPick(top.open)} onChip={onChip} /></View>
           : <Text style={t.meta}>Nothing needs you right now</Text>}
       </View>;
-      const state = <WorkspaceState w={w} now={now} hold={hold} fix={fix} agents={listRows("agents")} mainId={main?.agentId ?? null} theme={theme} compact={compact} onPick={onPick} />;
+      const state = <WorkspaceState w={w} now={now} hold={hold} fix={fix} agents={listRows("agents")} mainId={main?.agentId ?? null} theme={theme} compact={compact} onPick={onPick} rail={rail} />;
       // The main agent's state beside its header ("compacting", "idle · 2h"): its row moved out of the PR column.
       const mainBusy = main ? main.state.kind === "working" || main.state.kind === "compacting" : false;
       const talk = main && <><View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 2 }}>
@@ -964,20 +965,26 @@ function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide
       <IconButton icon="ChevronUp" label="Previous" disabled={!nav.prev} onPress={() => nav.prev?.()} theme={theme} compact={compact} />
       <IconButton icon="ChevronDown" label="Next" disabled={!nav.next} onPress={() => nav.next?.()} theme={theme} compact={compact} />
     </View>}
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: back && !nav ? 8 : compact ? 16 : 22, paddingBottom: 32 }}>
+    {/* The reader's content width, measured on the scroll view (never on the content it sizes). */}
+    <ScrollView onLayout={e => { const next = Math.round(e.nativeEvent.layout.width) - 2 * pad; if (Math.abs(next - readerW) > 1) setReaderW(next); }} style={{ flex: 1 }}
+      contentContainerStyle={{ paddingHorizontal: pad, paddingTop: back && !nav ? 8 : compact ? 16 : 22, paddingBottom: 32 }}>
+      {/* Centred on a wide reader, Back stays at the content's left edge, never at the reader's. */}
+      <View style={lay.center ? { width: lay.used, alignSelf: "center" } : undefined}>
       {back && !nav && <BackButton theme={theme} compact={compact} onPress={back} top />}
       {/* Cards read at full width; everything else keeps a readable measure. */}
       {/* The item open here is the selected one, so its Remove x shows without hover, as on Home's detail pane and Catch
           up's card (dismissing-anything-in-needs-you-sends-the-agent-nothing). */}
       {/* Wide screens (invariant 301): a question takes its columns (shared/question-layout.ts), a card reads up to
           READER_CARD_MAX, and running text keeps READER_TEXT_MAX. */}
-      <DismissReveal.Provider value="always"><View onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - readerW) > 1) setReaderW(next); }} style={{ width: "100%", flexDirection: "row", alignItems: "flex-start", justifyContent: lay.center ? "center" : "flex-start", gap: STATE_GAP }}>
+      <DismissReveal.Provider value="always"><View style={{ width: "100%", flexDirection: "row", alignItems: "flex-start", gap: STATE_GAP }}>
         <View style={{ flex: 1, minWidth: 0, maxWidth: lay.cap }}>{body}</View>
         {/* A very wide reader: what the work waits on beside the question or card, the Overview's own column. */}
         {lay.side > 0 && <View style={{ width: lay.side, paddingTop: 2 }}>
-          <WorkspaceState w={w} now={now} hold={hold} fix={fix} agents={listRows("agents")} mainId={w.mainAgentId} theme={theme} compact={compact} onPick={onPick} />
+          <WorkspaceState w={w} now={now} hold={hold} fix={fix} agents={listRows("agents")} mainId={w.mainAgentId} theme={theme} compact={compact} onPick={onPick}
+            current={open.kind === "pr" ? open.key : open.kind === "agent" || open.kind === "subagents" ? open.id : null} prs={open.kind !== "stack" && open.kind !== "prs-all"} rail={rail} />
         </View>}
       </View></DismissReveal.Provider>
+      </View>
     </ScrollView>
   </View>;
 }
@@ -987,18 +994,23 @@ function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide
  * rows grouped and opened in place; a queued fix; then the agents at work. The Overview's second column, and on a very
  * wide reader the same column beside an open question or card.
  */
-function WorkspaceState({ w, now, hold, fix, agents, mainId, theme, compact, onPick }: {
+function WorkspaceState({ w, now, hold, fix, agents, mainId, theme, compact, onPick, current = null, prs = true, rail = false }: {
   w: Workspace; now: number; hold: string | null; fix: QueuedFix | null; agents: readonly Row[]; mainId: string | null; theme: Theme; compact: boolean; onPick: (o: Open) => void;
+  /** The PR or agent the reader shows beside it: its row reads as the one on screen. */ current?: string | null;
+  /** The PRs too; a page that is itself the PR list (a stack, All pull requests) shows only the agents at work. */ prs?: boolean;
+  /** The index is on screen beside the reader: its Agents section already lists them while it's open. */ rail?: boolean;
 }) {
   const c = theme.colors; const t = text(c, compact);
   const [openGroups, setOpenGroups] = useState<readonly string[]>([]);
-  const waits = overviewWaits(w, now, { hold });
+  const waits = prs ? overviewWaits(w, now, { hold }) : [];
   // The agents at work, the main agent aside (its latest message has its own place); a subagent row only under its own.
-  const working = agents.filter(r => r.icon === SPIN && r.open.kind === "agent" && r.open.id !== mainId && !r.depth);
-  if (!waits.length && !working.length && !fix) return null;
+  // Each agent shows once (invariant 301): beside an index whose Agents section is open, the agents are left to it.
+  const railAgents = useFold("view-r.agents", startsOpen("agents")).open && rail;
+  const working = railAgents ? [] : agents.filter(r => r.icon === SPIN && r.open.kind === "agent" && r.open.id !== mainId && !r.depth);
+  if (!waits.length && !working.length && !(prs && fix)) return null;
   const rung = (key: string, tone: Parameters<typeof toneColor>[1], last: boolean, label: string, onPress: () => void, children: ReactNode, expanded?: boolean) =>
-    <Pressable key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress}
-      style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", gap: 10, paddingVertical: compact ? 8 : 5, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 6, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
+    <Pressable key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} aria-selected={key === current}
+      style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", gap: 10, paddingVertical: compact ? 8 : 5, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 6, backgroundColor: key === current ? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
       <View style={{ width: 10, alignItems: "center" }}>
         <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: compact ? 6 : 5, backgroundColor: toneColor(c, tone) }} />
         {!last && <View style={{ position: "absolute", top: compact ? 18 : 17, bottom: compact ? -14 : -11, width: 1, backgroundColor: c.border }} />}
@@ -1019,13 +1031,13 @@ function WorkspaceState({ w, now, hold, fix, agents, mainId, theme, compact, onP
     if (on) r.prs.forEach((x, j) => ladder.push(<View key={x.key} style={{ paddingLeft: 20 }}>{rung(x.key, x.tone, last && j === r.prs.length - 1, `#${x.number} ${x.title}, ${x.words}`, () => onPick({ kind: "pr", key: x.key }), prLine(x, true))}</View>));
   });
   return <View style={{ gap: 18, marginBottom: 18 }}>
-    {(waits.length > 0 || !!fix) && <View>
+    {(waits.length > 0 || (prs && !!fix)) && <View>
       {waits.length > 0 && <><Text accessibilityRole="header" style={[t.section, { marginBottom: 4 }]}>{SECTION_LABEL.prs}</Text>{ladder}</>}
-      {fix && <FixQueued fix={fix} w={w} theme={theme} compact={compact} />}
+      {prs && fix && <FixQueued fix={fix} w={w} theme={theme} compact={compact} />}
     </View>}
     {working.length > 0 && <View>
       <Text accessibilityRole="header" style={[t.section, { marginBottom: 4 }]}>{SECTION_LABEL.agents}</Text>
-      <View style={{ marginHorizontal: compact ? -8 : -6 }}>{working.map(r => <IndexRow key={r.key} row={r} selected={false} theme={theme} compact={compact} onPress={() => onPick(r.open)} />)}</View>
+      <View style={{ marginHorizontal: compact ? -8 : -6 }}>{working.map(r => <IndexRow key={r.key} row={r} selected={r.open.kind === "agent" && r.open.id === current} theme={theme} compact={compact} onPress={() => onPick(r.open)} />)}</View>
     </View>}
   </View>;
 }
