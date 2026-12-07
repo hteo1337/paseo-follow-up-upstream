@@ -209,3 +209,37 @@ export function questionColumns(width: number, l: QuestionLayout): QuestionColum
  * check a question at.
  */
 export const WIDE_READERS = [2000, 2560].map(win => win - 320 - PANE_PX - 1 - 56);
+
+/** The reader's content width in a 3440 px window (an ultrawide), counted as WIDE_READERS are. */
+export const ULTRA_READER = 3440 - 320 - PANE_PX - 1 - 56;
+/** What the work waits on as a column (client/view-r.tsx WorkspaceState): its width range and the gap before it. */
+export const STATE_MIN = 340;
+export const STATE_MAX = 640;
+export const STATE_GAP = 40;
+/** The Overview's columns: from this reader width what the work waits on sits beside; from the next, the main agent too. */
+export const OVERVIEW_TWO_MIN = 1000;
+export const OVERVIEW_THREE_MIN = 1700;
+
+export type ReaderPage = "question" | "card" | "overview" | "text";
+export type ReaderLayout = {
+  /** The widest the page's own content gets. */ cap: number;
+  /** The Overview's columns. */ cols: 1 | 2 | 3;
+  /** What the work waits on beside a question or card (px), or 0. */ side: number;
+  /** The px the content uses, side column included. */ used: number;
+  /** The content sits in the middle: the slack beside it would be wider than a pane. */ center: boolean;
+};
+/**
+ * How a wide reader lays out a page (invariant 301): a question takes its columns, a card its reply beside it, the
+ * Overview two or three columns; beside a question or card, what the work waits on once it fits; any slack still wider
+ * than a pane is split either side, so no empty band is wider than one pane. Narrow (`wide` false): one column at
+ * READER_TEXT_MAX, as before.
+ */
+export function readerLayout(page: ReaderPage, width: number, wide: boolean): ReaderLayout {
+  const cols: 1 | 2 | 3 = wide && page === "overview" ? width >= OVERVIEW_THREE_MIN ? 3 : width >= OVERVIEW_TWO_MIN ? 2 : 1 : 1;
+  const cap = page === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : page === "question" && wide ? QUESTION_ROW_MAX
+    : cols === 3 ? 2 * READER_TEXT_MAX + STATE_MAX + 2 * STATE_GAP : cols === 2 ? READER_TEXT_MAX + STATE_GAP + STATE_MAX : READER_TEXT_MAX;
+  const side = wide && (page === "question" || page === "card") && width >= cap + STATE_GAP + STATE_MIN ? Math.min(STATE_MAX, width - cap - STATE_GAP) : 0;
+  const used = Math.min(width, cap) + (side ? STATE_GAP + side : 0);
+  const center = wide && page !== "text" && width - used > PANE_PX;
+  return { cap, cols, side, used, center };
+}

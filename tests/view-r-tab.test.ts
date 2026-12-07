@@ -154,7 +154,7 @@ test("270: the tab has one plain Back that follows history; Esc follows it; step
     await v.key("Escape");
     assert.match(v.words(), /Where should retry state live/, "Esc: the question before it");
     await v.key("Escape");
-    assert.match(v.words(), /things need you/, "then the overview");
+    assert.match(v.words(), /"Now: ","Writing the retry scheduler"/, "then the overview");
     assert.equal(v.backs(), 0, "at the start there is nothing to go back to");
     assert.doesNotMatch(v.words(), /Back to /, "no Back names where it goes");
   } finally { await v.done(); }
@@ -166,7 +166,7 @@ test("270: stepping between asks adds no history step", { timeout: 240_000 }, as
     await v.press("Next");
     assert.match(v.words(), /retry banner to guest shoppers/, "Next walks to Q2");
     await v.press("Back");
-    assert.match(v.words(), /things need you/, "Back skips the walk: straight to the start");
+    assert.match(v.words(), /"Now: ","Writing the retry scheduler"/, "Back skips the walk: straight to the start");
   } finally { await v.done(); }
 });
 

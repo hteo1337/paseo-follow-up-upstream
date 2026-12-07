@@ -313,13 +313,16 @@ detail pane (`place` "home"), the right side panel (`follow-up`, "panel") and a 
 The new view's reader (`client/view-r.tsx`) uses a large monitor's width in columns, never in longer lines (invariant
 301, `wide-screens-use-their-width`; the numbers live in `shared/question-layout.ts`):
 
-| Reader content width | A question | A card | Other pages |
-| --- | --- | --- | --- |
-| under 1100 (a 1440 window) | stacked, or the newspaper (a lead, then the rest beside the answers) | full width | up to 760 |
-| 1100 to 1299 (a 2000 window) | its text at 680, the answers at 440-480 beside it, the note unfolded | up to 1100, the reply box beside it | up to 760 |
-| 1300 and up (2560 and wider) | as above, plus its context in a third column (note, links, PR, More context's ask open) | as above | up to 760 |
+| Reader content width | A question | A card | The Overview | Other pages |
+| --- | --- | --- | --- | --- |
+| under 1000 (a 1440 window) | stacked, or the newspaper (a lead, then the rest beside the answers) | full width | one column | up to 760 |
+| 1000 to 1099 | as above | full width | what the work waits on beside the rest | up to 760 |
+| 1100 to 1299 (a 2000 window) | its text at 680, the answers at 440-480 beside it, the note unfolded | up to 1100, the reply box beside it | as above | up to 760 |
+| 1300 to 1699 | as above, plus its context in a third column (note, links, PR, More context's ask open) | as above | as above | up to 760 |
+| 1700 and up (2560 and wider) | as above; on an ultrawide what the work waits on beside it | as above, the same | three: the goal and next ask, what the work waits on, the main agent | up to 760 |
 
-The index beside the reader is 380 px from a 1600 px view (`indexDefaultFraction`).
+The numbers and the rule live in `readerLayout` (`shared/question-layout.ts`): slack still wider than a pane is split
+either side. The index beside the reader is 380 px from a 1600 px view (`indexDefaultFraction`).
 
 ### A card that can't be drawn
 
@@ -442,10 +445,14 @@ same sheets and actions.
   through one piece, `OptionList` and `OptionRow` (`client/option-list.tsx`, sizes in `shared/option-rows.ts`): one
   grouped list with hairline dividers, a boxed letter only with a fine pointer, 44 px rows on a phone. Cards open at full width with a reply box to
   their agent; a question's card link opens it in the reader with "Back to Q1" (`CardOpenContext`). The goal row opens
-  the overview (the goal, what the work waits on, the main agent's last messages) at any time; it is also what the
-  reader shows when nothing waits. Its "Waiting on" rows come from `overviewWaits` (`shared/overview-waits.ts`,
-  invariant 295): each PR says what it waits on and who moves it, alike rows grouped with a count, red only when
-  nobody handles it; the goal folds to two lines with Read all, with the main agent's milestone under it. A queued fix
+  the overview at any time; it is also what the reader shows when nothing waits. Its title is the goal (folded to two
+  lines with Read all) with the main agent's milestone under it ("Now: …"); then Needs you with its one count and the
+  next ask, answerable from its chips (All opens the whole list; on a wide view the index marks that ask's row as the
+  one on screen); then what the work waits on (`WorkspaceState`: each PR on a ladder of tone dots, then the agents at
+  work); then the main agent's latest message. From a 1000 px reader what the work waits on is a second column, and on
+  a very wide reader the same column sits beside an open question or card. Its PR rows come from `overviewWaits`
+  (`shared/overview-waits.ts`, invariant 295): each PR says what it waits on and who moves it, alike rows grouped with
+  a count, red only when nobody handles it. A queued fix
   says why it waits on the head, the Overview and the PR rows, in Home's Sending words (`queuedFix`): while the resource
   governor holds auto-sends, Home's hold line shows once on the Overview with Send now. `useAutoSendHold`
   (`client/send-hold.ts`) reads the hold through Home's shared `follow.usage` read, only while a fix is queued.

@@ -14748,7 +14748,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
   };
   // The Overview in the reader: it opens there when nothing needs you; else the index's goal row opens it.
   const overview = async (page, name) => {
-    if (/Waiting on/.test(await reader(page).innerText({ timeout: 5000 }).catch(() => ""))) return;
+    if (/^Now: /m.test(await reader(page).innerText({ timeout: 5000 }).catch(() => ""))) return;
     const goal = index(page).getByRole("button", { name: /^Goal: / }).first();
     if (await goal.waitFor({ timeout: 15_000 }).then(() => true, () => false)) { await goal.click({ position: { x: 48, y: 10 } }); await page.waitForTimeout(1500); }
     else log(`${name}: no goal row to open the Overview`);
@@ -14784,7 +14784,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
       if (e instanceof SVGElement && (isRedStr(e.getAttribute("stroke")) || isRedStr(cs.stroke) && cs.stroke !== "none")) props.push("icon");
       if (props.length) reds.push(`${props.join("+")}: ${label(e)}`);
     }
-    return { reds: [...new Set(reds)], rows, head, main, now, readAll: /\bRead all\b/.test(text), showLess: /\bShow less\b/.test(text), goalEnd: goalLines >= 7, goalLines, waiting: /Waiting on/i.test(text), needs: (text.match(/^[^\n]*(need you|needs you)[^\n]*/m) ?? [null])[0], page: document.body.innerText };
+    return { reds: [...new Set(reds)], rows, head, main, now, readAll: /\bRead all\b/.test(text), showLess: /\bShow less\b/.test(text), goalEnd: goalLines >= 7, goalLines, waiting: /^Now: /m.test(text), needs: (text.match(/^[^\n]*(need you|needs you)[^\n]*/m) ?? [null])[0], page: document.body.innerText };
   });
   const describe = (name, s) => {
     log(`${name}: head ${JSON.stringify(s.head)}; top ${JSON.stringify(s.needs)}; ${s.now ? JSON.stringify(s.now) : "no Now line"}; main ${JSON.stringify(s.main)}; goal ${s.goalLines} line(s), Read all ${s.readAll ? "shown" : "absent"}`);
@@ -14801,8 +14801,8 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
       ...(s.reds.length ? [`red in the view: ${s.reds.join(" | ")}`] : []),
       ...(/\b0 of \d+|\b0 of …/.test(s.head.join(" ")) ? ["the head counts \"0 of …\""] : []),
       ...(s.now === "Now: getting 2.8.0 ready for release" ? [] : ["no \"Now: getting 2.8.0 ready for release\""]),
-      ...(/compacting/i.test(s.main ?? "") ? [] : ["the main agent's line doesn't say compacting"]),
       ...(/^Nothing needs you/.test(s.needs ?? "") ? [] : [`top line ${JSON.stringify(s.needs)}`]),
+      ...(/Main agent\s*compacting/i.test(s.page ?? "") ? [] : ["the main agent's header doesn't say compacting"]),
       ...extra];
     log(`${name}: ${fails.length ? `FAIL ${fails.join("; ")}` : "PASS"}`);
   };
@@ -14810,7 +14810,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
     await shoot(`ov-tab-${theme}`, TAB, theme, async page => {
       await openTab(page); await overview(page, `ov-tab-${theme}`); await rest(page);
       const s = await state(page); describe(`ov-tab-${theme}`, s);
-      check(`ov-tab-${theme}`, s, [...(s.readAll && !s.goalEnd ? [] : ["the goal isn't folded to two lines with Read all"]), ...(await wide(page) > TAB.width ? ["scrolls sideways"] : [])]);
+      check(`ov-tab-${theme}`, s, [...(s.readAll && !s.goalEnd ? [] : ["the goal isn't folded to two lines with Read all"]), ...(await wide(page) > page.viewportSize().width ? ["scrolls sideways"] : [])]);
     });
     await shoot(`ov-tab-group-${theme}`, TAB, theme, async page => {
       await openTab(page); await overview(page, `ov-tab-group-${theme}`);
@@ -14992,7 +14992,7 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
       await shoot(`ov-held-tab-${theme}`, TAB, theme, async page => {
         await openTab(page); await overview(page, `ov-held-tab-${theme}`); await rest(page);
         const s = await state(page); describe(`ov-held-tab-${theme}`, s);
-        verdict(`ov-held-tab-${theme}`, [...headFails(s), ...overviewFails(s), ...(await wide(page) > TAB.width ? ["scrolls sideways"] : [])]);
+        verdict(`ov-held-tab-${theme}`, [...headFails(s), ...overviewFails(s), ...(await wide(page) > page.viewportSize().width ? ["scrolls sideways"] : [])]);
       });
       await shoot(`ov-held-prs-${theme}`, TAB, theme, async page => {
         await openTab(page);

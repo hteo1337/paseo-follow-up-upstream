@@ -46,7 +46,7 @@ import { emptyDraft, patchDraft, questionDraftKey, readDraft, seedDraft } from "
 import { fieldNotes, workspaceText } from "./agent-text.mjs";
 import { spinAngle, spinStart } from "./spin";
 import { questionText } from "./questions";
-import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS } from "./question-layout";
+import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS, ULTRA_READER, readerLayout } from "./question-layout";
 export { reopenViolations } from "./reopen";
 
 /**
@@ -1144,6 +1144,12 @@ export const INVARIANTS: Invariant[] = [
           if (cols.text > MEASURE_PX) return `${q.id}: its text runs ${cols.text}px wide in a ${width}px reader (measure ${MEASURE_PX})`;
           if (width - cols.used > PANE_PX) return `${q.id}: a ${width - cols.used}px empty band beside it in a ${width}px reader`;
         }
+      }
+      // The Overview, a card and a question as the reader lays them out, an ultrawide included (readerLayout).
+      for (const width of [...WIDE_READERS, ULTRA_READER]) for (const page of ["overview", "card", "question"] as const) {
+        const l = readerLayout(page, width, true);
+        const band = Math.round((width - l.used) / (l.center ? 2 : 1));
+        if (band > PANE_PX) return `the ${page} leaves a ${band}px empty band in a ${width}px reader`;
       }
       return null;
     },
