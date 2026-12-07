@@ -93,8 +93,11 @@ test("295: merged and approved PRs wait on nothing here", () => {
 test("295: one source: the Overview draws overviewWaits, never its own PR words", async () => {
   const view = await readFile(new URL("../client/view-r.tsx", import.meta.url), "utf8");
   const ov = view.slice(view.indexOf('case "overview": {'), view.indexOf("return <View style={{ flex: 1, minHeight: 0 }}>\n    {nav"));
-  assert.match(ov, /overviewWaits\(w, now, \{ hold \}\)/);
-  assert.doesNotMatch(ov, /prWord\(compactPrStatus/, "no second wording of a PR's wait");
+  // What the work waits on is one column (WorkspaceState), the Overview's and the one beside a page on a wide reader.
+  const state = view.slice(view.indexOf("function WorkspaceState("), view.indexOf("\n}\n", view.indexOf("function WorkspaceState(")));
+  assert.match(ov, /<WorkspaceState /, "the Overview draws the one column");
+  assert.match(state, /overviewWaits\(w, now, \{ hold \}\)/);
+  for (const src of [ov, state]) assert.doesNotMatch(src, /prWord\(compactPrStatus/, "no second wording of a PR's wait");
   assert.match(ov, /numberOfLines=\{goalOpen \? undefined : 2\}/, "the goal: two lines, then Read all");
 });
 
