@@ -15191,7 +15191,10 @@ async function agentInUseShots({ shoot: shootAny, call, seeded }) {
   { const d = JSON.parse(await fs.readFile(fixture, "utf8")); d[7311] = { ...d[7311], conflict: true }; await fs.writeFile(fixture, JSON.stringify(d)); }
   // Either it waits on the developer (stale) or it goes out on its own: wait for one of the two, then a little more.
   let w = null;
+  // The clock crawls, so a repair that may go out would sit inside the 60 s settle window: step it a minute each try.
+  const stepClock = async ms => { const c = JSON.parse(await fs.readFile(clockFile, "utf8")); await setDaemonClock(Math.round(c.fake + (Date.now() - c.real) * c.rate) + ms); };
   await until(() => `agent-in-use: the repair waits for you or goes out (sendWait ${JSON.stringify(w?.sendWait)}, batches ${JSON.stringify(w?.batches?.map(b => [b.state, b.tasks.map(t => t.kind)]))})`, async () => {
+    if (w?.batches?.some(b => b.state === "pending") && w.sendWait !== "stale") await stepClock(61_000);
     await call("follow.refresh", { workspaceId: ws.workspaceId });
     w = await get();
     const b = w?.batches.find(x => x.tasks.some(t => t.target?.endsWith("#7311")));
