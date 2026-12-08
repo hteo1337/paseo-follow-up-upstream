@@ -52,7 +52,7 @@ const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? 
 // What's new reinstalls the plugin as the CHANGELOG's newest stable, so it goes last: every other shot shows the version under test.
 const SHOTS = ["setup", "home", "sidebar", "panel", "questions", "pill", "pr-sheet", "phone", "linked-items", "notes-home", "notes-panel", "tasks", "tasks-sheet", "tasks-phone", "whats-new"];
 /** Opt-in review sets, never part of the README run: they seed extra workspaces of their own. */
-const REVIEW_SHOTS = ["question-block", "needs-you-chips", "closed-settled", "cards", "badges", "spinner-phase", "enter-send", "chat-section", "own-sort", "sidebar-search", "sidebar-filter-key", "menu-bounds", "outside-runs", "tasks-view", "settings-tabs", "settings-search", "dictation", "local-titles", "shortcut", "search-focus", "split", "rowchips", "needs-you-states", "own-answer", "dock-in-view", "keyboard-room", "search-wrap", "strip-wrap", "done-brief", "pick-notes", "review-mode", "deploy-check", "feeds", "put-in-chat", "sending", "pr-link", "merge-click", "reviewers-click", "catch-up", "icon", "home-keys", "more-context", "dismiss", "layout-search", "pr-scale", "paged-lists", "pr-stats-settings", "morning-brief", "older-briefs", "new", "pr-stats", "pr-stats-off", "archive", "paste-images", "attach-images", "compass", "compass-suggest", "compass-readers", "batch-churn", "scheduled-tasks", "your-questions", "now-line", "peek", "steps-md", "chat-images", "pr-now", "panel-folds", "optimistic-answers", "workspace-view", "side-panel", "question-links", "gallery", "frames", "onboarding", "setup-popup", "setup-twice", "advanced", "chat-questions", "progress", "slash-commands", "first-frame", "dialog-fit", "agent-card", "feature-switches", "switches", "md-list", "notes-after-update", "i18n", "instant-remove", "who-merges", "restart", "view-r", "view-r-panel", "view-r-resources", "daily-brief", "copy-workspace", "running-needs", "one-row", "config-options", "needs-you-rows", "person-part", "question-number", "question-layout", "task-ask", "question-answers", "send-setup", "sidebar-setup", "question-hover", "own-repos", "phone-answer", "attention", "approvals", "tasks-waiting", "updates", "stale-rows", "working-filter", "replied-open", "done-check", "activity-filter", "phone-sidebar", "read-pill", "chip-clip", "pointer-ask", "split-scroll"];
+const REVIEW_SHOTS = ["question-block", "needs-you-chips", "closed-settled", "cards", "badges", "spinner-phase", "enter-send", "chat-section", "own-sort", "sidebar-search", "sidebar-filter-key", "menu-bounds", "outside-runs", "tasks-view", "settings-tabs", "settings-search", "dictation", "local-titles", "shortcut", "search-focus", "split", "rowchips", "needs-you-states", "own-answer", "dock-in-view", "keyboard-room", "search-wrap", "strip-wrap", "done-brief", "pick-notes", "review-mode", "deploy-check", "feeds", "put-in-chat", "sending", "pr-link", "merge-click", "reviewers-click", "catch-up", "icon", "home-keys", "more-context", "dismiss", "layout-search", "pr-scale", "paged-lists", "pr-stats-settings", "morning-brief", "older-briefs", "new", "pr-stats", "pr-stats-off", "archive", "paste-images", "attach-images", "compass", "compass-suggest", "compass-readers", "batch-churn", "scheduled-tasks", "your-questions", "now-line", "peek", "steps-md", "chat-images", "pr-now", "panel-folds", "optimistic-answers", "workspace-view", "side-panel", "question-links", "gallery", "frames", "onboarding", "setup-popup", "setup-twice", "advanced", "chat-questions", "progress", "slash-commands", "first-frame", "dialog-fit", "agent-card", "feature-switches", "switches", "md-list", "notes-after-update", "i18n", "instant-remove", "who-merges", "restart", "view-r", "view-r-panel", "view-r-resources", "daily-brief", "copy-workspace", "running-needs", "one-row", "config-options", "needs-you-rows", "person-part", "question-number", "question-layout", "task-ask", "question-answers", "send-setup", "sidebar-setup", "question-hover", "own-repos", "phone-answer", "attention", "approvals", "tasks-waiting", "updates", "stale-rows", "working-filter", "replied-open", "done-check", "activity-filter", "phone-sidebar", "read-pill", "chip-clip", "pointer-ask", "split-scroll", "send-waits", "agent-in-use", "read-ack"];
 /** Pasted images and their Add image button share one harness setup (an Overseer and the fixture provider taking images). */
 const PASTE_LIKE = only => only.includes("paste-images") || only.includes("attach-images");
 const only = arg("--only") ? arg("--only").split(",").map(s => s.trim()).filter(Boolean) : SHOTS;
@@ -266,6 +266,15 @@ function pulls() {
     ...(only.includes("person-part") ? {
       280: { title: "Add the ledger migration", state: "OPEN", author: "dana", conflict: true, checks: [ok("test"), ok("lint")] },
       281: { title: "Backfill ledger rows", state: "OPEN", author: "dana", conflict: true, checks: [ok("test"), ok("lint")] },
+    } : {}),
+    // send-waits only (invariant 314): sendWaitsShots gives #7301 a conflict and #7302 a failed check after Auto-send's baseline.
+    ...(only.includes("send-waits") ? {
+      7301: { repo: "acme/greenhouse", title: "Alert when a zone stays humid", state: "OPEN", author: "dana", reviewers: ["kofi"], checks: [ok("test"), ok("lint")] },
+      7302: { repo: "acme/greenhouse", title: "Route humidity alerts to on-call", state: "OPEN", author: "dana", reviewers: ["kofi"], checks: [ok("test"), ok("lint")] },
+    } : {}),
+    // agent-in-use only: agentInUseShots gives #7311 a conflict after Auto-send's baseline.
+    ...(only.includes("agent-in-use") ? {
+      7311: { repo: "acme/orchard", title: "Warn growers before an overnight frost", state: "OPEN", author: "dana", reviewers: ["kofi"], checks: [ok("test"), ok("lint")] },
     } : {}),
     // closed-settled only (closed-prs-are-settled): an all-closed workspace and one with merged, closed and open PRs.
     ...(only.includes("closed-settled") ? {
@@ -725,6 +734,34 @@ const TASK_ASK_STATES = [
   // Seeded two days before the rest, with a one-day active window, so the workspace rests (dormant) on every build.
   { key: "ta-staging", title: "Staging sign-in", minute: -3000, prompt: "APP-219: move the staging dashboard behind the new sign-in.", flag: false,
     steps: [rpc("follow.enroll", { goal: "APP-219 Staging sign-in" }), msg("The staging dashboard is behind the new sign-in now.")] },
+];
+/**
+ * send-waits only (invariant 314, a-send-that-waits-on-you-has-its-send): one workspace with Auto-send on whose main
+ * agent the developer last messaged two days before the rest (a one-day active window), so its two repairs (a conflict
+ * on #7301, a failed check on #7302) wait on the developer. Every name and number is invented.
+ */
+const SEND_WAITS_STATES = [
+  { key: "sw-greenhouse", title: "Greenhouse humidity alerts", minute: -3000, prompt: "GH-52: alert when a greenhouse zone stays above 85% humidity for 20 minutes.", flag: false,
+    steps: [rpc("follow.enroll", { goal: "GH-52 Humidity alerts per greenhouse zone" }),
+      rpc("follow.register-pr", { repo: "acme/greenhouse", number: 7301, stack: "Humidity alerts" }),
+      rpc("follow.register-pr", { repo: "acme/greenhouse", number: 7302, stack: "Alert routing" }),
+      msg("Opened acme/greenhouse#7301 (the zone alert rule) and #7302 (routing to the on-call channel).")] },
+];
+/**
+ * agent-in-use only (a-working-agent-is-in-use): one workspace with Auto-send on whose developer last messaged its main
+ * agent about five days before the rest (past the default three-day window), while the main agent did its own work two
+ * hours ago (agentInUseShots: a follow.sync of its own, so `mainUseAt`). Every name and number is invented.
+ */
+const AGENT_IN_USE_STATES = [
+  { key: "aiu-orchard", title: "Orchard frost warnings", minute: -7000, prompt: "OR-18: warn growers when an orchard block's forecast drops below 1 °C overnight.", flag: false,
+    steps: [rpc("follow.enroll", { goal: "OR-18 Overnight frost warnings per orchard block" }),
+      rpc("follow.register-pr", { repo: "acme/orchard", number: 7311, stack: "Frost warnings" }),
+      msg("Opened acme/orchard#7311 (the overnight frost rule).")] },
+];
+/** read-ack only (invariant 315, a-read-only-item-has-one-read): one workspace whose developer asks its main agent questions. Invented. */
+const READ_ACK_STATES = [
+  { key: "ra-beehive", title: "Beehive scale sync", minute: 170, prompt: "HV-9: sync hive scale weights every 15 minutes and chart them per apiary.", flag: false,
+    steps: [rpc("follow.enroll", { goal: "HV-9 Hive scale weights per apiary" }), msg("The scale sync runs every 15 minutes; the chart groups hives by apiary.")] },
 ];
 const PERSON_PART_STATES = [
   { key: "pp-ledger", title: "Ledger migrations", minute: 164, prompt: "APP-211: move the ledger to its own tables and backfill them.", flag: false,
@@ -2330,7 +2367,7 @@ async function seed({ call, home }) {
   if (only.includes("review-mode") || only.includes("pr-link")) await call("follow.save-reviewers", { repo: "example/app", reviewers: [{ login: "ravi", name: "Ravi" }] });
   // reviewers-click: Ravi and Mina review example/app, so each PR's row reads "Add reviewers to #N: Ravi and Mina".
   if (only.includes("reviewers-click")) await call("follow.save-reviewers", { repo: "example/app", reviewers: [{ login: "ravi", name: "Ravi" }, { login: "mina", name: "Mina" }] });
-  const specs = [...WORKSPACES.filter(w => !only.includes("pr-now") || ["audit", "billing"].includes(w.key)).filter(w => !(argv.includes("--rename-fixup-review") || only.includes("local-titles")) || ["audit", "billing"].includes(w.key)), ...(only.includes("needs-you-states") || only.includes("panel-folds") || only.includes("tasks-view") || only.includes("own-answer") || only.includes("optimistic-answers") || (only.includes("keyboard-room") || only.includes("enter-send")) || only.includes("more-context") || only.includes("dismiss") || only.includes("instant-remove") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") || only.includes("tasks-waiting") || PASTE_LIKE(only) ? NEEDS_YOU_STATES : []), ...(only.includes("done-brief") ? DONE_BRIEF : []), ...(only.includes("replied-open") ? RO_STATES : []), ...(only.includes("closed-settled") ? CLOSED_SETTLED_STATES : []), ...(only.includes("pick-notes") || only.includes("optimistic-answers") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") ? PICK_NOTES : []), ...(only.includes("review-mode") || only.includes("pr-link") ? REVIEW_MODE_STATES : []), ...(only.includes("sending") ? SENDING_STATES : []), ...(only.includes("merge-click") || only.includes("dismiss") || only.includes("instant-remove") ? MERGE_CLICK_STATES : []), ...(only.includes("reviewers-click") ? REVIEWERS_CLICK_STATES : []), ...(only.includes("pr-scale") ? PR_SCALE_STATES : []), ...(only.includes("batch-churn") ? BATCH_CHURN_STATES : []), ...(only.includes("scheduled-tasks") ? SCHEDULED_STATES : []), ...(only.includes("paged-lists") ? PAGED_STATES : []), ...(only.includes("now-line") || only.includes("spinner-phase") ? NOW_LINE_STATES : []), ...(only.includes("peek") ? PEEK_STATES : []), ...(only.includes("steps-md") ? STEPS_MD_STATES : []), ...(only.includes("chat-images") ? CHAT_IMG_STATES : []), ...(only.includes("chat-section") ? RS_STATES : []), ...(only.includes("pr-now") ? PR_NOW_STATES : []), ...(only.includes("question-links") ? QL_STATES : []), ...(only.includes("chip-clip") ? CC_STATES : []), ...(only.includes("pointer-ask") ? PTR_STATES : []), ...(only.includes("split-scroll") ? SPLIT_STATES : []), ...(only.includes("progress") ? PROGRESS_STATES : []), ...(only.includes("question-block") ? QB_STATES : []), ...(only.includes("needs-you-chips") ? NYC_STATES : []), ...(only.includes("question-hover") ? [...NYC_STATES, ...QH_STATES] : []), ...(only.includes("cards") ? CARD_STATES : only.includes("instant-remove") || only.includes("feature-switches") ? CARD_STATES.slice(0, 1) : []), ...(only.includes("agent-card") ? AC_STATES : []), ...(only.includes("md-list") ? MD_LIST_STATES : []), ...(only.includes("who-merges") ? WHO_MERGES_STATES : []), ...(only.includes("view-r") ? R_STATES : []), ...(only.includes("view-r-resources") && !only.includes("view-r") ? [R_STATES[0]] : []), ...(only.includes("view-r-panel") ? RP_STATES : []), ...((only.includes("running-needs") || only.includes("working-filter")) ? RUNNING_NEEDS_STATES : []), ...(only.includes("one-row") ? ONE_ROW_STATES : []), ...(only.includes("read-pill") ? READ_PILL_STATES : []), ...(only.includes("needs-you-rows") ? [R_STATES[0], ...NEEDS_YOU_ROWS_STATES] : []), ...(only.includes("person-part") ? PERSON_PART_STATES : []), ...(only.includes("question-number") ? QN_STATES : []), ...(only.includes("question-layout") ? QL_LAYOUT_STATES : []), ...(only.includes("phone-answer") ? PA_STATES : []), ...(only.includes("task-ask") ? TASK_ASK_STATES : []), ...(only.includes("own-repos") ? [...REVIEW_MODE_STATES, ...OWN_REPOS_STATES] : []), ...(only.includes("attention") ? ATTENTION_STATES : []), ...(only.includes("approvals") ? APPROVAL_STATES : []), ...(only.includes("done-check") ? DONE_CHECK_STATES : []), ...(only.includes("stale-rows") ? STALE_ROWS_STATES : []), ...(argv.includes("--report-sheet-review") && !argv.includes("--report-sheet-before") ? REPORT_STATES : []), ...(only.includes("updates") ? [...UPDATES_STATES, ...UPDATES_SCENARIOS, ...UPDATES_VOLUME] : [])];
+  const specs = [...WORKSPACES.filter(w => !only.includes("pr-now") || ["audit", "billing"].includes(w.key)).filter(w => !(argv.includes("--rename-fixup-review") || only.includes("local-titles")) || ["audit", "billing"].includes(w.key)), ...(only.includes("needs-you-states") || only.includes("panel-folds") || only.includes("tasks-view") || only.includes("own-answer") || only.includes("optimistic-answers") || (only.includes("keyboard-room") || only.includes("enter-send")) || only.includes("more-context") || only.includes("dismiss") || only.includes("instant-remove") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") || only.includes("tasks-waiting") || PASTE_LIKE(only) ? NEEDS_YOU_STATES : []), ...(only.includes("done-brief") ? DONE_BRIEF : []), ...(only.includes("replied-open") ? RO_STATES : []), ...(only.includes("closed-settled") ? CLOSED_SETTLED_STATES : []), ...(only.includes("pick-notes") || only.includes("optimistic-answers") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") ? PICK_NOTES : []), ...(only.includes("review-mode") || only.includes("pr-link") ? REVIEW_MODE_STATES : []), ...(only.includes("sending") ? SENDING_STATES : []), ...(only.includes("merge-click") || only.includes("dismiss") || only.includes("instant-remove") ? MERGE_CLICK_STATES : []), ...(only.includes("reviewers-click") ? REVIEWERS_CLICK_STATES : []), ...(only.includes("pr-scale") ? PR_SCALE_STATES : []), ...(only.includes("batch-churn") ? BATCH_CHURN_STATES : []), ...(only.includes("scheduled-tasks") ? SCHEDULED_STATES : []), ...(only.includes("paged-lists") ? PAGED_STATES : []), ...(only.includes("now-line") || only.includes("spinner-phase") ? NOW_LINE_STATES : []), ...(only.includes("peek") ? PEEK_STATES : []), ...(only.includes("steps-md") ? STEPS_MD_STATES : []), ...(only.includes("chat-images") ? CHAT_IMG_STATES : []), ...(only.includes("chat-section") ? RS_STATES : []), ...(only.includes("pr-now") ? PR_NOW_STATES : []), ...(only.includes("question-links") ? QL_STATES : []), ...(only.includes("chip-clip") ? CC_STATES : []), ...(only.includes("pointer-ask") ? PTR_STATES : []), ...(only.includes("split-scroll") ? SPLIT_STATES : []), ...(only.includes("progress") ? PROGRESS_STATES : []), ...(only.includes("question-block") ? QB_STATES : []), ...(only.includes("needs-you-chips") ? NYC_STATES : []), ...(only.includes("question-hover") ? [...NYC_STATES, ...QH_STATES] : []), ...(only.includes("cards") ? CARD_STATES : only.includes("instant-remove") || only.includes("feature-switches") ? CARD_STATES.slice(0, 1) : []), ...(only.includes("agent-card") ? AC_STATES : []), ...(only.includes("md-list") ? MD_LIST_STATES : []), ...(only.includes("who-merges") ? WHO_MERGES_STATES : []), ...(only.includes("view-r") ? R_STATES : []), ...(only.includes("view-r-resources") && !only.includes("view-r") ? [R_STATES[0]] : []), ...(only.includes("view-r-panel") ? RP_STATES : []), ...((only.includes("running-needs") || only.includes("working-filter")) ? RUNNING_NEEDS_STATES : []), ...(only.includes("one-row") ? ONE_ROW_STATES : []), ...(only.includes("read-pill") ? READ_PILL_STATES : []), ...(only.includes("needs-you-rows") ? [R_STATES[0], ...NEEDS_YOU_ROWS_STATES] : []), ...(only.includes("person-part") ? PERSON_PART_STATES : []), ...(only.includes("question-number") ? QN_STATES : []), ...(only.includes("question-layout") ? QL_LAYOUT_STATES : []), ...(only.includes("phone-answer") ? PA_STATES : []), ...(only.includes("task-ask") ? TASK_ASK_STATES : []), ...(only.includes("send-waits") ? SEND_WAITS_STATES : []), ...(only.includes("agent-in-use") ? AGENT_IN_USE_STATES : []), ...(only.includes("read-ack") ? READ_ACK_STATES : []), ...(only.includes("own-repos") ? [...REVIEW_MODE_STATES, ...OWN_REPOS_STATES] : []), ...(only.includes("attention") ? ATTENTION_STATES : []), ...(only.includes("approvals") ? APPROVAL_STATES : []), ...(only.includes("done-check") ? DONE_CHECK_STATES : []), ...(only.includes("stale-rows") ? STALE_ROWS_STATES : []), ...(argv.includes("--report-sheet-review") && !argv.includes("--report-sheet-before") ? REPORT_STATES : []), ...(only.includes("updates") ? [...UPDATES_STATES, ...UPDATES_SCENARIOS, ...UPDATES_VOLUME] : [])];
   // running-needs draws its five rows alone.
   if ((only.includes("running-needs") || only.includes("working-filter"))) specs.splice(0, specs.length, ...specs.filter(w => RUNNING_NEEDS_STATES.includes(w)));
   if (only.includes("one-row")) specs.splice(0, specs.length, ...specs.filter(w => ONE_ROW_STATES.includes(w)));
@@ -4758,6 +4795,9 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
   if (only.includes("view-r")) await overviewHeldShots({ shoot, call, seeded });
   if (only.includes("view-r-panel")) await viewRPanelShots({ shoot, call, seeded, out });
   if (only.includes("view-r-resources")) await viewRResourcesShots({ shoot, call, seeded });
+  if (only.includes("send-waits")) await sendWaitsShots({ shoot, call, seeded });
+  if (only.includes("agent-in-use")) await agentInUseShots({ shoot, call, seeded });
+  if (only.includes("read-ack")) await readAckShots({ shoot, call, seeded });
   if (only.includes("done-check")) {
     // The workspace's Done check waits on the developer; then every agent closes (a daemon restart, as Paseo's idle
     // cleanup leaves it) and discovery records the main agent closed.
@@ -13530,7 +13570,7 @@ try {
     await fs.rename(join(bin, "gh"), join(bin, "gh-fixture"));
     await fs.writeFile(join(bin, "gh"), `#!/bin/sh\nif [ "$1" = api ] && [ "$2" = user ]; then echo '{"login":"alice-example"}'; exit 0; fi\nexec ${JSON.stringify(join(bin, "gh-fixture"))} "$@"\n`); await fs.chmod(join(bin, "gh"), 0o700);
   }
-  github = await fakeGithub({ dir: root, gh: join(bin, "gh"), ...(only.includes("own-repos") ? { owners: ["example", "acme", "dana-dev"], logins: ["dana-dev"] } : {}), ...(only.includes("pr-now") || only.includes("who-merges") || only.includes("view-r") || only.includes("view-r-panel") || only.includes("view-r-resources") || only.includes("needs-you-rows") || only.includes("updates") ? { owners: ["example", "acme", ...(only.includes("view-r") ? ["octo"] : [])] } : {}), ...(variant?.gh ? { handle: ({ path }) => path === "user" ? { status: 200, body: { login: "alice-example" } } : null } : {}) });
+  github = await fakeGithub({ dir: root, gh: join(bin, "gh"), ...(only.includes("own-repos") ? { owners: ["example", "acme", "dana-dev"], logins: ["dana-dev"] } : {}), ...(only.includes("pr-now") || only.includes("who-merges") || only.includes("view-r") || only.includes("view-r-panel") || only.includes("view-r-resources") || only.includes("needs-you-rows") || only.includes("updates") || only.includes("send-waits") || only.includes("agent-in-use") ? { owners: ["example", "acme", ...(only.includes("view-r") ? ["octo"] : [])] } : {}), ...(variant?.gh ? { handle: ({ path }) => path === "user" ? { status: 200, body: { login: "alice-example" } } : null } : {}) });
   if (variant?.gh) await fs.writeFile(join(root, "gh-auth"), `#!/bin/sh\n[ "$1" = auth ] && [ "$2" = token ] && echo fixture-token-example && exit 0\nexit 1\n`);
   // No mcpproxy for a stranger: harnessEnv's stub, which exits like a missing tool.
   const noMcpproxy = !!variant;
@@ -15016,6 +15056,297 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
   }
 }
 
+/**
+ * Read for an answer (`--only read-ack`, invariant 315, a-read-only-item-has-one-read): READ_ACK_STATES' workspace with
+ * one unread answer to a question the developer asked its main agent (follow.context-ask as the field does, then
+ * follow.context-reply as the agent answers), the new view on. Per size (1440x900 tab, 390x844 phone) and theme: the
+ * index with the answer's row (ra-<size>-index), the answer open in the reader (ra-<size>-reader), and 300 ms after
+ * pressing the reader's Read (Done on older builds; ra-<size>-pressed), then 4 s later (ra-<size>-settled). Each press
+ * reads one answer, so each size and theme asks a fresh question first. Logs the row's count around the press; fails
+ * only on horizontal overflow, so it renders older trees too.
+ */
+async function readAckShots({ shoot: shootAny, call, seeded }) {
+  const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
+  const spec = READ_ACK_STATES[0];
+  const ws = seeded.workspaces.find(w => w.key === spec.key);
+  if (!ws) throw new Error("read-ack: no workspace seeded");
+  await actPlanned(call, ws.agentId, "set_display", { values: { enable_workspace_view_beta: true } });
+  const ASKS = [
+    ["Does the sync skip a hive whose scale reports zero?", "Yes. A zero reading is treated as a dropped scale, so the hive keeps its last weight and the chart marks the gap."],
+    ["How long do we keep the raw 15-minute readings?", "Ninety days. After that only the hourly averages stay, which is what the season chart reads anyway."],
+    ["Can two apiaries share one scale gateway?", "They can. The gateway tags each reading with its hive id, so the sync files it under the right apiary."],
+    ["What happens when the gateway is offline overnight?", "It buffers up to 48 hours of readings and sends them on reconnect; the chart fills the night in once they land."],
+  ];
+  let n = 0, current = null;
+  const fresh = async () => {
+    const [text, reply] = ASKS[n++ % ASKS.length];
+    const r = (await call("follow.context-ask", { workspaceId: ws.workspaceId, ask: text, via: "field" })).request;
+    await call("follow.context-reply", { agentId: r.askedOf, requestId: r.id, text: reply });
+    await until("read-ack: the answer lands", async () => { const x = (await call("follow.context-list", { workspaceId: ws.workspaceId })).requests.find(q => q.id === r.id); return !!x?.answer || x?.state === "answered"; }, { tries: 240, every: 500 });
+    current = { id: r.id, text };
+    log(`read-ack: asked ${r.id} ${JSON.stringify(text)}`);
+  };
+  const TAB = { width: 1440, height: 900 };
+  const vis = (page, sel) => page.locator(sel).filter({ visible: true });
+  const view = (page, place) => vis(page, `[data-testid="follow-up-view-${place}"]`).first();
+  const index = page => vis(page, '[data-testid="follow-up-index"]').first();
+  const reader = page => vis(page, '[data-testid="follow-up-reader"]').first();
+  const rest = async page => { await page.mouse.move(Math.round(page.viewportSize().width / 2), 8); await page.waitForTimeout(500); };
+  const words = () => current.text.split(" ").slice(1, 5).join(" ");
+  // The answer's index row, never a chip on it (a chip's spoken name starts with what it does).
+  const rowOf = page => index(page).getByRole("button", { name: new RegExp(`^(?!(Read|Done|Reply|Mark)\\b).*${words().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i") }).first();
+  const rows = page => index(page).getByText(words(), { exact: false }).filter({ visible: true }).count();
+  const openWs = async page => {
+    const name = page.getByText(spec.title, { exact: true }).filter({ visible: true }).first();
+    if (!await name.waitFor({ timeout: 5000 }).then(() => true, () => false))
+      for (const more of await page.getByText("Show more", { exact: true }).filter({ visible: true }).all()) { await more.click().catch(() => {}); if (await name.isVisible().catch(() => false)) break; }
+    await name.click({ timeout: 30_000 }); await page.waitForTimeout(1500);
+  };
+  const open = async (page, phone) => {
+    if (phone) {
+      await openHome(page); await page.setViewportSize(PHONE);
+      const row = await homeRow(page, spec.title); await row.click(); await view(page, "home").waitFor({ timeout: 60_000 });
+    } else {
+      await page.setViewportSize(TAB); await openWs(page);
+      await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await view(page, "tab").waitFor({ timeout: 60_000 });
+    }
+    await page.waitForTimeout(2500);
+  };
+  const overflow = async (page, name) => { if (await scrollsSideways(page)) throw new Error(`read-ack: ${name} scrolls sideways`); };
+  const openAnswer = async (page, name) => {
+    const row = rowOf(page);
+    if (!await row.waitFor({ timeout: 30_000 }).then(() => true, () => false)) { log(`${name}: no answer row in the index`); return false; }
+    await row.scrollIntoViewIfNeeded(); await row.click(); await page.waitForTimeout(1500); return true;
+  };
+  for (const [size, vp, phone] of [["tab", TAB, false], ["phone", PHONE, true]]) {
+    for (const theme of ["light", "dark"]) {
+      await fresh();
+      const tag = `ra-${size}-${theme}`;
+      await shoot(`${tag}-index`, vp, theme, async page => {
+        await open(page, phone); const row = rowOf(page);
+        if (await row.waitFor({ timeout: 30_000 }).then(() => true, () => false)) await row.scrollIntoViewIfNeeded(); else log(`${tag}-index: no answer row in the index`);
+        const label = await row.getAttribute("aria-label").catch(() => null);
+        const chips = await index(page).getByRole("button", { name: /^(Read|Done)\b/ }).evaluateAll(els => els.map(e => e.getAttribute("aria-label") || e.textContent)).catch(() => []);
+        log(`${tag}-index: row ${JSON.stringify(label)}; Read/Done buttons in the index ${JSON.stringify(chips)}`);
+        await rest(page); await overflow(page, `${tag}-index`);
+      });
+      await shoot(`${tag}-reader`, vp, theme, async page => {
+        await open(page, phone); await openAnswer(page, `${tag}-reader`); await rest(page);
+        const btns = await reader(page).getByRole("button").evaluateAll(els => els.map(e => (e.innerText || e.getAttribute("aria-label") || "").trim()).filter(Boolean).slice(0, 12)).catch(() => []);
+        log(`${tag}-reader: reader buttons ${JSON.stringify(btns)}`);
+        await overflow(page, `${tag}-reader`);
+      });
+      await shoot(`${tag}-pressed`, vp, theme, async page => {
+        await open(page, phone);
+        if (!await openAnswer(page, `${tag}-pressed`)) return;
+        const read = reader(page).getByRole("button", { name: /^(Read|Done)\b/ }).first();
+        if (!await read.waitFor({ timeout: 10_000 }).then(() => true, () => false)) { log(`${tag}-pressed: no Read or Done in the reader`); return; }
+        const which = (await read.innerText().catch(() => "")).trim();
+        const before = await rows(page);
+        await read.click(); await page.waitForTimeout(300);
+        const after = await rows(page);
+        log(`${tag}-pressed: pressed ${JSON.stringify(which)}; answer rows in the index ${before} -> ${after} after 300 ms`);
+        await page.mouse.move(Math.round(page.viewportSize().width / 2), 8); await overflow(page, `${tag}-pressed`);
+      });
+      await shoot(`${tag}-settled`, vp, theme, async page => {
+        await open(page, phone); await page.waitForTimeout(2500);
+        log(`${tag}-settled: answer rows in the index ${await rows(page)}; readAt ${JSON.stringify((await call("follow.context-list", { workspaceId: ws.workspaceId })).requests.find(q => q.id === current.id)?.readAt ?? null)}`);
+        await rest(page); await overflow(page, `${tag}-settled`);
+      });
+    }
+  }
+}
+/**
+ * A working main agent is in use (`--only agent-in-use`, a-working-agent-is-in-use): AGENT_IN_USE_STATES' workspace,
+ * Auto-send on, the developer's last message about five days back (default three-day window), and a follow.sync of the
+ * main agent's own two hours back (the daemon clock set back for that call, then restored). Once Auto-send's baseline
+ * has read #7311, it conflicts: one repair. A build that counts only the developer's message keeps it waiting for you
+ * ("You haven't messaged this agent lately"); one that counts the agent's own work sends it on its own. The new view
+ * on. Light and dark: the tab at 1440x900 with the repair open in the reader beside the index (aiu-tab), and a 390x844
+ * phone on the index (aiu-phone-index) and the repair's page (aiu-phone-page). Logs the batch's state and the page's
+ * words; fails only on horizontal overflow, so it renders older trees too.
+ */
+async function agentInUseShots({ shoot: shootAny, call, seeded }) {
+  const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
+  const spec = AGENT_IN_USE_STATES[0];
+  const ws = seeded.workspaces.find(w => w.key === spec.key);
+  if (!ws) throw new Error("agent-in-use: no workspace seeded");
+  const get = async () => (await call("follow.get", { workspaceId: ws.workspaceId }))?.workspace;
+  // The main agent's own work two hours back: a sync of its own, on the clock set back for the call.
+  const clock = JSON.parse(await fs.readFile(clockFile, "utf8")); const nowFake = Math.round(clock.fake + (Date.now() - clock.real) * clock.rate);
+  await setDaemonClock(nowFake - 2 * 3600_000);
+  await call("follow.sync", { agentId: ws.agentId, summary: "Frost rule reads the hourly forecast now; tuning the threshold per block.", milestone: { now: "Tuning the frost threshold per block" } });
+  await setDaemonClock(nowFake);
+  // What the agent says when the repair reaches it.
+  const scriptsFile = join(home, "fixture-scripts.json");
+  { const scripts = JSON.parse(await fs.readFile(scriptsFile, "utf8")); scripts[`agent:${ws.agentId}`] = [msg("Rebasing acme/orchard#7311 onto main.")]; await fs.writeFile(scriptsFile, JSON.stringify(scripts)); }
+  await call("follow.control", { workspaceId: ws.workspaceId, enable_auto_sends: true });
+  let seen = null;
+  await until(() => `agent-in-use: Auto-send's baseline to read #7311 (${JSON.stringify(seen)})`, async () => {
+    await call("follow.refresh", { workspaceId: ws.workspaceId });
+    const w = await get(); seen = w?.autoSendsBaseline ?? null;
+    return !!w?.enable_auto_sends && Array.isArray(seen?.keys) && (seen.prs ?? []).some(k => k.endsWith("#7311"));
+  }, { tries: 240, every: 500 });
+  const fixture = join(home, "gh-fixture.json");
+  { const d = JSON.parse(await fs.readFile(fixture, "utf8")); d[7311] = { ...d[7311], conflict: true }; await fs.writeFile(fixture, JSON.stringify(d)); }
+  // Either it waits on the developer (stale) or it goes out on its own: wait for one of the two, then a little more.
+  let w = null;
+  await until(() => `agent-in-use: the repair waits for you or goes out (sendWait ${JSON.stringify(w?.sendWait)}, batches ${JSON.stringify(w?.batches?.map(b => [b.state, b.tasks.map(t => t.kind)]))})`, async () => {
+    await call("follow.refresh", { workspaceId: ws.workspaceId });
+    w = await get();
+    const b = w?.batches.find(x => x.tasks.some(t => t.target?.endsWith("#7311")));
+    return !!b && (b.state !== "pending" || w.sendWait === "stale");
+  }, { tries: 360, every: 500 });
+  await new Promise(r => setTimeout(r, 5000)); w = await get();
+  log(`agent-in-use: seed: auto-sends ${w.enable_auto_sends ? "on" : "off"}, sendWait ${JSON.stringify(w.sendWait ?? null)}, mainUseAt ${JSON.stringify(w.mainUseAt ?? null)} (now ${new Date(nowFake).toISOString()}), batches ${JSON.stringify(w.batches.map(b => [b.id, b.state, b.tasks.map(t => `${t.kind}:${t.target}`)]))}`);
+  await actPlanned(call, ws.agentId, "set_display", { values: { enable_workspace_view_beta: true } });
+  const TAB = { width: 1440, height: 900 };
+  const vis = (page, sel) => page.locator(sel).filter({ visible: true });
+  const view = (page, place) => vis(page, `[data-testid="follow-up-view-${place}"]`).first();
+  const index = page => vis(page, '[data-testid="follow-up-index"]').first();
+  const reader = page => vis(page, '[data-testid="follow-up-reader"]').first();
+  const rest = async page => { await page.mouse.move(Math.round(page.viewportSize().width / 2), 8); await page.waitForTimeout(500); };
+  // The repair's index row (Needs you's send, or the message out to the agent), never a chip that acts.
+  const itemRow = page => index(page).getByRole("button", { name: /^(?!.*to the main agent$)(?!#7311\b).*\b(1 repair|repair|conflict)\b/i }).first();
+  const openWs = async page => {
+    const name = page.getByText(spec.title, { exact: true }).filter({ visible: true }).first();
+    if (!await name.waitFor({ timeout: 5000 }).then(() => true, () => false))
+      for (const more of await page.getByText("Show more", { exact: true }).filter({ visible: true }).all()) { await more.click().catch(() => {}); if (await name.isVisible().catch(() => false)) break; }
+    await name.click({ timeout: 30_000 }); await page.waitForTimeout(1500);
+  };
+  const openItem = async (page, name) => {
+    const row = itemRow(page);
+    if (await row.waitFor({ timeout: 20_000 }).then(() => true, () => false)) { log(`${name}: opens ${JSON.stringify(await row.getAttribute("aria-label"))}`); await row.click(); await page.waitForTimeout(1500); return; }
+    // No repair row: the PR's own row, where the repair's state shows.
+    const pr = index(page).getByRole("button", { name: /^#7311\b/ }).first();
+    if (await pr.waitFor({ timeout: 10_000 }).then(() => true, () => false)) { log(`${name}: no repair row; opens #7311`); await pr.click(); await page.waitForTimeout(1500); }
+    else log(`${name}: no repair row and no #7311 row in the index`);
+  };
+  const openTab = async page => {
+    await page.setViewportSize(TAB); await openWs(page);
+    await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
+    await view(page, "tab").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
+  };
+  const openPhone = async page => {
+    await openHome(page); await page.setViewportSize(PHONE);
+    let row = await homeRow(page, spec.title).catch(() => null);
+    if (!row || !await row.waitFor({ timeout: 10_000 }).then(() => true, () => false)) {
+      const quiet = page.getByRole("button", { name: /^Quiet\b/ }).filter({ visible: true }).first();
+      if (await quiet.count()) { await quiet.click().catch(() => {}); await page.waitForTimeout(800); }
+      row = await homeRow(page, spec.title);
+    }
+    await row.click(); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
+  };
+  const check = async (page, name) => {
+    const words = (await reader(page).innerText({ timeout: 3000 }).catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+    log(`agent-in-use ${name}: waits for you ${/haven't messaged this agent lately/i.test(words) ? "SHOWN" : "absent"}; reader ${JSON.stringify(words)}`);
+    if (await scrollsSideways(page)) throw new Error(`agent-in-use: ${name} scrolls sideways`);
+  };
+  for (const theme of ["light", "dark"]) {
+    await shoot(`aiu-tab-${theme}`, TAB, theme, async page => { await openTab(page); await openItem(page, `aiu-tab-${theme}`); await rest(page); await check(page, `aiu-tab-${theme}`); });
+    await shoot(`aiu-phone-index-${theme}`, PHONE, theme, async page => { await openPhone(page); await check(page, `aiu-phone-index-${theme}`); });
+    await shoot(`aiu-phone-page-${theme}`, PHONE, theme, async page => { await openPhone(page); await openItem(page, `aiu-phone-page-${theme}`); await check(page, `aiu-phone-page-${theme}`); });
+  }
+  await call("follow.control", { workspaceId: ws.workspaceId, enable_auto_sends: false }).catch(() => {});
+}
+/**
+ * A send that waits on you (`--only send-waits`, invariant 314, a-send-that-waits-on-you-has-its-send): SEND_WAITS_STATES'
+ * workspace on a one-day active window (its main agent last messaged two days back, so `sendWait: "stale"`), Auto-send
+ * on, and once Auto-send's baseline has read both PRs, a conflict on #7301 and a failed check on #7302: one queued batch
+ * of 2 repairs that waits on the developer. The new view on (enable_workspace_view_beta). Light and dark: the tab at
+ * 1440x900 with the send open in the reader beside the index (sw-tab), and a 390x844 phone on the index (sw-phone-index)
+ * and on the send's page (sw-phone-page). Each shot logs whether the index row's "Send 2 repairs" chip and the page's
+ * Send button show; it fails only on horizontal overflow, so it runs on older trees too (the before renders).
+ */
+async function sendWaitsShots({ shoot: shootAny, call, seeded }) {
+  const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
+  const spec = SEND_WAITS_STATES[0];
+  const ws = seeded.workspaces.find(w => w.key === spec.key);
+  if (!ws) throw new Error("send-waits: no workspace seeded");
+  const get = async () => (await call("follow.get", { workspaceId: ws.workspaceId }))?.workspace;
+  // The window first, so Auto-send never sends: the main agent's last message (minute -3000) is outside one day.
+  await call("follow.set-follow-settings", { activeWindowDays: 1 });
+  await call("follow.control", { workspaceId: ws.workspaceId, enable_auto_sends: true });
+  let seen = null;
+  await until(() => `send-waits: Auto-send's baseline to read #7301 and #7302 (${JSON.stringify(seen)})`, async () => {
+    await call("follow.refresh", { workspaceId: ws.workspaceId });
+    const w = await get(); seen = w?.autoSendsBaseline ?? null;
+    return !!w?.enable_auto_sends && Array.isArray(seen?.keys) && [7301, 7302].every(n => (seen.prs ?? []).some(k => k.endsWith(`#${n}`)));
+  }, { tries: 240, every: 500 });
+  const fixture = join(home, "gh-fixture.json");
+  { const d = JSON.parse(await fs.readFile(fixture, "utf8"));
+    d[7301] = { ...d[7301], conflict: true }; d[7302] = { ...d[7302], checks: [failed("test"), ok("lint")] };
+    await fs.writeFile(fixture, JSON.stringify(d)); }
+  let batch = null, w = null;
+  await until(() => `send-waits: 2 repairs queued, waiting on you (sendWait ${JSON.stringify(w?.sendWait)}, batches ${JSON.stringify(w?.batches?.map(b => [b.state, b.tasks.map(t => t.kind)]))})`, async () => {
+    await call("follow.refresh", { workspaceId: ws.workspaceId });
+    w = await get();
+    batch = w?.batches.find(b => b.state === "pending" && b.tasks.length === 2) ?? null;
+    return !!batch && w.sendWait === "stale";
+  }, { tries: 240, every: 500 });
+  log(`send-waits: seed: auto-sends ${w.enable_auto_sends ? "on" : "off"}, sendWait ${w.sendWait}, batch ${batch.id} ${batch.state} (${batch.tasks.map(t => `${t.kind}:${t.target}`).join(", ")})`);
+  await actPlanned(call, ws.agentId, "set_display", { values: { enable_workspace_view_beta: true } });
+  const TAB = { width: 1440, height: 900 };
+  const vis = (page, sel) => page.locator(sel).filter({ visible: true });
+  const view = (page, place) => vis(page, `[data-testid="follow-up-view-${place}"]`).first();
+  const index = page => vis(page, '[data-testid="follow-up-index"]').first();
+  const reader = page => vis(page, '[data-testid="follow-up-reader"]').first();
+  const rest = async page => { await page.mouse.move(Math.round(page.viewportSize().width / 2), 8); await page.waitForTimeout(500); };
+  // The send's index row, never its Send chip ("Send 2 repairs to the main agent"): pressing the chip would send.
+  const sendRow = page => index(page).getByRole("button", { name: /^(?!.*to the main agent$).*\b2 repairs\b/i }).first();
+  const openWs = async page => {
+    const name = page.getByText(spec.title, { exact: true }).filter({ visible: true }).first();
+    if (!await name.waitFor({ timeout: 5000 }).then(() => true, () => false))
+      for (const more of await page.getByText("Show more", { exact: true }).filter({ visible: true }).all()) { await more.click().catch(() => {}); if (await name.isVisible().catch(() => false)) break; }
+    await name.click({ timeout: 30_000 }); await page.waitForTimeout(1500);
+  };
+  const openSend = async (page, name) => {
+    const row = sendRow(page);
+    if (await row.waitFor({ timeout: 30_000 }).then(() => true, () => false)) { await row.click(); await page.waitForTimeout(1500); }
+    else log(`${name}: no "2 repairs" row in the index`);
+  };
+  const openTab = async page => {
+    await page.setViewportSize(TAB); await openWs(page);
+    await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
+    await view(page, "tab").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
+  };
+  const openPhone = async page => {
+    await openHome(page); await page.setViewportSize(PHONE);
+    let row = await homeRow(page, spec.title).catch(() => null);
+    if (!row || !await row.waitFor({ timeout: 10_000 }).then(() => true, () => false)) {
+      const quiet = page.getByRole("button", { name: /^Quiet\b/ }).filter({ visible: true }).first();
+      if (await quiet.count()) { await quiet.click().catch(() => {}); await page.waitForTimeout(800); }
+      row = await homeRow(page, spec.title);
+    }
+    await row.click(); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
+  };
+  const state = async page => ({
+    chip: await index(page).getByRole("button", { name: "Send 2 repairs to the main agent" }).count().catch(() => 0),
+    button: await reader(page).getByRole("button", { name: /^Send 2 repairs to / }).count().catch(() => 0),
+    why: /haven't messaged this agent lately/i.test(await reader(page).innerText({ timeout: 3000 }).catch(() => "")),
+  });
+  const check = async (page, name, want) => {
+    const s = await state(page);
+    log(`send-waits ${name}: index chip ${s.chip ? "shown" : "absent"}; page Send ${s.button ? "shown" : "absent"}; why ${s.why ? "shown" : "absent"} (${want})`);
+    if (await scrollsSideways(page)) throw new Error(`send-waits: ${name} scrolls sideways`);
+  };
+  for (const theme of ["light", "dark"]) {
+    await shoot(`sw-tab-${theme}`, TAB, theme, async page => {
+      await openTab(page); await openSend(page, `sw-tab-${theme}`); await rest(page);
+      await check(page, `sw-tab-${theme}`, "after: chip and Send; before: neither");
+    });
+    await shoot(`sw-phone-index-${theme}`, PHONE, theme, async page => {
+      await openPhone(page);
+      await sendRow(page).scrollIntoViewIfNeeded({ timeout: 30_000 }).catch(() => log(`sw-phone-index-${theme}: no "2 repairs" row`));
+      await check(page, `sw-phone-index-${theme}`, "after: chip; before: none");
+    });
+    await shoot(`sw-phone-page-${theme}`, PHONE, theme, async page => {
+      await openPhone(page); await openSend(page, `sw-phone-page-${theme}`);
+      await check(page, `sw-phone-page-${theme}`, "after: Send; before: none");
+    });
+  }
+  await call("follow.control", { workspaceId: ws.workspaceId, enable_auto_sends: false }).catch(() => {});
+}
 /**
  * Overview polish, the governor's hold (`--only view-r --shot '^ov-held'`, invariant 295, a-queued-fix-says-why-it-waits):
  * OV_HELD's workspace with Auto-send on, a conflict on #6320 that appears after Auto-send's baseline read it (so it is
