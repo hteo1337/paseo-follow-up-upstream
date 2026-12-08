@@ -19,8 +19,7 @@ import { isDismissedNeed, liveLine, needsYou, reviewersAskStands, type NeedItem 
 import { alertLive, alertNeedKey } from "./alerts";
 import { HOME_GROUPS, homeCounts, prChip, trackedGroup, type HomeModel } from "./home";
 import { CHIP_CENTRE_MARGIN, CHIP_HEIGHT, CHIP_SLOP_DOWN, TOUCH_TARGET, chipLineTop } from "./row-chips";
-import { dockTiles, INDEX_ORDER, INDEX_SPLIT, indexDefaultFraction, indexSections, MACHINERY, navBack, navGo, needsEntries, resourceRows, sectionSummary, startsOpen } from "./view-r";
-import { sideWidth } from "./split";
+import { INDEX_ORDER, indexSections, MACHINERY, navBack, navGo, needsEntries, resourceRows, sectionSummary, startsOpen } from "./view-r";
 import { withLiveStatus } from "./agent-load";
 import { freshPriorities, type Priority } from "./priorities";
 import { agentCard, automaticHold, batchView, finishLine, holdSuperseded } from "./status";
@@ -46,7 +45,7 @@ import { emptyDraft, patchDraft, questionDraftKey, readDraft, seedDraft } from "
 import { fieldNotes, workspaceText } from "./agent-text.mjs";
 import { spinAngle, spinStart } from "./spin";
 import { questionText } from "./questions";
-import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS, ULTRA_READER, readerLayout } from "./question-layout";
+import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, VIEW_WIDTHS, VIEW_TWO_MIN, VIEW_GAP, RAIL_MIN, askWidth, pageCapFor, railColumns, viewLayout } from "./question-layout";
 export { reopenViolations } from "./reopen";
 
 /**
@@ -89,13 +88,12 @@ export const INVARIANTS: Invariant[] = [
       if (order.slice(-MACHINERY.length).join() !== MACHINERY.join()) return `the machinery isn't last: ${order.join(", ")}`;
       const open = order.filter(startsOpen);
       if (open.some(s => MACHINERY.includes(s)) || open.length + MACHINERY.length !== order.length) return "the machinery doesn't start folded, or something else does";
-      const ctx = { rows: [], needs: [], cards: [], permissions: 0, brief: null };
-      const tiles = dockTiles({ prs: sectionSummary("prs", w as never, now, ctx), tasks: sectionSummary("tasks", w as never, now, ctx), resources: 1, found: 0, agents: 1, cards: 0 }).map(t => t.key as string);
-      if (tiles.join() !== order.filter(s => s !== "needs" && s !== "goal").join()) return `the dock reads ${tiles.join(", ")}, unlike the index`;
-      const dock = (resources: number, found: number) => dockTiles({ prs: sectionSummary("prs", w as never, now, ctx), tasks: sectionSummary("tasks", w as never, now, ctx), resources, found, agents: 1, cards: 0 });
-      const onlyFound = dock(0, 2)[0];
-      if (onlyFound?.key !== "resources" || onlyFound.count !== null || onlyFound.words !== "2 found") return "with nothing pinned the Resources tile isn't first reading \"2 found\"";
-      if (dock(0, 0).some(t => t.key === "resources")) return "a Resources tile with nothing pinned or found";
+      // The Overview's side column reads the same order, at every width (fu-280: the dock is gone).
+      for (const cols of [1, 2, 3, 4]) for (const page of [false, true]) {
+        const flat = railColumns(cols, page).flat();
+        const want = order.filter(s => s !== "goal" && (page || s !== "needs"));
+        if (flat.join() !== want.join()) return `the side column in ${cols} column(s) reads ${flat.join(", ")}, unlike the index`;
+      }
       return null;
     },
   },
@@ -131,11 +129,13 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "the-index-is-on-the-right-and-resizable",
-    why: "2026-12-05, the developer, on the new view in a tab: its column of Needs you, Agents, PRs, Spec and linked and Tasks sat on the left, so it read as Paseo's sidebar and then a second sidebar, and its width was fixed. The index is the right side of a ResizableSplit, its share kept per device inside INDEX_SPLIT's bounds.",
+    why: "2026-12-05, the developer, on the new view in a tab: its column of Needs you, Agents, PRs, Spec and linked and Tasks sat on the left, so it read as Paseo's sidebar and then a second sidebar, and its width was fixed. 2026-12-08 (fu-280, the rethink): the index and the reader are one layout. The workspace's sections stand on the right of the Overview or the open page, as wide as the window leaves (viewLayout), growing into more columns rather than longer rows; no divider to drag, since a page keeps its measure and the side column takes the rest.",
     check() {
-      for (const total of [900, 1100, 1440, 2200]) {
-        const side = sideWidth(indexDefaultFraction(total), total, INDEX_SPLIT.minSide, INDEX_SPLIT.minMain);
-        if (side < INDEX_SPLIT.minSide || total - side < INDEX_SPLIT.minMain) return `at ${total} px the index is ${side} px and the reader ${total - side} px`;
+      for (const width of VIEW_WIDTHS) for (const page of ["overview", "question", "card", "text"] as const) {
+        const l = viewLayout(page, width, 3);
+        if (width < VIEW_TWO_MIN && page === "overview") { if (l.rail) return `a ${width} px Overview has a side column`; continue; }
+        if (l.main + VIEW_GAP + l.rail !== width) return `the ${page} at ${width} px leaves ${width - l.main - VIEW_GAP - l.rail} px unused`;
+        if (l.rail / l.railCols < RAIL_MIN) return `the ${page} at ${width} px squeezes its side column to ${Math.round(l.rail / l.railCols)} px a column`;
       }
       return null;
     },
@@ -1132,31 +1132,27 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "wide-screens-use-their-width",
-    why: "2026-12-07 (AGENTS.md invariant 301): on a large monitor (a 2000x1050 window) the workspace view's reader was a 760 px box on the left, then a ~570 px empty band (~1100 px at 2560), and the question's context stayed folded behind More. Every render ran at 1440 or on a phone, so nobody saw it. Wide readers now give a question its columns (text at the measure, wider answers, the context beside from BESIDE_MIN), so running text keeps its measure and no band beside it is wider than a pane.",
+    why: "2026-12-07 (AGENTS.md invariant 301): on a large monitor (a 2000x1050 window) the workspace view's reader was a 760 px box on the left, then a ~570 px empty band (~1100 px at 2560), and the question's context stayed folded behind More. Every render ran at 1440 or on a phone, so nobody saw it. Wide readers now give a question its columns (text at the measure, wider answers, the context beside from BESIDE_MIN), so running text keeps its measure and no band beside it is wider than a pane. 2026-12-08 (fu-280): the band is gone too, not only narrowed: no index split and no centring; the Overview and every page fill the view, a page at its measure and the workspace's sections beside it in as many columns as fit (viewLayout).",
     check(w) {
-      // The reader's content width in a 2000 and a 2560 px window (Paseo's 320 px sidebar, the 380 px index, the padding).
+      // fu-280: the tab's content width with Paseo's sidebar open and closed, 1440 to 3440. A question on the Overview
+      // reads in its ask column, a question opened on its own at the page's width.
       for (const q of w.questions.slice(-5)) {
         const text = questionText(q.question, q.links ?? []).text.trim();
         if (!text) continue;
         const options = q.options.map(o => ({ label: o.label, consequence: o.consequence ?? null }));
-        for (const width of WIDE_READERS) {
+        for (const view of VIEW_WIDTHS) for (const width of [askWidth(viewLayout("overview", view, 2)), viewLayout("question", view, 1).main]) {
           const cols = questionColumns(width, questionLayout({ width, phone: false, text, contextLines: 2, options }));
-          if (cols.text > MEASURE_PX) return `${q.id}: its text runs ${cols.text}px wide in a ${width}px reader (measure ${MEASURE_PX})`;
-          if (width - cols.used > PANE_PX) return `${q.id}: a ${width - cols.used}px empty band beside it in a ${width}px reader`;
+          // Under WIDE_MIN a question reads as it always has (stacked, at READER_TEXT_MAX).
+          if (width >= WIDE_MIN && cols.text > MEASURE_PX) return `${q.id}: its text runs ${cols.text}px wide in a ${width}px column (measure ${MEASURE_PX})`;
+          if (width - cols.used > PANE_PX) return `${q.id}: a ${width - cols.used}px empty band beside it in a ${width}px column`;
         }
       }
-      // The Overview, a card and a question as the reader lays them out, an ultrawide included (readerLayout).
-      for (const width of [...WIDE_READERS, ULTRA_READER]) for (const page of ["overview", "card", "question"] as const) {
-        const l = readerLayout(page, width, true);
-        const band = Math.round((width - l.used) / (l.center ? 2 : 1));
-        if (band > PANE_PX) return `the ${page} leaves a ${band}px empty band in a ${width}px reader`;
-      }
-      // A page of running text (a PR, a task, an agent) at 2000 and 2560, what the work waits on beside it. Above 2560 it
-      // takes centred margins instead: nothing unrelated to the page fills them.
-      for (const width of WIDE_READERS) {
-        const l = readerLayout("text", width, true);
-        const band = Math.round((width - l.used) / (l.center ? 2 : 1));
-        if (band > PANE_PX) return `a PR, task or agent page leaves a ${band}px empty band in a ${width}px reader`;
+      // Every page fills the width: its own column at its cap, the side column the rest (no centring, no band).
+      for (const view of VIEW_WIDTHS) for (const page of ["overview", "question", "card", "text"] as const) {
+        const l = viewLayout(page, view, 3);
+        const band = view - l.main - (l.rail ? VIEW_GAP + l.rail : 0);
+        if (band > 0) return `the ${page} leaves a ${band}px empty band in a ${view}px view`;
+        if (page !== "overview" && l.main > pageCapFor(page)) return `the ${page} runs ${l.main}px wide in a ${view}px view`;
       }
       return null;
     },

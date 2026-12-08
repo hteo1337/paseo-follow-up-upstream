@@ -310,20 +310,22 @@ detail pane (`place` "home"), the right side panel (`follow-up`, "panel") and a 
 
 ### On a wide screen
 
-The new view's reader (`client/view-r.tsx`) uses a large monitor's width in columns, never in longer lines (invariant
-301, `wide-screens-use-their-width`; the numbers live in `shared/question-layout.ts`):
+The new view (`client/view-r.tsx`) uses a large monitor's width in columns, never in longer lines or centred margins
+(invariant 301, `wide-screens-use-their-width`). One layout, `viewLayout` (`shared/question-layout.ts`), from the tab's
+own content width (the window less Paseo's sidebar, if open, and the view's padding):
 
-| Reader content width | A question | A card | The Overview | A PR, task or agent page |
-| --- | --- | --- | --- | --- |
-| under 1000 (a 1440 window) | stacked, or the newspaper (a lead, then the rest beside the answers) | full width | one column | up to 760 |
-| 1000 to 1099 | as above | full width | what the work waits on beside the rest | up to 760 |
-| 1100 to 1299 (a 2000 window) | its text at 680, the answers at 440-480 beside it, the note unfolded | up to 1100, the reply box beside it | as above | 760; from 1140, what the work waits on beside it |
-| 1300 to 1699 | as above, plus its context in a third column (note, links, PR, More context's ask open) | as above | as above | as above |
-| 1700 and up (2560 and wider) | as above; on an ultrawide what the work waits on beside it | as above, the same | three: the goal and next ask, what the work waits on, the main agent | as above, centred with margins on an ultrawide |
+| Window (sidebar open) | The Overview | An opened page (a PR, a card, an agent, a task) |
+| --- | --- | --- |
+| phone, side panel, a tab under 1000 | one column: the goal, the asks, the message box, then the sections | the page, Back on top |
+| 1440 | the asks, and the sections in one 400 px column beside them | the page at its measure, the sections beside |
+| 1920 | as above, the asks wider | as above, the sections in two columns |
+| 2560 | two asks side by side; the sections in two columns | as above, three |
+| 3440 | two asks side by side; the sections in three columns | as above, four |
 
-The numbers and the rule live in `readerLayout` (`shared/question-layout.ts`): slack still wider than a pane is split
-either side, Back with it. What the work waits on lists the agents at work only while the index's Agents section is
-folded or the index isn't beside the reader, so each agent shows once. The index beside the reader is 380 px from a 1600 px view (`indexDefaultFraction`).
+A page keeps its measure (`pageCapFor`: a question `QUESTION_ROW_MAX`, a card `READER_CARD_MAX`, text
+`READER_TEXT_MAX`) and the sections take everything else, so nothing is centred and no band is empty. Beside a page the
+sections list Needs you's rows first, so every ask stays one press away. The side column's sections split into columns
+in the index's order (`railColumns`).
 
 ### A card that can't be drawn
 
@@ -387,22 +389,22 @@ the next, so the decision reads first as it does in one column. Activity and Spe
 ## The new workspace view (beta)
 
 Settings → Chats & display → **New workspace view (beta)** (Display `enable_workspace_view_beta`, default off;
-invariant 220) draws the workspace view as an index and a reader (`client/view-r.tsx`). Off, `WorkspaceView` draws as
+invariant 220) draws the workspace view as an Overview with the workspace's sections beside it (`client/view-r.tsx`). Off, `WorkspaceView` draws as
 above, unchanged. Neither key the 2.7 betas stored (`enable_new_workspace_view`, `use_previous_workspace_view`) is
 read, so an update starts with it off whatever it stored. On, `WorkspaceViewBody` returns `ViewR` with its own one-row header (`client/view-r-header.tsx`:
 ⌂ Home, the title, the status, the stack bar, Checked and ↻, Auto-send, ⋯ with Settings and the version), and keeps the
 same sheets and actions.
 
-- **The index** (on the right of the reader, from 760; invariant 269): a divider the developer drags (← → on it, Enter
-  or a double-click resets), its share kept per device (default the old column, 272-320 px by the view's width; never under 240 px). One line
-  per thing in the workspace, in one fixed order on every surface (`indexSections`, `shared/view-r.ts`, invariant 272):
-  Needs you, the goal, Resources, Cards, then the machinery, Agents, Pull requests and Tasks, which start folded
-  (`MACHINERY`, `startsOpen`). Nothing sorts them; there is one good default.
-  Every section header folds it (click or Enter), remembered per device (`useFold("view-r.<section>")`); folded, it
-  keeps its count and most urgent state in words (`sectionSummary`: "1 to fix", "a question waits", "1 working · 8
-  subagents"). Only what isn't settled shows (invariant 271): open PRs, open tasks, unsettled agents and subagents,
-  live links; counts are those. A section shows at most 5 rows, then "Show all N" (N: everything, settled included),
-  which opens the whole list in the reader (`capRows`, `unsettledRows`; the selected row stays in view).
+- **The Overview** is where the view opens, on every surface (fu-280): the goal (two lines, then Read all) with the
+  main agent's milestone under it ("Now: …"); then Needs you with its one count (invariant 224) and every ask framed and
+  answerable in place: a question is `QuestionBody` itself, a brief its card, permissions with Allow and Deny, any other
+  Needs-you item its row with its actions (`boardAsks`, the panel block's rows); several asks stand side by side when
+  there is room. Updates and Your questions follow as quiet rows; then the message box. Narrow, the sections follow
+  under it; wide, they stand on the right (invariant 269).
+- **The sections** (invariant 272): one line per thing in the workspace, in one fixed order on every surface
+  (`indexSections`, `shared/view-r.ts`): Resources, Cards, then the machinery, Agents, Pull requests and Tasks, which
+  start folded on a narrow surface (`MACHINERY`, `startsOpen`) and open on a wide one. Nothing sorts them; there is one
+  good default. A pinned Overview row tops the wide side column, highlighted while the Overview is the page.
 - **Resources** (invariant 273, `resourceRows`): one section for what the work turns on. Pinned rows, as many as there
   are, each with its kind's icon: a spec an agent or the developer set (first), then what an agent pinned with
   `link_item` or the developer pinned or added, in the order they came. What Follow-up only found (links seen in the
@@ -417,46 +419,35 @@ same sheets and actions.
   page lists each found link with Pin. Edit resources opens the Linked sheet.
 - **One Back** (invariant 270): plain "Back", one step of the view's history (a card, the question that opened it,
   the overview); Esc and ← do the same, walking rows adds no step, and only one Back is ever drawn.
-- **The side panel and a phone** (invariant 225): Needs you and a dock. The header is two short lines (the status keeps
-  every number, what waits first). Under it the dock (`Dock`, `dockTiles`, `dockRows`): five tiles in two
-  rows, in the index's order, Resources · Cards and Agents · PRs · Tasks, that never move with a count (a tile never
-  cuts its words: a row whose one-line words don't fit puts each status under its name and count, `dockOneLine`); Resources counts
-  the pinned ones, reads "Resources · 2 found" (muted) with none pinned, and is left out with nothing pinned or found. A tile opens its list in Needs you's place under the one plain Back,
-  unsettled rows first and "Show all N" in place. Then the goal on one line and
-  Needs you filling the rest (`NeedsFill`, `fitCount`): every entry that fits, then "N more". A stack row opens its PRs
-  in place; an agent row has its own Open chat. With nothing waiting, "Nothing needs you" and what is moving (running
-  agents, then PRs in checks or review, at most 5; `quietRows`), else "Nothing needs you · last activity 2h ago".
+- **The side panel and a phone** (invariant 225): the same Overview in one column, under a two-line header (the status
+  keeps every number, what waits first). No dock: the sections follow the asks.
+- **The message box** (`MessageBox`): one small box to message or ask the workspace's main agent, on the Overview; on an
+  agent's page it targets that agent, on a card the agent that showed it, on a question opened on its own the agent that asked ("About Q2: …"). Another agent is
+  reached by opening its page from Agents. It shows only in the main-area tab (`place === "tab"`), never in the side
+  panel beside an agent's chat, which has its own composer. Agents do the same with Paseo's `send_agent_prompt`.
 - **Agents** are a tree (invariant 221): an agent with unsettled subagents has a folded "N subagents" row (a closed
   subagent is settled; "Show all N" adds them) that reads
   `follow.agent-tree` when opened and shows them nested, each with its state; any of them opens in the reader. The
   "N subagents" row only folds and unfolds: the reader keeps what it shows and a click leaves the highlight where it
   was (j/k can step onto the row, Enter folds it there); the agent row above it opens the chat.
-- **Pull requests**: one row per stack ("Checkout retries · 4 PRs · 1 to fix") and one per PR outside a stack
-  (`stackRows`, the ones to fix first). A stack opens in the reader base to top, joined by a stack line, each PR with
-  its state, checks and what's queued for its agent; the header's **All** opens every stack and lone PR, merged ones
-  folded. A PR opens `PrDetail` (`client/pr-sheet.tsx`, the sheet's facts and controls inline), where each failing
-  optional check has **Add to repairs** (invariant 222).
-- **The reader** opens on the first ask on wide surfaces. A question there (`QuestionBody` `split`) is stacked, its
-  answers under it, unless it is long and the reader has room: then it is a newspaper, its first lines full width and
-  the rest of it with its context left of the options, field and Send (`questionLayout`, `shared/question-layout.ts`,
-  invariant 254; CSS floats and Pretext were weighed in PR notes: the estimate needs no measuring pass and runs on
-  phones too). `scripts/screenshots.mjs --only question-layout` renders six question shapes in every place. Narrow, a row pushes the reader with Back and ‹ ›, and a question's
-  answer foot sticks to the bottom (`footSticky`) with Later and Reply while it fits in a share of the screen
-  (`footPin`); taller, it follows the question in the scroll and only its Send row sticks. Every surface draws a question's options
-  through one piece, `OptionList` and `OptionRow` (`client/option-list.tsx`, sizes in `shared/option-rows.ts`): one
-  grouped list with hairline dividers, a boxed letter only with a fine pointer, 44 px rows on a phone. Cards open at full width with a reply box to
-  their agent; a question's card link opens it in the reader with "Back to Q1" (`CardOpenContext`). The goal row opens
-  the overview at any time; it is also what the reader shows when nothing waits. Its title is the goal (folded to two
-  lines with Read all) with the main agent's milestone under it ("Now: …"); then Needs you with its one count and the
-  next ask, answerable from its chips (All opens the whole list; on a wide view the index marks that ask's row as the
-  one on screen); then what the work waits on (`WorkspaceState`: each PR on a ladder of tone dots, then the agents at
-  work); then the main agent's latest message. From a 1000 px reader what the work waits on is a second column, and on
-  a very wide reader the same column sits beside an open question or card. Its PR rows come from `overviewWaits`
-  (`shared/overview-waits.ts`, invariant 295): each PR says what it waits on and who moves it, alike rows grouped with
-  a count, red only when nobody handles it. A queued fix
-  says why it waits on the head, the Overview and the PR rows, in Home's Sending words (`queuedFix`): while the resource
-  governor holds auto-sends, Home's hold line shows once on the Overview with Send now. `useAutoSendHold`
-  (`client/send-hold.ts`) reads the hold through Home's shared `follow.usage` read, only while a fix is queued.
+- **Pull requests** (`PrSection`, `prTree`, `prStateWord`, invariant 295): the PRs this workspace moves first, the
+  stack with the worst state on top; each stack one tree, base above top, joined by its line; each row "#N title" and
+  one state word (conflict, failing, changes requested, review comments, checks running, draft, ready, in review, fix
+  on its way, merged today), never a branch or stack name as a title. Someone else's PRs (their maintainers merge, or
+  someone else opened them) fold into "Waiting on others · N", stacks of drafts into "Held drafts · N", both last. A PR
+  merged in the last day is dimmed on its tree and then gone. The header counts open PRs; **All** opens every stack
+  and lone PR, merged ones folded. A PR opens `PrDetail` (`client/pr-sheet.tsx`, the sheet's facts and controls
+  inline), where each failing optional check has **Add to repairs** (invariant 222). A queued fix says why it waits
+  under the section (`queuedFix`), with Send now where the server would take it.
+- **Tasks**: moving first, then waiting or blocked, then parked (a pending task) folded behind Show all.
+- **A page** (a card, a PR, an agent, a task, a resource, a question opened from a card link) opens in the main area
+  with Back. A question (`QuestionBody` `split`) is stacked, its answers under it, unless it is long and has room: then
+  it is a newspaper, its first lines full width and the rest with its context left of the options, field and Send
+  (`questionLayout`, `shared/question-layout.ts`, invariant 254). `scripts/screenshots.mjs --only question-layout`
+  renders six question shapes in every place. Every surface draws a question's options through one piece, `OptionList`
+  and `OptionRow` (`client/option-list.tsx`, sizes in `shared/option-rows.ts`). A card opens at its width with the
+  message box to its agent under it; an agent's page has Open chat and the message box; there is no Chat section
+  (fu-280: the agent's latest steps and the Overview's last message are gone; the chat is one press away).
 - **Keys** (invariant 223, `keyIntent`): j/k and ↑/↓ walk the index, Enter or → move into the reader, a-e pick an
   option, ⌘↵ sends, Esc or ← go back. The header's "5 need you" and "1 to fix" select the first ask and the first PR to
   fix.

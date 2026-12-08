@@ -1,1 +1,0 @@
-- On a large monitor a pull request, task or agent page keeps a readable line with the PRs it waits on beside it, and each agent shows once.

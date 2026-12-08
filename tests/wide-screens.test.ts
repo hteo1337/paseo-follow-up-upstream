@@ -1,14 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BESIDE_MIN, CONTEXT_MAX, MEASURE_PX, PANE_PX, READER_TEXT_MAX, WIDE_FORM_MAX, WIDE_FORM_MIN, WIDE_MIN, WIDE_READERS, ULTRA_READER, OVERVIEW_TWO_MIN, STATE_MIN, questionColumns, questionLayout, readerLayout } from "../shared/question-layout";
-import { indexDefaultFraction } from "../shared/view-r";
+import { ASK_MIN, BESIDE_MIN, CONTEXT_MAX, MEASURE_PX, PANE_PX, RAIL_COL, RAIL_MIN, READER_TEXT_MAX, VIEW_GAP, VIEW_TWO_MIN, VIEW_WIDTHS, WIDE_FORM_MAX, WIDE_FORM_MIN, WIDE_MIN, askWidth, pageCapFor, questionColumns, questionLayout, railColumns, viewLayout, viewWidth } from "../shared/question-layout";
 import { INVARIANTS } from "../shared/status-invariants";
 import { workspace } from "./fixtures";
 
 // Wide screens use their width (AGENTS.md invariant 301, wide-screens-use-their-width): on a large monitor the spare
 // width goes to more columns, never to longer lines or an empty band. Fails on 2.7.0-beta.29, where the reader was a
-// 760 px box beside a 500-1000 px band and a question's context folded behind More.
+// 760 px box beside a 500-1000 px band and a question's context folded behind More. fu-280 (2026-12-08): no index split
+// and no centring: the Overview and every page fill the view, the workspace's sections in columns beside them.
+
+// A question opened on its own at 1920 and 2560 (Paseo's sidebar open): the page's own width.
+const WIDE_READERS = [viewWidth(1920, true), viewWidth(2560, true)].map(v => viewLayout("question", v, 1).main);
 
 const opt = (label: string) => ({ label, consequence: null });
 const SHORT = { text: "Merge #12 now?", options: [opt("Yes"), opt("No")] };
@@ -59,39 +62,35 @@ test("wide: 1440 and narrower read as before (the newspaper's lead, stacked shor
   assert.equal(questionColumns(1000, { kind: "stacked" }).used, READER_TEXT_MAX);
 });
 
-test("wide: the Overview, a card and a question leave no band wider than a pane, an ultrawide included", () => {
-  for (const width of [...WIDE_READERS, ULTRA_READER]) for (const page of ["overview", "card", "question"] as const) {
-    const l = readerLayout(page, width, true);
-    const band = (width - l.used) / (l.center ? 2 : 1);
-    assert.ok(band <= PANE_PX, `${page} in a ${width}px reader: a ${band}px band`);
+test("wide: the Overview and every page fill the view, sidebar open or closed, 1440 to 3440: no band, no centring", () => {
+  for (const view of VIEW_WIDTHS) for (const page of ["overview", "question", "card", "text"] as const) {
+    const l = viewLayout(page, view, 3);
+    assert.equal(view - l.main - (l.rail ? VIEW_GAP + l.rail : 0), 0, `${page} in a ${view}px view`);
+    if (page !== "overview") {
+      assert.ok(l.main <= pageCapFor(page), `${page} keeps its measure at ${view}px`);
+      assert.ok(l.rail / l.railCols >= RAIL_MIN, `${page}: side columns at least RAIL_MIN at ${view}px`);
+    }
   }
-  // The Overview: two columns from a 2000 window, three from 2560; one below OVERVIEW_TWO_MIN, as at 1440.
-  assert.deepEqual(WIDE_READERS.map(w => readerLayout("overview", w, true).cols), [2, 3]);
-  assert.equal(readerLayout("overview", OVERVIEW_TWO_MIN - 1, true).cols, 1);
-  assert.equal(readerLayout("overview", 1600, false).cols, 1, "a narrow view never splits it");
-  // What the work waits on beside a question or card: only on an ultrawide, never squeezed under STATE_MIN.
-  for (const page of ["card", "question"] as const) {
-    assert.equal(readerLayout(page, WIDE_READERS[1]!, true).side, 0, `${page}: no side column at 2560`);
-    assert.ok(readerLayout(page, ULTRA_READER, true).side >= STATE_MIN, `${page}: the side column at 3440`);
-  }
-  // A page of running text (a PR, a task, an agent) keeps its measure, with what the work waits on beside it: no band
-  // wider than a pane at 2000 and 2560. Narrow, it reads as before.
-  for (const width of WIDE_READERS) {
-    const l = readerLayout("text", width, true);
-    assert.equal(l.cap, READER_TEXT_MAX, "the text keeps its measure");
-    assert.ok(l.side >= STATE_MIN, `text in a ${width}px reader: the side column`);
-    assert.ok((width - l.used) / (l.center ? 2 : 1) <= PANE_PX, `text in a ${width}px reader: a band`);
-  }
-  // Above 2560 (an ultrawide) a running-text page keeps its measure and takes margins either side: nothing unrelated
-  // to the page is put there to fill it (2026-12-07 decision); Back moves with the centred content.
-  const ultra = readerLayout("text", ULTRA_READER, true);
-  assert.equal(ultra.center, true, "centred on an ultrawide");
-  assert.equal(ultra.cap, READER_TEXT_MAX);
-  assert.deepEqual(readerLayout("text", 1000, false), { cap: READER_TEXT_MAX, cols: 1, side: 0, used: READER_TEXT_MAX, center: false });
+  // The numbers: 1920 with the sidebar is one side column, 2560 two, 3440 three; asks two abreast from 2560.
+  const at = (win: number) => viewLayout("overview", viewWidth(win, true), 3);
+  assert.deepEqual([1440, 1920, 2560, 3440].map(w => at(w).railCols), [1, 1, 2, 3]);
+  assert.deepEqual([1440, 1920, 2560, 3440].map(w => at(w).askCols), [1, 1, 2, 2]);
+  for (const w of [2560, 3440]) assert.ok(askWidth(at(w)) >= ASK_MIN, `an ask column at ${w} is at least ASK_MIN`);
+  assert.equal(viewLayout("overview", VIEW_TWO_MIN - 1, 3).rail, 0, "narrow: the sections go under the asks");
+  assert.equal(viewLayout("overview", 2000, 1).askCols, 1, "one ask: one column, never an empty one beside it");
+  assert.equal(at(1920).rail, RAIL_COL);
+  // A running-text page at an ultrawide keeps its measure; the side column takes the rest, in up to four columns.
+  const ultra = viewLayout("text", viewWidth(3440, false), 0);
+  assert.equal(ultra.main, READER_TEXT_MAX);
+  assert.equal(ultra.railCols, 4);
 });
 
-test("wide: the index is one pane on a wide view, as before below it", () => {
-  for (const [view, px] of [[1120, 300], [1440, 320], [1680, 380], [2240, 380]] as const) assert.equal(Math.round(indexDefaultFraction(view) * view), px, `${view} px view`);
+test("wide: the side column reads in the index's order at every width, Needs you first beside a page", () => {
+  for (const cols of [1, 2, 3, 4]) {
+    assert.deepEqual(railColumns(cols, false).flat(), ["resources", "cards", "agents", "prs", "tasks"]);
+    assert.deepEqual(railColumns(cols, true).flat(), ["needs", "resources", "cards", "agents", "prs", "tasks"]);
+    assert.equal(railColumns(cols, true).length, Math.min(cols, 4));
+  }
 });
 
 test("wide: the invariant holds on the fixtures and fails on a reader that leaves a band", () => {

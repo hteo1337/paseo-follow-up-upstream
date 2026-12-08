@@ -6,10 +6,7 @@ import { dirname, join } from "node:path";
 import { createElement } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { until } from "./support/until";
-import { INDEX_SPLIT, indexDefaultFraction, navBack, navGo, sectionSummary, showAllWords, unsettledRows } from "../shared/view-r";
-import { INDEX_FRACTION_KEY, isViewKey, readIndexFraction, writeIndexFraction, type KeyValue } from "../shared/settings-nav";
-import { DISPLAY_KEYS } from "../shared/display";
-import { paneBounds, sideWidth } from "../shared/split";
+import { navBack, navGo, sectionSummary, showAllWords, unsettledRows } from "../shared/view-r";
 import { agentTree, childrenOf, descendants, type AgentInfo } from "../server/inbox";
 import { finishedLink } from "../shared/finished";
 import { inboxRowSchema } from "../shared/inbox";
@@ -21,35 +18,15 @@ import { pr, snapshot, workspace } from "./fixtures";
  * 269 the-index-is-on-the-right-and-resizable, 270 one-back-follows-history, 271 only-unsettled-by-default.
  */
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const memory = (): KeyValue => { const m = new Map<string, string>(); return { get: k => m.get(k) ?? null, set: (k, v) => { m.set(k, v); } }; };
 
 // ─── 269 ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("269: the tab's index is the right side of a ResizableSplit, the reader the main side", async () => {
+test("fu-280: the tab has no index split: the Overview or a page, and the side column sized by viewLayout", async () => {
   const src = await readFile(join(root, "client/view-r.tsx"), "utf8");
-  assert.match(src, /<ResizableSplit\b/, "the index's divider is the one resizable split (invariant 32)");
-  assert.match(src, /<IndexSplit theme=\{theme\} width=\{width\} main=\{readerBody\} side=/, "the reader is the main side and the index the side pane, which ResizableSplit draws on the right");
-  assert.match(src, /mainTestID="follow-up-reader" sideTestID="follow-up-index"/);
+  assert.doesNotMatch(src, /<ResizableSplit\b|<IndexSplit\b/, "no divider: the side column's width comes from the view's");
+  assert.match(src, /const lay = viewLayout\(pageOf\(open\), /, "one layout rule for the whole width (shared/question-layout.ts)");
+  assert.match(src, /<Rail \{\.\.\.boardProps\} cols=\{lay\.railCols\}/, "the side column splits into the layout's columns");
   assert.doesNotMatch(src, /INDEX_W\(/, "no fixed index width is left");
-});
-
-test("269: sensible bounds: the default is the old fixed column (300 px in a 1120 px view), never under 240 px, the reader keeps 420 px", () => {
-  // The view's own width: Paseo's sidebar open leaves the tab about 1120 px; the old column was 272/300/320 px by it.
-  for (const [w, px] of [[1120, 300], [1440, 320], [1000, 272], [1680, 380]] as const) assert.equal(Math.round(indexDefaultFraction(w) * w), px, `${w} px view`);
-  assert.deepEqual(paneBounds(1440, INDEX_SPLIT.minSide, INDEX_SPLIT.minMain), [240, 1020]);
-  assert.equal(sideWidth(INDEX_SPLIT.range[1], 1440, INDEX_SPLIT.minSide, INDEX_SPLIT.minMain), 720, "at most half the tab");
-  // The tab with Paseo's explorer open is about 900 px: the old 272 px column, and the reader keeps its 420 px.
-  assert.equal(sideWidth(indexDefaultFraction(900), 900, INDEX_SPLIT.minSide, INDEX_SPLIT.minMain), 272);
-});
-
-test("269: the width is remembered per device (view state), never a host setting; garbage reads the default", () => {
-  assert.ok(isViewKey(INDEX_FRACTION_KEY), "it lives in the device document with the folds");
-  assert.ok(!DISPLAY_KEYS.some(k => /index/.test(k)), "not a Display field: another device keeps its own");
-  const store = memory();
-  assert.equal(readIndexFraction(INDEX_SPLIT.range, store), undefined, "unset: the default");
-  writeIndexFraction(0.3, store);
-  assert.equal(readIndexFraction(INDEX_SPLIT.range, store), 0.3);
-  for (const bad of ["x", "0.9", "-1", ""]) { store.set(INDEX_FRACTION_KEY, bad); assert.equal(readIndexFraction(INDEX_SPLIT.range, store), undefined, bad); }
 });
 
 // ─── 270 ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -139,23 +116,22 @@ async function renderView(width: number, place: "tab" | "panel", tag: string, pa
 test("270: the tab has one plain Back that follows history; Esc follows it; stepping adds nothing", { timeout: 240_000 }, async () => {
   const v = await renderView(1440, "tab", "view-r-tab-back-wide");
   try {
-    // The first ask opens on its own: one Back, to the overview.
+    // The view opens on the Overview (fu-280): every ask whole on it, nothing to go back to.
     assert.match(v.words(), /Where should retry state live/);
-    // Pull requests is machinery: it starts folded (invariant 272), so open it first.
-    assert.doesNotMatch(v.words(), /Checkout retries/, "Pull requests starts folded");
-    await v.press(/^Pull requests, /);
-    await v.press(/^Stack Checkout retries/);
-    assert.equal(v.backs(), 1, "one Back on screen");
+    assert.match(v.words(), /"Now: ","Writing the retry scheduler"/, "the Overview's title");
+    assert.equal(v.backs(), 0, "at the start there is nothing to go back to");
+    // The side column lists the PRs as trees; a PR opens as a page with the one Back.
     await v.press(/^#2143 Show retry progress/);
-    assert.match(v.words(), /unit \(checkout\)/, "the PR is in the reader");
+    assert.match(v.words(), /unit \(checkout\)/, "the PR is on the page");
+    assert.equal(v.backs(), 1, "one Back on screen");
+    // Beside a page the side column lists Needs you's rows too: an ask stays one press away.
+    await v.press(/^Where should retry state live.*, Q1,/);
     assert.equal(v.backs(), 1);
     await v.press("Back");
-    assert.match(v.words(), /PRs, in merge order/, "Back: the stack that opened the PR");
+    assert.match(v.words(), /unit \(checkout\)/, "Back: the PR that came before");
     await v.key("Escape");
-    assert.match(v.words(), /Where should retry state live/, "Esc: the question before it");
-    await v.key("Escape");
-    assert.match(v.words(), /"Now: ","Writing the retry scheduler"/, "then the overview");
-    assert.equal(v.backs(), 0, "at the start there is nothing to go back to");
+    assert.match(v.words(), /"Now: ","Writing the retry scheduler"/, "Esc: then the Overview");
+    assert.equal(v.backs(), 0);
     assert.doesNotMatch(v.words(), /Back to /, "no Back names where it goes");
   } finally { await v.done(); }
 });
@@ -163,27 +139,26 @@ test("270: the tab has one plain Back that follows history; Esc follows it; step
 test("270: stepping between asks adds no history step", { timeout: 240_000 }, async () => {
   const v = await renderView(1440, "tab", "view-r-tab-back-step");
   try {
+    await v.press(/^#2143 Show retry progress/);
+    await v.press(/^Where should retry state live.*, Q1,/);
     await v.press("Next");
     assert.match(v.words(), /retry banner to guest shoppers/, "Next walks to Q2");
     await v.press("Back");
-    assert.match(v.words(), /"Now: ","Writing the retry scheduler"/, "Back skips the walk: straight to the start");
+    assert.match(v.words(), /unit \(checkout\)/, "Back skips the walk: straight to the PR before it");
   } finally { await v.done(); }
 });
 
-test("270: the side panel's tile list and reader share the one plain Back", { timeout: 240_000 }, async () => {
+test("270: the side panel's Overview and a page share the one plain Back", { timeout: 240_000 }, async () => {
   const v = await renderView(440, "panel", "view-r-tab-back-panel");
   try {
-    await v.press(/^PRs · /);
-    assert.equal(v.backs(), 1, "the tile's list: one plain Back, never 'Needs you N'");
-    assert.doesNotMatch(v.words(), /"Needs you",?" ?\d/, "the Back bar doesn't name Needs you");
-    await v.press(/^Stack Checkout retries/);
+    assert.equal(v.backs(), 0, "the Overview: no Back");
+    assert.match(v.words(), /Where should retry state live/, "every ask whole on it, on a narrow view too");
+    await v.press(/^Pull requests, /);
     await v.press(/^#2143 Show retry progress/);
-    assert.equal(v.backs(), 1, "the reader: one Back");
+    assert.equal(v.backs(), 1, "the page: one Back");
+    assert.doesNotMatch(v.words(), /"Needs you",?" ?\d/, "the Back bar doesn't name Needs you");
     await v.press("Back");
-    assert.equal(v.backs(), 1, "Back: the tile's list again");
-    assert.match(v.words(), /Pull requests/);
-    await v.press("Back");
-    assert.equal(v.backs(), 0, "then Needs you, with no Back");
+    assert.equal(v.backs(), 0, "Back: the Overview again");
   } finally { await v.done(); }
 });
 
@@ -228,13 +203,13 @@ test("271: section counts are what isn't settled; 'Show all N' counts everything
   assert.equal(sectionSummary("prs", workspace({ prs: [pr({ snapshot: snapshot({ state: "OPEN" }) })] }), 0, ctx).all, undefined, "nothing settled: no Show all");
 });
 
-test("271: a list shows its unsettled rows, then one 'Show all N' whenever anything is left out", () => {
+test("271: a list shows its unsettled rows, then one 'Show all' whenever anything is left out", () => {
   type R = { k: string; settled?: boolean };
   const rows: R[] = [{ k: "a" }, { k: "b", settled: true }, { k: "c" }];
   assert.deepEqual(unsettledRows(rows), { shown: [{ k: "a" }, { k: "c" }], all: 3 });
   assert.deepEqual(unsettledRows<R>([{ k: "a" }]), { shown: [{ k: "a" }], all: 0 }, "nothing left out: no Show all");
   assert.equal(unsettledRows<R>(Array.from({ length: 9 }, (_, i) => ({ k: `r${i}` })), 5).shown.length, 4, "a capped section keeps a slot for Show all");
-  assert.equal(showAllWords(531), "Show all 531");
+  assert.equal(showAllWords(531), "Show all", "history sits behind one quiet link, no big number (fu-280)");
   assert.equal(finishedLink({ statusTone: "done" }), true);
   assert.equal(finishedLink({ statusTone: "cancelled" }), true);
   assert.equal(finishedLink({ statusTone: "active" }), false);
@@ -246,8 +221,7 @@ test("271: a list shows its unsettled rows, then one 'Show all N' whenever anyth
 test("207: a working agent's row in the view draws the shared Spinner, never a still LoaderCircle", { timeout: 240_000 }, async () => {
   const v = await renderView(1440, "tab", "view-r-tab-spinner", w => ({ ...w, questions: [], taskAgents: { ...w.taskAgents, [w.mainAgentId]: { title: null, state: "working" } } }));
   try {
-    assert.doesNotMatch(v.words(), /"Main agent","Chat"[^]*"Agents"," 1","Main agent"/, "Agents starts folded (invariant 272)");
-    await v.press(/^Agents, /);
+    // A wide view's side column has room for the machinery: Agents starts open there (fu-280).
     assert.match(v.words(), /"Agents"," 1","Main agent"/, "the main agent is listed, working");
     assert.ok(v.probe.spinners > 0, "its row turns: the Spinner (the system spinner, in step)");
     assert.ok(!v.probe.icons.includes("LoaderCircle"), "no still LoaderCircle outside reduced motion");
@@ -284,7 +258,6 @@ test("287: a resource row opens the resource; one … on the row's DOM hover hol
   } finally { await v.done(); }
   const p = await renderView(390, "panel", "view-r-tab-row-menu-phone", w => w, true);
   try {
-    await p.press(/^Resources /);
     assert.ok(p.probe.presses.some(x => x.label === "Actions for Payments data model"), "touch: the … always shows");
     await p.gesture("onLongPress", /Payments data model/);
     const restore = p.lift();
@@ -302,14 +275,13 @@ test("273: a found link reads as the Linked sheet names it, never its raw key; a
     .map(([key, kind, url]) => ({ ...l.items[0]!, key: key!, kind: kind!, url: url!, title: null, why: null, origin: "extracted", by: null }))] });
   const v = await renderView(1440, "tab", "view-r-tab-found-titles", w => w, false, found);
   try {
-    await v.press(/more found/);
+    await v.press(/Found in the work/);
     assert.doesNotMatch(v.words(), /"slack:C0RISK/, "a Slack thread's key is never its title");
     assert.match(v.words(), /Slack thread/, "the Linked sheet's name for it");
   } finally { await v.done(); }
   const p = await renderView(390, "panel", "view-r-tab-found-phone", w => w, true, found);
   try {
-    await p.press(/^Resources /);
-    await p.press(/more found/);
+    await p.press(/Found in the work/);
     assert.doesNotMatch(p.words(), /Resources · \d+ of \d+/, "the found row is no resource in the step-through");
   } finally { await p.done(); }
 });
@@ -319,11 +291,10 @@ test("273: a found link reads as the Linked sheet names it, never its raw key; a
 // dismissing-anything-in-needs-you-sends-the-agent-nothing, where it shows: the item open in the reader is the selected
 // one, so its x shows without hover, as Home's detail pane and Catch up's card do. 2026-12-06, the developer on
 // 2.7.0-beta.23 with a question open in the new view: "where's the dismiss option?" (the x sat at opacity 0).
-for (const [place, width] of [["tab", 1440], ["panel", 420]] as const) test(`59: the reader's open question shows its Remove x without hover (${place}, desktop)`, { timeout: 240_000 }, async () => {
+for (const [place, width] of [["tab", 1440], ["panel", 420]] as const) test(`59: a question on the Overview shows its Remove x without hover (${place}, desktop)`, { timeout: 240_000 }, async () => {
   const v = await renderView(width, place, `view-r-dismiss-${place}`);
   try {
-    if (place === "panel") await v.press(/^Where should retry state live.*, Q1,/);
-    assert.match(v.words(), /Where should retry state live/, "a question is open in the reader");
+    assert.match(v.words(), /Where should retry state live/, "the question is up front on the Overview");
     const xs = v.probe.presses.filter(p => /^Remove Q\d+: it no longer needs you/.test(p.label ?? ""));
     assert.ok(xs.length > 0, "the open question has its x");
     for (const x of xs) assert.equal(x.style?.opacity, 1, "shown, not opacity 0 until a hover nobody knows to make");

@@ -15,6 +15,7 @@ import type { ContextRequest } from "./catch-up";
 import { unreadAnswers } from "./your-questions";
 import { shownTone } from "./overview-waits";
 import { mainClosed } from "./main-closed";
+import { whoMerges } from "./pr-workflow";
 
 /**
  * The new workspace view's pure parts (client/view-r.tsx, invariants 220-223): the index's section order, what a
@@ -52,7 +53,7 @@ export function resourceRows<T extends ResourceItem>(items: readonly T[], specSo
   return { pinned: detected ? [detected] : pinned, found, detectedSpec: detected };
 }
 /** "3 more found" (or "3 found" when nothing is pinned): the found links' one row. */
-export const foundWords = (n: number, pinned: number) => `${n} ${pinned ? "more " : ""}found`;
+export const foundWords = (_n: number, _pinned: number) => "Found in the work";
 
 /** A section header's count and the most urgent thing in it, in words, for when it is folded. */
 /** `count` is what isn't settled (invariant 271); `all` everything, settled included, when that is more. */
@@ -381,75 +382,8 @@ export function unsettledRows<T extends { settled?: boolean }>(rows: readonly T[
   const shown = live.length > cap ? live.slice(0, cap - 1) : live;
   return { shown, all: shown.length < rows.length ? rows.length : 0 };
 }
-export const showAllWords = (n: number) => `Show all ${n}`;
-
-export type DockTile = { key: "resources" | "cards" | "agents" | "prs" | "tasks"; label: string; icon: string; count: number | null; words: string | null; tone: SectionSummary["tone"]; muted: boolean };
-/**
- * The dock: five tiles in two rows, the same at any count, in the index's order (invariant 272): what you reach for
- * (Resources, Cards), then the machinery (Agents, PRs, Tasks). A tile's words are its most urgent state; plain says
- * none. Resources counts the pinned ones; none pinned, "2 found" and muted; nothing pinned or found, no tile.
- */
-export function dockTiles(s: { prs: SectionSummary; tasks: SectionSummary; resources: number; found: number; agents: number; cards: number }): DockTile[] {
-  const urgent = (x: SectionSummary) => x.tone === "plain" ? null : x.state;
-  // Resources: its pinned count; nothing pinned, "Resources · 2 found" (muted); nothing pinned or found, no tile.
-  const resources: DockTile[] = s.resources ? [{ key: "resources", label: "Resources", icon: "Pin", count: s.resources, words: null, tone: "plain", muted: false }]
-    : s.found ? [{ key: "resources", label: "Resources", icon: "Pin", count: null, words: `${s.found} found`, tone: "plain", muted: true }] : [];
-  return [
-    ...resources,
-    { key: "cards", label: "Cards", icon: "LayoutList", count: s.cards, words: null, tone: "plain", muted: false },
-    { key: "agents", label: "Agents", icon: "Bot", count: s.agents, words: null, tone: "plain", muted: false },
-    { key: "prs", label: "PRs", icon: "GitPullRequest", count: s.prs.count, words: urgent(s.prs), tone: s.prs.tone, muted: false },
-    { key: "tasks", label: "Tasks", icon: "ListChecks", count: s.tasks.count, words: urgent(s.tasks), tone: s.tasks.tone, muted: false },
-  ];
-}
-/**
- * Whether a dock row draws its tiles on one line (invariant 225, a tile never cuts its name, count or status): yes when
- * every tile's one-line words (`words`, measured px), its chrome and the gaps fit the row's width; else each tile puts
- * its status on a second line. Until both are measured (0), a phone starts at two lines and a panel at one.
- */
-export const DOCK_SLACK = 2;
-export function dockOneLine(words: readonly number[], row: number, o: { chrome: number; gap: number; compact: boolean }): boolean {
-  if (!row || !words.length || words.some(w => !w)) return !o.compact;
-  return words.reduce((n, w) => n + w + o.chrome, 0) + o.gap * (words.length - 1) + DOCK_SLACK <= row;
-}
-/** The dock's two rows: what you reach for, then the machinery (`MACHINERY`), whichever tiles there are. */
-export const dockRows = (tiles: readonly DockTile[]): [DockTile[], DockTile[]] =>
-  [tiles.filter(t => !MACHINERY.includes(t.key as IndexSection)), tiles.filter(t => MACHINERY.includes(t.key as IndexSection))];
-
-/** How many measured rows fit `box` px, keeping room for an "N more" line when not all do; unmeasured (0) draws all. */
-export function fitCount(heights: readonly number[], box: number, moreH: number): number {
-  if (!box || heights.reduce((n, h) => n + h, 0) <= box) return heights.length;
-  let y = 0; let fit = 0;
-  for (const h of heights) { if (y + h + moreH > box) break; y += h; fit++; }
-  return fit;
-}
-
-/** Nothing needs you: what is moving instead, running agents first, then PRs in checks or review, at most QUIET_CAP. */
-export const QUIET_CAP = 5;
-export const quietRows = <T>(running: readonly T[], waiting: readonly T[]): T[] => [...running, ...waiting].slice(0, QUIET_CAP);
-/** The line when nothing moves either: the last activity's age in one unit ("1h ago", never "1h 29m ago"). */
-export function lastActivityWords(at: string | null, now: number): string {
-  const ms = at ? now - Date.parse(at) : NaN;
-  if (!Number.isFinite(ms)) return "Nothing needs you";
-  const m = Math.max(0, Math.floor(ms / 60_000));
-  const age = m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 60 * 24 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
-  return `Nothing needs you · last activity ${age}`;
-}
-
-/**
- * The tab's index column (invariant 269, the-index-is-on-the-right-and-resizable): on the right, so the view isn't
- * Paseo's sidebar and then a second sidebar; its share of the width is dragged (ResizableSplit), per device. The
- * default is the old fixed column (272, 300 or 320 px by the view's width, 380 from a 1600 px view on a wide screen,
- * invariant 301, `indexDefaultFraction`); it never goes under
- * 240 px (a row keeps its title and state) and the reader keeps at least 420 px.
- */
-export const INDEX_SPLIT = { range: [0.15, 0.5] as [number, number], minSide: 240, minMain: 420 };
-/** The index's default share of a view `width` px wide: the old fixed column's width, as a share in INDEX_SPLIT's range. */
-export function indexDefaultFraction(width: number): number {
-  const px = width >= 1600 ? 380 : width >= 1400 ? 320 : width >= 1100 ? 300 : 272;
-  const [lo, hi] = INDEX_SPLIT.range;
-  return width > 0 ? Math.min(hi, Math.max(lo, px / width)) : lo;
-}
+/** A list's history link: quiet, no big number (fu-280: counts say what is live; the history sits behind one link). */
+export const showAllWords = (_n: number) => "Show all";
 
 /**
  * One Back (invariant 270, one-back-follows-history): every way into a page in the view (a row's press, a card link in
@@ -466,4 +400,63 @@ export function navGo<P>(hist: readonly P[], from: P, to: P, how: NavHow, same: 
 export function navBack<P>(hist: readonly P[], start: P): { to: P; hist: P[] } {
   if (!hist.length) return { to: start, hist: [] };
   return { to: hist[hist.length - 1]!, hist: hist.slice(0, -1) };
+}
+
+/**
+ * The Pull requests section as a tree (fu-280, Tom 2026-12-08: "the previous view displayed PRs better, it actually
+ * showed the current ones correctly, and also connections between them"). Each stack is drawn as its PRs joined base to
+ * top, never under its raw stack name; a PR outside a stack is a tree of one. Groups, in order:
+ * - moving: the open PRs this workspace is moving, worst state first, then the most recently updated;
+ * - others: PRs on another repository that no agent here registered (upstream, a registry), folded;
+ * - held: a stack (or PR) whose open PRs are all drafts, folded, last.
+ * A PR merged within MERGED_SHOWN_MS stays on its tree, dimmed ("merged today"); older merged and closed ones leave it
+ * (All pull requests lists them). The count is the open PRs, nothing else.
+ */
+export const MERGED_SHOWN_MS = 24 * 3600_000;
+export type PrTreeGroup = { key: string; kind: "moving" | "others" | "held"; prs: Pr[]; worst: PrTone; at: number };
+export type PrTree = { moving: PrTreeGroup[]; others: PrTreeGroup[]; held: PrTreeGroup[]; open: number; hidden: number };
+const TONE_RANK: PrTone[] = ["danger", "warning", "approved", "pending", "unknown", "draft", "merged", "closed"];
+/** Who opened most of the workspace's PRs: the developer, as far as the PRs say. */
+function homeAuthor(prs: readonly Pr[]): string | null {
+  const n = new Map<string, number>(); for (const p of prs) { const a = p.snapshot?.reviewers?.author; if (a) n.set(a, (n.get(a) ?? 0) + 1); }
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+/** A PR someone else moves: only its repository's maintainers can merge it, or someone else opened it. */
+const othersMove = (p: Pr, home: string | null) => whoMerges(p) === "maintainers" || (!!home && !!p.snapshot?.reviewers?.author && p.snapshot.reviewers.author !== home);
+export function prTree(prs: readonly Pr[], now: number, toneOf: (p: Pr) => PrTone = prTone): PrTree {
+  const home = homeAuthor(prs);
+  const recent = (p: Pr) => p.snapshot?.state === "MERGED" && !!p.snapshot.mergedAt && now - Date.parse(p.snapshot.mergedAt) < MERGED_SHOWN_MS;
+  const shown = prs.filter(p => p.snapshot?.state === "OPEN" || recent(p) || (!p.snapshot && !p.error));
+  const names = [...new Set(shown.map(p => p.stack))];
+  const groups = names.map((stack): PrTreeGroup => {
+    const mine = stackOrder(shown.filter(p => p.stack === stack));
+    const live = mine.filter(p => p.snapshot?.state !== "MERGED");
+    const tones = live.map(toneOf);
+    const worst = TONE_RANK.find(t => tones.includes(t)) ?? "merged";
+    // The snapshot carries no update time: the newest PR number stands in for the most recent work.
+    const at = Math.max(0, ...mine.map(p => p.number));
+    const outside = live.length > 0 && live.every(p => othersMove(p, home));
+    const held = live.length > 0 && live.every(p => !!p.snapshot?.draft);
+    return { key: `prs:${stack}`, kind: outside ? "others" : held ? "held" : "moving", prs: mine, worst, at };
+  });
+  const order = (a: PrTreeGroup, b: PrTreeGroup) => TONE_RANK.indexOf(a.worst) - TONE_RANK.indexOf(b.worst) || b.at - a.at;
+  const of = (k: PrTreeGroup["kind"]) => groups.filter(g => g.kind === k).sort(order);
+  const open = prs.filter(p => p.snapshot?.state === "OPEN").length;
+  return { moving: of("moving"), others: of("others"), held: of("held"), open, hidden: prs.length - shown.length };
+}
+/** A PR's one state word on its tree row: what is true of it now, the worst first. */
+export function prStateWord(p: Pr, now: number, tone: PrTone = prTone(p)): string {
+  const s = p.snapshot;
+  if (!s) return p.error ? "can't read" : "reading";
+  if (s.state === "MERGED") return s.mergedAt && now - Date.parse(s.mergedAt) < MERGED_SHOWN_MS ? "merged today" : "merged";
+  if (s.state === "CLOSED") return "closed";
+  // A repair already sent for it (shownTone's "pending"): the agent is on it.
+  if (tone === "pending" && prTone(p) === "danger") return "fix on its way";
+  if (s.conflict) return "conflict";
+  if (s.failedChecks?.length) return "failing";
+  if (s.reviewDecision === "CHANGES_REQUESTED") return "changes requested";
+  if (s.threads?.length) return "review comments";
+  if (s.checksRunning || s.checksPending) return "checks running";
+  if (s.draft) return "draft";
+  return s.reviewDecision === "APPROVED" ? "ready" : s.otherFailedChecks?.length ? "optional check failing" : "in review";
 }

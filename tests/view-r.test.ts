@@ -273,7 +273,7 @@ test("273 one-resources-section: pinned rows first, found ones behind one row, a
   const many = Array.from({ length: 9 }, (_, n) => item(`https://docs.example.com/${n}`, "registered", 1));
   assert.equal(resourceRows(many, null).pinned.length, 9);
   assert.deepEqual(resourceRows([], null), { pinned: [], found: [], detectedSpec: null });
-  assert.equal(foundWords(3, 2), "3 more found"); assert.equal(foundWords(1, 0), "1 found");
+  assert.equal(foundWords(3, 2), "Found in the work", "no big number on history (fu-280)");
 });
 
 test("281/282 the view's update: a root agent's news flag (newest), a declared Done in the agent's words; an ask flag is never an update", () => {
@@ -294,8 +294,8 @@ test("281 the view's heading: 'Needs you N' over asks; an update alone titles th
   // Both places that head the block (the tab's index section and the side panel's fill) read the helper, and neither
   // counts the update row as an ask.
   const src = await readFile(new URL("../client/view-r.tsx", import.meta.url), "utf8");
-  assert.equal(src.match(/needsHeading\(/g)?.length, 2);
-  assert.match(src, /const asks = all\.filter\(r => r\.open\.kind !== "questions" && !isUpdateRow\(r\)\)/);
+  assert.equal(src.match(/needsHeading\(/g)?.length, 2, "the side column's section and the Overview");
+  assert.match(src, /const boardAsks = \(index: Index\) => index\.rows\.filter\(r => r\.section === "needs" && r\.open\.kind !== "questions" && !isUpdateRow\(r\)\)/);
 });
 
 test("news-is-not-an-ask (281): the reader walks the asks and counts an update apart", () => {

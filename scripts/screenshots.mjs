@@ -285,13 +285,15 @@ function pulls() {
     // merged, approved (Merge waits), failing required check (the repair), draft. Guest receipts: in review, and a
     // conflict. And one PR outside a stack whose only failure is an optional check (e2e (visual)), for Add to repairs.
     ...(only.includes("view-r") || only.includes("view-r-resources") || only.includes("needs-you-rows") ? {
-      2141: { repo: "acme/storefront", title: "Retry policy for declined card payments", state: "MERGED", author: "dana", checks: [ok("test"), ok("lint")] },
+      2141: { repo: "acme/storefront", title: "Retry policy for declined card payments", state: "MERGED", mergedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), author: "dana", checks: [ok("test"), ok("lint")] },
       2142: { repo: "acme/storefront", title: "Idempotency keys for payment retries", state: "OPEN", author: "dana", base: "branch-2141", approved: true, reviewed: ["ravi"], checks: [ok("test"), ok("lint")] },
       2143: { repo: "acme/storefront", title: "Show retry progress on the order page", state: "OPEN", author: "dana", base: "branch-2142", reviewers: ["ravi"], checks: [failed("unit (checkout)"), ok("lint")] },
       2144: { repo: "acme/storefront", title: "Retry scheduler and spike alerts", state: "OPEN", author: "dana", base: "branch-2143", draft: true, checks: [running("test"), ok("lint")] },
       2151: { repo: "acme/storefront", title: "Send the guest receipt after the retry settles", state: "OPEN", author: "dana", reviewers: ["kofi"], checks: [ok("test"), ok("lint")] },
       2152: { repo: "acme/storefront", title: "Retry line on the guest receipt", state: "OPEN", author: "dana", base: "branch-2151", conflict: true, reviewers: ["kofi"], checks: [ok("test"), ok("lint")] },
       2160: { repo: "acme/storefront", title: "Log decline codes at info level", state: "OPEN", author: "dana", reviewers: ["ravi"], checks: [ok("test"), ok("lint"), failed("e2e (visual)")] },
+      // fu-280: someone else's PR the work waits on (the SDK's decline codes), for the PR section's folded group.
+      88: { repo: "acme/payments-sdk", title: "Expose decline codes on PaymentError", state: "OPEN", author: "lee", reviewers: ["mira"], checks: [ok("test")] },
     } : {}),
     ...(only.includes("view-r-panel") ? rpPrs() : {}),
     // view-r's ov-* shots (invariant 295): OV_STATES' release workspace.
@@ -1867,6 +1869,7 @@ const R_STATES = [
     steps: [
       ...[2141, 2142, 2143, 2144].map((number, i, all) => rpc("follow.register-pr", { repo: "acme/storefront", number, stack: "Checkout retries", ...(i ? { parentNumber: all[i - 1] } : {}) })),
       rpc("follow.register-pr", { repo: "acme/storefront", number: 2160, stack: "Decline logging" }),
+      rpc("follow.register-pr", { repo: "acme/payments-sdk", number: 88, stack: "SDK decline codes" }),
       ...[2151, 2152].map((number, i, all) => rpc("follow.register-pr", { repo: "acme/storefront", number, stack: "Guest receipts", ...(i ? { parentNumber: all[i - 1] } : {}) })),
       rpc("follow.obligation", { title: "Write the retry runbook for support", status: "done", evidence: "docs/runbooks/payment-retries.md, reviewed by support's lead." }),
       rpc("follow.obligation", { title: "Run the idempotency-key backfill after #2142 deploys", status: "waiting", afterPrs: ["acme/storefront#2142"] }),
@@ -15246,6 +15249,60 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
   const questionRow = n => new RegExp(`, Q${n}(,|$)`);
   const pickRow = async (page, name) => { await unfold(page, name); await index(page).getByRole("button", { name }).first().click({ position: { x: 48, y: 10 } }); await page.waitForTimeout(1500); };
   const into = async (page, row) => { await unfold(page, row); await index(page).getByRole("button", { name: row }).first().evaluate(el => el.scrollIntoView({ block: "center" })); };
+  // R_ONLY=compare (fu-280): the previous view (the default) and the new one side by side on this one workspace, at
+  // every size: 1440, 1920, 2560 and 3440 with Paseo's sidebar open and closed, the side panel and the phone. The new
+  // view also on each page it opens: the Overview, a question, a card, a PR, an agent and a stack. COMPARE_THEMES picks
+  // the themes (default light).
+  if (process.env.R_ONLY === "compare") {
+    const shootC = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { noWide: true, init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
+    const SIZES = [[1440, 900], [1920, 1080], [2560, 1440], [3440, 1440]].map(([width, height]) => ({ width, height }));
+    const tabAt = async (page, vp, closed) => {
+      await page.setViewportSize(vp); await openWs(page);
+      await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
+      await view(page, "tab").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
+      if (closed) { await page.keyboard.press("Control+b"); await page.waitForTimeout(800); }
+    };
+    // fu-280's design: the Overview is the landing page with the sections on its right (the index is gone), so a page
+    // opens from the side column's rows; a question is answered on the Overview itself.
+    const PAGES = {
+      land: null,
+      card: async page => { await pickRow(page, /^Retries per hour/); },
+      pr: async page => { await pickRow(page, /^#2160/); },
+      agent: async page => { await pickRow(page, /^Main agent/); },
+      // The previous view's Pull requests card, for the PR section side by side (the same seed).
+      prs: async page => { const h = page.getByText(/^Pull requests/).filter({ visible: true }).first(); if (await h.count()) { await h.evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(800); } },
+    };
+    // COMPARE_SET=after: the lean set (a shot costs ~3 min): every width's landing, sidebar closed at 2560 and 3440, a
+    // card, a PR and an agent at 1920 and 3440, the previous view's PR card at 1920, dark at 2560, panel and phone.
+    const at = w => SIZES.find(v => v.width === w);
+    const plan = process.env.COMPARE_SET === "after" ? [
+      ...[1440, 1920, 2560, 3440].map(w => ["on", w, false, "land", "light"]),
+      ["on", 2560, true, "land", "light"], ["on", 3440, true, "land", "light"],
+      ...[1920, 3440].flatMap(w => ["card", "pr", "agent"].map(pg => ["on", w, false, pg, "light"])),
+      ["off", 1920, false, "prs", "light"], ["on", 2560, false, "land", "dark"],
+    ] : (process.env.COMPARE_THEMES ?? "light").split(",").flatMap(theme => ["off", "on"].flatMap(setting => SIZES.flatMap(vp => [false, true].flatMap(closed =>
+      Object.keys(PAGES).filter(pg => setting === "on" ? pg !== "prs" : pg === "land").map(pg => [setting, vp.width, closed, pg, theme])))));
+    const pageNames = (process.env.COMPARE_PAGES ?? Object.keys(PAGES).join(",")).split(",");
+    let current = null;
+    for (const [setting, width, closed, p, theme] of plan) {
+      if (!pageNames.includes(p)) continue;
+      if (current !== setting) { await setView(setting === "on"); current = setting; }
+      const vp = at(width);
+      const name = `cmp-${setting}-${width}${closed ? "-nosb" : ""}-${p}-${theme}`;
+      await shootC(name, vp, theme, async page => { await tabAt(page, vp, closed); if (PAGES[p]) await PAGES[p](page); await rest(page); await sideways(page, name); });
+    }
+    for (const setting of process.env.COMPARE_SET === "after" ? ["on"] : ["off", "on"]) {
+      await setView(setting === "on");
+      for (const theme of process.env.COMPARE_SET === "after" ? ["light", "dark"] : ["light"]) {
+        await shootC(`cmp-${setting}-panel-${theme}`, TAB, theme, async page => { await openPanel(page); await rest(page); });
+        await shootC(`cmp-${setting}-phone-${theme}`, PHONE, theme, async page => { await openPhone(page); });
+      }
+      // The phone's Overview past its asks: the sections under them.
+      if (setting === "on") await shootC(`cmp-on-phone-sections-light`, PHONE, "light", async page => { await openPhone(page); await index(page).getByRole("button", { name: /^Pull requests/ }).first().evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(600); });
+    }
+    await setView(false);
+    return;
+  }
   // 0. After an update from a 2.7 beta (invariant 220, new-view-is-an-opt-in-beta): the Display document with both
   // of the betas' keys saying "new view" (enable_new_workspace_view on, use_previous_workspace_view off). Neither is
   // read, so the tab and the phone open on the previous view; the beta switch in Settings is off.

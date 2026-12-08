@@ -40,7 +40,7 @@ test("278: the tab publishes what it shows; the panel's pick waits until a tab t
 test("278: the panel's column reuses the index, highlights the tab's row and sends picks; it answers no keys", async () => {
   const view = await src("client/view-r.tsx");
   assert.match(view, /if \(column\) \{/, "the panel's column mode");
-  const col = view.slice(view.indexOf("if (column) {"), view.indexOf("// The tab: the reader, then the index"));
+  const col = view.slice(view.indexOf("if (column) {"), view.indexOf("// While the side panel shows the column"));
   assert.match(col, /<IndexList index=\{index\} selected=\{tabShows\}/, "the same IndexList, not a fork, with the tab's row selected");
   assert.match(col, /tabLink\.pick\(w\.id/, "a press opens the row in the tab's reader");
   assert.match(col, /testID="follow-up-panel-column"/);
@@ -55,8 +55,8 @@ test("278: the tab drops its column only while the panel's column is on screen, 
   assert.match(view, /const full = wide \|\| columnShown;/, "a narrow tab beside the column reads like a wide one");
   assert.match(view, /const tab = place === "tab" && full;/, "a narrow tab beside the column publishes and takes picks too");
   assert.match(view, /useIndexRows\(w, theme, now, rows, full \|\| column,/, "the tab's rows match the panel's, so a pick names the same row");
-  assert.match(view, /else if \(!selKey && full && needs\.length && !opened\)/, "handed over, a narrow tab opens Needs you's first item (or the last opened)");
-  assert.match(view, /if \(columnShown\) return [^\n]*\n[^\n]*\{top\}\n[^\n]*\{header\}\n[^\n]*\{reader\}/, "the reader alone at any width");
+  assert.doesNotMatch(view, /else if \(!selKey && full && needs\.length && !opened\)/, "handed over, a tab opens on the Overview like any other (fu-280)");
+  assert.match(view, /if \(columnShown\) return [^\n]*\n[^\n]*\{top\}\n[^\n]*\{header\}\n[^\n]*\{main\}/, "the Overview or the page alone at any width");
   assert.match(view, /narrowOpen: wide \? narrowOpen : true/, "a pick on a narrow tab opens its reader, so the panel hiding leaves the reader with its Back to the index");
   assert.match(view, /if \(tab\) tabLink\.publish\(w\.id, shownKey\)/, "the tab says which row its reader shows");
   assert.match(view, /tabLink\.take\(w\.id, tabPick\)/, "the tab takes the panel's pick");

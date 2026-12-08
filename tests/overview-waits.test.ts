@@ -90,15 +90,14 @@ test("295: merged and approved PRs wait on nothing here", () => {
   assert.deepEqual(overviewWaits(workspace({ repo: "acme/shop", prs: [m, a] }), clock), []);
 });
 
-test("295: one source: the Overview draws overviewWaits, never its own PR words", async () => {
+test("295: one source: the board's PR rows say one state word each, from prStateWord over the handled tone", async () => {
   const view = await readFile(new URL("../client/view-r.tsx", import.meta.url), "utf8");
-  const ov = view.slice(view.indexOf('case "overview": {'), view.indexOf("return <View style={{ flex: 1, minHeight: 0 }}>\n    {nav"));
-  // What the work waits on is one column (WorkspaceState), the Overview's and the one beside a page on a wide reader.
-  const state = view.slice(view.indexOf("function WorkspaceState("), view.indexOf("\n}\n", view.indexOf("function WorkspaceState(")));
-  assert.match(ov, /<WorkspaceState /, "the Overview draws the one column");
-  assert.match(state, /overviewWaits\(w, now, \{ hold \}\)/);
-  for (const src of [ov, state]) assert.doesNotMatch(src, /prWord\(compactPrStatus/, "no second wording of a PR's wait");
-  assert.match(ov, /numberOfLines=\{goalOpen \? undefined : 2\}/, "the goal: two lines, then Read all");
+  const board = view.slice(view.indexOf("function Board("), view.indexOf("function Rail("));
+  const prs = view.slice(view.indexOf("function PrSection("), view.indexOf("\n}\n", view.indexOf("function PrSection(")));
+  assert.match(prs, /prTree\(w\.prs, now, p => shownTone\(p, w, now\)\)/, "red only when unhandled, the same test as the head");
+  assert.match(prs, /prStateWord\(/, "one state word per PR, from one function");
+  for (const src of [board, prs]) assert.doesNotMatch(src, /prWord\(compactPrStatus/, "no second wording of a PR's state");
+  assert.match(board, /numberOfLines=\{goalOpen \? undefined : 2\}/, "the goal: two lines, then Read all");
 });
 
 test("295: the head's PR count is whole or left out: never '0 of …', never cut", async () => {
@@ -148,8 +147,7 @@ test("295: the head, the PR rows and the overview draw the queued fix from one s
   assert.match(hook, /sharedRead\("follow\.usage"/, "one shared read with Home's meters, never a second poll of its own");
   assert.match(head, /queuedFix\(w, now, hold\)/, "the head (tab, side panel, phone) reads the same answer");
   assert.match(head, /queued\.line/, "the head says the fix is queued and why");
-  assert.match(view, /queuedFix\(w, now, hold\)/, "the overview and the PR rows read the same answer");
-  assert.match(view, /overviewWaits\(w, now, \{ hold \}\)/);
+  assert.match(view, /queuedFix\(w, now, hold\)/, "the PR section and the PR page read the same answer");
   assert.match(view, /fix\.hold/, "the machine-wide reason, once");
   assert.match(view, /SendFixNow/, "Send now where the server would take it");
 });

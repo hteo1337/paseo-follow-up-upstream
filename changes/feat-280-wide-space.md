@@ -1,0 +1,1 @@
+- The new workspace view opens on one Overview with every question answerable right there; on a large monitor your pull requests, agents and tasks fill the space beside it in columns, and one small box messages the agent.

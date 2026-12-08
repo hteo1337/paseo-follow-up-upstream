@@ -182,7 +182,7 @@ export function estFormHeight(width: number, options: readonly LayoutOption[]): 
   return cards + 50 + 2 * SEND_ROW;
 }
 
-/** The index's width beside the reader on a wide screen (shared/view-r.ts indexDefaultFraction): one pane. */
+/** One pane's width: the widest empty band a wide layout may leave beside a question (invariant 301). */
 export const PANE_PX = 380;
 export type QuestionColumns = { text: number; form: number; context: number; used: number };
 /**
@@ -204,44 +204,59 @@ export function questionColumns(width: number, l: QuestionLayout): QuestionColum
 }
 
 /**
- * The reader's content width (px) in a 2000 and a 2560 px window: the window less Paseo's 320 px sidebar, the 380 px
- * index and its divider, and the reader's 28 px padding each side. What invariant 301 and tests/wide-screens.test.ts
- * check a question at.
+ * The new view's whole width (fu-280, invariant 301): one layout for the tab, from its own content width. There is no
+ * separate index: the Overview is the page you land on, every open ask answerable on it, and the workspace's sections
+ * (Resources, Cards, Pull requests, Agents, Tasks) stand in a side column that grows into more columns as the view
+ * widens. An opened page (a PR, a card, an agent, a question on its own) keeps its measure and the side column takes
+ * the rest, so nothing is centred and no band is left empty.
+ *
+ * - Under VIEW_TWO_MIN the Overview is one column (the sections under the asks); a page keeps a RAIL_MIN side column.
+ * - From VIEW_TWO_MIN the Overview gives the side column about 42 % in RAIL_COL columns (1 to 3) and the asks the rest,
+ *   in ASK_MIN columns side by side when there are several.
+ * - A page takes its cap (pageCapFor) and the side column everything else, in RAIL_MIN columns (1 to 4).
  */
-export const WIDE_READERS = [2000, 2560].map(win => win - 320 - PANE_PX - 1 - 56);
-
-/** The reader's content width in a 3440 px window (an ultrawide), counted as WIDE_READERS are. */
-export const ULTRA_READER = 3440 - 320 - PANE_PX - 1 - 56;
-/** What the work waits on as a column (client/view-r.tsx WorkspaceState): its width range and the gap before it. */
-export const STATE_MIN = 340;
-export const STATE_MAX = 640;
-export const STATE_GAP = 40;
-/** The Overview's columns: from this reader width what the work waits on sits beside; from the next, the main agent too. */
-export const OVERVIEW_TWO_MIN = 1000;
-export const OVERVIEW_THREE_MIN = 1700;
-
-export type ReaderPage = "question" | "card" | "overview" | "text";
-export type ReaderLayout = {
-  /** The widest the page's own content gets. */ cap: number;
-  /** The Overview's columns. */ cols: 1 | 2 | 3;
-  /** What the work waits on beside a question or card (px), or 0. */ side: number;
-  /** The px the content uses, side column included. */ used: number;
-  /** The content sits in the middle: the slack beside it would be wider than a pane. */ center: boolean;
+export const VIEW_TWO_MIN = 1000;
+export const RAIL_COL = 400;
+export const RAIL_MIN = 340;
+export const VIEW_GAP = 32;
+export const ASK_MIN = 620;
+export const RAIL_COLS_MAX = 4;
+export type ViewPage = "overview" | "question" | "card" | "text";
+export type ViewLayout = {
+  /** The page's (or the asks') width, px. */ main: number;
+  /** The Overview's asks side by side. */ askCols: number;
+  /** The side column's width and how many columns it splits into; 0 when the sections sit under the asks. */ rail: number; railCols: number;
 };
-/**
- * How a wide reader lays out a page (invariant 301): a question takes its columns, a card its reply beside it, the
- * Overview two or three columns; beside any other page (a question, a card, a PR, a task, an agent), what the work
- * waits on once it fits; any slack still wider
- * than a pane is split either side, so no empty band is wider than one pane. Narrow (`wide` false): one column at
- * READER_TEXT_MAX, as before.
- */
-export function readerLayout(page: ReaderPage, width: number, wide: boolean): ReaderLayout {
-  const cols: 1 | 2 | 3 = wide && page === "overview" ? width >= OVERVIEW_THREE_MIN ? 3 : width >= OVERVIEW_TWO_MIN ? 2 : 1 : 1;
-  const cap = page === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : page === "question" && wide ? QUESTION_ROW_MAX
-    : cols === 3 ? 2 * READER_TEXT_MAX + STATE_MAX + 2 * STATE_GAP : cols === 2 ? READER_TEXT_MAX + STATE_GAP + STATE_MAX : READER_TEXT_MAX;
-  // Beside a question, a card or a page of running text (a PR, a task, an agent): what the work waits on, once it fits.
-  const side = wide && cols === 1 && width >= cap + STATE_GAP + STATE_MIN ? Math.min(STATE_MAX, width - cap - STATE_GAP) : 0;
-  const used = Math.min(width, cap) + (side ? STATE_GAP + side : 0);
-  const center = wide && width - used > PANE_PX;
-  return { cap, cols, side, used, center };
+/** The widest a page reads: a question with its columns, a card with its charts, running text at READER_TEXT_MAX. */
+export const pageCapFor = (page: Exclude<ViewPage, "overview">) => page === "question" ? QUESTION_ROW_MAX : page === "card" ? READER_CARD_MAX : READER_TEXT_MAX;
+const fit = (width: number, col: number, max: number) => Math.max(1, Math.min(max, Math.floor((width + VIEW_GAP) / (col + VIEW_GAP))));
+export function viewLayout(page: ViewPage, width: number, asks: number): ViewLayout {
+  if (page === "overview") {
+    if (width < VIEW_TWO_MIN) return { main: width, askCols: 1, rail: 0, railCols: 0 };
+    const railCols = fit(width * 0.42, RAIL_COL, 3);
+    const rail = railCols * RAIL_COL + (railCols - 1) * VIEW_GAP;
+    const main = width - rail - VIEW_GAP;
+    return { main, askCols: asks >= 2 ? fit(main, ASK_MIN, asks) : 1, rail, railCols };
+  }
+  const main = Math.max(0, Math.min(pageCapFor(page), width - RAIL_MIN - VIEW_GAP));
+  const rail = width - main - VIEW_GAP;
+  return { main, askCols: 1, rail, railCols: fit(rail, RAIL_MIN, RAIL_COLS_MAX) };
 }
+/** The tab's content width in a window: Paseo's 320 px sidebar (or none, closed) and the view's 28 px padding each side plus the 16 px divider gutter. */
+export const viewWidth = (win: number, sidebar: boolean) => win - (sidebar ? 320 : 0) - 2 * 28 - 16;
+/** The windows invariant 301 and tests/wide-screens.test.ts check, each with Paseo's sidebar open and closed. */
+export const VIEW_WINDOWS = [1440, 1920, 2560, 3440] as const;
+export const VIEW_WIDTHS = VIEW_WINDOWS.flatMap(win => [viewWidth(win, true), viewWidth(win, false)]);
+/** One ask's width on the Overview: its share of the asks' width. */
+export const askWidth = (l: ViewLayout) => Math.floor((l.main - (l.askCols - 1) * VIEW_GAP) / l.askCols);
+/** The side column's sections in each of its columns, in the one order (invariant 272); a page adds Needs you's rows first. */
+export type RailSection = "needs" | "resources" | "cards" | "prs" | "agents" | "tasks";
+export function railColumns(cols: number, page: boolean): RailSection[][] {
+  const rest: RailSection[][] = cols <= 1 ? [["resources", "cards", "agents", "prs", "tasks"]] : cols === 2 ? [["resources", "cards", "agents"], ["prs", "tasks"]] : [["resources", "cards"], ["agents", "prs"], ["tasks"]];
+  if (!page) return rest;
+  if (cols <= 1) return [["needs", ...rest[0]!]];
+  if (cols === 2) return [["needs", ...rest[0]!], rest[1]!];
+  if (cols === 3) return [["needs", ...rest[0]!], ...rest.slice(1)];
+  return [["needs"], ...rest];
+}
+
