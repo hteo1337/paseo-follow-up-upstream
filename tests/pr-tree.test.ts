@@ -53,6 +53,11 @@ test("fu-280: each row says one state word, the worst first; a merged PR says me
   assert.equal(prStateWord(p21!, clock, "pending"), "fix on its way", "a fix in hand reads as on its way, never red");
   assert.equal(prStateWord(mk(50, "x", { reviewDecision: "APPROVED" }), clock), "ready");
   assert.equal(prStateWord(pr({ snapshot: null, error: null }), clock), "reading");
+  // As the previous view's rows say them: a draft with checks running is a draft; an optional failure beats waiting checks.
+  assert.equal(prStateWord(mk(51, "x", { draft: true, checksRunning: true }), clock), "draft");
+  assert.equal(prStateWord(mk(52, "x", { otherFailedChecks: ["e2e"], checksPending: true } as never), clock), "optional check failing");
+  assert.equal(prStateWord(mk(53, "x", { checksPending: true, checksRunning: false } as never), clock), "checks not started");
+  assert.equal(prStateWord(mk(54, "x", { checksRunning: true } as never), clock), "checks running");
 });
 
 test("fu-280: a row's title is the PR's own, never a branch or stack name", async () => {

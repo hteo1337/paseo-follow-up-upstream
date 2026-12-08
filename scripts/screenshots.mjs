@@ -14916,9 +14916,15 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
   };
   // The Overview in the reader: it opens there when nothing needs you; else the index's goal row opens it.
   const overview = async (page, name) => {
-    if (/^Now: /m.test(await reader(page).innerText({ timeout: 5000 }).catch(() => ""))) return;
-    const goal = index(page).getByRole("button", { name: /^Goal: / }).first();
-    if (await goal.waitFor({ timeout: 15_000 }).then(() => true, () => false)) { await goal.click({ position: { x: 48, y: 10 } }); await page.waitForTimeout(1500); }
+    // fu-280: the view opens on the Overview; from a page, the side column's pinned Overview row goes back to it. Then
+    // the Pull requests section open (it starts folded on a narrow surface), where the PR rows are.
+    const board = page.locator('[data-testid="follow-up-overview"]').filter({ visible: true }).first();
+    if (!await board.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
+      const row = page.locator('[data-testid="follow-up-overview-row"]').filter({ visible: true }).first();
+      if (await row.count()) { await row.click(); await page.waitForTimeout(1500); } else log(`${name}: not on the Overview and no Overview row`);
+    }
+    const prHead = page.locator('[data-testid="follow-up-prs"]').filter({ visible: true }).first().locator('[aria-expanded="false"]').first();
+    if (await prHead.count() && /^Pull requests/i.test((await prHead.getAttribute("aria-label").catch(() => "")) ?? "")) { await prHead.click(); await page.waitForTimeout(600); }
     else log(`${name}: no goal row to open the Overview`);
   };
   // What is on screen: the Waiting-on rows (text, red or not), the goal's lines, Now, the main agent's line, Read all,
@@ -14926,10 +14932,13 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
   const state = async page => page.evaluate(() => {
     const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     const red = el => [el, ...el.querySelectorAll("*")].some(e => { const m = getComputedStyle(e).color.match(/\d+/g); if (!m || !(e.textContent ?? "").trim()) return false; const [r, g, b] = m.map(Number); return r > 150 && r > 1.6 * g && r > 1.6 * b; });
-    const r = [...document.querySelectorAll('[data-testid="follow-up-reader"]')].find(shown);
+    // fu-280: the Overview (the reader on a tab, the index's place on a phone or the side panel) and the Pull requests
+    // section (beside it on a wide tab, under it otherwise).
+    const r = [...document.querySelectorAll('[data-testid="follow-up-overview"]')].find(shown);
     const text = r ? r.innerText : "";
-    const rows = r ? [...r.querySelectorAll('[role="button"]')].filter(shown).map(b => ({ text: (b.innerText || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim(), red: red(b) }))
-      .filter(x => /^#\d+ |\bPRs? on \S+ · /.test(x.text)) : [];
+    const prs = [...document.querySelectorAll('[data-testid="follow-up-prs"]')].find(shown);
+    const rows = prs ? [...prs.querySelectorAll('[role="button"]')].filter(shown).map(b => ({ text: (b.innerText || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim(), red: red(b) }))
+      .filter(x => /^#\d+ |^Waiting on others|^Held drafts/.test(x.text)) : [];
     // The head: the row holding the workspace's title in the view (its status text and stack bar beside it).
     const title = [...document.querySelectorAll('[data-testid^="follow-up-view-"] *')].find(e => shown(e) && e.children.length === 0 && (e.textContent ?? "").trim() === "Release acme/shop 2.8.0");
     let row = title; for (let i = 0; i < 4 && row?.parentElement && row.innerText.trim() === "Release acme/shop 2.8.0"; i++) row = row.parentElement;
@@ -14952,18 +14961,19 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
       if (e instanceof SVGElement && (isRedStr(e.getAttribute("stroke")) || isRedStr(cs.stroke) && cs.stroke !== "none")) props.push("icon");
       if (props.length) reds.push(`${props.join("+")}: ${label(e)}`);
     }
-    return { reds: [...new Set(reds)], rows, head, main, now, readAll: /\bRead all\b/.test(text), showLess: /\bShow less\b/.test(text), goalEnd: goalLines >= 7, goalLines, waiting: /^Now: /m.test(text), needs: (text.match(/^[^\n]*(need you|needs you)[^\n]*/m) ?? [null])[0], page: document.body.innerText };
+    return { reds: [...new Set(reds)], rows, head, main, now, readAll: /\bRead all\b/.test(text), showLess: /\bShow less\b/.test(text), goalEnd: goalLines >= 7, goalLines, waiting: !!r, needs: (text.match(/^[^\n]*(need you|needs you)[^\n]*/m) ?? [null])[0], page: document.body.innerText };
   });
   const describe = (name, s) => {
     log(`${name}: head ${JSON.stringify(s.head)}; top ${JSON.stringify(s.needs)}; ${s.now ? JSON.stringify(s.now) : "no Now line"}; main ${JSON.stringify(s.main)}; goal ${s.goalLines} line(s), Read all ${s.readAll ? "shown" : "absent"}`);
     log(`${name}: ${s.rows.length} rows: ${s.rows.map(x => `${x.red ? "[RED] " : ""}${x.text.slice(0, 110)}`).join(" | ")}`);
     log(`${name}: red in the view: ${s.reds.length ? s.reds.join(" | ") : "none"}`);
   };
-  const GROUP = /^9 PRs on octo\/engine · waiting for its maintainers to start their checks/;
+  // fu-280: octo/engine's nine PRs only its maintainers can merge fold into the Pull requests section's others group.
+  const GROUP = /^Waiting on others · 9\b/;
   const check = (name, s, extra = []) => {
     const fails = [
       ...(s.waiting ? [] : ["the reader isn't on the Overview"]),
-      ...(s.rows.some(x => GROUP.test(x.text)) ? [] : ["no \"9 PRs on octo/engine · waiting for its maintainers…\" row"]),
+      ...(s.rows.some(x => GROUP.test(x.text)) ? [] : ["no \"Waiting on others · 9\" group"]),
       ...(s.rows.some(x => x.red) ? [`red rows: ${s.rows.filter(x => x.red).map(x => x.text.slice(0, 50)).join(", ")}`] : []),
       // Red only when unhandled: every open PR here is held (a task, maintainers, checks, drafts), so nothing is red.
       ...(s.reds.length ? [`red in the view: ${s.reds.join(" | ")}`] : []),
@@ -14983,7 +14993,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
     });
     await shoot(`ov-tab-group-${theme}`, TAB, theme, async page => {
       await openTab(page); await overview(page, `ov-tab-group-${theme}`);
-      const g = reader(page).getByRole("button", { name: /PRs on octo\/engine/ }).first();
+      const g = page.locator('[data-testid="follow-up-prs"]').filter({ visible: true }).first().getByRole("button", { name: /^Waiting on others/ }).first();
       const opened = await g.count() ? await g.click({ timeout: 10_000 }).then(() => true, () => false) : false;
       await page.waitForTimeout(800); await rest(page);
       const s = await state(page); describe(`ov-tab-group-${theme}`, s);
@@ -14993,7 +15003,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
     });
     await shoot(`ov-tab-goal-${theme}`, TAB, theme, async page => {
       await openTab(page); await overview(page, `ov-tab-goal-${theme}`);
-      const more = reader(page).getByRole("button", { name: /Read the whole goal|^Read all$/ }).first();
+      const more = page.locator('[data-testid="follow-up-overview"]').filter({ visible: true }).first().getByRole("button", { name: /Read the whole goal|^Read all$/ }).first();
       const pressed = await more.count() ? await more.click({ timeout: 10_000 }).then(() => true, () => false) : false;
       await page.waitForTimeout(800); await rest(page);
       const s = await state(page); describe(`ov-tab-goal-${theme}`, s);
@@ -15086,9 +15096,15 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
     await row.click(); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
   const overview = async (page, name) => {
-    if (/Waiting on/i.test(await reader(page).innerText({ timeout: 5000 }).catch(() => ""))) return;
-    const goal = index(page).getByRole("button", { name: /^Goal: / }).first();
-    if (await goal.waitFor({ timeout: 15_000 }).then(() => true, () => false)) { await goal.click({ position: { x: 48, y: 10 } }); await page.waitForTimeout(1500); }
+    // fu-280: the view opens on the Overview; from a page, the side column's pinned Overview row goes back to it. Then
+    // the Pull requests section open (it starts folded on a narrow surface), where the PR rows are.
+    const board = page.locator('[data-testid="follow-up-overview"]').filter({ visible: true }).first();
+    if (!await board.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
+      const row = page.locator('[data-testid="follow-up-overview-row"]').filter({ visible: true }).first();
+      if (await row.count()) { await row.click(); await page.waitForTimeout(1500); } else log(`${name}: not on the Overview and no Overview row`);
+    }
+    const prHead = page.locator('[data-testid="follow-up-prs"]').filter({ visible: true }).first().locator('[aria-expanded="false"]').first();
+    if (await prHead.count() && /^Pull requests/i.test((await prHead.getAttribute("aria-label").catch(() => "")) ?? "")) { await prHead.click(); await page.waitForTimeout(600); }
     else log(`${name}: no goal row to open the Overview`);
   };
   // What is on screen: the head's lines (the view's text above the index and reader), the reader's lines about #6320,
@@ -15098,14 +15114,18 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
     const isRed = e => { const m = getComputedStyle(e).color.match(/\d+/g); if (!m) return false; const [r, g, b] = m.map(Number); return r > 150 && r > 1.6 * g && r > 1.6 * b; };
     const leaves = root => root ? [...root.querySelectorAll("*")].filter(e => shown(e) && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) : [];
     const v = [...document.querySelectorAll('[data-testid^="follow-up-view-"]')].find(shown);
-    const r = [...document.querySelectorAll('[data-testid="follow-up-reader"]')].find(shown);
+    // fu-280: the Overview (in the reader on a tab, in the index's place on a phone or the side panel) and the side
+    // column with the Pull requests section: what the checks read, as one body.
+    const parts = [...document.querySelectorAll('[data-testid="follow-up-reader"], [data-testid="follow-up-index"]')].filter(shown).filter((e, _, all) => !all.some(o => o !== e && o.contains(e)));
+    const r = parts.length ? { innerText: parts.map(e => e.innerText).join("\n"), querySelectorAll: q => parts.flatMap(e => [...e.querySelectorAll(q)]), parts } : null;
     const head = [...document.querySelectorAll('[data-testid="follow-up-head-wide"]')].find(shown);
-    const lineOf = (root, re) => { const hit = leaves(root).filter(e => re.test(e.textContent)); return hit.map(e => { let p = e; while (p.parentElement && p.parentElement !== root && p.parentElement.innerText.length < 260) p = p.parentElement; return { text: p.innerText.replace(/\s+/g, " ").trim(), red: [p, ...p.querySelectorAll("*")].some(x => (x.textContent ?? "").trim() && isRed(x)) }; }); };
+    const lineOf = (root, re) => root ? root.parts.flatMap(e => lineIn(e, re)) : [];
+    const lineIn = (root, re) => { const hit = leaves(root).filter(e => re.test(e.textContent)); return hit.map(e => { let p = e; while (p.parentElement && p.parentElement !== root && p.parentElement.innerText.length < 260) p = p.parentElement; return { text: p.innerText.replace(/\s+/g, " ").trim(), red: [p, ...p.querySelectorAll("*")].some(x => (x.textContent ?? "").trim() && isRed(x)) }; }); };
     const uniq = xs => xs.filter((x, i) => xs.findIndex(y => y.text === x.text) === i);
     const readerText = r ? r.innerText : "";
     const viewText = v ? v.innerText : "";
     // The head: the wide head when drawn, else the view's text before the reader (phone, panel).
-    const headText = head ? head.innerText : r && v ? viewText.slice(0, Math.max(0, viewText.indexOf(readerText.slice(0, 40)))) : viewText.slice(0, 600);
+    const headText = head ? head.innerText : r && v ? viewText.slice(0, Math.max(0, viewText.indexOf(r.parts[0].innerText.slice(0, 40)))) : viewText.slice(0, 600);
     return {
       queuedHead: (headText.match(/[^\n]*repairs? queued[^\n]*/) ?? [null])[0],
       headStatus: headText.replace(/\s+/g, " ").trim().slice(0, 220),
@@ -15113,13 +15133,13 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
       queuedReader: (readerText.match(/^[^\n]*repairs? queued · [^\n]*/m) ?? [null])[0],
       rows: uniq(lineOf(r, /#6320\b|fix queued|repair queued/i)),
       sendNow: !!r && [...r.querySelectorAll('[role="button"]')].some(b => shown(b) && /^Send now$/.test((b.innerText || "").trim())),
-      waiting: /Waiting on/i.test(readerText),
+      waiting: [...document.querySelectorAll('[data-testid="follow-up-overview"]')].some(shown),
       title: (readerText.split("\n").find(l => l.trim()) ?? "").trim().slice(0, 80),
       // The queued line: once in the head, once on #6320's row; no separate "1 repair queued ·" line in the reader.
       headQueuedCount: (headText.match(/repairs? queued · /g) ?? []).length,
       readerQueuedLines: readerText.split("\n").filter(l => /^\d+ repairs? queued · /.test(l.trim())).map(l => l.trim()),
       // Send now inside the hold box: the nearest ancestor of Send now that holds the hold text is a small box.
-      sendInBox: !!r && [...r.querySelectorAll('[role="button"]')].filter(b => shown(b) && /^Send now$/.test((b.innerText || "").trim())).some(b => { for (let p = b.parentElement; p && p !== r; p = p.parentElement) if (/Auto-sends are paused on this machine/.test(p.innerText)) return p.innerText.length < 400; return false; }),
+      sendInBox: !!r && [...r.querySelectorAll('[role="button"]')].filter(b => shown(b) && /^Send now$/.test((b.innerText || "").trim())).some(b => { for (let p = b.parentElement; p && !r.parts.includes(p); p = p.parentElement) if (/Auto-sends are paused on this machine/.test(p.innerText)) return p.innerText.length < 400; return false; }),
       // Every red thing in the view (head, stack bar, index, reader): text, fill, border, icon stroke.
       reds: (() => {
         const red = str => { const m = (str || "").match(/[\d.]+/g); if (!m || m.length < 3) return false; const [R, G, B, A = 1] = m.map(Number); return A >= 0.5 && R > 140 && G < 0.6 * R && B < 0.6 * R && Math.abs(G - B) < 0.3 * R; };
@@ -15153,7 +15173,8 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
   const overviewFails = s => [
     ...(s.waiting ? [] : ["the reader isn't on the Overview"]),
     ...(HOLD.test(s.hold ?? "") ? [] : ["no hold line \"Auto-sends are paused on this machine · the machine's CPU is under sustained load…\""]),
-    ...(s.rows.filter(x => /^#6320\b.* repair queued, next when auto-sends resume/.test(x.text)).length === 1 ? [] : ["not exactly one \"#6320 … repair queued, next when auto-sends resume\" row"]),
+    // fu-280: #6320's row says one state word, "fix on its way" (never red); the head says why it waits.
+    ...(s.rows.filter(x => /^#6320\b.*fix on its way/.test(x.text)).length === 1 ? [] : ["not exactly one \"#6320 … fix on its way\" row"]),
     ...(s.readerQueuedLines.length ? [`a separate queued line in the reader: ${JSON.stringify(s.readerQueuedLines)}`] : []),
     ...(s.sendInBox ? [] : [s.sendNow ? "Send now isn't inside the hold box" : "no Send now"])];
   try {
@@ -15165,10 +15186,10 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
       });
       await shoot(`ov-held-prs-${theme}`, TAB, theme, async page => {
         await openTab(page);
-        // The index folds Pull requests: open it, then its Rate table stack.
-        const section = index(page).getByRole("button", { name: /^Pull requests\b/i }).first();
-        if (await section.count() && await section.getAttribute("aria-expanded") === "false") { await section.click().catch(() => {}); await page.waitForTimeout(800); }
-        const stack = index(page).getByRole("button", { name: /^Stack Rate table\b/ }).first();
+        // fu-280: the Pull requests section's All opens every stack; then its Rate table stack.
+        const all = page.locator('[data-testid="follow-up-prs"]').filter({ visible: true }).first().getByRole("button", { name: /^All pull requests/ }).first();
+        if (await all.count()) { await all.click().catch(() => {}); await page.waitForTimeout(1200); }
+        const stack = page.getByRole("button", { name: /^Stack Rate table\b|^Rate table\b/ }).filter({ visible: true }).first();
         const opened = await stack.waitFor({ timeout: 15_000 }).then(() => stack.click().then(() => true), () => false);
         await page.waitForTimeout(1500); await rest(page);
         const s = await state(page); describe(`ov-held-prs-${theme}`, s);

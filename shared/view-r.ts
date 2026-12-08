@@ -16,6 +16,7 @@ import { unreadAnswers } from "./your-questions";
 import { shownTone } from "./overview-waits";
 import { mainClosed } from "./main-closed";
 import { whoMerges } from "./pr-workflow";
+import { checksState } from "./pr-status";
 
 /**
  * The new workspace view's pure parts (client/view-r.tsx, invariants 220-223): the index's section order, what a
@@ -456,7 +457,11 @@ export function prStateWord(p: Pr, now: number, tone: PrTone = prTone(p)): strin
   if (s.failedChecks?.length) return "failing";
   if (s.reviewDecision === "CHANGES_REQUESTED") return "changes requested";
   if (s.threads?.length) return "review comments";
-  if (s.checksRunning || s.checksPending) return "checks running";
+  // A draft says draft, as the previous view's row does; then an optional check that failed, then the checks' state.
   if (s.draft) return "draft";
-  return s.reviewDecision === "APPROVED" ? "ready" : s.otherFailedChecks?.length ? "optional check failing" : "in review";
+  if (s.otherFailedChecks?.length) return "optional check failing";
+  const checks = checksState(s);
+  if (checks === "running") return "checks running";
+  if (checks === "not-started") return "checks not started";
+  return s.reviewDecision === "APPROVED" ? "ready" : "in review";
 }

@@ -32,7 +32,7 @@ import { QuestionBody } from "./questions";
 import { PrDetail } from "./pr-sheet";
 import { ReplyBox } from "./home";
 import { NeedsYouList } from "./needs-you";
-import { DismissReveal } from "./dismiss";
+import { DismissReveal, DismissX, useDismiss } from "./dismiss";
 import { agentTreeRpc, sendRpc } from "../shared/contracts";
 import { freshLabel, pointedCards, stableOrder, startsFolded } from "../shared/card-view";
 import { ago, needsYou, stackOrder, type NeedItem } from "../shared/attention";
@@ -987,19 +987,41 @@ function Board(p: BoardProps) {
   // The section's one count (invariant 224): needsCount, as the header's "N need you".
   const waiting = needsCount(needsYou(w, now), needsExtra(w, parts));
   const frame = (key: string, children: ReactNode) => <View key={key} testID={`follow-up-ask-${key}`} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, paddingHorizontal: compact ? 14 : 18, paddingTop: compact ? 14 : 16, paddingBottom: compact ? 12 : 14, backgroundColor: c.surface0 }}>{children}</View>;
+  // Whole questions only where there is room beside the sections (a wide tab): each one answerable where it stands.
+  // Narrow (the side panel, a phone, a narrow tab), and for every other ask, its row: its answer or action chips act in
+  // place and a press opens it whole, so five asks fit one screen instead of one long question hiding the rest.
+  const whole = wide && !compact && !p.sectionsUnder;
+  const isWhole = (r: Row) => whole && r.open.kind === "need" && r.open.item.kind === "question" || (r.open.kind === "brief" && !!parts.brief) || r.open.kind === "permissions";
+  const dismiss = useDismiss();
+  // An ask's row keeps Needs you's one Remove x beside it (invariant 59), shown without hover (DismissReveal "always").
+  const rowOf = (r: Row) => {
+    const body = <IndexRow key={r.key} row={r} selected={false} theme={theme} compact={compact} lines={2} onPress={() => p.onPick(r)} onChip={p.onChip} />;
+    if (r.open.kind !== "need") return body;
+    const n = r.open.item;
+    return <View key={r.key} style={{ flexDirection: "row", alignItems: "flex-start" }}>
+      <View style={{ flex: 1, minWidth: 0 }}>{body}</View>
+      <View style={{ paddingTop: compact ? 2 : 4, paddingRight: compact ? 0 : 6 }}><DismissX theme={theme} compact={compact} label={`Remove ${n.kind === "question" ? n.questionId : n.title}`} onPress={() => dismiss({ workspaceId: w.id, key: n.key })} /></View>
+    </View>;
+  };
   const ask = (r: Row) => {
     const o = r.open;
     if (o.kind === "need") return frame(r.key, <Ask n={o.item} open={o} w={w} theme={theme} compact={compact} now={now} wide={wide && !compact} place={place} parts={parts} openAgent={openAgent(p)} browserReady={p.browserReady}
       onAnswered={() => undefined} onPick={p.onOpen} position={null} head={head} reply={() => null} page={false} />);
     if (o.kind === "brief" && parts.brief) { const l = needLook({ kind: "brief", briefKind: (parts.brief.ask.kind as never) ?? null }); return frame(r.key, <>{head(l.icon, headlineColor(l.tone, c), parts.brief.title)}<View style={{ marginHorizontal: compact ? -14 : -18 }}>{parts.brief.card}</View></>); }
     if (o.kind === "permissions") return frame(r.key, <>{head("ShieldQuestion", c.statusWarning, "Allow or deny", "An agent waits for your answer before it runs the tool.")}<View style={{ marginHorizontal: compact ? -14 : -18 }}>{parts.permissions}</View></>);
-    return <View key={r.key} style={{ marginHorizontal: compact ? -8 : -6 }}><IndexRow row={r} selected={false} theme={theme} compact={compact} lines={2} onPress={() => p.onPick(r)} onChip={p.onChip} /></View>;
+    return rowOf(r);
   };
-  // Side by side: each column takes every askCols-th ask, so the first asks stand in the first row.
-  const cols = Math.max(1, Math.min(p.askCols, asks.length));
-  const grid = cols > 1 ? <View style={{ flexDirection: "row", alignItems: "flex-start", gap: VIEW_GAP }}>
-    {Array.from({ length: cols }, (_, i) => <View key={i} style={{ flex: 1, minWidth: 0, gap: 16 }}>{asks.filter((_, j) => j % cols === i).map(ask)}</View>)}
-  </View> : <View style={{ gap: 16 }}>{asks.map(ask)}</View>;
+  // Side by side: each column takes every askCols-th whole ask, so the first asks stand in the first row; the rest are
+  // rows in one list after them, in Needs you's order.
+  const big = asks.filter(isWhole), small = asks.filter(r => !isWhole(r));
+  const cols = Math.max(1, Math.min(p.askCols, big.length));
+  const list = small.length > 0 && <View key="rows" testID="follow-up-ask-rows" style={{ marginHorizontal: compact ? -8 : -6 }}>{small.map(rowOf)}</View>;
+  const grid = <View style={{ gap: 16 }}>
+    {cols > 1 ? <View style={{ flexDirection: "row", alignItems: "flex-start", gap: VIEW_GAP }}>
+      {Array.from({ length: cols }, (_, i) => <View key={i} style={{ flex: 1, minWidth: 0, gap: 16 }}>{big.filter((_, j) => j % cols === i).map(ask)}</View>)}
+    </View> : big.map(ask)}
+    {list}
+  </View>;
   return <View testID="follow-up-overview" style={{ gap: 0 }}>
     <View style={{ marginBottom: 20, maxWidth: HEAD_MAX }}>
       <View style={{ flexDirection: "row", gap: 10 }}>
