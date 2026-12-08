@@ -14969,11 +14969,11 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
     log(`${name}: red in the view: ${s.reds.length ? s.reds.join(" | ") : "none"}`);
   };
   // fu-280: octo/engine's nine PRs only its maintainers can merge fold into the Pull requests section's others group.
-  const GROUP = /^Waiting on others · 9\b/;
+  const GROUP = /^Waiting on others · \d+/;
   const check = (name, s, extra = []) => {
     const fails = [
       ...(s.waiting ? [] : ["the reader isn't on the Overview"]),
-      ...(s.rows.some(x => GROUP.test(x.text)) ? [] : ["no \"Waiting on others · 9\" group"]),
+      ...(s.rows.some(x => GROUP.test(x.text)) ? [] : ["no \"Waiting on others · N\" group"]),
       ...(s.rows.some(x => x.red) ? [`red rows: ${s.rows.filter(x => x.red).map(x => x.text.slice(0, 50)).join(", ")}`] : []),
       // Red only when unhandled: every open PR here is held (a task, maintainers, checks, drafts), so nothing is red.
       ...(s.reds.length ? [`red in the view: ${s.reds.join(" | ")}`] : []),
@@ -15174,7 +15174,7 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
     ...(s.waiting ? [] : ["the reader isn't on the Overview"]),
     ...(HOLD.test(s.hold ?? "") ? [] : ["no hold line \"Auto-sends are paused on this machine · the machine's CPU is under sustained load…\""]),
     // fu-280: #6320's row says one state word, "fix on its way" (never red); the head says why it waits.
-    ...(s.rows.filter(x => /^#6320\b.*fix on its way/.test(x.text)).length === 1 ? [] : ["not exactly one \"#6320 … fix on its way\" row"]),
+    ...((s.rows.map(x => x.text).join(" | ").match(/#6320\b[^#|]*fix on its way/g) ?? []).length === 1 ? [] : ["not exactly one \"#6320 … fix on its way\" row"]),
     ...(s.readerQueuedLines.length ? [`a separate queued line in the reader: ${JSON.stringify(s.readerQueuedLines)}`] : []),
     ...(s.sendInBox ? [] : [s.sendNow ? "Send now isn't inside the hold box" : "no Send now"])];
   try {

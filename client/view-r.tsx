@@ -468,7 +468,9 @@ function useIndexRows(w: Workspace, theme: Theme, now: number, inboxRows: readon
       const who = n.role === "main" ? "Main agent" : byAgent.get(n.agentId)?.title?.trim() || w.taskAgents?.[n.agentId]?.title?.trim() || "Another agent";
       const running = n.state.kind === "working" || n.state.kind === "compacting";
       out.push({ key: `agent:${n.agentId}`, section: "agents", icon: running ? SPIN : "Bot", color: running ? runningColor(c) : c.foregroundMuted, title: who,
-        meta: (n.work?.text && n.work.text !== who ? n.work.text : null) ?? (n.state.text ? lowerLead(n.state.text) : null), open: { kind: "agent", id: n.agentId }, ...(settled ? { settled } : {}) });
+        // A compacting agent says so first (one-source-for-agent-state): on a wide view this row, not the folded
+        // section's summary, is where it shows.
+        meta: n.state.kind === "compacting" ? lowerLead(n.state.text) : (n.work?.text && n.work.text !== who ? n.work.text : null) ?? (n.state.text ? lowerLead(n.state.text) : null), open: { kind: "agent", id: n.agentId }, ...(settled ? { settled } : {}) });
       // Its unsettled subagents (invariant 271); closed ones join the tree on "Show all N".
       const ib = byAgent.get(n.agentId);
       const subs = ib?.subagents ?? 0; const everyone = Math.max(subs, ib?.subagentsAll ?? 0);
@@ -1013,15 +1015,14 @@ function Board(p: BoardProps) {
   };
   // Side by side: each column takes every askCols-th whole ask, so the first asks stand in the first row; the rest are
   // rows in one list after them, in Needs you's order.
+  // The rows are one more block in the flow, so beside whole questions they fill the next free column, never below the fold.
   const big = asks.filter(isWhole), small = asks.filter(r => !isWhole(r));
-  const cols = Math.max(1, Math.min(p.askCols, big.length));
-  const list = small.length > 0 && <View key="rows" testID="follow-up-ask-rows" style={{ marginHorizontal: compact ? -8 : -6 }}>{small.map(rowOf)}</View>;
-  const grid = <View style={{ gap: 16 }}>
-    {cols > 1 ? <View style={{ flexDirection: "row", alignItems: "flex-start", gap: VIEW_GAP }}>
-      {Array.from({ length: cols }, (_, i) => <View key={i} style={{ flex: 1, minWidth: 0, gap: 16 }}>{big.filter((_, j) => j % cols === i).map(ask)}</View>)}
-    </View> : big.map(ask)}
-    {list}
-  </View>;
+  const list = small.length > 0 ? <View key="rows" testID="follow-up-ask-rows" style={{ marginHorizontal: compact ? -8 : -6 }}>{small.map(rowOf)}</View> : null;
+  const blocks = [...big.map(ask), ...(list ? [list] : [])];
+  const cols = Math.max(1, Math.min(p.askCols, blocks.length));
+  const grid = cols > 1 ? <View style={{ flexDirection: "row", alignItems: "flex-start", gap: VIEW_GAP }}>
+    {Array.from({ length: cols }, (_, i) => <View key={i} style={{ flex: 1, minWidth: 0, gap: 16 }}>{blocks.filter((_, j) => j % cols === i)}</View>)}
+  </View> : <View style={{ gap: 16 }}>{blocks}</View>;
   return <View testID="follow-up-overview" style={{ gap: 0 }}>
     <View style={{ marginBottom: 20, maxWidth: HEAD_MAX }}>
       <View style={{ flexDirection: "row", gap: 10 }}>
