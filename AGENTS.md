@@ -101,7 +101,7 @@ Paseo app (web, desktop, phone)          Paseo daemon (host)                    
 | PR workflow (Graphite or GitHub), PR actions, reviewers, deployments, Send to Paseo | `server/pr-workflow.ts`, `server/github.ts`, `server/github-api.ts`, `shared/poll.ts`, `server/graphite.ts`, `server/pr-actions.ts`, `server/browser-bridge.ts`, `server/reviewer-config.ts`, `server/deployments.ts`, `server/deployment-anchor.ts`, `shared/pr-workflow.ts`, `shared/workflows.ts`, `shared/pr-actions.ts`, `shared/reviewers.ts`, `shared/reviewers-click.ts`, `shared/keep-in-place.ts`, `client/reviewers-button.tsx`, `server/github-setup.ts`, `shared/github-setup.ts`, `server/send-to-paseo.ts`, `shared/send-to-paseo.ts`, `client/send-to-paseo.tsx`, `scripts/send-to-paseo-stub.ts` | [prs](docs/prs.md) |
 | PR statistics (records, store, sync, the GitHub budget gate, metrics, settings, tools and the page) | `shared/pr-stats-records.ts`, `shared/pr-stats.ts`, `shared/pr-stats-settings.ts`, `shared/pr-stats-page.ts`, `shared/workweek.ts`, `server/pr-stats.ts`, `client/pr-stats-settings.tsx`, `client/pr-stats.tsx`, `server/pr-stats-gate.ts`, `server/pr-stats-store.ts`, `server/pr-stats-sync.ts` | [pr-stats](docs/pr-stats.md) |
 | Outside runs: another plugin's run (Progress first) read-only, its asks and stuck items, answers to it, the run line and bookkeeping turns; the pill rule, the notice and Settings words | `shared/outside-run.ts`, `shared/progress-run.mjs`, `server/outside-runs/index.ts`, `server/outside-runs/progress.ts`, `server/outside-runs/turn-print.ts`, `server/outside-answers.ts`, `scripts/scale-progress.mjs` | [outside-runs](docs/outside-runs.md), [progress](docs/progress.md) (the developer's page) |
-| Agent tools and agent parity | `server/mcp.mjs`, `server/native-tools.ts`, `server/session-mcp.ts`, `server/agent-mcp.ts`, `server/mcp-registrations.ts`, `server/scopes.ts`, `server/agent-actions.ts`, `server/agent-parity.ts`, `shared/plan-change.ts`, `shared/actor.ts`, `shared/chat.ts` | [rpcs-and-tools](docs/rpcs-and-tools.md) |
+| Agent tools and agent parity; agent requests to install or start outside code (Approve/Decline in Needs you) | `server/mcp.mjs`, `server/rpc-bridge.ts`, `server/approvals.ts`, `shared/approvals.ts`, `server/native-tools.ts`, `server/session-mcp.ts`, `server/agent-mcp.ts`, `server/mcp-registrations.ts`, `server/scopes.ts`, `server/agent-actions.ts`, `server/agent-parity.ts`, `shared/plan-change.ts`, `shared/actor.ts`, `shared/chat.ts` | [rpcs-and-tools](docs/rpcs-and-tools.md) |
 | Provider hooks, static text in the system prompt, what each provider gets, turn-end checks without a hook, another plugin's ask; what Follow-up says to agents and the one turn-end decision; whether Codex runs the hooks | `server/agent-hooks.ts`, `server/codex-hooks.ts`, `server/agent-hook.mjs`, `server/session-prompt.ts`, `shared/provider-support.ts`, `server/turn-end.ts`, `shared/ask-shape.ts`, `shared/agent-text.mjs`, `shared/turn-checks.mjs`, `scripts/inline.mjs` | [hooks](docs/hooks.md) |
 | Wait for checks (one message when a PR's checks finish; the polling nudge) | `shared/check-watch.ts`, `server/check-watches.ts`, `server/wait-for-checks.ts` | [wait-for-checks](docs/wait-for-checks.md) |
 | Wait for background jobs | `server/wait.ts`, `server/host-features.ts`, `server/wait-jobs.ts`, `server/wait-runner.sh`, `shared/wait.ts` | [wait](docs/wait.md) |
@@ -209,6 +209,13 @@ These are product rules. Each has tests, and breaking one is a bug even when the
      workspace, a tick saves and runs `onChanged` once (`Store.batch`), an untouched workspace isn't copied or
      re-checked, and a save validates only changed workspaces. Per-tick work never scales with workspaces × agents.
      See [docs/architecture.md](docs/architecture.md); guarded by `tests/tick-copies.test.ts` and `test:scale`.
+   - **Start-up commits once** (`start-up-commits-once`): the worker's start-up mutations (recovery, every one-time
+     migration, history pruning) run inside one `Store.batch`, so state.json is scheduled and `onChanged` (scopes for
+     every workspace, the inbox's questions pass, the feeds) runs once for all of them, never once per migration. A
+     host that hasn't run them (an upgrade, and every cold start of `test:scale`'s seed, which records none) otherwise
+     pays a whole commit per migration in the start-up peak. 2026-12-06/07: two new migrations (drop-unsent-answers,
+     the pointer fold) moved CI's judged peak 328 → 333-334 MB; a seed that already recorded one read 5 MB lower on the
+     same code. Guarded by `tests/start-up-commits-once.test.ts` and `test:scale`.
    - **A nudge costs its workspace** (`a-nudge-costs-its-workspace`): a nudge (turn end, action, tool) reads, observes
      and discovers only its workspaces. Discovery there rescans only their dirty agents, from the turn read already kept
      (`TurnTimeline.since`, no daemon request) or, without one, with the nudge's own read of that agent, so nothing is
@@ -3640,7 +3647,9 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    unrelated to the page fills them), Back with the content. Each agent shows once: the column leaves the agents to an
    open Agents section in the index. The index is 380 px from a 1600 px view. 1440
    and narrower read as before. `scripts/screenshots.mjs` shoots every desktop shot again at each `--wide` size
-   (default 2000×1050; `-w<width>` names), so every render check sees a wide screen. 2026-12-07, the developer on a
+   (default 2000×1050; `-w<width>` names), so every render check sees a wide screen. A wide copy's checks measure the window it is drawn in
+   (`scrollsSideways`, never a size constant) and its log lines carry its width (`[shots w2000]`): 2026-12-07, ov-tab's
+   2000 copy logged "FAIL scrolls sideways" against the 1440 constant, read as a 1440 failure. 2026-12-07, the developer on a
    2000×1050 window: the reader was capped and left-aligned, then a ~500 px empty band, then the column, the page
    empty from a third of the way down and the question's context still behind More: "redesign all the screens to look
    their best on a large screen". Guarded by `tests/wide-screens.test.ts` (fails on 2.7.0-beta.29) and the
@@ -3675,6 +3684,109 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    `useText` draws on three renders when the host's `useTranslation` throws on the first one, either after its first
    slot or before any; Same as Paseo follows `client.i18n` live; and a scan of `client/` and `index.client.tsx`
    (`tests/support/hook-calls.ts`, `@babel/parser`) fails on any hook called inside a `try`.
+
+305. **An answered change request is handled** (`an-answered-change-request-is-handled`). A change request with no
+   open thread (GitHub's `reviewDecision` CHANGES_REQUESTED) is the agent's to repair once: it stops being a repair when
+   the PR's head is a commit after the one the newest change request reviewed (`pushedSinceReview`, from
+   `Snapshot.changesRequested`, read from `latestReviews` for any author, a bot included), or when the agent acknowledged
+   a message carrying it (`changeRequestOnly` in `reconcile`'s delivered set: settled without waiting for a newer read;
+   the developer's Retry or Hand back to agent re-arms it, `taskRetries`),
+   until a NEW review (a newer `submittedAt`) arrives. Its task fingerprint is that review, never the head, so the
+   agent's own push doesn't make the same review new work. Open threads keep the read-after-acknowledgment rule and the
+   no-progress cap. A snapshot without the review's identity (older ones) still asks, and the PR row still says
+   "Changes requested". 2026-12-07: a review bot's CHANGES_REQUESTED on another org's PR stayed after the fix (new head,
+   reply, 0 threads), and "Use /fix-pr for … (changes requested)" went out three times in a day, each acknowledged
+   "nothing to fix". Guarded by `tests/answered-change-request.test.ts`.
+
+306. **A popover pads and scrolls on every Paseo** (`popover-pads-and-scrolls-on-every-paseo`). Paseo 0.20 hands
+   plugin popovers a raw canvas (getpaseo/paseo#12088): no 12px padding, no scroller, a desktop popover capped at
+   440px, a phone sheet at 80% of the screen. Older Paseo still pads and scrolls the body. Every host popover (today
+   the composer pill, `client/pill.tsx`) draws in the kit's `popover-canvas`, vendored at `client/popover-canvas` (never
+   edited; the kit isn't installed, and CI's `vendored-kit-matches-its-tag` step checks the copy against the kit tag its
+   header names). On 0.20+ it pads 12px, scrolls the body and
+   pins the footer; on older Paseo it passes the body through, so the padding never doubles. 2026-12-07, Paseo 0.20:
+   the pill's popover drew flush to its edges on desktop and phones. Paseo 0.20's New Tab launcher also lists every
+   parameterless workspace panel by title (#12327), so the side panel is titled "Follow-up side panel", apart from the
+   "Follow-up" tab. Guarded by `tests/popover-canvas.test.ts`.
+
+307. **A docked half scrolls on its own** (`a-docked-half-scrolls-on-its-own`). Every pane split into a scrolling
+   part and a part docked under it (`DockedPane`: a card with its question docked below, Catch up's phone bar and its
+   More context or Later sheet, Home's and the Overseer's dock, the side panel's, dialogs) bounds the dock to a share
+   of the pane (`dockMaxHeight` in `client/dock.ts`: 60 %, 85 % while a field in the dock has focus) and scrolls the
+   dock on its own when what it holds is taller, on the web and the native app. No dock caps its own height: a cap with
+   no scroller cuts off what is past it. 2026-12-07, the developer on 2.7.0-beta.33 in the Paseo Android app: in Catch
+   up a question's card link opened the card on top and the question docked under it, and a long question's options
+   and Send ran past the screen with no way to scroll to them. `DockedPane` drew the dock as a plain View and
+   `CardScreen` capped it at 420 px (360 on desktop). The workspace view's reader keeps its own rule (a sticky foot
+   inside the reader's scroller, `footPin`), and Catch up on desktop has no dock. Guarded by
+   `tests/dock-scrolls.test.ts` (the real `DockedPane` under the native stand-in: the last option and Send sit in the
+   dock's own scroller, the dock's frame is capped at its share; no dock in `CardScreen` sets a `maxHeight`) and
+   `scripts/screenshots.mjs --only split-scroll` (Catch up at 390×844 and 390×640, light and dark: the card link opens
+   the split, and scrolling the question's half brings its last option and Send fully on screen).
+
+308. **Every Catch up key acts** (`every-catch-up-key-acts`). The keys sheet (S) lists only keys that do something:
+   every `CATCH_UP_KEYS` action (`shared/catch-up.ts`) has a case in the screen's key handler (`client/catch-up.tsx`),
+   and a case gives up only when the control it presses isn't on the card (or the host lacks dictation, which the
+   sheet's `needs` already filters), never on a deck count the deck can't reach. A move that can't act is removed, not
+   listed. 2026-12-07: since Catch up dealt one card per Needs-you row (2026-12-04), `groupOf(cardKey)` is that row, so
+   every group held one card and Skip workspace (the card's top-right button, ⇧J, the phone's "Skip workspace · N
+   cards" peek) could never act while the sheet listed ⇧J. 2.7.1 removed it; the phone's left swipe skips the card, as
+   J does (`applySwipe`). Guarded by `tests/catch-up-keys.test.ts` (fails on 2.7.0-rc.0).
+
+309. **A clock stepping back never freezes a cache** (`a-clock-stepping-back-never-freezes-a-cache`). Every cached
+   reading's age in `server/` goes through `cacheAge(now, x.at)` (`shared/cache-age.ts`): a reading stamped after now
+   (an NTP correction, a VM resumed from a snapshot) is infinitely old, so it is stale and read again, never kept
+   "fresh" for as long as the clock stepped back. 2026-12-07: `Inbox.list` refreshed Paseo's directory only when
+   `now - cache.at > LIST_FRESH_MS`, so after a step back the agent list froze until the clock caught up; the same
+   pattern held in about 20 other caches and backoffs (usage, onboarding, PR workflow, the daemon's gates, the turn
+   reads). Guarded by `tests/cache-age.test.ts` (a scan of `server/` for a bare `now - x.at` compared with a limit) and
+   `tests/rpc-cached.test.ts` (Inbox.list after the clock steps back an hour; both fail on 2.7.0-rc.0).
+
+310. **Outside code waits for the developer** (`outside-code-waits-for-the-developer`). Agent parity stays (an agent
+   can ask for every action the developer can click), but an action that installs, updates, downloads or starts code
+   from outside Follow-up runs only on the developer's Approve. The one list is `OUTSIDE_CODE` in `shared/approvals.ts`,
+   keyed by RPC: `follow.set-up-send-to-paseo` (install and turn-on), `follow.install-update`, `follow.retry-move`, and
+   `follow.set-updates` when it turns on mode auto or channel beta. The agent tool's dry run says what and from where;
+   its confirm files a request (`server/approvals.ts`) shown as a Home-level Needs-you row with Approve and Decline
+   (`client/alert-rows.tsx`), and runs nothing. Approve runs it once as the asking agent; Decline drops it;
+   `follow.approval-act` refuses any caller but the developer. The worker's RPC bridge (`server/rpc-bridge.ts`) refuses
+   an agent's direct call to any listed RPC, so no other path skips the request. The developer's own buttons run
+   directly, as before. A new RPC that installs or starts code joins `OUTSIDE_CODE`. 2026-12-07, Paseo's plugin review
+   of 2.7.0: the agent that planned "install Send to Paseo" could confirm it itself, which installed and started the
+   `send-to-paseo` npm package with no action by the developer. Guarded by `tests/agent-install-approval.test.ts`.
+
+311. **The brief counts and lists what Needs you lists** (`the-brief-counts-and-lists-what-needs-you-lists`). Home's brief pane headline
+   (and `daily_brief`'s, from the same `briefPane`) starts where Needs you starts and counts the same rows: Home-level
+   rows with no workspace (another plugin's ask, an agent's request for approval, an issue nobody's on; `raisedLeads`,
+   in the order they head the group) lead it ("Start with Disk at 97%. It's urgent."), then the first workspace row, and
+   "N other things after that" is the strip's one Needs-you number. It never says "Nothing needs you" while Needs you
+   counts a row; a count it has no row for reads "1 thing needs you." 2026-12-07, renders of an agent's approval
+   request: the strip read "1 Needs you" and listed the row while the pane said "Nothing needs you.", since `briefPane`
+   read workspace rows only. The brief's Needs you today list (phones, `daily_brief`; `dailyBrief`) lists the same rows
+   in the same order: Home-level rows first (other plugins' asks and approval requests as Home holds them, then issues
+   nobody's on), then the workspace rows, so its lines plus "+N more" equal the headline's count. `dailyBrief` takes the
+   `alerts` as a required input, so no caller can leave them out; an approval request's line names tool `none` (only the
+   developer acts). Same day: the list had left out other plugins' asks and approval requests. Guarded by
+   `tests/brief-counts-raised.test.ts`.
+
+312. **Daemon clients use the local credential** (`daemon-clients-use-the-local-credential`). Every `DaemonClient`
+   Follow-up builds (the worker, the standalone bridge, the update watchdog's install and move via `jobClientOptions`)
+   takes its auth from `daemonAuth` (`server/daemon-url.mjs`), in this order: an explicit password (`PASEO_PASSWORD`,
+   `PASEO_PASSWORD_FILE`), then `$PASEO_HOME/local-credential`, then the legacy `~/paseo-hub/secrets/daemon-password`,
+   so a stale legacy file never shadows a working token. The token is read at each connect and sent only while that
+   home's `paseo.pid` says its daemon listens at the address being dialled (`localCredentialFor`), stricter than
+   Paseo's `normalizeLoopbackToLocalhost` because another process can own the same port elsewhere. TCP matches only a
+   numeric host in the same family: itself, or `0.0.0.0` for `127.0.0.1` and `::` for `::1` (no hostname, no
+   cross-family); ports compare by value (ws's default is 80; `wss` never matches). A socket matches only the absolute
+   path the lock records, taken literally, and only when the path `ws` dials (it re-parses the URL, the dialled `~`
+   expanded to the user's home) is that path. A changed `daemon.listen`, a blank, relative or missing lock, a bare
+   number (Paseo writes TCP as host:port, so that's a relative socket's name) or a `PASEO_DAEMON_URL` elsewhere gets
+   no token. Paseo rewrites the token at every start and deletes it at stop, and
+   each connect re-reads it, so the next connection picks up a rotated token; a token that is stale while Paseo runs
+   (an old file restored) shadows the legacy file until the file changes or Paseo restarts. The watchdog's job carries
+   the home and passwords (`auth`), never the token. Guarded by `tests/daemon-clients.test.ts` (the hello the worker,
+   the generated bridge, the install and the move each send, on their own listener, across the listener and password
+   cases; the sweep of every `DaemonClient` the plugin builds).
 
 ## Bugs
 

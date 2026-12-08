@@ -42,7 +42,8 @@ import { PROVIDER_TOOLS, daemonCrashes, harnessEnv, harnessConfig } from "./harn
 import { fakeGithub } from "./fake-github.mjs";
 // shared/onboarding.ts imports without extensions, which plain node can't load: read its step list as text.
 const ONBOARDING_STEPS = JSON.parse((await fs.readFile(new URL("../shared/onboarding.ts", import.meta.url), "utf8")).match(/ONBOARDING_STEPS = (\[[^\]]*\])/)[1]);
-import { openHome as openHomeAt, homeRow, homeUrl } from "./ui-home.mjs";
+import { openHome as openHomeAt, homeRow, openHomeRow, homeUrl, openCatchUp } from "./ui-home.mjs";
+import { seedOrder, seedClock } from "./seed-order.mjs";
 import { launchBrowser } from "./harness-browser.mjs";
 
 const exec = promisify(execFile);
@@ -51,7 +52,7 @@ const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? 
 // What's new reinstalls the plugin as the CHANGELOG's newest stable, so it goes last: every other shot shows the version under test.
 const SHOTS = ["setup", "home", "sidebar", "panel", "questions", "pill", "pr-sheet", "phone", "linked-items", "notes-home", "notes-panel", "tasks", "tasks-sheet", "tasks-phone", "whats-new"];
 /** Opt-in review sets, never part of the README run: they seed extra workspaces of their own. */
-const REVIEW_SHOTS = ["question-block", "needs-you-chips", "closed-settled", "cards", "badges", "spinner-phase", "enter-send", "chat-section", "own-sort", "sidebar-search", "sidebar-filter-key", "menu-bounds", "outside-runs", "tasks-view", "settings-tabs", "settings-search", "dictation", "local-titles", "shortcut", "search-focus", "split", "rowchips", "needs-you-states", "own-answer", "dock-in-view", "keyboard-room", "search-wrap", "strip-wrap", "done-brief", "pick-notes", "review-mode", "deploy-check", "feeds", "put-in-chat", "sending", "pr-link", "merge-click", "reviewers-click", "catch-up", "icon", "home-keys", "more-context", "dismiss", "layout-search", "pr-scale", "paged-lists", "pr-stats-settings", "morning-brief", "older-briefs", "new", "pr-stats", "pr-stats-off", "archive", "paste-images", "attach-images", "compass", "compass-suggest", "compass-readers", "batch-churn", "scheduled-tasks", "your-questions", "now-line", "peek", "steps-md", "chat-images", "pr-now", "panel-folds", "optimistic-answers", "workspace-view", "side-panel", "question-links", "gallery", "frames", "onboarding", "setup-popup", "setup-twice", "advanced", "chat-questions", "progress", "slash-commands", "first-frame", "dialog-fit", "agent-card", "feature-switches", "switches", "md-list", "notes-after-update", "i18n", "instant-remove", "who-merges", "restart", "view-r", "view-r-panel", "view-r-resources", "daily-brief", "copy-workspace", "running-needs", "one-row", "config-options", "needs-you-rows", "person-part", "question-number", "question-layout", "task-ask", "question-answers", "send-setup", "sidebar-setup", "question-hover", "own-repos", "phone-answer", "attention", "tasks-waiting", "updates", "stale-rows", "working-filter", "replied-open", "done-check", "activity-filter", "phone-sidebar", "read-pill", "chip-clip", "pointer-ask"];
+const REVIEW_SHOTS = ["question-block", "needs-you-chips", "closed-settled", "cards", "badges", "spinner-phase", "enter-send", "chat-section", "own-sort", "sidebar-search", "sidebar-filter-key", "menu-bounds", "outside-runs", "tasks-view", "settings-tabs", "settings-search", "dictation", "local-titles", "shortcut", "search-focus", "split", "rowchips", "needs-you-states", "own-answer", "dock-in-view", "keyboard-room", "search-wrap", "strip-wrap", "done-brief", "pick-notes", "review-mode", "deploy-check", "feeds", "put-in-chat", "sending", "pr-link", "merge-click", "reviewers-click", "catch-up", "icon", "home-keys", "more-context", "dismiss", "layout-search", "pr-scale", "paged-lists", "pr-stats-settings", "morning-brief", "older-briefs", "new", "pr-stats", "pr-stats-off", "archive", "paste-images", "attach-images", "compass", "compass-suggest", "compass-readers", "batch-churn", "scheduled-tasks", "your-questions", "now-line", "peek", "steps-md", "chat-images", "pr-now", "panel-folds", "optimistic-answers", "workspace-view", "side-panel", "question-links", "gallery", "frames", "onboarding", "setup-popup", "setup-twice", "advanced", "chat-questions", "progress", "slash-commands", "first-frame", "dialog-fit", "agent-card", "feature-switches", "switches", "md-list", "notes-after-update", "i18n", "instant-remove", "who-merges", "restart", "view-r", "view-r-panel", "view-r-resources", "daily-brief", "copy-workspace", "running-needs", "one-row", "config-options", "needs-you-rows", "person-part", "question-number", "question-layout", "task-ask", "question-answers", "send-setup", "sidebar-setup", "question-hover", "own-repos", "phone-answer", "attention", "approvals", "tasks-waiting", "updates", "stale-rows", "working-filter", "replied-open", "done-check", "activity-filter", "phone-sidebar", "read-pill", "chip-clip", "pointer-ask", "split-scroll"];
 /** Pasted images and their Add image button share one harness setup (an Overseer and the fixture provider taking images). */
 const PASTE_LIKE = only => only.includes("paste-images") || only.includes("attach-images");
 const only = arg("--only") ? arg("--only").split(",").map(s => s.trim()).filter(Boolean) : SHOTS;
@@ -63,7 +64,15 @@ const changelogArg = arg("--whats-new-changelog");
 const keep = argv.includes("--keep");
 const asVersion = arg("--as-version");
 if (asVersion && !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(asVersion)) fail("--as-version is a version like 2.0.0");
-const log = (...a) => console.log("[shots]", ...a);
+/** The wide copy being shot (makeShooter's `shoot`): its log lines say so, so a wide copy's FAIL never reads as the base shot's. */
+let widePass = null;
+const log = (...a) => console.log(widePass ? `[shots w${widePass}]` : "[shots]", ...a);
+/**
+ * The page scrolls sideways: wider than the window it is drawn in, read from the page itself. Never compare with a
+ * size constant: the wide pass widens a shot's 1440 window, so a constant flags every wide copy (2026-12-07: ov-tab's
+ * 2000 copy logged "FAIL scrolls sideways" with nothing past the edge).
+ */
+const scrollsSideways = page => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
 /**
  * `--only onboarding --variant <v>`: a stranger's first run, setup's every step from a packed tarball on a fresh
  * PASEO_HOME with no mcpproxy (no Linear, Slack or Compass sources). One variant per run, because what the host has
@@ -140,7 +149,7 @@ const needs016 = [
   "sidebar", "own-sort", "sidebar-setup", "restart", "notes-after-update", "cards", "instant-remove",
   "feature-switches", "switches", "side-panel", "agent-card", "view-r", "question-answers", "view-r-panel", "view-r-resources", "copy-workspace", "running-needs",
   "working-filter", "phone-sidebar", "config-options", "needs-you-rows", "updates", "tasks-waiting", "question-number", "question-layout", "phone-answer",
-  "sidebar-search", "sidebar-filter-key", "question-hover", "attention", "done-check", "stale-rows", "activity-filter"
+  "sidebar-search", "sidebar-filter-key", "question-hover", "attention", "approvals", "done-check", "stale-rows", "activity-filter"
 ];
 const needs017 = ["badges", "spinner-phase", "one-row", "read-pill"];
 const minimumMinor = only.some(n => needs017.includes(n)) ? 17
@@ -1000,6 +1009,16 @@ const ATTENTION_STATES = [
 ];
 
 /**
+ * approvals only (invariant 310, outside-code-waits-for-the-developer): one tracked workspace whose main agent asks to
+ * set up Send to Paseo; approvalShots plans and confirms set_up_send_to_paseo as that agent, so the request waits in
+ * Needs you with Approve and Decline. Every name is invented.
+ */
+const APPROVAL_STATES = [
+  { key: "ap-checkout", project: "app", title: "acme-checkout-retry", minute: 255, prompt: "ACME-552: retry failed card payments once before showing an error.",
+    steps: [rpc("follow.enroll", { goal: "ACME-552 Retry failed payments" }), msg("The retry is in and the tests pass. The developer asked me to set up Send to Paseo for the PR.")] },
+];
+
+/**
  * stale-rows only (invariant 290, a-delta-feed-heals-itself): one tracked workspace whose main agent had two deferred
  * messages fail. The harness sends what Defer sends (follow.attention-set, source paseo-defer) in staleRowsShots. Every
  * name, message and time is invented.
@@ -1323,7 +1342,7 @@ async function progressShots({ shoot: shootAll, call, seeded, progress, cli }) {
   const home = async (page, phone) => { await openHome(page); if (phone) await page.setViewportSize(PHONE); };
   const selectRow = async (page, phone, title) => {
     await home(page, phone);
-    await (await homeRow(page, title)).click();
+    await openHomeRow(page, title);
     await page.waitForTimeout(800);
   };
   // The workspace view: on desktop the chat's Follow-up tab beside it; on a phone Home's row opens it.
@@ -1348,7 +1367,7 @@ async function progressShots({ shoot: shootAll, call, seeded, progress, cli }) {
   // Catch up's Progress card.
   await each("catch-up", async (page, phone) => {
     await home(page, phone);
-    await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
+    await openCatchUp(page);
     for (let i = 0; i < 20 && !await vis(page, /Should a coupon apply to items that are already on sale/).isVisible().catch(() => false); i++) { if (phone) await page.getByRole("button", { name: /^Skip (?!workspace)/ }).filter({ visible: true }).last().click(); else await page.keyboard.press("j"); await page.waitForTimeout(600); }
     await vis(page, /Should a coupon apply to items that are already on sale/).waitFor({ timeout: 10_000 });
   });
@@ -1637,6 +1656,28 @@ const PTR_STATES = [
       qlAsk("Reminder cadence", "How often should an unpaid invoice get a reminder?", "Weekly matches what support answers by hand today.", [], ["Weekly", "Every 3 days"]),
       msg("#8841 is approved and green. The cadence is the last call."),
       rpc("follow.needs-you", { kind: "review", ask: "Answer Q1, then merge #8841", links: [{ label: "#8841", pr: "8841" }] })] },
+];
+
+/**
+ * split-scroll only (invariant 307, a-docked-half-scrolls-on-its-own): a workspace whose agent shows a card and asks a
+ * long question with three options that points at it. On a phone, Catch up's card link opens the card with the
+ * question docked under it. All data fictional.
+ */
+const SPLIT_STATES = [
+  { key: "split-density", title: "Dashboard density", minute: 199, prompt: "ACME-905: pick the dashboard's row density.",
+    steps: [rpc("follow.enroll", { goal: "ACME-905 Dashboard density" }), msg("Both densities are drawn in the view. One call decides which ships.")] },
+];
+const SPLIT_CARD = { id: "density", title: "Row density, compact and roomy", blocks: [
+  { type: "text", md: "The acme dashboard at both densities with made-up data. **Compact fits 14 rows on a laptop; roomy fits 9.**" },
+  { type: "table", columns: ["", "Compact", "Roomy"], rows: [["Rows on a 13\" laptop", "14", "9"], ["Row height", "32 px", "48 px"], ["Tap target on a phone", "40 px", "48 px"]] }] };
+const SPLIT_QUESTION = "Which row density should the acme dashboard ship with? Both are drawn in the card above. "
+  + "Compact fits more rows on a laptop, which the support team asked for, but its tap targets are under the 44 px our phone guide asks for. "
+  + "Roomy reads better on a phone and matches the settings screens, and it costs five rows on a laptop. "
+  + "A switch keeps both and adds a setting the team has to keep working. The design review is on Thursday, so I'd like the call before then.";
+const SPLIT_OPTIONS = [
+  { letter: "A", label: "Ship the compact rows", consequence: "Fourteen rows on a laptop; the phone's tap targets stay at 40 px until a follow-up." },
+  { letter: "B", label: "Ship the roomy rows", consequence: "Nine rows on a laptop; every tap target meets the phone guide on day one." },
+  { letter: "C", label: "Ship both behind a switch", consequence: "Both densities with a setting under Display; about two more days of work and tests." },
 ];
 
 /**
@@ -2289,7 +2330,7 @@ async function seed({ call, home }) {
   if (only.includes("review-mode") || only.includes("pr-link")) await call("follow.save-reviewers", { repo: "example/app", reviewers: [{ login: "ravi", name: "Ravi" }] });
   // reviewers-click: Ravi and Mina review example/app, so each PR's row reads "Add reviewers to #N: Ravi and Mina".
   if (only.includes("reviewers-click")) await call("follow.save-reviewers", { repo: "example/app", reviewers: [{ login: "ravi", name: "Ravi" }, { login: "mina", name: "Mina" }] });
-  const specs = [...WORKSPACES.filter(w => !only.includes("pr-now") || ["audit", "billing"].includes(w.key)).filter(w => !(argv.includes("--rename-fixup-review") || only.includes("local-titles")) || ["audit", "billing"].includes(w.key)), ...(only.includes("needs-you-states") || only.includes("panel-folds") || only.includes("tasks-view") || only.includes("own-answer") || only.includes("optimistic-answers") || (only.includes("keyboard-room") || only.includes("enter-send")) || only.includes("more-context") || only.includes("dismiss") || only.includes("instant-remove") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") || only.includes("tasks-waiting") || PASTE_LIKE(only) ? NEEDS_YOU_STATES : []), ...(only.includes("done-brief") ? DONE_BRIEF : []), ...(only.includes("replied-open") ? RO_STATES : []), ...(only.includes("closed-settled") ? CLOSED_SETTLED_STATES : []), ...(only.includes("pick-notes") || only.includes("optimistic-answers") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") ? PICK_NOTES : []), ...(only.includes("review-mode") || only.includes("pr-link") ? REVIEW_MODE_STATES : []), ...(only.includes("sending") ? SENDING_STATES : []), ...(only.includes("merge-click") || only.includes("dismiss") || only.includes("instant-remove") ? MERGE_CLICK_STATES : []), ...(only.includes("reviewers-click") ? REVIEWERS_CLICK_STATES : []), ...(only.includes("pr-scale") ? PR_SCALE_STATES : []), ...(only.includes("batch-churn") ? BATCH_CHURN_STATES : []), ...(only.includes("scheduled-tasks") ? SCHEDULED_STATES : []), ...(only.includes("paged-lists") ? PAGED_STATES : []), ...(only.includes("now-line") || only.includes("spinner-phase") ? NOW_LINE_STATES : []), ...(only.includes("peek") ? PEEK_STATES : []), ...(only.includes("steps-md") ? STEPS_MD_STATES : []), ...(only.includes("chat-images") ? CHAT_IMG_STATES : []), ...(only.includes("chat-section") ? RS_STATES : []), ...(only.includes("pr-now") ? PR_NOW_STATES : []), ...(only.includes("question-links") ? QL_STATES : []), ...(only.includes("chip-clip") ? CC_STATES : []), ...(only.includes("pointer-ask") ? PTR_STATES : []), ...(only.includes("progress") ? PROGRESS_STATES : []), ...(only.includes("question-block") ? QB_STATES : []), ...(only.includes("needs-you-chips") ? NYC_STATES : []), ...(only.includes("question-hover") ? [...NYC_STATES, ...QH_STATES] : []), ...(only.includes("cards") ? CARD_STATES : only.includes("instant-remove") || only.includes("feature-switches") ? CARD_STATES.slice(0, 1) : []), ...(only.includes("agent-card") ? AC_STATES : []), ...(only.includes("md-list") ? MD_LIST_STATES : []), ...(only.includes("who-merges") ? WHO_MERGES_STATES : []), ...(only.includes("view-r") ? R_STATES : []), ...(only.includes("view-r-resources") && !only.includes("view-r") ? [R_STATES[0]] : []), ...(only.includes("view-r-panel") ? RP_STATES : []), ...((only.includes("running-needs") || only.includes("working-filter")) ? RUNNING_NEEDS_STATES : []), ...(only.includes("one-row") ? ONE_ROW_STATES : []), ...(only.includes("read-pill") ? READ_PILL_STATES : []), ...(only.includes("needs-you-rows") ? [R_STATES[0], ...NEEDS_YOU_ROWS_STATES] : []), ...(only.includes("person-part") ? PERSON_PART_STATES : []), ...(only.includes("question-number") ? QN_STATES : []), ...(only.includes("question-layout") ? QL_LAYOUT_STATES : []), ...(only.includes("phone-answer") ? PA_STATES : []), ...(only.includes("task-ask") ? TASK_ASK_STATES : []), ...(only.includes("own-repos") ? [...REVIEW_MODE_STATES, ...OWN_REPOS_STATES] : []), ...(only.includes("attention") ? ATTENTION_STATES : []), ...(only.includes("done-check") ? DONE_CHECK_STATES : []), ...(only.includes("stale-rows") ? STALE_ROWS_STATES : []), ...(argv.includes("--report-sheet-review") && !argv.includes("--report-sheet-before") ? REPORT_STATES : []), ...(only.includes("updates") ? [...UPDATES_STATES, ...UPDATES_SCENARIOS, ...UPDATES_VOLUME] : [])];
+  const specs = [...WORKSPACES.filter(w => !only.includes("pr-now") || ["audit", "billing"].includes(w.key)).filter(w => !(argv.includes("--rename-fixup-review") || only.includes("local-titles")) || ["audit", "billing"].includes(w.key)), ...(only.includes("needs-you-states") || only.includes("panel-folds") || only.includes("tasks-view") || only.includes("own-answer") || only.includes("optimistic-answers") || (only.includes("keyboard-room") || only.includes("enter-send")) || only.includes("more-context") || only.includes("dismiss") || only.includes("instant-remove") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") || only.includes("tasks-waiting") || PASTE_LIKE(only) ? NEEDS_YOU_STATES : []), ...(only.includes("done-brief") ? DONE_BRIEF : []), ...(only.includes("replied-open") ? RO_STATES : []), ...(only.includes("closed-settled") ? CLOSED_SETTLED_STATES : []), ...(only.includes("pick-notes") || only.includes("optimistic-answers") || only.includes("dock-in-view") || only.includes("catch-up") || only.includes("dictation") ? PICK_NOTES : []), ...(only.includes("review-mode") || only.includes("pr-link") ? REVIEW_MODE_STATES : []), ...(only.includes("sending") ? SENDING_STATES : []), ...(only.includes("merge-click") || only.includes("dismiss") || only.includes("instant-remove") ? MERGE_CLICK_STATES : []), ...(only.includes("reviewers-click") ? REVIEWERS_CLICK_STATES : []), ...(only.includes("pr-scale") ? PR_SCALE_STATES : []), ...(only.includes("batch-churn") ? BATCH_CHURN_STATES : []), ...(only.includes("scheduled-tasks") ? SCHEDULED_STATES : []), ...(only.includes("paged-lists") ? PAGED_STATES : []), ...(only.includes("now-line") || only.includes("spinner-phase") ? NOW_LINE_STATES : []), ...(only.includes("peek") ? PEEK_STATES : []), ...(only.includes("steps-md") ? STEPS_MD_STATES : []), ...(only.includes("chat-images") ? CHAT_IMG_STATES : []), ...(only.includes("chat-section") ? RS_STATES : []), ...(only.includes("pr-now") ? PR_NOW_STATES : []), ...(only.includes("question-links") ? QL_STATES : []), ...(only.includes("chip-clip") ? CC_STATES : []), ...(only.includes("pointer-ask") ? PTR_STATES : []), ...(only.includes("split-scroll") ? SPLIT_STATES : []), ...(only.includes("progress") ? PROGRESS_STATES : []), ...(only.includes("question-block") ? QB_STATES : []), ...(only.includes("needs-you-chips") ? NYC_STATES : []), ...(only.includes("question-hover") ? [...NYC_STATES, ...QH_STATES] : []), ...(only.includes("cards") ? CARD_STATES : only.includes("instant-remove") || only.includes("feature-switches") ? CARD_STATES.slice(0, 1) : []), ...(only.includes("agent-card") ? AC_STATES : []), ...(only.includes("md-list") ? MD_LIST_STATES : []), ...(only.includes("who-merges") ? WHO_MERGES_STATES : []), ...(only.includes("view-r") ? R_STATES : []), ...(only.includes("view-r-resources") && !only.includes("view-r") ? [R_STATES[0]] : []), ...(only.includes("view-r-panel") ? RP_STATES : []), ...((only.includes("running-needs") || only.includes("working-filter")) ? RUNNING_NEEDS_STATES : []), ...(only.includes("one-row") ? ONE_ROW_STATES : []), ...(only.includes("read-pill") ? READ_PILL_STATES : []), ...(only.includes("needs-you-rows") ? [R_STATES[0], ...NEEDS_YOU_ROWS_STATES] : []), ...(only.includes("person-part") ? PERSON_PART_STATES : []), ...(only.includes("question-number") ? QN_STATES : []), ...(only.includes("question-layout") ? QL_LAYOUT_STATES : []), ...(only.includes("phone-answer") ? PA_STATES : []), ...(only.includes("task-ask") ? TASK_ASK_STATES : []), ...(only.includes("own-repos") ? [...REVIEW_MODE_STATES, ...OWN_REPOS_STATES] : []), ...(only.includes("attention") ? ATTENTION_STATES : []), ...(only.includes("approvals") ? APPROVAL_STATES : []), ...(only.includes("done-check") ? DONE_CHECK_STATES : []), ...(only.includes("stale-rows") ? STALE_ROWS_STATES : []), ...(argv.includes("--report-sheet-review") && !argv.includes("--report-sheet-before") ? REPORT_STATES : []), ...(only.includes("updates") ? [...UPDATES_STATES, ...UPDATES_SCENARIOS, ...UPDATES_VOLUME] : [])];
   // running-needs draws its five rows alone.
   if ((only.includes("running-needs") || only.includes("working-filter"))) specs.splice(0, specs.length, ...specs.filter(w => RUNNING_NEEDS_STATES.includes(w)));
   if (only.includes("one-row")) specs.splice(0, specs.length, ...specs.filter(w => ONE_ROW_STATES.includes(w)));
@@ -2299,6 +2340,7 @@ async function seed({ call, home }) {
   if (only.includes("needs-you-rows")) specs.splice(0, specs.length, ...specs.filter(w => w === R_STATES[0] || NEEDS_YOU_ROWS_STATES.includes(w)));
   // attention too: its own workspaces only.
   if (only.includes("attention")) specs.splice(0, specs.length, ...specs.filter(w => ATTENTION_STATES.includes(w)));
+  if (only.includes("approvals")) specs.splice(0, specs.length, ...specs.filter(w => APPROVAL_STATES.includes(w)));
   // activity-filter: its own aged workspaces only, oldest first.
   if (only.includes("activity-filter")) specs.splice(0, specs.length, ...AF_STATES);
   if (only.includes("stale-rows")) specs.splice(0, specs.length, ...specs.filter(w => STALE_ROWS_STATES.includes(w)));
@@ -2322,11 +2364,14 @@ async function seed({ call, home }) {
   }
   // view-r's ov-* shots: the release workspace, last (its minute is the latest).
   if (only.includes("view-r")) specs.push(...OV_STATES, OV_HELD);
+  // seed-clock-only-moves-forward (scripts/seed-order.mjs): created in clock order, on a clock that never moves back.
+  specs.splice(0, specs.length, ...seedOrder(specs));
+  const clock = seedClock(setDaemonClock);
   await fs.writeFile(join(home, "fixture-scripts.json"), JSON.stringify(Object.fromEntries(specs.flatMap(w => [...(w.earlier ?? []).map(e => [e.prompt, e.steps]), [w.prompt, w.steps], ...(w.helpers ?? []).map(h => [h.prompt, h.steps]), ...(w.subagents ?? []).map(h => [h.prompt, h.steps])]))));
   const workspaces = [];
   const progress = only.includes("progress") ? await progressSeeder({ home, root: repos.app }) : null;
   for (const spec of specs) {
-    await setDaemonClock(at(spec.minute));
+    await clock.set(at(spec.minute), spec.key);
     const w = await api.workspaces.create({ title: spec.title, source: { kind: "directory", path: repos[spec.project ?? "app"] } });
     const agent = await createFixtureAgent(w, agentTitleFor(spec));
     // Discovery can miss an agent created a moment ago on a loaded machine: retry that one error for up to 20 s.
@@ -2380,7 +2425,7 @@ async function seed({ call, home }) {
     const gate = spec.steps.find(s => s.gate)?.gate;
     if (gate) {
       await until(`${spec.key} at its gate`, () => fs.access(join(home, `fixture-gated-${gate}`)).then(() => true, () => false));
-      await setDaemonClock(at(spec.minute + (spec.worked ?? 0)));
+      await clock.set(at(spec.minute + (spec.worked ?? 0)), `${spec.key} at its gate`);
       await fs.writeFile(join(home, `fixture-gate-${gate}`), "");
     }
     await until(`${spec.key} turn`, async () => {
@@ -2396,8 +2441,15 @@ async function seed({ call, home }) {
     // Settle this workspace inside its own phase. Under the crawling clock, Date-based caches (the daemon directory) and
     // settle windows (a permission's 30 s) only pass when the clock moves, so step it a minute and wait for the row and
     // two inbox ticks (every 15 s, real time). Otherwise they settle in whichever later phase comes first.
-    await setDaemonClock(at(spec.minute + (spec.worked ?? 0)) + 61_000);
-    if (spec.waitFor !== "running" && spec.flag !== false) await until(`${spec.key} inbox flag`, async () => (await call("follow.inbox-list", {})).rows.some(r => r.agentId === agent.id && r.needs), { tries: 120, every: 500 });
+    await clock.set(at(spec.minute + (spec.worked ?? 0)) + 61_000, `${spec.key} settling`);
+    if (spec.waitFor !== "running" && spec.flag !== false) {
+      let seen = "no inbox-list answer yet";
+      await until(() => `${spec.key} inbox flag (Needs you on agent ${agent.id}; last saw ${seen})`, async () => {
+        const rows = (await call("follow.inbox-list", {})).rows, row = rows.find(r => r.agentId === agent.id);
+        seen = row ? `its row, needs ${JSON.stringify(row.needs)}` : `no row for the agent among ${rows.length} (the inbox's agent list doesn't have it yet)`;
+        return !!row?.needs;
+      }, { tries: 120, every: 500 });
+    }
     await inboxTicks(home, 2);
     workspaces.push({ key: spec.key, title: spec.title, workspaceId: w.id, agentId: agent.id, ...(helpers.length ? { helpers } : {}), ...(subs.length ? { subagents: subs } : {}) });
   }
@@ -2643,11 +2695,11 @@ function makeShooter({ browser, port, out, scheme: forced, optimiser, results, c
     try { await one(name, viewport, theme, drive, options); } catch (error) { base = error; }
     if (viewport.width !== BASE_DESKTOP.width || options?.noWide) { if (base) throw base; return; }
     for (const size of WIDE) for (const t of WIDE_THEMES === "both" ? ["light", "dark"] : [theme]) {
-      Object.assign(DESKTOP, size);
+      Object.assign(DESKTOP, size); widePass = size.width;
       try {
         await one(`${name}-w${size.width}${WIDE_THEMES === "both" ? `-${t}` : ""}`, { width: size.width, height: Math.max(size.height, viewport.height === BASE_DESKTOP.height ? size.height : viewport.height) }, t, drive, options);
       } catch (error) { failures.push(`${name}-w${size.width}`); console.error(`[shots] ${name}-w${size.width} FAILED: ${error.message.split("\n")[0]}`); }
-      finally { Object.assign(DESKTOP, BASE_DESKTOP); }
+      finally { Object.assign(DESKTOP, BASE_DESKTOP); widePass = null; }
     }
     if (base) throw base;
   });
@@ -2885,6 +2937,9 @@ const nativeSettingsTabs = paseoAtLeast(paseoVersion, 0, 16);
  */
 const { SETTINGS_CATEGORIES } = await tsImport("../shared/settings-nav.ts", import.meta.url);
 const { NEW_NAME } = await tsImport("../shared/new-name.ts", import.meta.url);
+// The dock's move names (Read, Read & next, Later) from the one text layer, so a rename can't leave a drive waiting on a
+// button that's gone (2026-12-06 "Read replaces Sign off": every phone decision-card shot timed out on "Sign off").
+const MOVES = (await tsImport("../shared/i18n.ts", import.meta.url)).EN.moves;
 const SETTINGS_SCREENS = Object.fromEntries(SETTINGS_CATEGORIES.map(c => [c.id, c.id === "general" ? "projects" : c.id]));
 const SETTINGS_TITLES = Object.fromEntries(SETTINGS_CATEGORIES.map(c => [c.id, c.title]));
 /** Settings → Follow-up → a category, on either host: 0.16+ opens its screen; 0.15 picks Follow-up's own tab (phone: its row). */
@@ -2906,7 +2961,10 @@ const SIDEBAR = { width: 960, height: 1060 };
  * shows whole, so the dock's edge falls in the gap after it.
  */
 async function clearDock(page, inPane, dockButton) {
-  const dockTop = await page.getByRole("button", { name: dockButton }).first().evaluate(el => el.getBoundingClientRect().top);
+  const dock = page.getByRole("button", { name: dockButton, exact: true }).filter({ visible: true }).first();
+  try { await dock.waitFor({ timeout: 10_000 }); }
+  catch { throw new Error(`clearDock: no visible "${dockButton}" button in the dock within 10 s (waited to scroll "${inPane}" clear of it)`); }
+  const dockTop = await dock.evaluate(el => el.getBoundingClientRect().top);
   await page.getByText(inPane).first().evaluate((el, edge) => {
     let pane = el.parentElement;
     while (pane && !(pane.scrollHeight > pane.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(pane).overflowY))) pane = pane.parentElement;
@@ -2954,7 +3012,7 @@ async function putInChatShots({ shoot, seeded, call, billing }) {
   };
   const phone = async page => {
     await openHome(page); await page.setViewportSize(PHONE);
-    await (await homeRow(page, "Billing retries")).click();
+    await openHomeRow(page, "Billing retries");
     await page.getByText("Retry card_declined once after 24 hours").first().waitFor();
   };
   // Put in chat and Copy sit behind the card's "More ways to answer" (…), quiet ways out beside Send.
@@ -3027,7 +3085,7 @@ async function putInChatShots({ shoot, seeded, call, billing }) {
     await answered.evaluate(el => el.scrollIntoView({ block: "center" })); };
   await shoot("pic-card-sent-dark", DESKTOP, "dark", settled(null));
   await shoot("pic-card-sent-phone-light", DESKTOP, "light", settled(PHONE));
-  const detail = (title, wait) => async page => { await openHome(page); await (await homeRow(page, title)).click(); await page.getByText(wait).first().waitFor(); };
+  const detail = (title, wait) => async page => { await openHome(page); await openHomeRow(page, title); await page.getByText(wait).first().waitFor(); };
   for (const theme of ["light", "dark"]) await shoot(`pic-sent-home-${theme}`, DESKTOP, theme, async page => { await detail("Billing retries", "Billing retries")(page); await page.waitForTimeout(1500);
     if (await page.getByText(/^Retry declined cards\?$/).locator("visible=true").count() && await page.getByRole("button", { name: /^Put your Q1 answer/ }).count()) throw new Error("Home still asks Q1 after the send"); });
 }
@@ -3204,7 +3262,7 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
       const options = page => page.getByRole("radiogroup", { name: /Options for Q1/ }).filter({ visible: true }).first();
       for (const sc of ["light", "dark"]) {
         await shoot(`report-question-home-${sc}`, DESKTOP, sc, async page => {
-          await openHome(page); await (await homeRow(page, report.title)).click();
+          await openHome(page); await openHomeRow(page, report.title);
           await options(page).waitFor({ timeout: 60_000 }); await page.getByText("File it", { exact: true }).filter({ visible: true }).first().waitFor();
           await page.waitForTimeout(600); await noOverflow(`report-question-home-${sc}`, DESKTOP, page);
         });
@@ -4100,13 +4158,13 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
     await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), error: "the agent was archived" }));
     await shoot("sidebar-overseer-error-dark", SIDEBAR, "dark", async page => { await sidebarView(page, "Couldn't bring it back", false); });
   }
-  if (only.includes("gallery") || only.includes("frames") || only.includes("i18n")) await galleryShots({ shoot, call, home, billing });
+  if (only.includes("gallery") || only.includes("frames") || only.includes("i18n")) await galleryShots({ shoot, call, home, billing, seeded });
   if (only.includes("dialog-fit")) await dialogFitShots({ shoot, billing });
   for (const name of [...SHOTS, "local-titles"]) {
     if (!only.includes(name) || name === "setup") continue;
     if (name === "home") await shoot("home", DESKTOP, "dark", async page => {
       await openHome(page);
-      await (await homeRow(page, "Billing retries")).click();
+      await openHomeRow(page, "Billing retries");
       await page.getByText("Only network failures").first().waitFor();
     });
     // Paseo 0.16's sidebar with Follow-up in it (each workspace's status and subline, the Needs-you badge), cropped
@@ -4193,11 +4251,20 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
     });
     if (name === "phone") await shoot.side("phone", "light", [
       { viewport: PHONE, drive: async page => { await openHome(page); await page.setViewportSize(PHONE); await homeRow(page, "Billing retries"); } },
-      { viewport: PHONE, drive: async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, "Billing retries")).click(); await page.getByText("Only network failures").first().waitFor(); await clearDock(page, "Only network failures", "Sign off"); } },
+      // 2.7.0 lists Q1 as a compact row on a phone; its title opens it with every option. The dock's button is
+      // whichever of Sign off / Send to agent shows (clearDock scrolls the card clear of it).
+      { viewport: PHONE, drive: async page => {
+        await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, "Billing retries");
+        // The compact row's chip carries option A's label too, so only the question's own text says the card is open.
+        const question = page.getByText(/^Should charges that fail with card_declined retry, or only network failures\?$/).filter({ visible: true });
+        if (!(await question.count())) await page.getByText(/^Fail with card_declined retry/).filter({ visible: true }).last().click();
+        await question.first().waitFor();
+        for (const dock of [MOVES.signOff, "Send to agent"]) if (await page.getByRole("button", { name: dock }).filter({ visible: true }).count()) { await clearDock(page, "Only network failures", dock); break; }
+      } },
     ]);
     if (name === "linked-items") await shoot("linked-items", DESKTOP, "dark", async page => {
       await openHome(page);
-      await (await homeRow(page, "Billing retries")).click();
+      await openHomeRow(page, "Billing retries");
       await page.getByRole("button", { name: /^Linked: / }).first().click();
       const sheet = page.getByRole("dialog").last();
       await sheet.getByText("Retry failed charges with exponential backoff").first().waitFor();
@@ -4209,12 +4276,12 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
     if (name === "local-titles") {
       await shoot("local-titles-spec", DESKTOP, "dark", async page => {
         await openHome(page);
-        await (await homeRow(page, "Billing retries")).click();
+        await openHomeRow(page, "Billing retries");
         await page.getByRole("link", { name: "Open the spec: Charge retry spec" }).first().waitFor();
       });
       await shoot("local-titles-linked", DESKTOP, "dark", async page => {
         await openHome(page);
-        await (await homeRow(page, "Billing retries")).click();
+        await openHomeRow(page, "Billing retries");
         await page.getByRole("button", { name: /^Linked: / }).first().click();
         const sheet = page.getByRole("dialog").last();
         await sheet.getByText("Retry rollout checklist", { exact: true }).waitFor();
@@ -4229,7 +4296,7 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
     // The rectangles are CSS pixels of the 1440x900 DESKTOP viewport. CHANGELOG.md pins them to a commit, never main.
     if (name === "notes-home") await shoot("notes-home", DESKTOP, "dark", async page => {
       await openHome(page);
-      await (await homeRow(page, "Billing retries")).click();
+      await openHomeRow(page, "Billing retries");
       await page.getByText("Only network failures").first().waitFor();
       return { x: 320, y: 0, width: 1120, height: 680 };
     }, { scale: 2 });
@@ -4453,6 +4520,7 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
   if (only.includes("read-pill")) await readPillShots({ shoot, call, seeded });
   if (only.includes("needs-you-rows")) await needsYouRowsShots({ shoot, call, seeded, home });
   if (only.includes("attention")) await attentionShots({ shoot, call, seeded });
+  if (only.includes("approvals")) await approvalShots({ shoot, call, seeded });
   if (only.includes("activity-filter")) await activityFilterShots({ shoot, call, seeded });
   if (only.includes("stale-rows")) await staleRowsShots({ shoot, call, seeded });
   if (only.includes("tasks-waiting")) await tasksWaitingShots({ shoot, call, seeded });
@@ -4548,8 +4616,8 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
         if (await page.evaluate(() => document.documentElement.scrollWidth) > PHONE.width) throw new Error("ny-tasks-phone scrolls sideways");
       });
       if (s.homeToo === false) continue;
-      await shoot(`ny-${s.state}-home-${theme}`, DESKTOP, theme, async page => { await openHome(page); await (await homeRow(page, s.title)).click(); await settleOn(page); });
-      await shoot(`ny-${s.state}-home-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, s.title)).click(); await settleOn(page); });
+      await shoot(`ny-${s.state}-home-${theme}`, DESKTOP, theme, async page => { await openHome(page); await openHomeRow(page, s.title); await settleOn(page); });
+      await shoot(`ny-${s.state}-home-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, s.title); await settleOn(page); });
     }
   }
   if (only.includes("older-briefs")) {
@@ -4657,6 +4725,7 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
   if (only.includes("question-links")) await questionLinksShots({ shoot, call, seeded, home });
   if (only.includes("chip-clip")) await chipClipShots({ shoot });
   if (only.includes("pointer-ask")) await pointerAskShots({ shoot });
+  if (only.includes("split-scroll")) await splitScrollShots({ shoot, call, seeded });
   if (only.includes("question-block")) await questionBlockShots({ shoot, call, seeded });
   if (only.includes("workspace-view")) await workspaceViewShots({ shoot, call, seeded, cli, plugin });
   if (only.includes("needs-you-chips")) await needsYouChipShots({ shoot, call, seeded });
@@ -4766,7 +4835,7 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
         else await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
         await settle(page);
       });
-      await shoot(`db-home${size}-${theme}`, frame, theme, async page => { await openHome(page); if (frame === PHONE) await page.setViewportSize(PHONE); await (await homeRow(page, w.title)).click(); await settle(page); });
+      await shoot(`db-home${size}-${theme}`, frame, theme, async page => { await openHome(page); if (frame === PHONE) await page.setViewportSize(PHONE); await openHomeRow(page, w.title); await settle(page); });
     }
     // The chat after a done turn and the developer's next message: both cards are the muted Nothing needed line.
     const n = DONE_BRIEF[1];
@@ -4861,7 +4930,7 @@ async function firstFrameShots({ shoot, billing, out }) {
       await openHome(page);
       if (vp === PHONE) await page.setViewportSize(PHONE);
       const row = await homeRow(page, "Billing retries");
-      const t0 = Date.now(); await row.click(); return t0;
+      const t0 = Date.now(); await row.getByText("Billing retries", { exact: true }).first().click(); return t0;
     },
   };
   for (const theme of ["light", "dark"]) for (const [size, vp] of [["desktop", DESKTOP], ["phone", PHONE]]) for (const [surface, open] of Object.entries(surfaces)) {
@@ -5026,7 +5095,7 @@ async function copyWorkspaceShots({ shoot: shootAny, call, seeded }) {
     await view(page, "panel").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
   const openPhone = async page => {
-    await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, title)).click();
+    await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, title);
     await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500);
   };
   const homeMenu = async (page, vp) => {
@@ -5521,7 +5590,7 @@ async function prScaleShots({ shoot }) {
   // on screen use #1116, the top failing PR, which keeps its row.
   const SHOWN = 1116;
   const fold = page => page.getByRole("button", { name: /^Show \d+ PRs in review, / }).filter({ visible: true }).first();
-  const home = async (page, vp) => { await openHome(page); if (vp) await page.setViewportSize(vp); await (await homeRow(page, spec.title)).click(); await page.getByText(spec.title).filter({ visible: true }).first().waitFor(); };
+  const home = async (page, vp) => { await openHome(page); if (vp) await page.setViewportSize(vp); await openHomeRow(page, spec.title); await page.getByText(spec.title).filter({ visible: true }).first().waitFor(); };
   for (const theme of ["light", "dark"]) {
     await shoot(`ps-panel-top-${theme}`, TALL, theme, async page => { await panel(page); await healthy(page); });
     await shoot(`ps-panel-middle-${theme}`, TALL, theme, async page => { await panel(page); const r = row(page, 1058); await r.evaluate(el => el.scrollIntoView({ block: "center" })); await healthy(page); });
@@ -5588,7 +5657,7 @@ async function prScaleShots({ shoot }) {
       await smallPanel(page);
       await row(page, 142).waitFor({ timeout: 60_000 }); await page.setViewportSize(PHONE); await row(page, 142).waitFor({ timeout: 60_000 }); await noFold(page); await healthy(page, PHONE);
     });
-    const smallHome = async (page, vp) => { await openHome(page); if (vp) await page.setViewportSize(vp); await (await homeRow(page, small.title)).click(); await page.getByText("Only network failures").filter({ visible: true }).first().waitFor(); };
+    const smallHome = async (page, vp) => { await openHome(page); if (vp) await page.setViewportSize(vp); await openHomeRow(page, small.title); await page.getByText("Only network failures").filter({ visible: true }).first().waitFor(); };
     await shoot(`ps-small-home-${theme}`, DESKTOP, theme, async page => { await smallHome(page); await healthy(page); });
     await shoot(`ps-small-home-phone-${theme}`, PHONE, theme, async page => { await smallHome(page, PHONE); await healthy(page, PHONE); });
     await shoot(`ps-small-sheet-${theme}`, TALL, theme, async page => { await smallPanel(page); await row(page, 142).click(); await page.getByText("Pull request #142").first().waitFor(); await page.waitForTimeout(500); await healthy(page); });
@@ -5853,21 +5922,21 @@ async function homeKeysShots({ shoot, out }) {
     // A click on the row, then Enter; and O.
     for (const key of ["Enter", "o"]) {
       await openHome(page);
-      await (await homeRow(page, TITLE)).click(); await page.waitForTimeout(300);
+      await openHomeRow(page, TITLE); await page.waitForTimeout(300);
       const before = page.url();
       await page.keyboard.press(key);
       check(`a clicked row opens with ${key}`, await leftForChat(page, before), { url: page.url() });
     }
     // Coming back to Home with a selection and nothing focused (Paseo's sidebar, or Home's own title).
     await openHome(page);
-    await (await homeRow(page, TITLE)).click(); await page.waitForTimeout(300);
+    await openHomeRow(page, TITLE); await page.waitForTimeout(300);
     await page.evaluate(() => (document.activeElement)?.blur?.());
     const body = page.url();
     await page.keyboard.press("Enter");
     check("with nothing focused, Enter opens the selection", await leftForChat(page, body), { url: page.url() });
     // Enter on another control stays that control's: the sort button opens its menu, Home stays.
     await openHome(page);
-    await (await homeRow(page, TITLE)).click(); await page.waitForTimeout(300);
+    await openHomeRow(page, TITLE); await page.waitForTimeout(300);
     const sort = page.getByRole("button", { name: /^Display: / }).filter({ visible: true }).first();
     await sort.focus(); const stay = page.url();
     await page.keyboard.press("Enter"); await page.waitForTimeout(600);
@@ -5887,7 +5956,7 @@ async function homeKeysShots({ shoot, out }) {
   for (const theme of ["light", "dark"]) {
     await shoot(`home-keys-picked-${theme}`, DESKTOP, theme, async page => { await searchPick(page); page.keepFocus = true; });
     await shoot(`home-keys-sheet-${theme}`, DESKTOP, theme, async page => {
-      await openHome(page); await (await homeRow(page, TITLE)).click(); await page.waitForTimeout(300);
+      await openHome(page); await openHomeRow(page, TITLE); await page.waitForTimeout(300);
       await page.evaluate(() => (document.activeElement)?.blur?.());
       await page.keyboard.press("s");
       await page.getByRole("dialog", { name: "Home keys" }).filter({ visible: true }).first().waitFor();
@@ -6622,7 +6691,7 @@ async function prLinkShots({ shoot, billing }) {
       await page.setViewportSize(TALL); await openChat(page, r.title, r.prompt);
       await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await settle(page);
     });
-    await shoot(`pl-${r.key}-home-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, r.title)).click(); await settle(page); });
+    await shoot(`pl-${r.key}-home-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, r.title); await settle(page); });
   }
 }
 
@@ -6646,7 +6715,7 @@ async function closedSettledShots({ shoot }) {
     await card.evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(400);
   };
   const panel = async (page, r) => { await page.setViewportSize(WIDE); await openChat(page, r.title, r.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await bar(page, r); await settle(page); };
-  const phone = async (page, r) => { await openHome(page); await page.setViewportSize(NARROW_PHONE); await (await homeRow(page, r.title)).click(); await bar(page, r); await settle(page); };
+  const phone = async (page, r) => { await openHome(page); await page.setViewportSize(NARROW_PHONE); await openHomeRow(page, r.title); await bar(page, r); await settle(page); };
   for (const theme of ["light", "dark"]) for (const r of cases) {
     await shoot(`cs-${r.key}-panel-1280-${theme}`, WIDE, theme, page => panel(page, r));
     await shoot(`cs-${r.key}-home-420-${theme}`, NARROW_PHONE, theme, page => phone(page, r));
@@ -6667,7 +6736,7 @@ async function mergeClickShots({ shoot, billing }) {
   const stackRow = { title: MERGE_CLICK_STATES[0].title, prompt: MERGE_CLICK_STATES[0].prompt, button: "Merge 3 pull requests in order: #250, #251, then #252", merged: /Merged #250, #251, then #252/, header: "All 3 PRs merged" };
   const button = (page, name) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
   const panel = async (page, r) => { await page.setViewportSize(TALL); await openChat(page, r.title, r.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await button(page, r.button).waitFor({ timeout: 60_000 }); };
-  const phone = async (page, r) => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, r.title)).click(); await button(page, r.button).waitFor({ timeout: 60_000 }); };
+  const phone = async (page, r) => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, r.title); await button(page, r.button).waitFor({ timeout: 60_000 }); };
   // Before the click: both rows, both themes, desktop panel and phone.
   for (const theme of ["light", "dark"]) for (const [r, key] of [[single, "single"], [stackRow, "stack"]]) {
     await shoot(`mc-${key}-panel-${theme}`, TALL, theme, page => panel(page, r));
@@ -6677,7 +6746,7 @@ async function mergeClickShots({ shoot, billing }) {
   // and Home's detail pane say what holds it, both numbers linked.
   const held = async page => { const line = page.getByText("#143 approved · waits on #142 (checks failed)").filter({ visible: true }).first(); await line.waitFor({ timeout: 60_000 }); await line.scrollIntoViewIfNeeded(); };
   await shoot("mc-held-panel-light", TALL, "light", async page => { await page.setViewportSize(TALL); await openChat(page, billing.title, billing.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await held(page); });
-  await shoot("mc-held-home-phone-dark", PHONE, "dark", async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, billing.title)).click(); await held(page); });
+  await shoot("mc-held-home-phone-dark", PHONE, "dark", async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, billing.title); await held(page); });
   // The click: "Merging…" while the fake gh runs, then the toast with the row gone. A submitted merge hides its row
   // (Follow-up waits for GitHub), so each click uses its own PR: #151 on a phone in light, the stack on the panel in dark.
   const click = (r, theme, open, size) => async page => {
@@ -6712,7 +6781,7 @@ async function reviewersClickShots({ shoot }) {
   const button = (page, n) => page.getByRole("button", { name: label(n), exact: true }).filter({ visible: true }).first();
   const order = async page => page.evaluate(() => [...document.querySelectorAll('[aria-label*=" pull request #"][aria-label*="Ravi and Mina"]')].filter(e => e.offsetParent).map(e => Number(/#(\d+)$/.exec(e.getAttribute("aria-label"))[1])));
   const open = { panel: async (page, w) => { await page.setViewportSize(TALL); await openChat(page, w.title, w.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); },
-    phone: async (page, w) => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, w.title)).click(); } };
+    phone: async (page, w) => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, w.title); } };
   for (const w of REVIEWERS_CLICK_STATES) {
     const [, size, theme] = w.key.split("-");
     const numbers = w.prs.map(([n]) => n);
@@ -6773,8 +6842,7 @@ async function dictationShots({ shoot }) {
   const card = "fail with card_declined retry";
   const enter = async (page, size) => {
     await openHome(page); if (size === PHONE) await page.setViewportSize(PHONE);
-    await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
-    await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().waitFor();
+    await openCatchUp(page);
     for (let i = 0; !(await page.locator("[data-catch-up-card]").getByText(card).filter({ visible: true }).first().isVisible()); i++) {
       if (i > 30) throw new Error(`dictation: no card shows ${card}`);
       await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click();
@@ -6825,12 +6893,10 @@ async function dictationShots({ shoot }) {
  * deck parks the workspace and brings it back as the next card. Phone 390×844 and desktop, light and dark.
  */
 async function catchUpShots({ shoot, call, out }) {
-  const entry = /^Catch up on \d+ asks? that need you/;
-  const visible = (page, what) => page.getByText(what).filter({ visible: true }).first();
+    const visible = (page, what) => page.getByText(what).filter({ visible: true }).first();
   const enter = async (page, size, find) => {
     await openHome(page); if (size === PHONE) await page.setViewportSize(PHONE);
-    await page.getByRole("button", { name: entry }).filter({ visible: true }).first().click();
-    await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().waitFor();
+    await openCatchUp(page);
     // A card is found by what only the card shows (its question's words, or its header), never the rail's labels.
     const here = () => typeof find === "string" ? page.locator("[data-catch-up-card]").getByText(find).filter({ visible: true }).first() : page.getByRole("heading", { name: find }).filter({ visible: true }).first();
     if (find) for (let i = 0; !(await here().isVisible()); i++) {
@@ -6850,8 +6916,8 @@ async function catchUpShots({ shoot, call, out }) {
     await page.waitForTimeout(800);
   };
   const more = page => page.getByRole("button", { name: /^More context$/ }).filter({ visible: true }).first().click();
-  await shoot("cu-entry-phone-light", PHONE, "light", async page => { await openHome(page); await page.setViewportSize(PHONE); await page.getByRole("button", { name: entry }).filter({ visible: true }).first().waitFor(); });
-  await shoot("cu-entry-desktop-dark", DESKTOP, "dark", async page => { await openHome(page); await page.getByRole("button", { name: entry }).filter({ visible: true }).first().waitFor(); });
+  await shoot("cu-entry-phone-light", PHONE, "light", async page => { await openHome(page); await page.setViewportSize(PHONE); await openCatchUp(page, { click: false }); });
+  await shoot("cu-entry-desktop-dark", DESKTOP, "dark", async page => { await openHome(page); await openCatchUp(page, { click: false }); });
   // The first cards of the deck in order, on a phone: Home's Needs-you order and each kind of card.
   for (let i = 0; i < 6; i++) await shoot(`cu-deck-${String(i).padStart(2, "0")}-phone-light`, PHONE, "light", async page => { await enter(page, PHONE); await skips(page, i); });
   for (const theme of ["light", "dark"]) {
@@ -6948,7 +7014,7 @@ async function catchUpShots({ shoot, call, out }) {
     const moreM = async after => { await probeIn(after, "m", () => page.locator("[data-catch-up-more]").filter({ visible: true }).first().isVisible()); await page.keyboard.press("m"); await page.waitForTimeout(300); };
     await enter(page, DESKTOP);
     await probe("the page opens");
-    await probe("J", "j"); await probe("K", "k"); await probe("Shift+J", "Shift+J");
+    await probe("J", "j"); await probe("K", "k");
     await enter(page, DESKTOP, "fail with card_declined retry");
     await page.locator("[data-catch-up-card]").getByRole("radio", { name: /^B\. / }).filter({ visible: true }).first().click(); await page.waitForTimeout(300);
     await probe("clicking an option");
@@ -6962,8 +7028,13 @@ async function catchUpShots({ shoot, call, out }) {
     await probe("clicking Skip");
     await page.getByRole("button", { name: /^Back/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(300);
     await probe("clicking Back");
-    await page.getByRole("button", { name: /^More context$/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(400);
-    await page.getByRole("button", { name: /^More context$/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(300);
+    const moreButton = page.getByRole("button", { name: /^More context$/ }).filter({ visible: true }).first();
+    await moreButton.click(); await page.waitForTimeout(400);
+    // Closed with a click where the button is, as a person clicks: the open popover's backdrop takes it (a Playwright
+    // click on the button waits 30 s for the backdrop to move), and either way the popover must close.
+    { const box = await moreButton.boundingBox(); if (!box) throw new Error("catch-up keys: More context's button left the screen once its popover opened");
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await page.waitForTimeout(300); }
+    if (await page.locator("[data-catch-up-more]").filter({ visible: true }).count()) failures.push("catch-up keys: a click on More context's button left its popover open");
     await probe("More context opened and closed with its button");
     await page.keyboard.press("l"); await page.waitForTimeout(400); await page.mouse.click(700, 900); await page.waitForTimeout(300);
     await probe("Later opened and closed with a click outside");
@@ -6998,23 +7069,6 @@ async function catchUpShots({ shoot, call, out }) {
     await fs.writeFile(join(out, "catch-up-keys.json"), JSON.stringify(checks, null, 2));
     log(`catch-up keys: ${checks.filter(c => c.ok).length}/${checks.length} acted`);
   });
-  // Tom's notes, round 2: two skips named apart, and the phone drag. A card whose workspace has more cards left shows
-  // Skip workspace beside the card's Skip ("Skip question"); ⇧J moves past the whole workspace.
-  const skipWs = page => page.getByRole("button", { name: /^Skip this workspace's/ }).filter({ visible: true }).first();
-  const toMany = async (page, size) => {
-    await enter(page, size);
-    for (let i = 0; !(await skipWs(page).isVisible()); i++) {
-      if (i > 30) throw new Error("catch-up: no workspace with more than one card");
-      await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click();
-      await page.waitForTimeout(250);
-    }
-    await page.waitForTimeout(800);
-  };
-  for (const theme of ["light", "dark"]) {
-    await shoot(`cu-skips-phone-${theme}`, PHONE, theme, page => toMany(page, PHONE));
-    await shoot(`cu-skips-desktop-${theme}`, DESKTOP, theme, async page => { await toMany(page, DESKTOP); await skipWs(page).hover(); await page.waitForTimeout(900); });
-  }
-  await shoot("cu-skip-workspace-done-desktop-light", DESKTOP, "light", async page => { await toMany(page, DESKTOP); await page.keyboard.press("Shift+J"); await page.waitForTimeout(800); });
   // A drag held halfway: the real gesture (mouse down, move left half the card, still held), so the card follows the
   // finger and the next card's peek shows underneath.
   for (const theme of ["light", "dark"]) {
@@ -7110,9 +7164,9 @@ async function sendingShots({ shoot, seeded, call, home }) {
     // Onboarding email's agent is closed: its Chat section reads it live when Paseo has it, else its saved transcript,
     // which the fixture doesn't write ("No saved chat", a-read-with-nothing-saved-says-so). Wait for either, not a spinner.
     const settled = page => state === "auto-off" ? page.getByText(/with the welcome template|^No saved chat for this agent\.$/).filter({ visible: true }).first().waitFor({ timeout: 90000 }) : undefined;
-    await shoot(`mw-${state}-home-${theme}`, DESKTOP, theme, async page => { await openHome(page); await (await homeRow(page, spec.title)).click(); await settled(page); await see(page, onHome); if (state === "busy") await sendNowShown(page); });
+    await shoot(`mw-${state}-home-${theme}`, DESKTOP, theme, async page => { await openHome(page); await openHomeRow(page, spec.title); await settled(page); await see(page, onHome); if (state === "busy") await sendNowShown(page); });
     await shoot(`mw-${state}-panel-${theme}`, TALL_PANEL, theme, async page => { await page.setViewportSize(TALL_PANEL); await openChat(page, spec.title, spec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await see(page, words); if (state === "busy") await sendNowShown(page); });
-    await shoot(`mw-${state}-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await see(page, onHome); if (state === "busy") await sendNowShown(page); });
+    await shoot(`mw-${state}-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await see(page, onHome); if (state === "busy") await sendNowShown(page); });
   }
   // 2. The machine-wide hold: Paseo's (fake) cgroup at 78% of memory.high pauses auto-sends; one hold line at the top
   //    of Sending, the same words on both widths. Onboarding email is signed off and its Auto turned on: its repairs
@@ -7169,10 +7223,10 @@ async function sendingShots({ shoot, seeded, call, home }) {
   const limitLine = /waits until another workspace's repair finishes/;
   const limitSpec = SENDING_STATES.find(w => w.key === "sd-limit");
   for (const theme of ["light", "dark"]) {
-    await shoot(`limit-home-${theme}`, DESKTOP, theme, async page => { await openHome(page); await (await homeRow(page, limitSpec.title)).click(); await see(page, limitLine); });
+    await shoot(`limit-home-${theme}`, DESKTOP, theme, async page => { await openHome(page); await openHomeRow(page, limitSpec.title); await see(page, limitLine); });
     await shoot(`limit-panel-${theme}`, TALL_PANEL, theme, async page => { await page.setViewportSize(TALL_PANEL); await openChat(page, limitSpec.title, limitSpec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await see(page, limitLine); });
   }
-  await shoot("limit-phone-dark", PHONE, "dark", async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, limitSpec.title)).click(); await see(page, limitLine); });
+  await shoot("limit-phone-dark", PHONE, "dark", async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, limitSpec.title); await see(page, limitLine); });
 }
 /**
  * advanced (Q177, invariant 133): Settings → Following's Advanced section (when Auto-send pauses, repairs at once),
@@ -7276,7 +7330,7 @@ async function batchChurnShots({ shoot, seeded, call, home, cli }) {
   const homeShot = (words, phone) => async page => {
     await openHome(page);
     if (phone) await page.setViewportSize(PHONE);
-    await (await homeRow(page, spec.title)).click();
+    await openHomeRow(page, spec.title);
     await page.getByText(words).filter({ visible: true }).first().waitFor({ timeout: 90000 });
     await page.waitForTimeout(400);
   };
@@ -7392,7 +7446,7 @@ async function taskAskShots({ shoot, seeded, call, home, whileDown }) {
   const homeShot = phone => async page => {
     await openHome(page);
     if (phone) await page.setViewportSize(PHONE);
-    await (await homeRow(page, spec.title)).click();
+    await openHomeRow(page, spec.title);
     await seen(page);
   };
   await shoot("ta-home-light", DESKTOP, "light", homeShot(false));
@@ -7427,7 +7481,7 @@ async function personPartShots({ shoot, seeded, call, home }) {
   const homeShot = phone => async page => {
     await openHome(page);
     if (phone) await page.setViewportSize(PHONE);
-    await (await homeRow(page, spec.title)).click();
+    await openHomeRow(page, spec.title);
     await page.getByText("Pull requests", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 90000 }).catch(() => {});
     await page.waitForTimeout(1500);
     if (phone && await page.evaluate(() => document.documentElement.scrollWidth) > PHONE.width) throw new Error("person-part Home scrolls sideways at 390");
@@ -7556,7 +7610,7 @@ async function questionLinksShots({ shoot, call, seeded, home }) {
     });
     await shoot(`ql-ci-${name}`, frame, theme, async page => {
       // Phones: Home's detail pane, which draws the same agent line and PR rows as the panel.
-      if (frame === PHONE) { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec("ql-fork").title)).click(); }
+      if (frame === PHONE) { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec("ql-fork").title); }
       else {
         await page.setViewportSize(TALL); await openChat(page, spec("ql-fork").title, spec("ql-fork").prompt);
         await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
@@ -7617,8 +7671,7 @@ async function pointerAskShots({ shoot }) {
   }
   for (const theme of ["dark", "light"]) await shoot(name(`catchup-phone-${theme}`), PHONE, theme, async page => {
     await openHome(page); await page.setViewportSize(PHONE);
-    await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
-    await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().waitFor();
+    await openCatchUp(page);
     // Skip to the pointer's workspace: its card (after the fix, Q1 itself).
     const card = () => page.locator("[data-catch-up-card]").getByText(/Which format should the billing export write|Waiting on your answer to Q1/).filter({ visible: true }).first();
     for (let i = 0; !(await card().isVisible()); i++) {
@@ -7627,6 +7680,59 @@ async function pointerAskShots({ shoot }) {
     }
     await page.waitForTimeout(1200); await overflow(page);
   });
+}
+
+/**
+ * split-scroll (invariant 307): Catch up on a phone (390x844 and a short 390x640), light and dark: the question's card
+ * link opens the card with the question docked under it; then the dock scrolled to its bottom. The check: the last
+ * option and Send can be brought fully on screen by scrolling the question's own half. `--split-scroll-before` names
+ * the shots `before-split-*` and records without failing (main's code). Writes split-scroll.json.
+ */
+async function splitScrollShots({ shoot, call, seeded }) {
+  const before = argv.includes("--split-scroll-before");
+  const name = n => `${before ? "before-" : ""}split-${n}`;
+  const ws = seeded.workspaces.find(w => w.key === "split-density") ?? (() => { throw new Error("split-scroll: the seed has no split-density workspace"); })();
+  await call("follow.show", { agentId: ws.agentId, ...SPLIT_CARD });
+  await call("follow.ask-question", { agentId: ws.agentId, title: "Dashboard row density", question: SPLIT_QUESTION, options: SPLIT_OPTIONS, recommend: "B", links: [{ card: SPLIT_CARD.id }] });
+  const results = [];
+  const openSplit = async (page, size) => {
+    await openHome(page); await page.setViewportSize(size);
+    await openCatchUp(page);
+    const link = () => page.getByRole("link", { name: new RegExp(`^${SPLIT_CARD.title}`) }).filter({ visible: true }).first();
+    for (let i = 0; !(await link().isVisible()); i++) {
+      if (i > 20) throw new Error("split-scroll: no card link in Catch up");
+      await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(250);
+    }
+    await link().click();
+    await page.locator(`[data-shown-card="${SPLIT_CARD.id}"]`).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(1000);
+  };
+  // Scroll Send's own scroller to its end, then measure the last option and Send against the window.
+  const reach = page => page.evaluate(({ last }) => {
+    const send = [...document.querySelectorAll('[aria-label^="Send your "]')].find(e => e.getClientRects().length);
+    const option = [...document.querySelectorAll("[aria-label]")].find(e => e.getAttribute("aria-label")?.startsWith(`C. ${last}`) && e.getClientRects().length);
+    if (!send || !option) return { error: `missing ${send ? "" : "Send "}${option ? "" : "option C"}` };
+    let sc = send.parentElement;
+    while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    if (sc) sc.scrollTop = sc.scrollHeight;
+    const vh = innerHeight;
+    const inView = el => { const r = el.getBoundingClientRect(); const x = r.left + r.width / 2; const y = Math.min(r.bottom - 2, vh - 1); const hit = document.elementFromPoint(x, y); return r.top >= 0 && r.bottom <= vh + 0.5 && !!hit && (el === hit || el.contains(hit)); };
+    const card = document.querySelector('[data-shown-card]')?.getBoundingClientRect();
+    return { scroller: sc ? (sc.dataset.dockScroll ? "dock" : "content") : null, send: inView(send), option: inView(option), sendBottom: Math.round(send.getBoundingClientRect().bottom), vh, cardTop: card ? Math.round(card.top) : null };
+  }, { last: SPLIT_OPTIONS[2].label });
+  for (const size of [PHONE, { width: 390, height: 640 }]) for (const theme of ["light", "dark"]) {
+    const tag = `${size.height}-${theme}`;
+    await shoot(name(`open-${tag}`), size, theme, async page => { await openSplit(page, size); });
+    await shoot(name(`scrolled-${tag}`), size, theme, async page => {
+      await openSplit(page, size);
+      const r = await reach(page); await page.waitForTimeout(400);
+      const ok = !r.error && r.send && r.option && r.scroller === "dock";
+      results.push({ shot: name(`scrolled-${tag}`), ok, ...r });
+      log(`split-scroll ${tag}: ${ok ? "ok" : `FAILED ${JSON.stringify(r)}`}`);
+      if (!ok && !before) throw new Error(`split-scroll ${tag}: the question's last option and Send can't be scrolled into view (${JSON.stringify(r)})`);
+    });
+  }
+  await fs.writeFile(join(out, `${before ? "before-" : ""}split-scroll.json`), JSON.stringify(results, null, 2));
 }
 
 /** `--only question-block`: see QB_STATES. Logs each block's height and its element counts (`qb-cost`). */
@@ -7706,12 +7812,12 @@ async function questionBlockShots({ shoot, call, seeded }) {
       await cost(page, name(`chat-${theme}`)); await sideways(page, "chat");
     });
     await shoot(name(`phone-${theme}`), PHONE, theme, async page => {
-      await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, long.title)).click();
+      await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, long.title);
       await vis(page.getByRole("radiogroup", { name: /Options for Q1/ })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(800);
       await cost(page, name(`phone-${theme}`)); await sideways(page, "phone");
     });
     await shoot(name(`phone-other-${theme}`), PHONE, theme, async page => {
-      await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, long.title)).click();
+      await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, long.title);
       await vis(page.getByRole("radiogroup", { name: /Options for Q1/ })).waitFor({ timeout: 60_000 });
       await other(page); await page.waitForTimeout(400); await sideways(page, "phone-other");
     });
@@ -7993,7 +8099,7 @@ async function cardsShots({ shoot, call, seeded }) {
     await card(page, "renders").waitFor({ timeout: 60_000 });
   };
   const phoneHome = async (page, size) => {
-    await openHome(page); await page.setViewportSize(size); await (await homeRow(page, spec.title)).click();
+    await openHome(page); await page.setViewportSize(size); await openHomeRow(page, spec.title);
     await card(page, "renders").waitFor({ timeout: 60_000 });
   };
   // 2.6.0's notes image (`--shot '^notes-cards'`): the workspace view's tab at about 1000 wide, the benchmark card (bars
@@ -8046,7 +8152,7 @@ async function cardsShots({ shoot, call, seeded }) {
     await shoot(`cards-panel-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await sidePanel(page); await guard(`panel-${theme}`)(page); });
     for (const id of IDS) await shoot(`cards-panel-${id}-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await sidePanel(page); await toCard(page, id); await guard(`panel-${id}-${theme}`)(page); await stillFramed(page, id, `panel-${id}-${theme}`); });
     await shoot(`cards-panel-folded-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await sidePanel(page); await foldAll(page, false); await toCard(page, "renders"); await guard(`panel-folded-${theme}`)(page); }, { after: page => foldAll(page, true) });
-    await shoot(`cards-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await (await homeRow(page, spec.title)).click(); await card(page, "renders").waitFor({ timeout: 60_000 }); await guard(`home-${theme}`)(page); });
+    await shoot(`cards-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await openHomeRow(page, spec.title); await card(page, "renders").waitFor({ timeout: 60_000 }); await guard(`home-${theme}`)(page); });
     for (const phone of [{ width: 360, height: 780 }, PHONE]) for (const id of IDS) {
       await shoot(`cards-phone-${phone.width}-${id}-${theme}`, phone, theme, async page => { await phoneHome(page, phone); await toCard(page, id); await guard(`phone-${phone.width}-${id}-${theme}`)(page); await stillFramed(page, id, `phone-${phone.width}-${id}-${theme}`); });
     }
@@ -8092,7 +8198,7 @@ async function cardsShots({ shoot, call, seeded }) {
     const viewerPlaces = [
       ...[DESKTOP, { width: 1280, height: 800 }].map(size => [`tab-${size.width}`, size, async page => { await tab(page, size.width); await page.setViewportSize(size); }]),
       ["panel", DESKTOP, sidePanel],
-      ["home", DESKTOP, async page => { await openHome(page); await (await homeRow(page, spec.title)).click(); await card(page, "renders").waitFor({ timeout: 60_000 }); }],
+      ["home", DESKTOP, async page => { await openHome(page); await openHomeRow(page, spec.title); await card(page, "renders").waitFor({ timeout: 60_000 }); }],
       ["phone", PHONE, page => phoneHome(page, PHONE)],
     ];
     for (const [where, size, open] of viewerPlaces) for (const [kind, [id, name]] of Object.entries(VIEWED)) {
@@ -8219,12 +8325,12 @@ async function workspaceViewShots({ shoot, call, seeded, cli, plugin }) {
     if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) throw new Error(`${name} scrolls sideways`);
   };
   const homePane = async (page, want) => {
-    await openHome(page); await (await homeRow(page, "Billing retries")).click();
+    await openHome(page); await openHomeRow(page, "Billing retries");
     const split = await page.locator('[data-testid="follow-up-home-split"]').boundingBox();
     const fraction = Math.min(0.8, Math.max(0.2, want / split.width));
     await actPlanned(call, agent, "set_display", { values: { home_detail_fraction: Number(fraction.toFixed(3)) } });
     // The width applies on the next load (Home reads Display once as it opens).
-    await page.waitForTimeout(800); await openHome(page); await (await homeRow(page, "Billing retries")).click();
+    await page.waitForTimeout(800); await openHome(page); await openHomeRow(page, "Billing retries");
   };
   for (const theme of ["light", "dark"]) {
     // Home's list keeps its minimum width, so the wider panes need a wider window.
@@ -8250,7 +8356,7 @@ async function workspaceViewShots({ shoot, call, seeded, cli, plugin }) {
       });
     }
     await shoot(`wv-home-phone-${theme}`, PHONE, theme, async page => {
-      await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, "Billing retries")).click();
+      await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, "Billing retries");
       await check("wv-home-phone", "home")(page);
     });
   }
@@ -8497,7 +8603,7 @@ async function attentionShots({ shoot: shootAny, call, seeded }) {
     // The workspace's own item in Home's detail pane: the plugin's words and its one button.
     await shoot(`at-home-pane-1440-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openHome(page);
-      await (await homeRow(page, spec("at-images").title)).click();
+      await openHomeRow(page, spec("at-images").title);
       await page.getByRole("button", { name: /^Clear image cache/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
       await page.waitForTimeout(800); await park(page, size); await report(page, `at-home-pane-1440-${theme}`);
     });
@@ -8523,13 +8629,60 @@ async function attentionShots({ shoot: shootAny, call, seeded }) {
     await shoot(`at-phone-390-${theme}`, PHONE, theme, async page => {
       await openHome(page); await page.setViewportSize(PHONE); await ramRow(page).waitFor({ timeout: 60_000 }); await page.waitForTimeout(600); await report(page, `at-phone-390-${theme}`);
     });
+    // Invariant 311: the brief's Needs you today lists what Needs you lists, other plugins' asks first.
+    await shoot(`at-phone-brief-390-${theme}`, PHONE, theme, async page => {
+      await openHome(page); await page.setViewportSize(PHONE); await ramRow(page).waitFor({ timeout: 60_000 });
+      await page.getByText("Morning brief", { exact: true }).filter({ visible: true }).first().click();
+      await page.getByText(/^Needs you today · \d+$/).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await page.waitForTimeout(600); await report(page, `at-phone-brief-390-${theme}`);
+    });
     await shoot(`at-phone-item-390-${theme}`, PHONE, theme, async page => {
       await openHome(page); await page.setViewportSize(PHONE); await ramRow(page).waitFor({ timeout: 60_000 });
-      await (await homeRow(page, spec("at-images").title)).click();
+      await openHomeRow(page, spec("at-images").title);
       await page.getByRole("button", { name: /^Clear image cache/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => log(`at-phone-item-390-${theme}: no button`));
       await page.waitForTimeout(800); await report(page, `at-phone-item-390-${theme}`);
     });
   }
+}
+
+async function approvalShots({ shoot: shootAny, call, seeded }) {
+  const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
+  const ws = seeded.workspaces.find(w => w.key === "ap-checkout");
+  // The agent's own plan and confirm: it files the request and installs nothing.
+  const reply = await actPlanned(call, ws.agentId, "set_up_send_to_paseo", { action: "install" });
+  log(`approvals: confirm answered ${JSON.stringify(reply)}`);
+  if (reply?.ran !== false) failures.push("approvals: the agent's confirm didn't answer ran: false");
+  const view = await call("follow.send-to-paseo", { fresh: true });
+  if (view.state !== "absent") failures.push(`approvals: Send to Paseo reads ${view.state} after the agent's confirm; nothing should be installed`);
+  const size = { ...DESKTOP, height: 900 };
+  const row = page => page.getByText("Install and start Send to Paseo?", { exact: true }).filter({ visible: true }).first();
+  const report = async (page, name) => {
+    const seen = await page.evaluate(() => [...document.querySelectorAll("[aria-label]")].filter(el => el.getClientRects().length)
+      .map(el => el.getAttribute("aria-label")).filter(l => /needs you|approve|decline|send to paseo/i.test(l)).slice(0, 20));
+    log(`${name}: ${[...new Set(seen)].join(" | ") || "nothing labelled"}`);
+    if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) failures.push(`approvals: ${name} scrolls sideways`);
+  };
+  for (const theme of ["light", "dark"]) {
+    await shoot(`approval-home-1440-${theme}`, size, theme, async page => {
+      await page.setViewportSize(size); await openHome(page); await row(page).waitFor({ timeout: 60_000 });
+      page.keepPointer = true; await page.mouse.move(720, 6); await page.waitForTimeout(600); await report(page, `approval-home-1440-${theme}`);
+    });
+    await shoot(`approval-phone-390-${theme}`, PHONE, theme, async page => {
+      await openHome(page); await page.setViewportSize(PHONE); await row(page).waitFor({ timeout: 60_000 }); await page.waitForTimeout(600); await report(page, `approval-phone-390-${theme}`);
+    });
+  }
+  // Decline drops it: the row goes and nothing was installed.
+  await shoot("approval-declined-1440-light", size, "light", async page => {
+    await page.setViewportSize(size); await openHome(page);
+    // The wide copy re-runs this drive after the row is already gone: then it only shoots Needs you as it is.
+    if (await row(page).waitFor({ timeout: 20_000 }).then(() => true, () => false)) {
+      await page.getByRole("button", { name: /^Decline/ }).filter({ visible: true }).first().click();
+      await row(page).waitFor({ state: "detached", timeout: 30_000 }).catch(() => failures.push("approvals: the row stayed after Decline"));
+    } else await page.getByText("Nothing needs you", { exact: false }).first().waitFor({ timeout: 30_000 });
+    page.keepPointer = true; await page.mouse.move(720, 6); await page.waitForTimeout(600); await report(page, "approval-declined-1440-light");
+  });
+  const after = await call("follow.send-to-paseo", { fresh: true });
+  if (after.state !== "absent") failures.push(`approvals: Send to Paseo reads ${after.state} after Decline`);
 }
 
 async function staleRowsShots({ shoot: shootAny, call, seeded }) {
@@ -8792,7 +8945,7 @@ async function needsYouRowsShots({ shoot: shootAny, call, seeded, home }) {
     });
     await shoot(`nr-home-action-1440-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openHome(page);
-      await (await homeRow(page, spec("nr-action").title)).click();
+      await openHomeRow(page, spec("nr-action").title);
       await page.getByText("Check the reminder emails in production after #479").filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => log(`nr-home-action-1440-${theme}: the Action brief's ask isn't on screen`));
       await page.waitForTimeout(1500); await park(page, size); await report(page, `nr-home-action-1440-${theme}`);
       const done = await page.getByRole("button", { name: /^Done\b/ }).filter({ visible: true }).count();
@@ -8861,7 +9014,7 @@ async function needsYouRowsShots({ shoot: shootAny, call, seeded, home }) {
       await park(page, size); await sections(page, `nr-r-default-tab-1440-${theme}`); await report(page, `nr-r-default-tab-1440-${theme}`);
     });
     await shoot(`nr-r-default-phone-390-${theme}`, PHONE, theme, async page => {
-      await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, R_STATES[0].title)).click();
+      await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, R_STATES[0].title);
       await page.locator('[data-testid="follow-up-view-home"]').filter({ visible: true }).first().waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
       await sections(page, `nr-r-default-phone-390-${theme}`); await report(page, `nr-r-default-phone-390-${theme}`);
     });
@@ -9586,13 +9739,13 @@ async function sidePanelShots({ shoot, call, seeded }) {
       await chatWithSide(page, "side-chat-sidebar");
     });
     await shoot(`side-chat-home-${theme}`, size, theme, async page => {
-      await openHome(page); await page.setViewportSize(size); await (await homeRow(page, spec.title)).click();
+      await openHome(page); await page.setViewportSize(size); await openHomeRow(page, spec.title);
       await page.getByRole("button", { name: "Open", exact: true }).filter({ visible: true }).first().click();
       await chatWithSide(page, "side-chat-home");
     });
     // Every other Open chat runs the same plan (2.6.0-beta.12: the pane's More opened the chat alone, live only).
     await shoot(`side-chat-home-menu-${theme}`, size, theme, async page => {
-      await openHome(page); await page.setViewportSize(size); await (await homeRow(page, spec.title)).click();
+      await openHome(page); await page.setViewportSize(size); await openHomeRow(page, spec.title);
       await page.getByRole("button", { name: "More actions for this workspace" }).filter({ visible: true }).first().click({ timeout: 30_000 });
       await page.getByRole("menuitem", { name: /^Open chat/ }).filter({ visible: true }).first().click({ timeout: 30_000 });
       await chatWithSide(page, "side-chat-home-menu");
@@ -9671,7 +9824,7 @@ async function featureSwitchShots({ shoot, call, seeded }) {
       await page.waitForTimeout(600);
     });
     await shoot(`fs-cards-off-home-${device}-${theme}`, size, theme, async page => {
-      await openHome(page); await page.setViewportSize(size); await (await homeRow(page, spec.title)).click();
+      await openHome(page); await page.setViewportSize(size); await openHomeRow(page, spec.title);
       await page.locator('[data-testid^="follow-up-view-"]').filter({ visible: true }).first().waitFor({ timeout: 60_000 });
       await page.waitForTimeout(2500);
       if (await page.locator("[data-shown-card]").filter({ visible: true }).count()) throw new Error("fs-cards-off-home: a card is drawn with cards off");
@@ -9683,7 +9836,7 @@ async function featureSwitchShots({ shoot, call, seeded }) {
   for (const theme of ["light", "dark"]) {
     await set({ open_workspace_on: "chat", enable_dock_beside_chat: false });
     await shoot(`fs-dock-off-desktop-${theme}`, DESKTOP, theme, async page => {
-      await openHome(page); await page.setViewportSize(DESKTOP); await (await homeRow(page, spec.title)).click();
+      await openHome(page); await page.setViewportSize(DESKTOP); await openHomeRow(page, spec.title);
       await page.getByRole("button", { name: "Open", exact: true }).filter({ visible: true }).first().click();
       await page.getByText(spec.prompt).or(page.getByPlaceholder(/^Message the agent/)).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
       await page.waitForTimeout(2000);
@@ -9841,7 +9994,7 @@ async function switchesShots({ shoot, call, seeded, home }) {
     await shoot(`sw-why-compass-off-${device}-${theme}`, size, theme, async page => {
       // Desktop: the panel beside Billing retries' chat (Home's rows move under a click); phone: Home's detail.
       if (device === "desktop") { await openChat(page, "Billing retries", WORKSPACES.find(w => w.key === "billing").prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); }
-      else { await openHome(page); await page.setViewportSize(size); await (await homeRow(page, "Billing retries")).click(); }
+      else { await openHome(page); await page.setViewportSize(size); await openHomeRow(page, "Billing retries"); }
       await why(page).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
       await why(page).filter({ visible: true }).first().evaluate(e => { e.scrollIntoView({ block: "start" }); for (let n = e.parentElement; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight && getComputedStyle(n).overflowY !== "visible") { n.scrollTop = Math.max(0, n.scrollTop - 24); break; } });
       await page.waitForTimeout(600);
@@ -10041,7 +10194,7 @@ async function slashCommandShots({ shoot, seeded, home, restart }) {
   const box = page => page.getByLabel(/^Reply to /).filter({ visible: true }).first();
   const rows = page => page.getByRole("button", { name: /^\// }).filter({ visible: true });
   const open = (title, typed, want) => async page => {
-    await openHome(page); await (await homeRow(page, title)).click();
+    await openHome(page); await openHomeRow(page, title);
     const field = box(page); await field.waitFor({ timeout: 60_000 }); await field.click(); await field.pressSequentially(typed);
     if (want === "rows") await rows(page).first().waitFor({ timeout: 15_000 });
     else await page.getByText(want).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
@@ -10111,7 +10264,7 @@ async function slashCommandShots({ shoot, seeded, home, restart }) {
     console.log(`${name}: card ${Math.round(was.card.height)}→${Math.round(now.card.height)}px, list ${now.list ? Math.round(now.list.height) : 0}px tall ${now.list && now.list.top >= now.field.bottom ? "below" : "above"}, ${broken.length ? broken.join("; ") : "floats"}`);
     if (broken.length && !argv.includes("--before")) throw new Error(`${name}: ${broken.join("; ")}`);
   };
-  const homeAt = (width, title = "Billing retries") => async page => { await page.setViewportSize({ width, height: 900 }); await openHome(page); await (await homeRow(page, title)).click(); };
+  const homeAt = (width, title = "Billing retries") => async page => { await page.setViewportSize({ width, height: 900 }); await openHome(page); await openHomeRow(page, title); };
   // Scrolls the pane until the box sits `room` px under the scroll view's top: a chat with little room above.
   const cramp = room => page => page.evaluate(want => {
     const field = document.activeElement;
@@ -10170,7 +10323,7 @@ async function slashCommandShots({ shoot, seeded, home, restart }) {
     });
     // A phone with its keyboard up (as keyboard-room draws it: the visual viewport shrinks to 508 over the page).
     await shoot(`slash-float-phone-kb-${theme}`, PHONE, theme, async page => {
-      await page.setViewportSize(PHONE); await openHome(page); await (await homeRow(page, "Billing retries")).click();
+      await page.setViewportSize(PHONE); await openHome(page); await openHomeRow(page, "Billing retries");
       const field = box(page); await field.waitFor({ timeout: 60_000 }); await field.click();
       page.keepFocus = true;
       await page.evaluate(top => {
@@ -10305,25 +10458,25 @@ async function chatImageShots({ shoot }) {
     return thumb;
   };
   for (const theme of ["light", "dark"]) {
-    await shoot(`chat-images-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await (await homeRow(page, spec.title)).click(); await ready("chat-images-home")(page); });
+    await shoot(`chat-images-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await openHomeRow(page, spec.title); await ready("chat-images-home")(page); });
     await shoot(`chat-images-panel-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => {
       await openChat(page, spec.title, spec.prompt.replace(/\n[\s\S]*/, ""));
       await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: open in the side panel");
       await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
       await ready("chat-images-panel")(page);
     });
-    await shoot(`chat-images-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await ready("chat-images-phone")(page); });
+    await shoot(`chat-images-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await ready("chat-images-phone")(page); });
     // The reply's chips, scrolled into view: the remote image's link and the cleared attachment's inert chip.
     for (const [name, vp] of [["chips-panel", { ...DESKTOP, height: 1000 }], ["chips-phone", PHONE]]) {
       await shoot(`chat-images-${name}-${theme}`, vp, theme, async page => {
-        await openHome(page); if (vp === PHONE) await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await ready(`chat-images-${name}`)(page);
+        await openHome(page); if (vp === PHONE) await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await ready(`chat-images-${name}`)(page);
         const chip = page.locator('[aria-label*="no longer on this machine"]').filter({ visible: true }).last();
         await chip.waitFor({ timeout: 30_000 }); await chip.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(500);
         if (!(await page.getByRole("link", { name: "Open image: the checkout spacing spec" }).filter({ visible: true }).count())) throw new Error(`chat-images-${name}: the remote chip isn't a link`);
       });
     }
     await shoot(`chat-images-viewer-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => {
-      await openHome(page); await (await homeRow(page, spec.title)).click();
+      await openHome(page); await openHomeRow(page, spec.title);
       const thumb = await ready("chat-images-viewer")(page); await thumb.click();
       await page.getByRole("button", { name: "Close image" }).first().waitFor({ timeout: 15_000 }); await page.waitForTimeout(500);
     });
@@ -10358,17 +10511,17 @@ async function stepsMarkdownShots({ shoot }) {
     if (over) throw new Error(`${name} scrolls sideways`);
   };
   for (const theme of ["light", "dark"]) {
-    await shoot(`steps-md-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await (await homeRow(page, spec.title)).click(); await ready("steps-md-home")(page); });
+    await shoot(`steps-md-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await openHomeRow(page, spec.title); await ready("steps-md-home")(page); });
     await shoot(`steps-md-panel-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => {
       await openChat(page, spec.title, spec.prompt);
       await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: open in the side panel");
       await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
       await ready("steps-md-panel")(page);
     });
-    await shoot(`steps-md-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await ready("steps-md-phone")(page); });
+    await shoot(`steps-md-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await ready("steps-md-phone")(page); });
     // Needs you's question, then Activity's task-done note, in Home's pane and on a phone.
     for (const [where, size] of [["home", { ...DESKTOP, height: 1000 }], ["phone", PHONE]]) {
-      const open = async page => { await openHome(page); if (where === "phone") await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); };
+      const open = async page => { await openHome(page); if (where === "phone") await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); };
       await shoot(`steps-md-ask-${where}-${theme}`, size, theme, async page => {
         await open(page);
         const title = page.locator('[data-testid^="follow-up-view-"]').getByText(/Default for maxBackoffMs/).filter({ visible: true }).first();
@@ -10423,14 +10576,14 @@ async function mdListShots({ shoot }) {
     if (over) throw new Error(`${name} scrolls sideways`);
   };
   for (const theme of ["light", "dark"]) {
-    await shoot(`md-list-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await (await homeRow(page, spec.title)).click(); await ready("md-list-home")(page); });
+    await shoot(`md-list-home-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => { await openHome(page); await openHomeRow(page, spec.title); await ready("md-list-home")(page); });
     await shoot(`md-list-panel-${theme}`, { ...DESKTOP, height: 1000 }, theme, async page => {
       await openChat(page, spec.title, spec.prompt);
       await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: open in the side panel");
       await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
       await ready("md-list-panel")(page);
     });
-    await shoot(`md-list-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await ready("md-list-phone")(page); });
+    await shoot(`md-list-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await ready("md-list-phone")(page); });
   }
 }
 /**
@@ -10454,7 +10607,7 @@ async function chatSectionShots({ shoot }) {
     if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) throw new Error(`${name} scrolls sideways`);
   };
   const tab = async page => { await page.setViewportSize(TAB); await openChat(page, spec.title, spec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); };
-  const home = async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); };
+  const home = async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); };
   const toTop = async page => { await box(page).evaluate(el => { const sc = [el, ...el.querySelectorAll("*")].find(n => n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)); if (sc) sc.scrollTop = 0; }); await page.waitForTimeout(400); };
   const more = async page => { await toTop(page); const b = box(page).getByRole("button", { name: "Show the whole message" }).first(); if (await b.count()) { await b.click(); await page.waitForTimeout(400); } await toTop(page); };
   const earlier = async page => { await toTop(page); const b = box(page).getByRole("button", { name: "Show earlier messages" }).first(); await b.click(); await page.waitForTimeout(1500); await toTop(page); };
@@ -10570,8 +10723,8 @@ async function peekShots({ shoot }) {
   // Q180 A: the selected row's pane already draws its turn, so hovering it opens nothing.
   await shoot("peek-home-selected-light", DESKTOP, "light", async page => {
     await openHome(page);
-    const row = await homeRow(page, PEEK_STATES[0].title);
-    await row.click(); await page.waitForTimeout(800); await row.hover(); await page.waitForTimeout(1200);
+    const row = await openHomeRow(page, PEEK_STATES[0].title);
+    await page.waitForTimeout(800); await row.hover(); await page.waitForTimeout(1200);
     if (await page.locator("[data-follow-peek]").count()) throw new Error("the selected row peeked although its pane shows its turn");
   });
 }
@@ -10710,7 +10863,7 @@ async function compassShots({ shoot, call, home, seeded }) {
   const openWhy = async (page, viewport) => {
     if (viewport.width < 768) {
       await openHome(page); await page.setViewportSize(viewport);
-      await (await homeRow(page, "Billing retries")).click();
+      await openHomeRow(page, "Billing retries");
     } else {
       await openChat(page, "Billing retries", WORKSPACES.find(w => w.key === "billing").prompt);
       await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
@@ -10734,7 +10887,7 @@ async function compassShots({ shoot, call, home, seeded }) {
   for (const [device, viewport, theme] of [["desktop", DESKTOP, "light"], ["phone", PHONE, "dark"]]) {
     await shoot(`compass-catchup-${device}-${theme}`, viewport, theme, async page => {
       await openHome(page); await page.setViewportSize(viewport);
-      await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
+      await openCatchUp(page);
       const line = () => page.getByText(/^Compass · /).filter({ visible: true }).first();
       for (let i = 0; !(await line().isVisible()); i++) {
         if (i > 30) throw new Error("compass: no Catch up card shows a Compass line");
@@ -11308,7 +11461,7 @@ async function whoMergesShots({ shoot }) {
   const results = [];
   const visible = l => l.filter({ visible: true }).first();
   const overflow = page => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-  const open = async (page, vp, title) => { await openHome(page); await page.setViewportSize(vp); await (await homeRow(page, title)).click(); };
+  const open = async (page, vp, title) => { await openHome(page); await page.setViewportSize(vp); await openHomeRow(page, title); };
   for (const theme of ["light", "dark"]) for (const [size, vp] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await shoot(`wm-merge-row-${size}-${theme}`, vp, theme, async page => {
       await open(page, vp, merge.title);
@@ -11341,7 +11494,7 @@ async function reviewModeShots({ shoot: shootAny, call }) {
   const title = REVIEW_MODE_STATES[0].title;
   const team = () => call("follow.set-pr-workflow", { repo: "example/app", review: null });
   const link = page => page.getByRole("button", { name: "Let the agent merge in example/app" }).filter({ visible: true }).first();
-  const row = async (page, vp) => { await openHome(page); if (vp) await page.setViewportSize(vp); await (await homeRow(page, title)).click(); await link(page).waitFor(); };
+  const row = async (page, vp) => { await openHome(page); if (vp) await page.setViewportSize(vp); await openHomeRow(page, title); await link(page).waitFor(); };
   // Settings: example/app's workflow picker, moved to Agent merges by the link ("Picked here").
   const fold = async (page, vp) => {
     await page.setViewportSize(vp);
@@ -11434,7 +11587,7 @@ async function ownAnswerShots({ shoot }) {
   const lone = pick("ny-lone"), two = pick("ny-two");
   const visible = l => l.filter({ visible: true }).first();
   const panel = (s, wait) => async page => { await page.setViewportSize(TALL); await openChat(page, s.title, s.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await visible(page.getByText(wait)).waitFor(); };
-  const homePhone = (s, wait) => async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, s.title)).click(); await visible(page.getByText(wait)).waitFor(); };
+  const homePhone = (s, wait) => async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, s.title); await visible(page.getByText(wait)).waitFor(); };
   const dialog = (s, wait) => async page => {
     await panel(s, wait)(page);
     await visible(page.getByRole("tab", { name: /^Questions/ })).click();
@@ -11492,7 +11645,7 @@ async function optimisticAnswerShots({ shoot }) {
     });
   };
   const panel = async page => { await page.setViewportSize(TALL); await openChat(page, lone.title, lone.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await visible(page.getByText("Missing keys")).waitFor(); };
-  const homePhone = async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, lone.title)).click(); await visible(page.getByText("Missing keys")).waitFor(); };
+  const homePhone = async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, lone.title); await visible(page.getByText("Missing keys")).waitFor(); };
   const own = async page => { await visible(page.getByRole("radio", { name: /^Something else/ })).click(); await visible(page.getByLabel("Your answer to Q1, required")).fill(OWN); };
   const send = async page => { await visible(page.getByRole("button", { name: "Send your Q1 answer to the agent" })).click(); };
   const gone = async page => { await page.waitForTimeout(300); if (await page.getByLabel("Your answer to Q1, required").filter({ visible: true }).count()) throw new Error("optimistic-answers: the question is still on screen after Send"); };
@@ -11529,8 +11682,8 @@ async function moreContextShots({ shoot, call }) {
   const visible = l => l.filter({ visible: true }).first();
   const surfaces = {
     panel: [TALL, async page => { await page.setViewportSize(TALL); await openChat(page, lone.title, lone.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await visible(page.getByText("Missing keys")).waitFor(); }],
-    home: [DESKTOP, async page => { await openHome(page); await (await homeRow(page, lone.title)).click(); await visible(page.getByText("Missing keys")).waitFor(); }],
-    "home-phone": [PHONE, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, lone.title)).click(); await visible(page.getByText("Missing keys")).waitFor(); }],
+    home: [DESKTOP, async page => { await openHome(page); await openHomeRow(page, lone.title); await visible(page.getByText("Missing keys")).waitFor(); }],
+    "home-phone": [PHONE, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, lone.title); await visible(page.getByText("Missing keys")).waitFor(); }],
   };
   const link = page => visible(page.getByRole("button", { name: "More context on Q1" }));
   const settle = async (page, l) => { await l.scrollIntoViewIfNeeded(); await page.waitForTimeout(500); };
@@ -11620,7 +11773,7 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
   const panel = async page => { await page.setViewportSize(TALL); await openChat(page, spec.title, spec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await ready(page); await card(page).scrollIntoViewIfNeeded(); };
   const panelPhone = async page => { await openChat(page, spec.title, spec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await page.setViewportSize(PHONE); await ready(page); await card(page).evaluate(el => el.scrollIntoView({ block: "start" })); };
   // `top`: Needs you's end above the card's start, so the pane's order shows (the workspace's own Needs you first).
-  const homeAt = async (page, vp, { top = false } = {}) => { await openHome(page); if (vp !== DESKTOP) await page.setViewportSize(vp); await (await homeRow(page, spec.title)).click(); await ready(page); await card(page).evaluate((el, top) => { el.scrollIntoView({ block: "start" }); if (!top) return; let p = el.parentElement; while (p && p.scrollHeight <= p.clientHeight) p = p.parentElement; if (p) p.scrollTop -= 360; }, top); };
+  const homeAt = async (page, vp, { top = false } = {}) => { await openHome(page); if (vp !== DESKTOP) await page.setViewportSize(vp); await openHomeRow(page, spec.title); await ready(page); await card(page).evaluate((el, top) => { el.scrollIntoView({ block: "start" }); if (!top) return; let p = el.parentElement; while (p && p.scrollHeight <= p.clientHeight) p = p.parentElement; if (p) p.scrollTop -= 360; }, top); };
   const noOverflow = async (page, name) => { const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth); if (o > 1) throw new Error(`${name} scrolls sideways (${o}px)`); };
   // keepFocus: the reply field keeps its focus for the shot, so the pane shows what typing looks like (the dock steps
   // aside and the field with its Send scrolls into view, invariant 43).
@@ -11629,8 +11782,7 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
   const history = async page => { const row = visible(page.getByRole("button", { name: /^History, \d+ questions?/ })); await row.click(); await visible(page.getByLabel("Search questions and answers")).waitFor(); if (page.viewportSize().width > PHONE.width) await row.evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(400); };
   const catchUp = async (page, vp) => {
     await openHome(page); if (vp === PHONE) await page.setViewportSize(PHONE);
-    await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
-    await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().waitFor();
+    await openCatchUp(page);
     for (let i = 0; !(await visible(page.locator("[data-catch-up-card]").getByText(/fixed 30 s gap keeps us/)).isVisible()); i++) {
       if (i > 40) throw new Error("your-questions: no Catch up card shows the answer");
       await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click();
@@ -11858,7 +12010,7 @@ async function questionAnswersShots({ shoot: shootAny, call, seeded, home, cli }
     await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
     await view(page, "panel").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
   };
-  const openPhone = async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000); };
+  const openPhone = async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000); };
   // The question's words on its chat card (main's card, the before shots, is no button: the words find it either way).
   const cardOf = (page, q) => visible(page.getByText(q.ask, { exact: true }));
   const chat = async (page, vp, q) => {
@@ -11960,7 +12112,7 @@ async function attachImagesShots({ shoot, call }) {
     });
     await shoot(name("question"), vp, theme, async page => {
       await openHome(page); if (phone) { await page.setViewportSize(vp); await page.waitForTimeout(300); }
-      await (await homeRow(page, lone.title)).click(); await visible(page.getByText("Missing keys")).waitFor();
+      await openHomeRow(page, lone.title); await visible(page.getByText("Missing keys")).waitFor();
       await visible(page.getByRole("radio", { name: /^Something else/ })).click();
       const field = visible(page.getByLabel("Your answer to Q1, required"));
       await field.fill("Show the key, like this screenshot from staging.");
@@ -12079,7 +12231,7 @@ async function pasteImagesShots({ shoot, call }) {
     });
     const ownAnswer = async page => {
       await openHome(page); if (phone) { await page.setViewportSize(vp); await page.waitForTimeout(300); }
-      await (await homeRow(page, lone.title)).click(); await visible(page.getByText("Missing keys")).waitFor();
+      await openHomeRow(page, lone.title); await visible(page.getByText("Missing keys")).waitFor();
       await visible(page.getByRole("radio", { name: /^Something else/ })).click();
       const field = visible(page.getByLabel("Your answer to Q1, required"));
       await field.fill("Show the key, like this screenshot from staging.");
@@ -12197,7 +12349,7 @@ async function instantRemoveShots({ shoot, call, seeded, out, home }) {
     await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
   };
   const openTab = async page => { await page.setViewportSize({ width: 1320, height: 1000 }); await openChat(page, spec.title, spec.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); };
-  const openHomePane = async page => { await openHome(page); await page.setViewportSize(TALL); await (await homeRow(page, spec.title)).click(); };
+  const openHomePane = async page => { await openHome(page); await page.setViewportSize(TALL); await openHomeRow(page, spec.title); };
   if (!process.env.IR_ONLY) await shoot("ir-card-panel", TALL, "light", async page => { await openPanel(page); await cardRemove(page, "card, side panel", "perf", "Checkout API latency"); });
   if (!process.env.IR_ONLY) await shoot("ir-card-tab", { width: 1320, height: 1000 }, "light", async page => { await openTab(page); await cardRemove(page, "card, workspace tab", "queue", "Retry queue"); });
   if (!process.env.IR_ONLY) await shoot("ir-card-home", TALL, "light", async page => { await openHomePane(page); await cardRemove(page, "card, Home detail pane", "notes", "Release notes draft"); });
@@ -12294,7 +12446,7 @@ async function dismissShots({ shoot, call }) {
     await restore();
     await shoot(`dx-catch-up-${theme}`, DESKTOP, theme, async page => {
       await openHome(page);
-      await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
+      await openCatchUp(page);
       for (let i = 0; !(await page.locator("[data-catch-up-card]").getByText("#255 is approved").filter({ visible: true }).first().isVisible()); i++) {
         if (i > 40) throw new Error("dismiss: no Catch up card for #255");
         await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(250);
@@ -12303,7 +12455,7 @@ async function dismissShots({ shoot, call }) {
     });
     await shoot(`dx-catch-up-armed-${theme}`, DESKTOP, theme, async page => {
       await openHome(page);
-      await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
+      await openCatchUp(page);
       for (let i = 0; !(await page.locator("[data-catch-up-card]").getByText("#255 is approved").filter({ visible: true }).first().isVisible()); i++) {
         if (i > 40) throw new Error("dismiss: no Catch up card for #255");
         await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(250);
@@ -12311,11 +12463,11 @@ async function dismissShots({ shoot, call }) {
       // ⇧D presses the card's x: once arms it.
       await page.keyboard.press("Shift+D"); await visible(page.getByRole("button", { name: /^Keep / })).waitFor(); page.keepFocus = true; await page.waitForTimeout(300);
     });
-    await shoot(`dx-phone-armed-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, brief.title)).click(); await (await x(page, BRIEF_X)).scrollIntoViewIfNeeded(); await arm(page, BRIEF_X); });
-    await shoot(`dx-phone-undo-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, brief.title)).click(); await (await x(page, BRIEF_X)).scrollIntoViewIfNeeded(); await arm(page, BRIEF_X);
+    await shoot(`dx-phone-armed-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, brief.title); await (await x(page, BRIEF_X)).scrollIntoViewIfNeeded(); await arm(page, BRIEF_X); });
+    await shoot(`dx-phone-undo-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, brief.title); await (await x(page, BRIEF_X)).scrollIntoViewIfNeeded(); await arm(page, BRIEF_X);
       await (await x(page, BRIEF_X)).click(); await visible(page.getByText(/^Removed the agent's ask\. The agent wasn't messaged\.$/)).waitFor(); await page.waitForTimeout(300); });
     await restore();
-    await shoot(`dx-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, brief.title)).click(); await (await x(page, BRIEF_X)).scrollIntoViewIfNeeded(); await page.waitForTimeout(500); });
+    await shoot(`dx-phone-${theme}`, PHONE, theme, async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, brief.title); await (await x(page, BRIEF_X)).scrollIntoViewIfNeeded(); await page.waitForTimeout(500); });
     await restore();
   }
   if (await queued() !== before) throw new Error("dismiss: a dismissal queued a message for an agent");
@@ -12333,7 +12485,7 @@ async function dockInViewShots({ shoot }) {
   const KB_UP = { width: PHONE.width, height: 508 };
   const lone = pick("ny-lone"), card = pick("pn-one");
   const visible = l => l.filter({ visible: true }).first();
-  const open = (s, wait) => async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, s.title)).click(); await visible(page.getByText(wait)).waitFor(); };
+  const open = (s, wait) => async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, s.title); await visible(page.getByText(wait)).waitFor(); };
   const keyboard = async (page, up) => { page.keepFocus = true; if (up) await page.setViewportSize(KB_UP); await page.waitForTimeout(800); };
   const own = async page => {
     await visible(page.getByRole("radio", { name: /^Something else/ })).click();
@@ -12732,8 +12884,10 @@ async function dialogFitShots({ shoot, billing }) {
   await writeDialogFit();
 }
 
-async function galleryShots({ shoot, call, home, billing }) {
+async function galleryShots({ shoot, call, home, billing, seeded }) {
   const G = only.includes("gallery"), F = only.includes("frames"), I = only.includes("i18n");
+  // The new workspace view is an opt-in beta (Display enable_workspace_view_beta, off by default): the README's frames
+  // and slides show the default view only.
   // `--only i18n` (invariant 199): the Language setting and the moves it translates, at 1440 and 390, light and dark.
   const quad = async (name, drive, options) => { if (I) for (const vp of [DESKTOP, PHONE]) for (const theme of ["light", "dark"]) await shoot(`i18n-${name}-${vp.width}-${theme}`, vp, theme, async page => {
     const clip = await drive(page, vp);
@@ -12795,13 +12949,15 @@ async function galleryShots({ shoot, call, home, billing }) {
   const openPanel = async page => {
     await openChat(page, "Billing retries", billing.prompt);
     await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
-    await page.getByRole("button", { name: /^Pull request 142: / }).first().waitFor();
+    // The previous view's PR row, or the new view (slide 5 switches it on).
+    await page.getByRole("button", { name: /^Pull request 142: / }).or(page.locator('[data-testid="follow-up-view-r"]')).filter({ visible: true }).first().waitFor();
   };
   // Home: the list with Billing retries' question open beside it; on a phone, the list.
   const homeDrive = async (page, vp) => {
     await openHome(page); await narrow(page, vp);
-    const row = await homeRow(page, "Billing retries");
-    if (vp.width >= 768) { await row.click(); await page.getByText("Only network failures").first().waitFor(); }
+    // By its title: Billing retries' options wrap at frame widths, so the row's centre is chip B (openHomeRow).
+    if (vp.width >= 768) { await openHomeRow(page, "Billing retries"); await page.getByText("Only network failures").first().waitFor(); }
+    else await homeRow(page, "Billing retries");
   };
   await both("home", homeDrive);
   await pair("home", homeDrive);
@@ -12903,14 +13059,15 @@ async function galleryShots({ shoot, call, home, billing }) {
     await page.waitForTimeout(300);
   };
   await pair("deploy", deployDrive);
+  // Slide 5: a task waiting on a deploy, in the Billing retries panel (the default view).
   if (F) await shoot("slide-deploy", DESKTOP, "dark", async page => { await tasksDrive(page, DESKTOP, { task: "Check retries in staging after the deploy", billingPanel: true }); return region(page, "Agent's tasks", "After #143 deploys", { minWidth: 280, padX: 10, padBottom: 34, lastBottom: true }); }, SLIDE);
   // The question as a decision card: Home's detail pane (desktop) and the phone's full-height detail.
   await both("decision-card", async (page, vp) => {
     await openHome(page); await narrow(page, vp);
-    await (await homeRow(page, "Billing retries")).click();
+    await openHomeRow(page, "Billing retries");
     await page.getByText("Only network failures").first().waitFor();
-    if (vp.width < 768) await clearDock(page, "Only network failures", "Sign off");
-  }, { phoneDrive: async (page, vp) => { await openHome(page); await narrow(page, vp); await (await homeRow(page, "Billing retries")).click(); await page.getByText("Only network failures").first().waitFor(); await clearDock(page, "Only network failures", "Sign off"); } });
+    if (vp.width < 768) await clearDock(page, "Only network failures", MOVES.signOff);
+  }, { phoneDrive: async (page, vp) => { await openHome(page); await narrow(page, vp); await openHomeRow(page, "Billing retries"); await page.getByText("Only network failures").first().waitFor(); await clearDock(page, "Only network failures", MOVES.signOff); } });
   // The workspace panel beside the chat; phones read a workspace in the larger view.
   await both("panel", async page => { await openPanel(page); }, { phoneDrive: async (page, vp) => {
     await openPanel(page);
@@ -12935,8 +13092,7 @@ async function galleryShots({ shoot, call, home, billing }) {
   // Catch up, on the question card.
   const catchUp = async (page, vp) => {
     await openHome(page); await narrow(page, vp);
-    await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
-    await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().waitFor();
+    await openCatchUp(page);
     const card = () => page.locator("[data-catch-up-card]").getByText("fail with card_declined retry").filter({ visible: true }).first();
     for (let i = 0; !(await card().isVisible()); i++) {
       if (i > 30) throw new Error("gallery catch-up: no card shows the billing question");
@@ -12958,7 +13114,7 @@ async function galleryShots({ shoot, call, home, billing }) {
   }, { init: renderLocale });
   await quad("moves-home", async (page, vp) => {
     await openHome(page); await narrow(page, vp);
-    await (await homeRow(page, "Billing retries")).click();
+    await openHomeRow(page, "Billing retries");
     // Desktop: the pane head's Later… opens its times in place. Phone: the dock's Later opens the "Remind me later" sheet.
     const later = page.getByRole("button", { name: /^Later/ }).filter({ visible: true }).last();
     await later.waitFor(); await later.click();
@@ -12968,7 +13124,7 @@ async function galleryShots({ shoot, call, home, billing }) {
   await quad("moves-pill", async (page, vp) => {
     await openChat(page, "Billing retries", billing.prompt); await narrow(page, vp);
     await page.getByRole("button", { name: /^Follow-up · / }).last().click();
-    const signOff = page.getByRole("button", { name: "Sign off & next" }).filter({ visible: true }).last();
+    const signOff = page.getByRole("button", { name: MOVES.signOffNext, exact: true }).filter({ visible: true }).last();
     await signOff.waitFor(); await signOff.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(500);
   });
   // Dispatch, from Home: the Linear list and the first issue's preview. The button and dialog take their name from
@@ -13356,7 +13512,7 @@ try {
   await fs.writeFile(join(fixture, "index.server.ts"), await fs.readFile("scripts/fixture-provider.ts", "utf8"));
   // send-setup: the send-to-paseo stand-in Setup's Install puts in (FOLLOW_UP_SEND_TO_PASEO_SOURCE below).
   const sendStub = join(root, "send-to-paseo-stub");
-  if (only.includes("send-setup")) {
+  if (only.includes("send-setup") || only.includes("approvals")) {
     await fs.mkdir(sendStub, { recursive: true });
     await fs.writeFile(join(sendStub, "paseo-plugin.json"), JSON.stringify({ id: "send-to-paseo", name: "Send to Paseo", requirements: { paseo: ">=0.11.0" } }));
     await fs.writeFile(join(sendStub, "index.server.ts"), await fs.readFile("scripts/send-to-paseo-stub.ts", "utf8"));
@@ -13403,7 +13559,7 @@ try {
   // view-r: the same file, off (no meter, nothing held) until the ov-held-* shots put the host's CPU under load.
   if (only.includes("view-r") && !process.env.FOLLOW_SHOTS_CGROUP) { process.env.FOLLOW_SHOTS_CGROUP = join(root, "cgroup.json"); await fs.writeFile(process.env.FOLLOW_SHOTS_CGROUP, JSON.stringify({ high: 1000, current: 220, on: false })); }
 
-  const env = harnessEnv(root, { home, strip: github.strip, set: { ...github.env, FOLLOW_UP_HOOKED_PROVIDERS: FIXTURE_PROVIDER, ...(process.env.FOLLOW_SHOTS_CGROUP ? { FOLLOW_SHOTS_CGROUP: process.env.FOLLOW_SHOTS_CGROUP } : {}), ...(argv.includes("--overseer-review") || PASTE_LIKE(only) || only.includes("overseer-pane") || only.includes("gallery") || only.includes("frames") ? { FOLLOW_UP_OVERSEER_PROVIDER: "followup-fixture/fixture" } : {}), ...(PASTE_LIKE(only) || only.includes("your-questions") ? { FOLLOW_UP_HARNESS_IMAGE_PROVIDERS: "followup-fixture" } : {}), ...(only.includes("whats-new") ? { FOLLOW_UP_UPDATES_DEMO: "1" } : {}), ...(only.includes("send-setup") ? { FOLLOW_UP_SEND_TO_PASEO_SOURCE: join(root, "send-to-paseo-stub") } : {}), PASEO_DAEMON_URL: url, PASEO_SERVER_ID: "srv_followupshots", FIXTURE_MODEL_LABEL: "Agent", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true", PATH: `${bin}:${process.env.PATH}`, ...(variant && !variant.gh ? { FOLLOW_UP_GH_BIN: join(root, "no-such-dir", "gh") } : {}), FOLLOW_SHOTS_CLOCK: clockFile, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require ${join(root, "clock.cjs")}`.trim(), TZ: "UTC" } });
+  const env = harnessEnv(root, { home, strip: github.strip, set: { ...github.env, FOLLOW_UP_HOOKED_PROVIDERS: FIXTURE_PROVIDER, ...(process.env.FOLLOW_SHOTS_CGROUP ? { FOLLOW_SHOTS_CGROUP: process.env.FOLLOW_SHOTS_CGROUP } : {}), ...(argv.includes("--overseer-review") || PASTE_LIKE(only) || only.includes("overseer-pane") || only.includes("gallery") || only.includes("frames") ? { FOLLOW_UP_OVERSEER_PROVIDER: "followup-fixture/fixture" } : {}), ...(PASTE_LIKE(only) || only.includes("your-questions") ? { FOLLOW_UP_HARNESS_IMAGE_PROVIDERS: "followup-fixture" } : {}), ...(only.includes("whats-new") ? { FOLLOW_UP_UPDATES_DEMO: "1" } : {}), ...(only.includes("send-setup") || only.includes("approvals") ? { FOLLOW_UP_SEND_TO_PASEO_SOURCE: join(root, "send-to-paseo-stub") } : {}), PASEO_DAEMON_URL: url, PASEO_SERVER_ID: "srv_followupshots", FIXTURE_MODEL_LABEL: "Agent", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true", PATH: `${bin}:${process.env.PATH}`, ...(variant && !variant.gh ? { FOLLOW_UP_GH_BIN: join(root, "no-such-dir", "gh") } : {}), FOLLOW_SHOTS_CLOCK: clockFile, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require ${join(root, "clock.cjs")}`.trim(), TZ: "UTC" } });
   // No gh at all: harnessEnv stubs it with an exit-127 script, and a stranger's host has none.
   if (variant && !variant.gh) await fs.rm(join(root, ".harness-stubs", "gh"), { force: true });
   // A plugin install builds the plugin, which takes minutes on a busy machine; everything else answers in seconds.
@@ -13767,8 +13923,7 @@ async function menuBoundsShots({ shoot }) {
     });
     await shoot("menus-catch-up-dark", DESKTOP, "dark", async page => {
       await openHome(page);
-      await page.getByRole("button", { name: /^Catch up on \d+ asks? that need you/ }).filter({ visible: true }).first().click();
-      await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().waitFor();
+      await openCatchUp(page);
       await page.getByRole("button", { name: "More context", exact: true }).filter({ visible: true }).first().click();
       await bounded(page, page.getByRole("dialog", { name: "More context", exact: true }), "Catch up More context");
       await page.keyboard.press("2");
@@ -14053,7 +14208,7 @@ async function needsYouChipShots({ shoot: shootAny, call, seeded }) {
         await view(page, "panel").waitFor({ timeout: 60_000 }); return ready(page);
       }],
       phone: [PHONE, async page => {
-        await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, "Large CSV exports")).click();
+        await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, "Large CSV exports");
         await view(page, "home").waitFor({ timeout: 60_000 }); return ready(page);
       }],
     };
@@ -14278,7 +14433,7 @@ async function viewRPanelShots({ shoot: shootAny, call, seeded, out }) {
     await view(page, "tab").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
   };
   const openPhone = async (page, title, vp = PHONE) => {
-    await openHome(page); await page.setViewportSize(vp); await (await homeRow(page, title)).click();
+    await openHome(page); await page.setViewportSize(vp); await openHomeRow(page, title);
     await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
   // At rest: no scroller inside the view has more than it shows, the dock sits inside the window, and how much of
@@ -14429,7 +14584,7 @@ async function viewRResourcesShots({ shoot: shootAny, call, seeded }) {
     await view(page, "panel").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
   };
   const openPhone = async page => {
-    await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click();
+    await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title);
     await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
   // The Resources header (the base: Spec and linked) scrolled to the top of its list, so its rows are in the shot.
@@ -14602,7 +14757,7 @@ async function questionLayoutShots({ shoot: shootAny, call, seeded }) {
     await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
     await view(page, "panel").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
-  const openPhone = async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); };
+  const openPhone = async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); };
   // The row's title, never its middle: a row's one-click chips answer the question (needChips).
   const pick = async (page, n) => {
     // By its title, not "Qn · title": how the number is drawn beside a title may change (question-number-quiet).
@@ -14684,7 +14839,7 @@ async function phoneAnswerShots({ shoot: shootAny, call, seeded }) {
       await shoot(`pa-${tag}-tab-after-${theme}`, PHONE, theme, async page => { await openTab(page); await failed(page, `pa-${tag}-tab-after`); await sideways(page, "pa"); });
     }
     const k = ++n; await ask(k);
-    await shoot(`pa-${tag}-home-answered-light`, PHONE, "light", async page => { await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click(); await page.waitForTimeout(2000); await answer(page, k); await failed(page, `pa-${tag}-home-answered`); });
+    await shoot(`pa-${tag}-home-answered-light`, PHONE, "light", async page => { await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title); await page.waitForTimeout(2000); await answer(page, k); await failed(page, `pa-${tag}-home-answered`); });
     await shoot(`pa-${tag}-tab-after-home-light`, PHONE, "light", async page => { await openTab(page); await failed(page, `pa-${tag}-tab-after-home`); });
   }
 }
@@ -14719,6 +14874,16 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
   const reader = page => vis(page, '[data-testid="follow-up-reader"]').first();
   const rest = async page => { await page.mouse.move(Math.round(page.viewportSize().width / 2), 8); await page.waitForTimeout(500); };
   const wide = page => page.evaluate(() => document.documentElement.scrollWidth);
+  // What sticks out past the window's right edge: the deepest elements, so a sideways scroll names its cause.
+  const overflow = page => page.evaluate(() => {
+    const vw = document.documentElement.clientWidth; const out = [];
+    for (const e of document.querySelectorAll("body *")) {
+      const r = e.getBoundingClientRect(); if (r.width <= 0 || r.right <= vw + 1) continue;
+      if ([...e.children].some(k => k.getBoundingClientRect().right > vw + 1)) continue;
+      out.push(`${e.tagName.toLowerCase()}[${Math.round(r.left)}-${Math.round(r.right)}] ${(e.getAttribute("data-testid") || "")} ${(e.innerText || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 60)}`);
+    }
+    return out.slice(0, 12);
+  });
   const openWs = async page => {
     const name = page.getByText(spec.title, { exact: true }).filter({ visible: true }).first();
     if (!await name.waitFor({ timeout: 5000 }).then(() => true, () => false))
@@ -14810,7 +14975,8 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
     await shoot(`ov-tab-${theme}`, TAB, theme, async page => {
       await openTab(page); await overview(page, `ov-tab-${theme}`); await rest(page);
       const s = await state(page); describe(`ov-tab-${theme}`, s);
-      check(`ov-tab-${theme}`, s, [...(s.readAll && !s.goalEnd ? [] : ["the goal isn't folded to two lines with Read all"]), ...(await wide(page) > page.viewportSize().width ? ["scrolls sideways"] : [])]);
+      if (await scrollsSideways(page)) log(`ov-tab-${theme}: past the right edge: ${(await overflow(page)).join(" | ") || "nothing"}`);
+      check(`ov-tab-${theme}`, s, [...(s.readAll && !s.goalEnd ? [] : ["the goal isn't folded to two lines with Read all"]), ...(await scrollsSideways(page) ? ["scrolls sideways"] : [])]);
     });
     await shoot(`ov-tab-group-${theme}`, TAB, theme, async page => {
       await openTab(page); await overview(page, `ov-tab-group-${theme}`);
@@ -14836,7 +15002,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
       const s = await state(page); describe(`ov-head-narrow-${theme}`, s);
       const count = /\b\d+ of (\d+|…)/.exec(s.head.join(" "));
       log(`ov-head-narrow-${theme}: head count ${count ? JSON.stringify(count[0]) : "none"}; page ${await wide(page)} px wide`);
-      log(`ov-head-narrow-${theme}: ${count && /^0 of|…/.test(count[0]) ? `FAIL the head shows ${JSON.stringify(count[0])}` : await wide(page) > NARROW.width ? "FAIL scrolls sideways" : "PASS (no \"0 of …\" in the head)"}`);
+      log(`ov-head-narrow-${theme}: ${count && /^0 of|…/.test(count[0]) ? `FAIL the head shows ${JSON.stringify(count[0])}` : await scrollsSideways(page) ? "FAIL scrolls sideways" : "PASS (no \"0 of …\" in the head)"}`);
     });
     await shoot(`ov-panel-${theme}`, TAB, theme, async page => {
       await openPanel(page); await overview(page, `ov-panel-${theme}`); await rest(page);
@@ -14845,7 +15011,7 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
     await shoot(`ov-phone-${theme}`, PHONE, theme, async page => {
       await openPhone(page); await overview(page, `ov-phone-${theme}`);
       const s = await state(page); describe(`ov-phone-${theme}`, s);
-      check(`ov-phone-${theme}`, s, await wide(page) > PHONE.width ? ["scrolls sideways"] : []);
+      check(`ov-phone-${theme}`, s, await scrollsSideways(page) ? ["scrolls sideways"] : []);
     });
   }
 }
@@ -14992,7 +15158,7 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
       await shoot(`ov-held-tab-${theme}`, TAB, theme, async page => {
         await openTab(page); await overview(page, `ov-held-tab-${theme}`); await rest(page);
         const s = await state(page); describe(`ov-held-tab-${theme}`, s);
-        verdict(`ov-held-tab-${theme}`, [...headFails(s), ...overviewFails(s), ...(await wide(page) > page.viewportSize().width ? ["scrolls sideways"] : [])]);
+        verdict(`ov-held-tab-${theme}`, [...headFails(s), ...overviewFails(s), ...(await scrollsSideways(page) ? ["scrolls sideways"] : [])]);
       });
       await shoot(`ov-held-prs-${theme}`, TAB, theme, async page => {
         await openTab(page);
@@ -15011,7 +15177,7 @@ async function overviewHeldShots({ shoot: shootAny, call, seeded }) {
       await shoot(`ov-held-phone-${theme}`, PHONE, theme, async page => {
         await openPhone(page); await overview(page, `ov-held-phone-${theme}`);
         const s = await state(page); describe(`ov-held-phone-${theme}`, s);
-        verdict(`ov-held-phone-${theme}`, [...headFails(s), ...overviewFails(s), ...(await wide(page) > PHONE.width ? ["scrolls sideways"] : [])]);
+        verdict(`ov-held-phone-${theme}`, [...headFails(s), ...overviewFails(s), ...(await scrollsSideways(page) ? ["scrolls sideways"] : [])]);
       });
     }
   } finally {
@@ -15059,7 +15225,7 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
     await view(page, "panel").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2500);
   };
   const openPhone = async page => {
-    await openHome(page); await page.setViewportSize(PHONE); await (await homeRow(page, spec.title)).click();
+    await openHome(page); await page.setViewportSize(PHONE); await openHomeRow(page, spec.title);
     await view(page, "home").waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
   };
   const fold = async (page, label) => {
