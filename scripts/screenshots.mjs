@@ -15156,6 +15156,22 @@ async function updateRowShots({ shoot: shootAny, call, seeded, tag = "ur", homeO
       await page.setViewportSize(TAB); await openHome(page); await page.setViewportSize(vp); await page.waitForTimeout(1500);
       const row = await homeRow(page, spec.title); await row.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(800);
       log(`finished-time ft-${size}-home-${theme}: home row ${JSON.stringify((await row.innerText()).replace(/\s+/g, " ").slice(0, 200))}`);
+      if (homeOnly) {
+        // Every visible Home row: its rail (chips, +N, Read) against its time column, as CDP boxes.
+        const rails = await page.evaluate(() => [...document.querySelectorAll('[data-testid="follow-up-row-time"]')].filter(t => t.getBoundingClientRect().width > 0).map(t => {
+          let r = t.parentElement; while (r && !r.querySelector('[data-testid="follow-up-row-line"],[data-testid="follow-up-row-chips"]')) r = r.parentElement;
+          if (!r) return null;
+          const tb = t.getBoundingClientRect(); const box = el => { const b = el.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), w: Math.round(b.width) }; };
+          const parts = [...r.querySelectorAll('[data-testid="follow-up-row-chip"],[data-testid="follow-up-row-chips-more"],[data-testid="follow-up-read"],[data-testid="follow-up-row-line"]')].filter(e => e.getBoundingClientRect().width > 0 && !e.closest('[data-testid="follow-up-row-chip-hidden"]'));
+          const items = parts.map(e => ({ id: e.dataset.testid, text: e.innerText.replace(/\s+/g, " ").slice(0, 40), ...box(e) }));
+          const worst = Math.max(0, ...items.filter(i => i.r > tb.left && i.l < tb.right).map(i => i.r - Math.round(tb.left)));
+          return { row: r.innerText.replace(/\s+/g, " ").slice(0, 50), time: { ...box(t), text: t.innerText }, hidden: r.querySelectorAll('[data-testid="follow-up-row-chip-hidden"]').length, overlapPx: worst, items };
+        }).filter(Boolean));
+        const name = `ft-${size}-home-${theme}${page.viewportSize().width === 2000 ? "-w2000" : ""}`;
+        await fs.writeFile(join(out, `${name}-rails.json`), JSON.stringify(rails, null, 2));
+        const bad = rails.filter(x => x.overlapPx > 0);
+        log(`finished-time ${name}: ${rails.length} rows measured, ${bad.length} rail/time overlaps${bad.length ? " " + JSON.stringify(bad.map(b => [b.row, b.overlapPx])) : ""}`);
+      }
       await rest(page); await overflow(page, `ft-${size}-home-${theme}`);
     });
     await shoot(`${tag}-phone-chat-${theme}`, PHONE, theme, async page => {
