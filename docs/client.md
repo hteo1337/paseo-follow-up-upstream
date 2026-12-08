@@ -446,8 +446,9 @@ same sheets and actions.
   (`questionLayout`, `shared/question-layout.ts`, invariant 254). `scripts/screenshots.mjs --only question-layout`
   renders six question shapes in every place. Every surface draws a question's options through one piece, `OptionList`
   and `OptionRow` (`client/option-list.tsx`, sizes in `shared/option-rows.ts`). A card opens at its width with the
-  message box to its agent under it; an agent's page has Open chat and the message box; there is no Chat section
-  (fu-280: the agent's latest steps and the Overview's last message are gone; the chat is one press away).
+  message box to its agent under it; an agent's page (a subagent's too) has Open chat, then the agent's latest turn live
+  (`RecentSteps`: its last message and steps, Show earlier for more), then the message box. The Overview draws no chat
+  (fu-280: its last message is gone; an agent's turn is on its page).
 - **Keys** (invariant 223, `keyIntent`): j/k and ↑/↓ walk the index, Enter or → move into the reader, a-e pick an
   option, ⌘↵ sends, Esc or ← go back. The header's "5 need you" and "1 to fix" select the first ask and the first PR to
   fix.

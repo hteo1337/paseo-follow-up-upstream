@@ -15292,6 +15292,8 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
       card: async page => { await pickRow(page, /^Retries per hour/); },
       pr: async page => { await pickRow(page, /^#2160/); },
       agent: async page => { await pickRow(page, /^Main agent/); },
+      // A question on its own page: beside an opened page the side column lists Needs you's rows first.
+      question: async page => { await pickRow(page, /^Retries per hour/); await pickRow(page, questionRow(2)); },
       // The previous view's Pull requests card, for the PR section side by side (the same seed).
       prs: async page => { const h = page.getByText(/^Pull requests/).filter({ visible: true }).first(); if (await h.count()) { await h.evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(800); } },
     };
@@ -15303,7 +15305,8 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
       ["on", 2560, true, "land", "light"], ["on", 3440, true, "land", "light"],
       ...[1920, 3440].flatMap(w => ["card", "pr", "agent"].map(pg => ["on", w, false, pg, "light"])),
       ["off", 1920, false, "prs", "light"], ["on", 2560, false, "land", "dark"],
-    ] : (process.env.COMPARE_THEMES ?? "light").split(",").flatMap(theme => ["off", "on"].flatMap(setting => SIZES.flatMap(vp => [false, true].flatMap(closed =>
+    ] : process.env.COMPARE_SET === "pages" ? ["light", "dark"].flatMap(theme => [1440, 1920, 3440].flatMap(w => ["agent", "card", "question"].map(pg => ["on", w, false, pg, theme])))
+      : (process.env.COMPARE_THEMES ?? "light").split(",").flatMap(theme => ["off", "on"].flatMap(setting => SIZES.flatMap(vp => [false, true].flatMap(closed =>
       Object.keys(PAGES).filter(pg => setting === "on" ? pg !== "prs" : pg === "land").map(pg => [setting, vp.width, closed, pg, theme])))));
     const pageNames = (process.env.COMPARE_PAGES ?? Object.keys(PAGES).join(",")).split(",");
     let current = null;
@@ -15313,6 +15316,14 @@ async function viewRShots({ shoot: shootAny, call, seeded }) {
       const vp = at(width);
       const name = `cmp-${setting}-${width}${closed ? "-nosb" : ""}-${p}-${theme}`;
       await shootC(name, vp, theme, async page => { await tabAt(page, vp, closed); if (PAGES[p]) await PAGES[p](page); await rest(page); await sideways(page, name); });
+    }
+    // COMPARE_SET=pages: the same pages on a phone (each opened from the Overview's rows), light and dark.
+    if (process.env.COMPARE_SET === "pages") {
+      await setView(true);
+      for (const theme of ["light", "dark"]) for (const [pg, drive] of [["agent", page => pickRow(page, /^Main agent/)], ["card", page => pickRow(page, /^Retries per hour/)], ["question", page => pickRow(page, questionRow(1))]])
+        await shootC(`cmp-on-phone-${pg}-${theme}`, PHONE, theme, async page => { await openPhone(page); await drive(page); await page.waitForTimeout(800); await sideways(page, `cmp-on-phone-${pg}-${theme}`); });
+      await setView(false);
+      return;
     }
     for (const setting of process.env.COMPARE_SET === "after" ? ["on"] : ["off", "on"]) {
       await setView(setting === "on");

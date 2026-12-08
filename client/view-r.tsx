@@ -33,6 +33,7 @@ import { PrDetail } from "./pr-sheet";
 import { ReplyBox } from "./home";
 import { NeedsYouList } from "./needs-you";
 import { DismissReveal, DismissX, useDismiss } from "./dismiss";
+import { RecentSteps } from "./agent-card";
 import { agentTreeRpc, sendRpc } from "../shared/contracts";
 import { freshLabel, pointedCards, stableOrder, startsFolded } from "../shared/card-view";
 import { ago, needsYou, stackOrder, type NeedItem } from "../shared/attention";
@@ -904,8 +905,12 @@ function Reader({ listRows, open, workspace: w, theme, compact, now, place, wide
       const who = main ? "Main agent" : node?.title ?? rows.find(r => r.agentId === id)?.title?.trim() ?? w.taskAgents?.[id]?.title?.trim() ?? "Agent";
       const busy = n ? n.state.kind === "working" : node?.status === "running";
       body = <>{head(busy ? SPIN : "Bot", busy ? runningColor(c) : c.foregroundMuted, who, node ? nodeLine(node, now) : [n?.work?.text === who ? null : n?.work?.text, n?.state.text ? lowerLead(n.state.text) : null].filter(Boolean).join(" · "))}
-        {/* fu-280: no chat here; its chat is one press away, and the box below writes to it. */}
-        {openAgent && <View style={{ flexDirection: "row", paddingLeft: 26 }}><Button theme={theme} compact={compact} kind="secondary" icon="MessageSquare" title="Open chat" accessibilityLabel={`Open ${main ? "the main agent" : who}'s chat`} onPress={() => openAgent(id)} /></View>}
+        {/* The agent's latest turn, live (RecentSteps: its last message and steps, Show earlier for more), what this page
+            is for; Open chat for the whole transcript; the box under it writes to it (tab only). The Overview has none. */}
+        {openAgent && <View style={{ flexDirection: "row", paddingLeft: 26, marginBottom: 8 }}><Button theme={theme} compact={compact} kind="secondary" icon="MessageSquare" title="Open chat" accessibilityLabel={`Open ${main ? "the main agent" : who}'s chat`} onPress={() => openAgent(id)} /></View>}
+        <View style={{ marginHorizontal: compact ? -16 : -12 }}>
+          <RecentSteps agentId={id} name={main ? "the main agent" : who} theme={theme} compact={compact} steps={wide ? 18 : 10} place={place} reply={false} prs={w.prs} />
+        </View>
         {reply(id, null, main ? "the main agent" : who)}</>;
       break;
     }
