@@ -14980,7 +14980,9 @@ async function overviewShots({ shoot: shootAny, call, seeded }) {
       ...(/\b0 of \d+|\b0 of …/.test(s.head.join(" ")) ? ["the head counts \"0 of …\""] : []),
       ...(s.now === "Now: getting 2.8.0 ready for release" ? [] : ["no \"Now: getting 2.8.0 ready for release\""]),
       ...(/^Nothing needs you/.test(s.needs ?? "") ? [] : [`top line ${JSON.stringify(s.needs)}`]),
-      ...(/Main agent\s*compacting/i.test(s.page ?? "") ? [] : ["the main agent's header doesn't say compacting"]),
+      // The main agent's row says so on a wide view (Agents open); folded on a phone or the side panel, the section's
+      // summary does ("1 compacting", one-source-for-agent-state).
+      ...(/Main agent\s*compacting|\b1 compacting\b/i.test(s.page ?? "") ? [] : ["neither the main agent's row nor the Agents summary says compacting"]),
       ...extra];
     log(`${name}: ${fails.length ? `FAIL ${fails.join("; ")}` : "PASS"}`);
   };
