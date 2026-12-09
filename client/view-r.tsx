@@ -769,11 +769,12 @@ function Reader(props: ReaderProps) {
     <ReplyBox theme={theme} compact={compact} agentName={name} hint={null} placeholder={`Reply to ${name}`} target={{ kind: "agent", agentId }} docked={inRow}
       onSend={async (words, images) => { await paseo.agents.ref(agentId).send(about ? `About ${about}: ${words}` : words, images?.length ? { images } : undefined); }} />
   </View>;
-  const head = (icon: string, color: string, title: string | { id: string; title: string }, meta?: ReactNode) => <View style={{ gap: 4, marginBottom: 14, maxWidth: HEAD_MAX }}>
+  const head = (icon: string, color: string, title: string | { id: string; title: string }, meta?: ReactNode, action?: ReactNode) => <View style={{ gap: 4, marginBottom: 14, maxWidth: action ? undefined : HEAD_MAX }}>
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
       <View style={{ paddingTop: compact ? 4 : 3 }}><RowGlyph icon={icon} color={color} size={16} theme={theme} /></View>
       {typeof title === "string" ? <RichText plain style={[bigTitle, { flex: 1, minWidth: 0 }]}>{title}</RichText>
         : <QuestionTitle plain question={title} colors={c} style={[bigTitle, { flex: 1, minWidth: 0 }]} />}
+      {action ? <View style={{ flexShrink: 0 }}>{action}</View> : null}
       {position && !nav && <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
         <Text style={[t.meta, { marginRight: 4 }]}>{position.at} of {position.of}</Text>
         <IconButton icon="ChevronUp" label="Previous" tooltip disabled={!position.prev} onPress={() => position.prev?.()} theme={theme} compact={compact} />
@@ -818,8 +819,11 @@ function Reader(props: ReaderProps) {
         // The index row's glyph and colour (needLook): one ask wears one icon in the row and the reader.
         const l = needLook({ kind: "item", item: n });
         // Its Send is here (invariant 317): the Messages strip below leaves a send that waits on you to Needs you.
-        body = <>{head(l.icon, headlineColor(l.tone, c), `Send ${n.what}`, needWords(n, w).line ?? undefined)}{briefWords}
-          <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 4 }}><SendButton w={w} item={n} theme={theme} compact={compact} /></View>
+        // On the board (bare) the card stays compact: Send sits on the title's row, and the folded brief is left out (its
+        // repair is a row in the message below); on its own page both keep their place.
+        const send = <SendButton w={w} item={n} theme={theme} compact={compact} />;
+        body = <>{head(l.icon, headlineColor(l.tone, c), `Send ${n.what}`, needWords(n, w).line ?? undefined, bare && !compact ? send : undefined)}{bare ? null : briefWords}
+          {!(bare && !compact) && <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 4 }}>{send}</View>}
           <View style={{ marginHorizontal: compact ? -16 : -12 }}>{parts.messages}</View>
           {/* One compact card (rulings 2 and 3): the PRs this send is about are rows in its message above. A failing PR it
               leaves out is one row that says why, with its one action; its full page is a press away. */}
