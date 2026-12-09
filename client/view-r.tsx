@@ -77,6 +77,7 @@ import { answerLine, askingNow, questionLine, unreadAnswer } from "../shared/you
 import { HEADLINE_ICON, HEADLINE_WORD } from "../shared/headline";
 import { CardBoundary, orLogged } from "./card-boundary";
 import { pageSideColumn, SIDE_MIN, CONTEXT_MAX, CONTEXT_MIN, MEASURE_PX, QUESTION_ROW_MAX, READER_CARD_MAX, READER_TEXT_MAX, WIDE_FORM_MAX } from "../shared/question-layout";
+import { prRef } from "../shared/forge";
 /** A reader page's title line: a question's title spans its text and answers columns, never the context column. */
 const HEAD_MAX = MEASURE_PX + 28 + WIDE_FORM_MAX;
 
@@ -549,7 +550,7 @@ function useIndexRows(w: Workspace, theme: Theme, now: number, inboxRows: readon
   orLogged("the task rows", undefined, () => {
     for (const o of tasks) {
       const done = finishedTask(o);
-      const after = o.afterPrs.map(k => `#${k.split("#").pop()}`).join(", ");
+      const after = o.afterPrs.map(k => prRef(k)).join(", ");
       // Warning and "waiting on you" only while Needs you lists its ask (one-needs-you-count, taskWaitsOnYou).
       const waiting = !done && taskWaitsOnYou(o, entries, w.questions);
       out.push({ key: `task:${o.id}`, section: "tasks", icon: done ? "CircleCheck" : waiting ? "CircleAlert" : "Circle", color: done ? readable(c.statusSuccess, c) : waiting ? c.statusWarning : c.foregroundMuted, title: o.title,
@@ -908,7 +909,7 @@ function Reader(props: ReaderProps) {
       const entries = open.kind === "task" ? needsEntries(needsYou(w, now), needsExtra(w, parts)) : [];
       body = <>{open.kind === "tasks-done" && head("CircleCheck", readable(c.statusSuccess, c), "Done tasks")}
         {tasks.map(o => <View key={o.id} style={{ marginBottom: 16 }}>
-          {open.kind === "task" ? head(taskWaitsOnYou(o, entries, w.questions) ? "CircleAlert" : "Circle", c.foregroundMuted, o.title, [taskWordFor(o, w, entries), o.afterPrs.length ? `after ${o.afterPrs.map(k => `#${k.split("#").pop()}`).join(", ")} merges` : null].filter(Boolean).join(" · "))
+          {open.kind === "task" ? head(taskWaitsOnYou(o, entries, w.questions) ? "CircleAlert" : "Circle", c.foregroundMuted, o.title, [taskWordFor(o, w, entries), o.afterPrs.length ? `after ${o.afterPrs.map(k => prRef(k)).join(", ")} merges` : null].filter(Boolean).join(" · "))
             : <RichText plain style={t.label}>{o.title}</RichText>}
           {!!o.evidence && <RichText selectable style={[t.body, { color: c.foregroundMuted, paddingLeft: open.kind === "task" ? 26 : 0 }]}>{o.evidence}</RichText>}
         </View>)}</>;
@@ -1003,19 +1004,19 @@ function StepPrRow({ w, pr, theme, compact, onOpen }: { w: Workspace; pr: Worksp
   const c = theme.colors; const t = text(c, compact); const s = pr.snapshot;
   const optional = s?.otherFailedChecks ?? [];
   const why = s?.conflict ? "conflicts with its base" : s?.failedChecks.length ? `required checks failed: ${s.failedChecks.join(", ")}` : optional.length ? `optional check failed (not required to merge): ${optional.join(", ")}` : "needs a look";
-  const title = s?.title ?? pr.stack;
+  const title = s?.title ?? pr.stack; const ref = prRef(pr.key);
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`#${pr.number} ${title}, ${why}. Open its page`} onPress={onOpen}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${ref} ${title}, ${why}. Open its page`} onPress={onOpen}
       style={st => ({ ...focusRing((st as { focused?: boolean }).focused, c, true), flex: 1, minWidth: 0, flexDirection: "row", gap: 9, paddingVertical: compact ? 8 : 5, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 6, backgroundColor: (st as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
       <View style={{ paddingTop: 2 }}><Icon name="GitPullRequest" size={14} color={s?.conflict || s?.failedChecks.length ? c.statusDanger : readable(c.statusWarning, c)} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={[t.label, { fontWeight: "400" }]}><Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>#{pr.number} </Text><RichText plain style={{ color: c.foreground }}>{title}</RichText></Text>
+        <Text numberOfLines={1} style={[t.label, { fontWeight: "400" }]}><Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>{ref} </Text><RichText plain style={{ color: c.foreground }}>{title}</RichText></Text>
         <Text numberOfLines={1} style={[t.small, { color: c.foregroundMuted }]}>{why}</Text>
       </View>
     </Pressable>
     {optional.length && !s?.conflict && !s?.failedChecks.length && s?.state === "OPEN"
       ? <AddToRepairs workspace={w} pr={pr} check={optional[0]!} theme={theme} compact={compact} />
-      : <TileLink theme={theme} compact={compact} label="Open" a11y={`Open #${pr.number}'s page`} onPress={onOpen} />}
+      : <TileLink theme={theme} compact={compact} label="Open" a11y={`Open ${ref}'s page`} onPress={onOpen} />}
   </View>;
 }
 
@@ -1617,7 +1618,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
   const items = [...res.pinned.filter(i => !finishedLink(i))].sort((a, b) => Number(!!b.spec) - Number(!!a.spec));
   const openRes = (i: LinkedViewItem) => () => i.url ? openLinkQuietly(i.url, { workspaceId: w.id }) : onPick({ kind: "link", key: i.key });
   // The resources strip (invariant 349): Spec ↗, then a mark and count per kind, on one line.
-  const entries = items.map(i => ({ key: i.key, kind: i.kind, spec: !!i.spec, name: resName(i, w.mainAgentId), tag: i.kind === "linear" ? i.key : i.kind === "issue" ? `#${i.key.split("#").pop()}` : null }));
+  const entries = items.map(i => ({ key: i.key, kind: i.kind, spec: !!i.spec, name: resName(i, w.mainAgentId), tag: i.kind === "linear" ? i.key : i.kind === "issue" ? prRef(i.key) : null }));
   const openKey = (key: string) => { const i = items.find(x => x.key === key); if (i) openRes(i)(); };
   return <View testID="follow-up-board-band" style={{ gap: compact ? 8 : 10, maxWidth: 1100 }}>
     {!!goal && <View style={{ flexDirection: "row", gap: 10 }}>

@@ -2,6 +2,7 @@ import { checksState } from "./pr-status";
 import { z } from "zod";
 import { idSchema, textSchema } from "./model";
 import type { ListPr as Pr, ListSnapshot as Snapshot, ListWorkspace as Workspace } from "./list";
+import { forgeOf, githubRepoSchema } from "./forge";
 
 export const prActionKind = z.enum(["merge", "enable_mwr", "disable_mwr"]);
 export const actionPrSchema = z.object({ key: idSchema, repo: z.string(), number: z.number(), title: z.string(), head: z.string(), parent: idSchema.nullable(), base: z.string(), trunk: z.string(), blockers: z.array(z.string()) });
@@ -10,7 +11,7 @@ export const actionPlanSchema = z.object({ id: idSchema, workspaceId: idSchema, 
 export type ActionPlan = z.infer<typeof actionPlanSchema>;
 export type PrActionKind = z.infer<typeof prActionKind>;
 
-export const browserPrSchema = z.object({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/), number: z.number().int().positive(), head: z.string().min(1), state: z.enum(["OPEN", "MERGED", "CLOSED"]), mergeWhenReady: z.boolean(), merging: z.boolean() });
+export const browserPrSchema = z.object({ repo: githubRepoSchema(), number: z.number().int().positive(), head: z.string().min(1), state: z.enum(["OPEN", "MERGED", "CLOSED"]), mergeWhenReady: z.boolean(), merging: z.boolean() });
 export type BrowserPr = z.infer<typeof browserPrSchema>;
 /**
  * The most PRs one browser exchange command (and its result) carries: a DoS bound on the untrusted browser side, which
@@ -32,7 +33,7 @@ export function prRefs(numbers: readonly (number | string)[], shown = 8): string
   const head = numbers.slice(0, shown).map(n => `#${n}`).join(", ");
   return numbers.length > shown ? `${head} +${numbers.length - shown} more` : head;
 }
-export const browserCommandSchema = z.object({ id: idSchema, nonce: idSchema, expiresAt: z.string(), op: z.enum(["read", "enable_mwr", "disable_mwr"]), repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/), prs: z.array(z.object({ number: z.number().int().positive(), head: z.string(), trunk: z.string() })).min(1).max(BROWSER_BATCH) });
+export const browserCommandSchema = z.object({ id: idSchema, nonce: idSchema, expiresAt: z.string(), op: z.enum(["read", "enable_mwr", "disable_mwr"]), repo: githubRepoSchema(), prs: z.array(z.object({ number: z.number().int().positive(), head: z.string(), trunk: z.string() })).min(1).max(BROWSER_BATCH) });
 export type BrowserCommand = z.infer<typeof browserCommandSchema>;
 export const browserResultSchema = z.object({ id: idSchema, nonce: idSchema, outcome: z.enum(["completed", "failed", "uncertain"]), prs: z.array(browserPrSchema).max(BROWSER_BATCH).default([]), applied: z.array(z.number().int().positive()).max(BROWSER_BATCH).default([]), error: z.string().max(500).default("") });
 export type BrowserResult = z.infer<typeof browserResultSchema>;
@@ -108,6 +109,8 @@ export function graphiteBlocker(status: string | null | undefined): string {
 }
 /** Snapshots from before workflows existed were Graphite's. */
 export const isGithubFlow = (s: Pick<Snapshot, "prWorkflow"> | null | undefined) => s?.prWorkflow === "github";
+/** Whether a PR ships through Graphite (the PR sheet's and prLink's rule): a GitHub repository not read in GitHub mode. Never a GitLab one. */
+export const viaGraphite = (pr: { repo: string; snapshot: Pick<Snapshot, "prWorkflow"> | null }) => forgeOf(pr.repo) === "github" && pr.snapshot?.prWorkflow !== "github";
 /** GitHub merges these; UNSTABLE means only optional checks failed, HAS_HOOKS that pre-receive hooks run. */
 export const GITHUB_MERGEABLE = ["CLEAN", "HAS_HOOKS", "UNSTABLE"];
 /** Approval in GitHub mode: approved, or the repository requires no review (GitHub reports no decision). */
