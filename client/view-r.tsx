@@ -75,7 +75,7 @@ import type { ContextRequest } from "../shared/catch-up";
 import { answerLine, askingNow, questionLine, unreadAnswer } from "../shared/your-questions";
 import { HEADLINE_ICON, HEADLINE_WORD } from "../shared/headline";
 import { CardBoundary, orLogged } from "./card-boundary";
-import { CONTEXT_MAX, CONTEXT_MIN, MEASURE_PX, QUESTION_ROW_MAX, READER_CARD_MAX, READER_TEXT_MAX, WIDE_FORM_MAX } from "../shared/question-layout";
+import { pageSideColumn, SIDE_MIN, CONTEXT_MAX, CONTEXT_MIN, MEASURE_PX, QUESTION_ROW_MAX, READER_CARD_MAX, READER_TEXT_MAX, WIDE_FORM_MAX } from "../shared/question-layout";
 /** A reader page's title line: a question's title spans its text and answers columns, never the context column. */
 const HEAD_MAX = MEASURE_PX + 28 + WIDE_FORM_MAX;
 
@@ -751,6 +751,8 @@ function Reader(props: ReaderProps) {
   const [replying, setReplying] = useState(false);
   // The reader's content width, measured: whether a card's reply box fits beside it (invariant 301).
   const [readerW, setReaderW] = useState(0);
+  // The scroll area's width: whether a PR, task or agent page has room for the PR column beside it.
+  const [areaW, setAreaW] = useState(0);
   // The Overview's goal (two lines until Read all) and its grouped rows, opened in place.
   const [goalOpen, setGoalOpen] = useState(false);
   // A queued fix and why it waits (invariant 295): Home's Sending answer, the governor's hold included.
@@ -947,6 +949,9 @@ function Reader(props: ReaderProps) {
     }
   }
   if (bare) return <DismissReveal.Provider value="always"><View testID="follow-up-board-ask">{body}</View></DismissReveal.Provider>;
+  const page = <View onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - readerW) > 1) setReaderW(next); }} style={{ width: "100%", maxWidth: open.kind === "overview" ? undefined : open.kind === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : wide && open.kind === "need" && open.item.kind === "question" ? QUESTION_ROW_MAX : READER_TEXT_MAX }}>{body}</View>;
+  const side = !compact && !beside && (open.kind === "pr" || open.kind === "task" || open.kind === "agent") && w.prs.some(x => x.snapshot?.state === "OPEN")
+    && pageSideColumn(areaW, pad);
   return <View style={{ flex: 1, minHeight: 0 }}>
     {nav && <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, minHeight: 48, borderBottomWidth: 1, borderBottomColor: c.border }}>
       {back && <BackButton theme={theme} compact={compact} onPress={back} />}
@@ -954,14 +959,21 @@ function Reader(props: ReaderProps) {
       <IconButton icon="ChevronUp" label="Previous" disabled={!nav.prev} onPress={() => nav.prev?.()} theme={theme} compact={compact} />
       <IconButton icon="ChevronDown" label="Next" disabled={!nav.next} onPress={() => nav.next?.()} theme={theme} compact={compact} />
     </View>}
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: back && !nav ? 8 : flat ? 12 : compact ? 16 : 22, paddingBottom: flat ? 0 : 32 }}>
+    <ScrollView style={{ flex: 1 }} onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - areaW) > 1) setAreaW(next); }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: back && !nav ? 8 : flat ? 12 : compact ? 16 : 22, paddingBottom: flat ? 0 : 32 }}>
       {back && !nav && <BackButton theme={theme} compact={compact} onPress={back} top />}
       {/* Cards read at full width; everything else keeps a readable measure. */}
       {/* The item open here is the selected one, so its Remove x shows without hover, as on Home's detail pane and Catch
           up's card (dismissing-anything-in-needs-you-sends-the-agent-nothing). */}
       {/* Wide screens (invariant 301): a question takes its columns (shared/question-layout.ts), a card reads up to
           READER_CARD_MAX, and running text keeps READER_TEXT_MAX. */}
-      <DismissReveal.Provider value="always"><View onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - readerW) > 1) setReaderW(next); }} style={{ width: "100%", maxWidth: open.kind === "overview" ? undefined : open.kind === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : wide && open.kind === "need" && open.item.kind === "question" ? QUESTION_ROW_MAX : READER_TEXT_MAX }}>{body}</View></DismissReveal.Provider>
+      <DismissReveal.Provider value="always">{side ? <View testID="follow-up-page-side" style={{ flexDirection: "row", alignItems: "flex-start", gap: 28 }}>
+        {page}
+        {/* A PR, task or agent page on a wide reader (invariant 301, from #592): the PRs and what each waits on beside it,
+            never an empty band. */}
+        <View style={{ flex: 1, minWidth: SIDE_MIN, maxWidth: SIDE_MAX }}>
+          <PrTile {...props} fix={fix} hold={hold} goalOpen={goalOpen} setGoalOpen={setGoalOpen} openGroups={openGroups} setOpenGroups={setOpenGroups} waits={overviewPrRows(w, now, { hold })} fit={`side${areaW}`} />
+        </View>
+      </View> : page}</DismissReveal.Provider>
     </ScrollView>
   </View>;
 }
@@ -1614,6 +1626,8 @@ function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
 }
 
 const STEPS_MAX = 6;
+/** The PR column beside a wide PR, task or agent page. */
+const SIDE_MAX = 560;
 
 /** A tile's frame and content, measured for useFitRows: the frame grows into the column, the content keeps its height. */
 function FitFrame({ testID, theme, compact, fit, children }: { testID: string; theme: Theme; compact: boolean; fit: ReturnType<typeof useFitRows>; children: ReactNode }) {

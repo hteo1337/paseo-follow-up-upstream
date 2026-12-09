@@ -15921,4 +15921,19 @@ async function overviewV4Shots({ shoot: shootAny, call, seeded }) {
       else await shoot(name, SIZES[at], theme, async page => { await tabAt(page, s.title, SIZES[at]); await rest(page); await sideways(page, name); await onBoard(page, name, setting); });
     }
   }
+  // Round 5: the busy workspace's fourth ask (its Send repairs step) in the card, and a PR's own page, at 1440 and 2560.
+  const busy = states.find(s => s.key === "v4-busy");
+  if (busy && process.env.V4_EXTRA !== "0" && (process.env.V4_VIEWS ?? "off,on").split(",").includes("on")) {
+    await setView(true);
+    for (const theme of (process.env.V4_THEMES ?? "light").split(",")) for (const at of ["1440", "2560"]) {
+      await shoot(`v4-on-busy-step4-${at}-${theme}`, SIZES[at], theme, async page => {
+        await tabAt(page, busy.title, SIZES[at]);
+        await page.getByRole("button", { name: /^Ask 4 of \d+: / }).filter({ visible: true }).first().click(); await page.waitForTimeout(1500); await rest(page); await sideways(page, "step4");
+      });
+      await shoot(`v4-on-busy-pr-${at}-${theme}`, SIZES[at], theme, async page => {
+        await tabAt(page, busy.title, SIZES[at]);
+        await page.locator('[data-testid="follow-up-overview"]').getByRole("button", { name: /^#\d+ / }).filter({ visible: true }).first().click(); await page.waitForTimeout(2000); await rest(page); await sideways(page, "pr page");
+      });
+    }
+  }
 }

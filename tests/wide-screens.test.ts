@@ -85,3 +85,14 @@ test("wide: a wide copy's sideways check measures the window it is drawn in, and
   assert.match(src, /const log = \(\.\.\.a\) => console\.log\(widePass \? `\[shots w\$\{widePass\}\]`/, "a wide copy's log lines carry its width");
 });
 
+
+test("301: a PR, task or agent page on a wide reader has the PR column beside it; 1440 keeps the page alone", async () => {
+  const { pageSideColumn } = await import("../shared/question-layout");
+  // The reader at 1440 (~820 px), 1920 (~1220) and 2560 (~1860), padding 28.
+  assert.equal(pageSideColumn(820, 28), false, "1440: the page alone");
+  assert.equal(pageSideColumn(1220, 28), true, "1920: the PR column beside it");
+  assert.equal(pageSideColumn(1860, 28), true, "2560");
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../client/view-r.tsx", import.meta.url), "utf8");
+  assert.match(src, /open\.kind === "pr" \|\| open\.kind === "task" \|\| open\.kind === "agent"\) && w\.prs\.some/, "only those pages, only with an open PR");
+});

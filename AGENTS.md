@@ -3658,7 +3658,9 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    view's reader: a question gets its columns from `WIDE_MIN` (its text at the measure, the answers at 440-480 px,
    the note unfolded) and from `BESIDE_MIN` its context in a third column (the note whole, links, the PR, More
    context's ask open until closed); a card reads up to `READER_CARD_MAX` with its reply box beside it; other pages
-   keep `READER_TEXT_MAX` (`shared/question-layout.ts`, `questionColumns`). The index is 380 px from a 1600 px view. 1440
+   keep `READER_TEXT_MAX`, and a PR, task or agent page gets the PR column beside it once the reader holds it
+   (`pageSideColumn`: a 1920 window up; 2026-12-09, #592's column folded into round 5) (`shared/question-layout.ts`,
+   `questionColumns`). The index is 380 px from a 1600 px view. 1440
    and narrower read as before. `scripts/screenshots.mjs` shoots every desktop shot again at each `--wide` size
    (default 2000×1050; `-w<width>` names), so every render check sees a wide screen. A wide copy's checks measure the window it is drawn in
    (`scrollsSideways`, never a size constant) and its log lines carry its width (`[shots w2000]`): 2026-12-07, ov-tab's

@@ -209,3 +209,10 @@ export function questionColumns(width: number, l: QuestionLayout): QuestionColum
  * check a question at.
  */
 export const WIDE_READERS = [2000, 2560].map(win => win - 320 - PANE_PX - 1 - 56);
+
+/**
+ * A PR, task or agent page on a wide reader gets the PR column beside its text (invariant 301; #592's column): when the
+ * scroll area, less its padding, holds the text's measure, the gap and a column of at least `SIDE_MIN`.
+ */
+export const SIDE_MIN = 280;
+export const pageSideColumn = (area: number, pad: number) => area - 2 * pad >= READER_TEXT_MAX + COL_GAP + SIDE_MIN;
