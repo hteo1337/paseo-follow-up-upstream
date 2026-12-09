@@ -136,7 +136,7 @@ async function renderView(width: number, place: "tab" | "panel", tag: string, pa
 }
 
 /** The Overview's board on screen: its Needs-you card's head ("Needs you 3", "1 of 3"). */
-const BOARD = /"Needs you"," 3","\d"," of ","3"/;
+const BOARD = /"Needs you"," 3","1","2","3"/;
 test("270: the tab has one plain Back that follows history; Esc follows it; stepping adds nothing", { timeout: 240_000 }, async () => {
   const v = await renderView(1440, "tab", "view-r-tab-back-wide");
   try {
@@ -146,7 +146,7 @@ test("270: the tab has one plain Back that follows history; Esc follows it; step
     assert.equal(v.backs(), 0, "at the start there is nothing to go back to");
     // On the Overview an ask's index row moves the card to it (invariant 343): no page, no step of the history.
     await v.press(/^Show the retry banner to guest shoppers too.*Q2/);
-    assert.match(v.words(), /"2"," of ","3"/, "the card shows Q2");
+    assert.ok(v.probe.presses.some(x => x.selected && /^Ask 2 of 3: /.test(x.label ?? "")), "the card shows Q2");
     assert.equal(v.backs(), 0, "moving the card is no step");
     // Pull requests is machinery: it starts folded (invariant 272), so open it first.
     await v.press(/^Pull requests, /);
@@ -182,16 +182,16 @@ test("270: stepping between asks adds no history step", { timeout: 240_000 }, as
 test("343: the Overview's Needs-you card browses its asks in place; the index's first row is the Overview", { timeout: 240_000 }, async () => {
   const v = await renderView(1440, "tab", "view-r-tab-board");
   try {
-    assert.match(v.words(), /"1"," of ","3"/, "the card counts its asks");
+    assert.match(v.words(), /"Needs you"," 3","1","2","3"/, "the card counts its asks: one row, a step per ask");
     await v.press("Next ask");
-    assert.match(v.words(), /"2"," of ","3"/, "Next ask: the second, in the card");
+    assert.ok(v.probe.presses.some(x => x.selected && /^Ask 2 of 3: /.test(x.label ?? "")), "Next ask: the second, in the card");
     // The card and the index are one thing: the index marks the ask the card shows.
     const marked = v.probe.presses.filter(x => x.selected && !/^Ask \d/.test(x.label ?? "")).map(x => x.label ?? "");
     assert.ok(marked.some(l => /retry banner to guest shoppers/.test(l)), `the index marks Q2: ${marked.join(" | ")}`);
     assert.equal(v.backs(), 0, "browsing the card is no step of the history");
     assert.match(v.words(), /"Overview","ACME-412 Retry declined card payments"/, "the index's first row: Overview, the goal's first line under it");
     await v.press(/^Ask 3 of 3: /);
-    assert.match(v.words(), /"3"," of ","3"/, "a title in the card opens that ask in the card");
+    assert.ok(v.probe.presses.some(x => x.selected && /^Ask 3 of 3: /.test(x.label ?? "")), "a step in the card opens that ask in the card");
     assert.equal(v.backs(), 0);
   } finally { await v.done(); }
 });
@@ -310,7 +310,7 @@ test("287: a resource row opens the resource; one … on the row's DOM hover hol
   } finally { await v.done(); }
   const p = await renderView(390, "panel", "view-r-tab-row-menu-phone", w => w, true);
   try {
-    await p.press(/^Resources /);
+    await p.press("Resources, the whole list");
     assert.ok(p.probe.presses.some(x => x.label === "Actions for Payments data model"), "touch: the … always shows");
     await p.gesture("onLongPress", /Payments data model/);
     const restore = p.lift();
@@ -334,7 +334,7 @@ test("273: a found link reads as the Linked sheet names it, never its raw key; a
   } finally { await v.done(); }
   const p = await renderView(390, "panel", "view-r-tab-found-phone", w => w, true, found);
   try {
-    await p.press(/^Resources /);
+    await p.press("Resources, the whole list");
     await p.press(/more found/);
     assert.doesNotMatch(p.words(), /Resources · \d+ of \d+/, "the found row is no resource in the step-through");
   } finally { await p.done(); }
@@ -364,6 +364,25 @@ test("348: the side panel's board carries no chat: no Chat tile, no send box, no
       assert.doesNotMatch(v.words(), /"Chat"/, `${width}: no Chat header in the panel`);
       assert.ok(!(v.probe.inputs as { label?: string }[]).some(i => /reply|message/i.test(i.label ?? "")), `${width}: no send box in the panel`);
       assert.match(v.words(), /"Needs you"/, `${width}: the board itself is drawn`);
+    } finally { await v.done(); }
+  }
+});
+
+test("349: the board's resources are the old strip: a mark and count per kind on one line, the rest in +N", { timeout: 240_000 }, async () => {
+  for (const compact of [false, true]) {
+    const v = await renderView(compact ? 390 : 440, "panel", `strip-${compact}`, w => w, compact);
+    try {
+      const strip = v.probe.layouts.filter(l => l.testID === "follow-up-board-resources").at(-1);
+      assert.ok(strip, "the board draws the strip");
+      const labels = () => v.probe.presses.map(p => p.label ?? "");
+      assert.ok(labels().some(l => /^Slack thread: .*, opens it$/.test(l)), "a kind with one item opens it");
+      assert.ok(!labels().some(l => /more resources|found in the work/.test(l)), "no named chips, no N more or N found chips");
+      // A narrow row folds the last kinds into one +N that opens the section.
+      v.probe.presses = [];
+      strip!.onLayout({ nativeEvent: { layout: { width: 130, height: 26, x: 0, y: 0 } } });
+      await until(() => v.probe.presses.some(p => /^\+?\d+ more: .*Opens Resources$/.test(p.label ?? "")), "the +N chip");
+      await v.press(/Opens Resources$/);
+      assert.ok(v.probe.presses.length > 0, "the Resources section opened");
     } finally { await v.done(); }
   }
 });

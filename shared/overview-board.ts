@@ -4,11 +4,12 @@
  * draws; this decides. Pure, so the tests read every shape at every width.
  *
  * - The lead tile is Needs you (one card, browsed one ask at a time) when anything needs the developer, else the main
- *   agent (its latest turn and a reply box): the first thing on the board is always what moves the work.
+ *   agent's send box (ruling 2: one small box, no history): the first thing on the board is always what moves the work.
  * - The rest (the main agent when it isn't the lead, pull requests, tasks, agents, cards, the newest card whole) fill
  *   the other columns, each tile into the shortest column so far, in this order, so nothing sits under a blank half.
- * - Columns grow with the width (`boardColumns`): one on a phone, the side panel and a narrow tab, then two, three and
- *   four. Never more columns than tiles to fill them.
+ * - Columns grow with the width (`boardColumns`): one on a phone, the side panel and a narrow tab, then two (a 1440
+ *   window), three and four. Never more columns than the content fills (`COLUMN_ROWS`), so a sparse board is fewer,
+ *   wider columns.
  * - A board never shows one tile beside empty space: what exists is shown (Agents whenever there is an agent, the
  *   resources and the recent activity Follow-up already holds), from three columns up or whenever the board would
  *   otherwise hold fewer tiles than three; the client stretches every column to the fold and lets lists show the rows
@@ -18,10 +19,12 @@
 export type BoardTile = "needs" | "agent" | "prs" | "tasks" | "agents" | "resources" | "activity" | "cards" | "card";
 
 /** The reader widths, in px, from which the board draws 2, 3 and 4 columns. */
-export const BOARD_COLUMNS_AT = [1000, 1560, 2200] as const;
+export const BOARD_COLUMNS_AT = [800, 1500, 2200] as const;
 /** A column never draws narrower than this; the lead column never narrower than LEAD_MIN. */
-export const COLUMN_MIN = 300;
-export const LEAD_MIN = 560;
+export const COLUMN_MIN = 280;
+export const LEAD_MIN = 480;
+/** Rows of content a column should hold: a sparse board draws fewer, wider columns (ruling 5: no blank half-board). */
+export const COLUMN_ROWS = 12;
 /** One column: from this width the small tiles (everything after the lead and the main agent) sit two by two. */
 export const PAIR_MIN = 640;
 /** The rows a tile lists before its "All N" (its section's whole list in the reader). */
@@ -57,13 +60,10 @@ export type Board = {
 /** A tile's height, in list rows, for the balance: a header and its rows, capped as the tile caps them. */
 function weight(t: BoardTile, i: BoardInput): number {
   if (t === "needs") return 14;
-  if (t === "agent") return 10;
+  if (t === "agent") return 3;
   if (t === "card") return 9;
   return 2 + Math.min(i[t], TILE_ROWS[t]);
 }
-
-/** The resource chips under the goal on a desktop board; past these, a Resources tile lists the rest (invariant 343). */
-export const BAND_CHIPS = 4;
 
 export function boardLayout(i: BoardInput): Board {
   const lead: BoardTile | null = i.needs > 0 ? "needs" : i.agent ? "agent" : null;
@@ -82,8 +82,14 @@ export function boardLayout(i: BoardInput): Board {
   const extras = cols >= 3 || head.length + base.length < SPARSE_TILES;
   const rest: BoardTile[] = [...base, ...(extras && i.resources ? ["resources" as const] : []), ...(extras && i.activity ? ["activity" as const] : [])];
   if (cols === 1) return { columns: [[...head, ...rest]], paired: !i.phone && i.width >= PAIR_MIN };
-  // Never a column with nothing in it: as many as the tiles fill.
-  const n = Math.max(1, Math.min(cols, head.length + rest.length));
+  // Never a column with nothing in it, and only as many as the content fills (COLUMN_ROWS each): a quiet workspace on a
+  // wide screen draws two wide columns, not four thin ones under a blank half. Two whenever there are two tiles.
+  // Beside Needs you (and the send box under it) each column holds at least as much as the lead's.
+  const tiles = head.length + rest.length;
+  const sum = (ts: readonly BoardTile[]) => ts.reduce((n, t) => n + weight(t, i), 0);
+  const leadRows = lead === "needs" ? weight("needs", i) + (rest[0] === "agent" ? weight("agent", i) : 0) : 0;
+  const want = lead === "needs" ? 1 + Math.ceil(sum(rest.slice(rest[0] === "agent" ? 1 : 0)) / Math.max(COLUMN_ROWS, leadRows)) : Math.ceil(sum([...head, ...rest]) / COLUMN_ROWS);
+  const n = Math.max(Math.min(2, tiles, cols), Math.min(cols, tiles, want));
   if (n === 1) return { columns: [[...head, ...rest]], paired: false };
   const columns: BoardTile[][] = Array.from({ length: n }, () => []);
   const heights = columns.map(() => 0);
@@ -92,7 +98,8 @@ export function boardLayout(i: BoardInput): Board {
   // grows into the rest of the column.
   let queue = rest;
   if (lead === "needs" && rest[0] === "agent") { columns[0]!.push("agent"); heights[0]! += weight("agent", i); queue = rest.slice(1); }
-  const from = lead ? 1 : 0;
+  // A small lead (the main agent's send box) leaves its column to the balance; Needs you keeps its own.
+  const from = lead === "needs" ? 1 : 0;
   for (const t of queue) {
     let best = from;
     for (let k = from; k < n; k++) if (heights[k]! < heights[best]!) best = k;

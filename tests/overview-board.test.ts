@@ -20,7 +20,7 @@ const tiles = (s: Omit<BoardInput, "width" | "phone">): BoardTile[] => [
 ];
 
 test("columns grow with the reader's width, and a phone or the side panel draws one", () => {
-  assert.equal(boardColumns(READER[1440], false), 1);
+  assert.equal(boardColumns(READER[1440], false), 2, "a 1440 window: two columns, not one long scroll");
   assert.equal(boardColumns(READER[1920], false), 2);
   assert.equal(boardColumns(READER[2560], false), 3);
   assert.equal(boardColumns(READER[3440], false), 4);
@@ -54,13 +54,20 @@ test("the newest card is drawn whole only with four columns", () => {
   for (const w of [READER[1440], READER[1920], READER[2560]]) assert.ok(!boardLayout({ ...SHAPES.packed!, width: w, phone: false }).columns.flat().includes("card"));
 });
 
+test("columns follow the content: a quiet workspace is two wide columns at any width, a packed one fills the screen", () => {
+  for (const w of [READER[1440], READER[1920], READER[2560]]) assert.equal(boardLayout({ ...SHAPES.quiet!, width: w, phone: false }).columns.length, 2, `quiet @${w}`);
+  const research = boardLayout({ ...SHAPES.research!, width: READER[2560], phone: false }).columns;
+  assert.ok(research.length <= 2, `research @2560: ${research.length} columns for a card list and one ask`);
+  assert.equal(boardLayout({ ...SHAPES.busy!, width: READER[1440], phone: false }).columns.length, 2, "busy @1440: two columns");
+});
+
 test("a wide board uses its width: the packed workspace fills four columns at 3440 and three at 2560", () => {
   assert.equal(boardLayout({ ...SHAPES.packed!, width: READER[3440], phone: false }).columns.length, 4);
   assert.equal(boardLayout({ ...SHAPES.packed!, width: READER[2560], phone: false }).columns.length, 3);
 });
 
 test("one column pairs the small tiles only on a wide enough desktop reader", () => {
-  assert.equal(boardLayout({ ...SHAPES.packed!, width: READER[1440], phone: false }).paired, true);
+  assert.equal(boardLayout({ ...SHAPES.packed!, width: 700, phone: false }).paired, true);
   assert.equal(boardLayout({ ...SHAPES.packed!, width: 390, phone: true }).paired, false);
 });
 

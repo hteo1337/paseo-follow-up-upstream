@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLineHover } from "./line-hover";
 import { Platform, View, useWindowDimensions, type TextStyle } from "react-native";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
@@ -24,13 +24,15 @@ import { useFold } from "./fold";
 import { useKept } from "./kept";
 import { useLinked, usePinResource, LinkedGlyph } from "./linked";
 import { linkedRow } from "../shared/linked-display";
+import { ResourceStrip } from "./resource-strip";
+import { resourceStrip } from "../shared/resource-strip";
 
 /** A resource's name, the Linked sheet's (`linkedRow`): "Slack thread", a doc's host and page, never a raw key. */
 const resName = (i: LinkedViewItem, mainAgentId: string | null) => linkedRow(i, mainAgentId).title;
 import { openLinkQuietly } from "./open-link";
-import { QuestionBody } from "./questions";
+import { QuestionBody, askedWords } from "./questions";
 import { PrDetail } from "./pr-sheet";
-import { RecentSteps, stepsHeight } from "./agent-card";
+import { RecentSteps } from "./agent-card";
 import { ReplyBox } from "./home";
 import { NeedsYouList } from "./needs-you";
 import { DismissReveal } from "./dismiss";
@@ -45,9 +47,9 @@ import { SendButton } from "./send-control";
 import type { RowChip, RowChips } from "../shared/row-chips";
 import { CHIP_SLOP_DOWN } from "../shared/row-chips";
 import { linkedQuestion } from "../shared/task-status";
-import { prTally, capRows, unsettledRows, showAllWords, dockTiles, dockRows, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
+import { prTally, capRows, unsettledRows, showAllWords, dockTiles, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
 import { ResizableSplit } from "./split";
-import { BAND_CHIPS, boardLayout, COLUMN_MIN, LEAD_MIN, PAIR_MIN, TILE_ROWS, type BoardTile } from "../shared/overview-board";
+import { boardLayout, COLUMN_MIN, LEAD_MIN, PAIR_MIN, TILE_ROWS, type BoardTile } from "../shared/overview-board";
 import { readIndexFraction, writeIndexFraction } from "../shared/settings-nav";
 import { useViewVersion } from "./view-store";
 import { takeViewAt, useViewAt } from "./view-at";
@@ -742,8 +744,10 @@ function Reader(props: ReaderProps) {
   const c = theme.colors; const t = text(c, compact);
   const paseo = usePaseo();
   const pin = usePinResource(w.id);
-  const pad = compact ? 16 : 28;
   const beside = place === "panel";
+  // The panel's and the phone's board is flat (ruling 7): full-bleed sections with hairlines, each with its own 16 px gutter.
+  const flat = open.kind === "overview" && (beside || compact);
+  const pad = flat ? 0 : compact ? 16 : 28;
   const [replying, setReplying] = useState(false);
   // The reader's content width, measured: whether a card's reply box fits beside it (invariant 301).
   const [readerW, setReaderW] = useState(0);
@@ -753,7 +757,8 @@ function Reader(props: ReaderProps) {
   const hold = useAutoSendHold(!!queuedFix(w, now, null));
   const fix = queuedFix(w, now, hold);
   const [openGroups, setOpenGroups] = useState<readonly string[]>([]);
-  const bigTitle = compact ? t.title : { color: c.foreground, fontSize: 18, lineHeight: 25, fontWeight: "600" as const };
+  // 17 px in the side panel and on a phone (round 5), 18 on a desktop reader.
+  const bigTitle = { color: c.foreground, fontSize: compact || beside ? 17 : 18, lineHeight: compact || beside ? 24 : 25, fontWeight: "600" as const };
   // The reply box under agent, PR and card items; never under a question (one text box at a time), never beside the chat.
   const reply = (agentId: string, about: string | null, name = "the main agent", inRow = false) => beside ? null : <View style={{ marginTop: inRow ? 0 : 20, marginHorizontal: -14 }}>
     <ReplyBox theme={theme} compact={compact} agentName={name} hint={null} placeholder={`Reply to ${name}`} target={{ kind: "agent", agentId }} docked={inRow}
@@ -786,9 +791,10 @@ function Reader(props: ReaderProps) {
       </View> : null;
       if (n.kind === "question") {
         const q = (w.questions ?? []).find(x => x.id === n.questionId);
-        body = q ? <>{head("MessageCircleQuestion", c.statusWarning, q)}{briefWords}
+        // One place for who asked and when (round 5, e): the meta line under the title, on every surface of the view.
+        body = q ? <>{head("MessageCircleQuestion", c.statusWarning, q, askedWords(w, q, now))}{briefWords}
           <CardOpenContext.Provider value={id => onPick({ kind: "card", id, from: open })}>
-            <QuestionBody key={q.id} workspace={w} question={q} theme={theme} compact={compact} now={now} openAgent={openAgent} onAnswered={onAnswered} dismissAt="foot"
+            <QuestionBody key={q.id} workspace={w} question={q} theme={theme} compact={compact} now={now} openAgent={openAgent} onAnswered={onAnswered} dismissAt="top" asked={false}
               split={wide} footSticky={!wide && !bare} footExtra={wide || bare ? null : <View style={{ gap: 8 }}>
                 {/* Later leaves it in Needs you and opens the next ask; Reply writes to the agent that asked. */}
                 <View style={{ flexDirection: "row", gap: 8 }}>
@@ -948,7 +954,7 @@ function Reader(props: ReaderProps) {
       <IconButton icon="ChevronUp" label="Previous" disabled={!nav.prev} onPress={() => nav.prev?.()} theme={theme} compact={compact} />
       <IconButton icon="ChevronDown" label="Next" disabled={!nav.next} onPress={() => nav.next?.()} theme={theme} compact={compact} />
     </View>}
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: back && !nav ? 8 : compact ? 16 : 22, paddingBottom: 32 }}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: back && !nav ? 8 : flat ? 12 : compact ? 16 : 22, paddingBottom: flat ? 0 : 32 }}>
       {back && !nav && <BackButton theme={theme} compact={compact} onPress={back} top />}
       {/* Cards read at full width; everything else keeps a readable measure. */}
       {/* The item open here is the selected one, so its Remove x shows without hover, as on Home's detail pane and Catch
@@ -1266,51 +1272,41 @@ function NothingNeedsYou(p: PanelProps) {
 function DockBody(p: PanelProps) {
   const { index, theme, compact, pane, setPane } = p;
   const c = theme.colors;
-  const tiles = dockTiles({ prs: index.summary("prs"), tasks: index.summary("tasks"), resources: index.summary("resources").count, found: index.res.found.length, agents: index.summary("agents").count, cards: index.summary("cards").count });
+  const tiles = dockTiles({ prs: index.summary("prs"), tasks: index.summary("tasks"), agents: index.summary("agents").count, cards: index.summary("cards").count });
   const press = (d: DockTile) => setPane(pane === d.key ? null : d.key);
   const ink = (d: DockTile) => d.tone === "danger" ? c.statusDanger : d.tone === "warning" ? readable(c.statusWarning, c) : c.foregroundMuted;
-  const grow = (d: DockTile) => d.key === "prs" ? 1.7 : 1;
   const size = compact ? 13 : 12;
-  // Each tile's one-line words, measured off screen at the selected weight (the wider one), and each row's width.
+  // Each tile's one-line words, measured off screen at the selected weight (the wider one), and the row's width.
   const [wordsW, setWordsW] = useState<Record<string, number>>({});
-  const [rowW, setRowW] = useState<number[]>([]);
-  const label = (d: DockTile, bold: boolean, status: boolean) => <>
-    {d.label}{d.count != null && <Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>{` ${d.count}`}</Text>}
-    {status && !!d.words && <Text style={{ color: ink(d), fontWeight: bold ? "600" : "500" }}>{` · ${d.words}`}</Text>}
+  const [rowW, setRowW] = useState(0);
+  const label = (d: DockTile, status: boolean) => <>
+    {d.label}{d.count != null && <Text style={{ color: d.tone === "plain" ? c.foregroundMuted : ink(d), fontVariant: ["tabular-nums"] }}>{` ${d.count}`}</Text>}
+    {status && !!d.words && <Text style={{ color: ink(d), fontWeight: "500" }}>{` · ${d.words}`}</Text>}
   </>;
-  return <View testID="follow-up-dock" style={{ flexShrink: 0, gap: 6, paddingHorizontal: compact ? 10 : 8, paddingTop: 8, paddingBottom: compact ? 10 : 8, borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: c.surface0 }}>
+  if (!tiles.length) return null;
+  // One compact row (invariant 225): the statuses show only when the whole row holds them; otherwise none is drawn,
+  // never cut, and the tile's tinted count and its label carry them.
+  // Icon 13, gap 5, padding 8 + 8.
+  const one = dockOneLine(tiles.map(d => wordsW[d.key] ?? 0), rowW, { chrome: 34, gap: 4, compact: false });
+  return <View testID="follow-up-dock" style={{ flexShrink: 0, paddingHorizontal: compact ? 12 : 8, paddingVertical: compact ? 2 : 4, borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: c.surface0 }}>
     <View pointerEvents="none" aria-hidden style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", opacity: 0 }}>
       <View style={{ width: 2000, alignItems: "flex-start" }}>
-        {tiles.map(d => <Text key={d.key} onLayout={e => { const w = Math.ceil(e.nativeEvent.layout.width); setWordsW(m => m[d.key] === w ? m : { ...m, [d.key]: w }); }} style={{ fontSize: size, lineHeight: 16, fontWeight: "600" }}>{label(d, true, true)}</Text>)}
+        {tiles.map(d => <Text key={d.key} onLayout={e => { const w = Math.ceil(e.nativeEvent.layout.width); setWordsW(m => m[d.key] === w ? m : { ...m, [d.key]: w }); }} style={{ fontSize: size, lineHeight: 16, fontWeight: "600" }}>{label(d, true)}</Text>)}
       </View>
     </View>
-    {dockRows(tiles).map((line, i) => {
-      if (!line.length) return null; // No resources and no cards: no first row.
-      // Icon 13, gap 5, padding 8 + 8, border 1 + 1.
-      const one = dockOneLine(line.map(d => wordsW[d.key] ?? 0), rowW[i] ?? 0, { chrome: 36, gap: 6, compact });
-      return <View key={i} onLayout={e => { const w = Math.floor(e.nativeEvent.layout.width); setRowW(r => r[i] === w ? r : Object.assign([...r], { [i]: w })); }} style={{ flexDirection: "row", gap: 6 }}>
-      {line.map(d => {
+    <View onLayout={e => { const w = Math.floor(e.nativeEvent.layout.width); setRowW(r => r === w ? r : w); }} style={{ flexDirection: "row", gap: 4 }}>
+      {tiles.map(d => {
         const on = pane === d.key;
         const words = [d.label, d.count != null ? String(d.count) : null, d.words].filter(Boolean).join(" · ");
-        const two = !one && !!d.words;
         return <Pressable key={d.key} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => press(d)}
           accessibilityLabel={`${words}, the list here`}
-          style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexGrow: one ? grow(d) : 1, flexShrink: 1, flexBasis: "auto", minWidth: 0, flexDirection: two ? "column" : "row", alignItems: "center", justifyContent: "center", gap: two ? 1 : 5, ...(one ? { height: compact ? 44 : 32 } : { minHeight: compact ? 44 : 32, paddingVertical: compact ? 5 : 4 }), paddingHorizontal: 8, borderRadius: 7, borderWidth: 1,
-            borderColor: on ? c.foregroundMuted : c.border, backgroundColor: on ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface2 : d.muted ? c.surface0 : c.surface1 })}>
-          {two ? <>
-            {/* Two lines (invariant 225): the name and count, then the status under them, wrapping rather than cut. */}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <Icon name={d.icon} size={13} color={ink(d)} />
-              <Text style={{ fontSize: size, lineHeight: 16, color: d.muted ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "500" }}>{label(d, on, false)}</Text>
-            </View>
-            <Text style={{ fontSize: compact ? 12 : 11, lineHeight: compact ? 15 : 14, textAlign: "center", color: ink(d), fontWeight: "500" }}>{d.words}</Text>
-          </> : <>
-            <Icon name={d.icon} size={13} color={d.tone === "plain" ? c.foregroundMuted : ink(d)} />
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: size, lineHeight: 16, color: d.muted ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "500" }}>{label(d, false, true)}</Text>
-          </>}
+          style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexShrink: 1, flexBasis: "auto", minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5, height: compact ? 44 : 30, paddingHorizontal: 8, borderRadius: 6,
+            backgroundColor: on || s.pressed ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
+          <Icon name={d.icon} size={13} color={d.tone === "plain" ? c.foregroundMuted : ink(d)} />
+          <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: size, lineHeight: 16, color: c.foreground, fontWeight: on ? "600" : "500" }}>{label(d, one)}</Text>
         </Pressable>;
       })}
-    </View>; })}
+    </View>
   </View>;
 }
 
@@ -1403,15 +1399,19 @@ function Board(p: BoardProps) {
   const waits = overviewPrRows(w, now, { hold });
   const top = (s: IndexSection) => index.rows.filter(r => r.section === s && !r.depth).length;
   // Say it once (invariant 343): a tile shows only what isn't on the board already. Activity leaves out an open ask (the
-  // card has it); Resources shows only when the band's chips can't hold them all (the phone's dock has Resources).
+  // card has it); Resources shows only when the strip folds kinds into "+N" (invariant 349).
   const askTitles = useMemo(() => new Set(asks.map(r => r.title)), [asks]);
   const activity = useMemo(() => activityPage(w, { tab: "timeline", offset: 0, limit: 60 }).timeline.map(x => x.row).filter(r => !askTitles.has(r.text)), [w, askTitles]);
-  const pinned = res.pinned.filter(i => !finishedLink(i)).length;
+  const open = res.pinned.filter(i => !finishedLink(i));
+  const pinned = open.length;
+  // The Resources tile is for a list the strip can't show whole (invariant 349): only when its kinds fold into "+N".
+  const stripFolds = bw > 0 && resourceStrip(open.map(i => ({ key: i.key, kind: i.kind, spec: !!i.spec })), Math.min(bw, 1100), { phone: compact }).more > 0;
   const layout = boardLayout({ width: bw, phone: compact || beside, needs: asks.length, agent: !!main,
     prs: w.prs.length ? Math.max(1, waits.length) : 0, tasks: index.all.filter(r => r.section === "tasks").length,
     agents: top("agents"), cards: cards.current.length + cards.earlier.length,
-    resources: !compact && pinned > BAND_CHIPS ? pinned : 0, activity: activity.length });
-  const gap = compact ? 12 : 16;
+    resources: !compact && !beside && stripFolds ? pinned : 0, activity: activity.length });
+  const flat = beside || compact;
+  const gap = flat ? 0 : 16;
   // Fill the screen (invariant 343): on a desktop board every column reaches the fold, its tiles grow into what is
   // left, and the lists show the rows that fit. The room is the window's height under the columns' top edge.
   const fill = !compact && !beside && !layout.paired;
@@ -1426,7 +1426,7 @@ function Board(p: BoardProps) {
   const tile = (k: BoardTile): ReactNode => {
     switch (k) {
       case "needs": return <NeedsCard asks={asks} p={p} />;
-      case "agent": return main ? <ChatTile p={p} agentId={main.agentId} lead={layout.columns[0]?.[0] === "agent"} fit={fit} grow={fill} /> : null;
+      case "agent": return main ? <SendTile p={p} agentId={main.agentId} /> : null;
       case "prs": return <PrTile {...p} waits={waits} fit={fit} />;
       case "tasks": return <ListTile p={p} section="tasks" icon="ListChecks" fit={fit} />;
       case "agents": return <ListTile p={p} section="agents" icon="Bot" fit={fit} />;
@@ -1434,7 +1434,7 @@ function Board(p: BoardProps) {
       case "cards": return <ListTile p={p} section="cards" icon="LayoutList" fit={fit} skip={layout.columns.some(col => col.includes("card")) && newest ? `card:${newest.id}` : null} />;
       case "activity": return <ActivityTile p={p} rows={activity} fit={fit} />;
       case "card": {
-        return newest ? <View testID="follow-up-board-card" style={tileFrame(c, compact, true)}>
+        return newest ? <View testID="follow-up-board-card" style={tileFrame(c, compact, true, flat)}>
           <ShownCard card={newest} workspace={w} theme={theme} compact={compact} now={now} place="large" openQuestion={id => { const it = needsYou(w, now).find(x => x.kind === "question" && x.questionId === id); if (it) onPick({ kind: "need", item: it }); }} />
         </View> : null;
       }
@@ -1442,13 +1442,13 @@ function Board(p: BoardProps) {
   };
   // Every tile keeps its own height (no empty frames); only the main agent's chat grows to the fold.
   const draw = (k: BoardTile) => <CardBoundary key={k} drop theme={theme} compact={compact} name={`board:${k}`} report={{ part: "section", section: k }}>
-    {fill && k === "agent" ? <View style={{ flexGrow: 1, minHeight: 0 }}>{tile(k)}</View> : tile(k)}
+    {tile(k)}
   </CardBoundary>;
   const [col0 = []] = layout.columns;
   const big: BoardTile[] = col0.filter(k => k === "needs" || k === "agent");
   const many = layout.columns.length > 1;
-  return <View testID="follow-up-overview" onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - bw) > 1) setBw(next); }} style={{ gap, opacity: bw ? 1 : 0 }}>
-    <BoardBand {...p} asks={asks.length} />
+  return <FlatBoard.Provider value={flat}><View testID="follow-up-overview" onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - bw) > 1) setBw(next); }} style={{ gap, opacity: bw ? 1 : 0 }}>
+    <View style={flat ? { paddingHorizontal: 16, paddingBottom: 12 } : null}><BoardBand {...p} asks={asks.length} /></View>
     {layout.paired ? <>
         {big.map(draw)}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap }}>
@@ -1457,10 +1457,10 @@ function Board(p: BoardProps) {
       </>
       : <View ref={area} collapsable={false} onLayout={measure} testID="follow-up-board-columns"
         style={{ flexDirection: many ? "row" : "column", alignItems: "stretch", gap: many ? gap + 4 : gap, ...(room ? { minHeight: room } : null) }}>
-        {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 ? (layout.columns.length === 2 ? 2 : 1.6) : 1, minWidth: j === 0 ? LEAD_MIN : COLUMN_MIN, gap }}>{col.map(draw)}</View>)
+        {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 && col[0] === "needs" ? (layout.columns.length === 2 ? 1.6 : 1.4) : 1, minWidth: j === 0 && col[0] === "needs" ? LEAD_MIN : COLUMN_MIN, gap }}>{col.map(draw)}</View>)
           : col0.map(draw)}
       </View>}
-  </View>;
+  </View></FlatBoard.Provider>;
 }
 
 /**
@@ -1487,32 +1487,25 @@ function useFitRows(base: number, total: number, reset: string) {
   return { shown, spare, frame: on("frame"), content: on("content"), rows: on("rows") };
 }
 
-/** The main agent's latest turn and its reply box; on a stretched column its steps grow to the fold (no fixed height). */
-function ChatTile({ p, agentId, lead, fit, grow }: { p: BoardProps; agentId: string; lead: boolean; fit: string; grow: boolean }) {
-  const { workspace: w, theme, compact, place } = p;
-  const c = theme.colors;
-  const steps = lead && !compact ? 8 : 4;
-  const base = stepsHeight(steps, compact);
-  const [height, setHeight] = useState(base);
-  // Grown once per board size: the frame's own padding and border (10) are not room, or each layout would add to the last.
-  const m = useRef({ frame: 0, content: 0, done: false });
-  useEffect(() => { setHeight(base); m.current = { frame: 0, content: 0, done: false }; }, [fit, base]);
-  const settle = () => {
-    const { frame, content, done } = m.current;
-    if (!grow || done || !frame || !content) return;
-    m.current.done = true;
-    const spare = Math.floor(frame - content - 10);
-    if (spare > 0) setHeight(base + spare);
-  };
-  return <View testID="follow-up-board-agent" onLayout={e => { m.current.frame = e.nativeEvent.layout.height; settle(); }} style={[tileFrame(c, compact, true), grow ? { flexGrow: 1 } : null]}>
-    <View onLayout={e => { m.current.content = e.nativeEvent.layout.height; settle(); }}>
-      <RecentSteps agentId={agentId} name="the main agent" theme={theme} compact={compact} steps={steps} height={grow ? height : undefined} place={place} reply={place !== "panel"} prs={w.prs} openAgent={p.openAgent} />
-    </View>
+/**
+ * The view's one way to talk to the main agent (ruling 2): a small send box, no history and no turn. The chat itself is
+ * the agent's own tab; Open chat goes there. Never in the side panel (invariant 348).
+ */
+function SendTile({ p, agentId }: { p: BoardProps; agentId: string }) {
+  const { theme, compact } = p;
+  const paseo = usePaseo();
+  return <View testID="follow-up-board-send">
+    <ReplyBox theme={theme} compact={compact} agentName="the main agent" hint={null} placeholder="Message the main agent" target={{ kind: "agent", agentId }} docked
+      onSend={async (words, images) => { await paseo.agents.ref(agentId).send(words, images?.length ? { images } : undefined); }} />
   </View>;
 }
 
-const tileFrame = (c: Theme["colors"], compact: boolean, flush = false) => ({ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface0, minWidth: 0, overflow: "hidden" as const,
-  ...(flush ? { paddingVertical: 4 } : { paddingHorizontal: compact ? 12 : 14, paddingTop: compact ? 8 : 10, paddingBottom: compact ? 8 : 10 }) });
+/** The panel's and the phone's board draw flat (ruling 7): no tile frames, a hairline between full-bleed sections. */
+const FlatBoard = createContext(false);
+const tileFrame = (c: Theme["colors"], compact: boolean, flush = false, flat = false) => flat
+  ? { borderTopWidth: 1, borderTopColor: c.border, minWidth: 0, overflow: "hidden" as const, ...(flush ? { paddingVertical: 4, paddingHorizontal: 4 } : { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 }) }
+  : { borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface0, minWidth: 0, overflow: "hidden" as const,
+    ...(flush ? { paddingVertical: 4 } : { paddingHorizontal: compact ? 12 : 14, paddingTop: compact ? 8 : 10, paddingBottom: compact ? 8 : 10 }) };
 
 /** A tile's head: its glyph, name and count, a few words of state, and one quiet action on the right. */
 function TileHead({ theme, compact, icon, color, title, count, countColor, meta, metaColor, children }: { theme: Theme; compact: boolean; icon: string; color: string; title: string; count?: number | null; countColor?: string; meta?: string | null; metaColor?: string; children?: ReactNode }) {
@@ -1537,27 +1530,21 @@ function TileLink({ theme, compact, label, a11y, onPress }: { theme: Theme; comp
 /** The goal (two lines until Read all), what the main agent is on, the spec and resources one click away, a held fix. */
 function BoardBand(p: BoardProps & { asks: number }) {
   const { workspace: w, theme, compact, now, res, onPick, fix, goalOpen, setGoalOpen, asks, index } = p;
+  // The flat board (the side panel, a phone) has no icon column: the goal and Now start at the gutter (ruling 7).
+  const flat = useContext(FlatBoard);
   const c = theme.colors; const t = text(c, compact);
   const goal = w.goal?.trim() ?? "";
   const long = goal.length > GOAL_FOLD_CHARS || goal.includes("\n");
   const milestone = w.milestones?.[w.mainAgentId]?.now?.trim() || null;
   // The spec first, then what was pinned, open ones only; the rest behind "N more" (the section's list) and "N found".
   const items = [...res.pinned.filter(i => !finishedLink(i))].sort((a, b) => Number(!!b.spec) - Number(!!a.spec));
-  // One line of chips: the spec and a few pinned ones; the phone's dock already has Resources.
-  const CHIPS = compact ? 1 : BAND_CHIPS;
-  const chip = (key: string, label: string, glyph: string, onPress: () => void, o: { spec?: boolean; a11y?: string; muted?: boolean } = {}) => <Pressable key={key} accessibilityRole={o.a11y ? "button" : "link"} accessibilityLabel={o.a11y ?? `${o.spec ? "Spec: " : ""}${label}, opens it`} onPress={onPress}
-    style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, maxWidth: compact ? "100%" : 300, minHeight: compact ? 36 : 28, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1,
-      borderColor: o.spec ? c.foregroundMuted : c.border, backgroundColor: s.pressed ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface2 : o.muted ? "transparent" : c.surface1 })}>
-    <RowGlyph icon={glyph} color={o.spec ? c.foreground : c.foregroundMuted} size={13} theme={theme} />
-    {o.spec && <Text style={[t.small, { color: c.foreground, fontWeight: "600" }]}>Spec</Text>}
-    <RichText plain numberOfLines={1} style={[t.small, { flexShrink: 1, color: o.muted ? c.foregroundMuted : c.foreground }]}>{label}</RichText>
-  </Pressable>;
   const openRes = (i: LinkedViewItem) => () => i.url ? openLinkQuietly(i.url, { workspaceId: w.id }) : onPick({ kind: "link", key: i.key });
-  const shown = items.slice(0, CHIPS);
-  const more = items.length - shown.length;
+  // The resources strip (invariant 349): Spec ↗, then a mark and count per kind, on one line.
+  const entries = items.map(i => ({ key: i.key, kind: i.kind, spec: !!i.spec, name: resName(i, w.mainAgentId), tag: i.kind === "linear" ? i.key : i.kind === "issue" ? `#${i.key.split("#").pop()}` : null }));
+  const openKey = (key: string) => { const i = items.find(x => x.key === key); if (i) openRes(i)(); };
   return <View testID="follow-up-board-band" style={{ gap: compact ? 8 : 10, maxWidth: 1100 }}>
     {!!goal && <View style={{ flexDirection: "row", gap: 10 }}>
-      <View style={{ paddingTop: 4 }}><Icon name="Target" size={15} color={c.foregroundMuted} /></View>
+      {!flat && <View style={{ paddingTop: 4 }}><Icon name="Target" size={15} color={c.foregroundMuted} /></View>}
       <View style={{ flex: 1, minWidth: 0 }}>
         <RichText plain numberOfLines={goalOpen ? undefined : 2} style={{ color: c.foreground, fontSize: compact ? 15 : 16, lineHeight: compact ? 22 : 24 }}>{goal}</RichText>
         {long && <Pressable accessibilityRole="button" accessibilityLabel={goalOpen ? "Show less of the goal" : "Read the whole goal"} onPress={() => setGoalOpen(o => !o)} style={{ alignSelf: "flex-start", paddingVertical: compact ? 10 : 2 }}>
@@ -1567,7 +1554,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
     </View>}
     {(!!milestone || !asks) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 18, rowGap: 6 }}>
       {!!milestone && <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 }}>
-        <Icon name="Flag" size={14} color={c.foregroundMuted} />
+        {!flat && <Icon name="Flag" size={14} color={c.foregroundMuted} />}
         <Text style={[t.body, { flexShrink: 1 }]}><Text style={{ color: c.foregroundMuted }}>Now: </Text>{milestone}</Text>
       </View>}
       {!asks && <View testID="follow-up-board-nothing" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -1575,11 +1562,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
         <Text style={[t.body, { color: c.foregroundMuted }]}>{lastActivityWords(index.lastAt, now).replace(/^Nothing needs you( right now)?/, "Nothing needs you")}</Text>
       </View>}
     </View>}
-    {(items.length > 0 || res.found.length > 0) && <View testID="follow-up-board-resources" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {shown.map(i => chip(i.key, resName(i, w.mainAgentId), i.spec ? "FileText" : `kind:${i.kind}`, openRes(i), { spec: !!i.spec }))}
-      {more > 0 && chip("more", `${more} more`, "Ellipsis", () => onPick({ kind: "list", section: "resources" }), { a11y: `${more} more resources, the whole list`, muted: true })}
-      {res.found.length > 0 && chip("found", `${res.found.length} found`, "Search", () => onPick({ kind: "found" }), { a11y: `${res.found.length} links found in the work, not pinned`, muted: true })}
-    </View>}
+    {items.length > 0 && <ResourceStrip items={entries} all={compact || p.place === "panel"} theme={theme} compact={compact} onOpen={openKey} onSection={() => onPick({ kind: "list", section: "resources" })} />}
     {fix && <FixQueued fix={fix} w={w} theme={theme} compact={compact} />}
   </View>;
 }
@@ -1590,6 +1573,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
  */
 function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
   const { theme, compact } = p;
+  const flat = useContext(FlatBoard);
   const c = theme.colors; const t = text(c, compact);
   // The view holds which ask the card shows (boardAsk), so the index marks it and its rows move the card; the phone's
   // and the side panel's board, without an index beside it, keep their own.
@@ -1605,34 +1589,35 @@ function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
   const go = (j: number) => { const r = asks[j]; if (r) { last.current = j; setKey(r.key); } };
   const done = () => { const next = asks[at + 1] ?? asks[at - 1] ?? null; setKey(next?.key ?? null); };
   const warn = readable(c.statusWarning, c);
-  return <View testID="follow-up-board-needs" style={[tileFrame(c, compact), { borderColor: withAlpha(c.statusWarning, 0.45), paddingBottom: compact ? 12 : 16 }]}>
+  // Numbered steps fit beside the title up to STEPS_MAX asks on a desktop surface; a phone's 44 px targets don't.
+  const steps = !compact && asks.length <= STEPS_MAX;
+  return <View testID="follow-up-board-needs" style={[tileFrame(c, compact, false, flat), flat ? { paddingBottom: 14 } : { borderColor: withAlpha(c.statusWarning, 0.45), paddingBottom: compact ? 12 : 16 }]}>
+    {/* One row (round 5): "Needs you 5", a numbered step per ask (1 to N like "2 of 6"; a question's own Q number is on
+        its page and in the index), then ‹ ›. Past STEPS_MAX asks, or on a phone, the steps give way to "2 of 9". */}
     <TileHead theme={theme} compact={compact} icon="CircleAlert" color={warn} title="Needs you" count={asks.length} countColor={warn}>
-      {asks.length > 1 && <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-        <Text style={[t.meta, { marginRight: 4, fontVariant: ["tabular-nums"] }]}>{at + 1} of {asks.length}</Text>
+      {asks.length > 1 && <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 1, minWidth: 0 }}>
+        {steps ? <View accessibilityRole="list" style={{ flexDirection: "row", gap: 2, marginRight: 4 }}>
+          {asks.map((r, j) => <Pressable key={r.key} accessibilityRole="button" accessibilityState={{ selected: j === at }} aria-selected={j === at} accessibilityLabel={`Ask ${j + 1} of ${asks.length}: ${r.number ? questionSpoken({ id: r.number, title: r.title }) : r.title}`} onPress={() => go(j)}
+            style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), alignItems: "center", justifyContent: "center", minWidth: 26, height: 24, paddingHorizontal: 5, borderRadius: 6,
+              backgroundColor: j === at ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
+            <Text style={[t.small, { color: j === at ? c.foreground : c.foregroundMuted, fontWeight: j === at ? "600" : "400", fontVariant: ["tabular-nums"] }]}>{j + 1}</Text>
+          </Pressable>)}
+        </View> : <Text style={[t.meta, { marginRight: 4, fontVariant: ["tabular-nums"] }]}>{at + 1} of {asks.length}</Text>}
         <IconButton icon="ChevronLeft" label="Previous ask" tooltip disabled={at === 0} onPress={() => go(at - 1)} theme={theme} compact={compact} />
         <IconButton icon="ChevronRight" label="Next ask" tooltip disabled={at === asks.length - 1} onPress={() => go(at + 1)} theme={theme} compact={compact} />
       </View>}
     </TileHead>
-    {/* One step per ask, numbered 1 to N like "2 of 6" (a question's own Q number is on its page and in the index). */}
-    {asks.length > 1 && <View accessibilityRole="list" style={{ flexDirection: "row", flexWrap: "wrap", gap: compact ? 8 : 4, marginBottom: 12 }}>
-      {asks.map((r, j) => <Pressable key={r.key} accessibilityRole="button" accessibilityState={{ selected: j === at }} aria-selected={j === at} accessibilityLabel={`Ask ${j + 1} of ${asks.length}: ${r.number ? questionSpoken({ id: r.number, title: r.title }) : r.title}`} onPress={() => go(j)}
-        style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), alignItems: "center", justifyContent: "center", minWidth: compact ? 44 : 26, height: compact ? 36 : 24, paddingHorizontal: 6, borderRadius: 6,
-          backgroundColor: j === at ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <RowGlyph icon={r.icon} color={j === at ? r.color ?? c.foreground : c.foregroundMuted} size={12} theme={theme} />
-          <Text style={[t.small, { color: j === at ? c.foreground : c.foregroundMuted, fontWeight: j === at ? "600" : "400", fontVariant: ["tabular-nums"] }]}>{j + 1}</Text>
-        </View>
-      </Pressable>)}
-    </View>}
-    <View style={{ borderTopWidth: asks.length > 1 ? 1 : 0, borderTopColor: c.border, paddingTop: asks.length > 1 ? 14 : 2 }}>
+    <View style={{ paddingTop: 4 }}>
       <Reader {...p} key={cur.key} open={cur.open} bare wide={p.wide && !compact} onAnswered={done} back={null} nav={null} position={null} />
     </View>
   </View>;
 }
 
+const STEPS_MAX = 6;
+
 /** A tile's frame and content, measured for useFitRows: the frame grows into the column, the content keeps its height. */
 function FitFrame({ testID, theme, compact, fit, children }: { testID: string; theme: Theme; compact: boolean; fit: ReturnType<typeof useFitRows>; children: ReactNode }) {
-  return <View testID={testID} onLayout={fit.frame} style={tileFrame(theme.colors, compact)}>
+  return <View testID={testID} onLayout={fit.frame} style={tileFrame(theme.colors, compact, false, useContext(FlatBoard))}>
     <View onLayout={fit.content}>{children}</View>
   </View>;
 }

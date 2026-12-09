@@ -408,23 +408,18 @@ export const showAllWords = (n: number) => `Show all ${n}`;
 
 export type DockTile = { key: "resources" | "cards" | "agents" | "prs" | "tasks"; label: string; icon: string; count: number | null; words: string | null; tone: SectionSummary["tone"]; muted: boolean };
 /**
- * The dock: five tiles in two rows, the same at any count, in the index's order (invariant 272): what you reach for
- * (Resources, Cards), then the machinery (Agents, PRs, Tasks). A tile's words are its most urgent state; plain says
- * none. Resources counts the pinned ones; none pinned, "2 found" and muted; nothing pinned or found, no tile.
+ * The dock: one row in the index's order (invariant 272), Cards, Agents, PRs, Tasks, each only when its section has
+ * something. A tile's words are its most urgent state; plain says none. Resources are the board's strip (invariant 349).
  */
-export function dockTiles(s: { prs: SectionSummary; tasks: SectionSummary; resources: number; found: number; agents: number; cards: number }): DockTile[] {
+export function dockTiles(s: { prs: SectionSummary; tasks: SectionSummary; agents: number; cards: number }): DockTile[] {
   const urgent = (x: SectionSummary) => x.tone === "plain" ? null : x.state;
-  // Resources: its pinned count; nothing pinned, "Resources · 2 found" (muted); nothing pinned or found, no tile.
-  const resources: DockTile[] = s.resources ? [{ key: "resources", label: "Resources", icon: "Pin", count: s.resources, words: null, tone: "plain", muted: false }]
-    : s.found ? [{ key: "resources", label: "Resources", icon: "Pin", count: null, words: `${s.found} found`, tone: "plain", muted: true }] : [];
-  return [
-    ...resources,
-    // Progress cards: a tile only once there is one (no "Cards 0" beside Needs you).
-    ...(s.cards ? [{ key: "cards", label: "Cards", icon: "LayoutList", count: s.cards, words: null, tone: "plain", muted: false } satisfies DockTile] : []),
-    { key: "agents", label: "Agents", icon: "Bot", count: s.agents, words: null, tone: "plain", muted: false },
-    { key: "prs", label: "PRs", icon: "GitPullRequest", count: s.prs.count, words: urgent(s.prs), tone: s.prs.tone, muted: false },
-    { key: "tasks", label: "Tasks", icon: "ListChecks", count: s.tasks.count, words: urgent(s.tasks), tone: s.tasks.tone, muted: false },
-  ];
+  // One row, in the index's order, without Resources (the board's strip has them, invariant 349). A section with nothing
+  // in it has no button (no "Cards 0", "PRs 0"); one whose items are all settled keeps it, with no count.
+  const tile = (key: DockTile["key"], label: string, icon: string, x: SectionSummary): DockTile[] =>
+    x.count || x.all ? [{ key, label, icon, count: x.count || null, words: urgent(x), tone: x.tone, muted: false }] : [];
+  const plain = (n: number): SectionSummary => ({ count: n, state: null, tone: "plain" });
+  return [...tile("cards", "Cards", "LayoutList", plain(s.cards)), ...tile("agents", "Agents", "Bot", plain(s.agents)),
+    ...tile("prs", "PRs", "GitPullRequest", s.prs), ...tile("tasks", "Tasks", "ListChecks", s.tasks)];
 }
 /**
  * Whether a dock row draws its tiles on one line (invariant 225, a tile never cuts its name, count or status): yes when
@@ -436,9 +431,6 @@ export function dockOneLine(words: readonly number[], row: number, o: { chrome: 
   if (!row || !words.length || words.some(w => !w)) return !o.compact;
   return words.reduce((n, w) => n + w + o.chrome, 0) + o.gap * (words.length - 1) + DOCK_SLACK <= row;
 }
-/** The dock's two rows: what you reach for, then the machinery (`MACHINERY`), whichever tiles there are. */
-export const dockRows = (tiles: readonly DockTile[]): [DockTile[], DockTile[]] =>
-  [tiles.filter(t => !MACHINERY.includes(t.key as IndexSection)), tiles.filter(t => MACHINERY.includes(t.key as IndexSection))];
 
 /** How many measured rows fit `box` px, keeping room for an "N more" line when not all do; unmeasured (0) draws all. */
 export function fitCount(heights: readonly number[], box: number, moreH: number): number {

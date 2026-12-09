@@ -90,12 +90,10 @@ export const INVARIANTS: Invariant[] = [
       const open = order.filter(startsOpen);
       if (open.some(s => MACHINERY.includes(s)) || open.length + MACHINERY.length !== order.length) return "the machinery doesn't start folded, or something else does";
       const ctx = { rows: [], needs: [], cards: [], permissions: 0, brief: null };
-      const tiles = dockTiles({ prs: sectionSummary("prs", w as never, now, ctx), tasks: sectionSummary("tasks", w as never, now, ctx), resources: 1, found: 0, agents: 1, cards: 1 }).map(t => t.key as string);
-      if (tiles.join() !== order.filter(s => s !== "needs" && s !== "goal").join()) return `the dock reads ${tiles.join(", ")}, unlike the index`;
-      const dock = (resources: number, found: number) => dockTiles({ prs: sectionSummary("prs", w as never, now, ctx), tasks: sectionSummary("tasks", w as never, now, ctx), resources, found, agents: 1, cards: 0 });
-      const onlyFound = dock(0, 2)[0];
-      if (onlyFound?.key !== "resources" || onlyFound.count !== null || onlyFound.words !== "2 found") return "with nothing pinned the Resources tile isn't first reading \"2 found\"";
-      if (dock(0, 0).some(t => t.key === "resources")) return "a Resources tile with nothing pinned or found";
+      const one: { count: number; state: null; tone: "plain" } = { count: 1, state: null, tone: "plain" };
+      const tiles = dockTiles({ prs: one, tasks: one, agents: 1, cards: 1 }).map(t => t.key as string);
+      if (tiles.join() !== order.filter(s => s !== "needs" && s !== "goal" && s !== "resources").join()) return `the dock reads ${tiles.join(", ")}, unlike the index`;
+      if (dockTiles({ prs: sectionSummary("prs", w as never, now, ctx), tasks: sectionSummary("tasks", w as never, now, ctx), agents: 0, cards: 0 }).some(t => t.count === 0)) return "a dock tile reads 0";
       return null;
     },
   },

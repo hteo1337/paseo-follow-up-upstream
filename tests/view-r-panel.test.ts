@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capRows, dockTiles, dockRows, dockOneLine, DOCK_SLACK, indexSections, fitCount, lastActivityWords, quietRows, CAP, QUIET_CAP } from "../shared/view-r";
+import { capRows, dockTiles, dockOneLine, DOCK_SLACK, indexSections, fitCount, lastActivityWords, quietRows, CAP, QUIET_CAP } from "../shared/view-r";
 
 /**
  * The new view's side panel and phone (invariant 225, the-panel-is-needs-you-and-a-dock): tiles under the header that
@@ -17,31 +17,18 @@ test("225: every tab section shows at most 5 rows; past that the 4 first and \"N
   assert.equal(CAP, 5);
 });
 
-test("225, 272: the dock's tiles read in the index's order, in two rows, the same at any count but Resources and Cards", () => {
-  const base = { prs: { count: 20, state: "1 to fix", tone: "danger" as const }, resources: 3, found: 2, agents: 6, tasks: { count: 29, state: null, tone: "plain" as const }, cards: 3 };
+test("225, 272, 349: the dock is one row in the index's order: no Resources tile (the strip has them), no tile at zero", () => {
+  const base = { prs: { count: 20, state: "1 to fix", tone: "danger" as const }, agents: 6, tasks: { count: 29, state: null, tone: "plain" as const }, cards: 3 };
   const full = dockTiles(base);
-  const empty = dockTiles({ prs: { count: 0, state: null, tone: "plain" }, resources: 0, found: 2, agents: 1, tasks: { count: 0, state: null, tone: "plain" }, cards: 0 });
-  assert.deepEqual(full.map(t => t.key), ["resources", "cards", "agents", "prs", "tasks"]);
-  assert.deepEqual(full.map(t => t.key), indexSections().filter(s => s !== "needs" && s !== "goal"), "the dock reads in the index's order");
-  assert.deepEqual(dockRows(full).map(r => r.map(t => t.key)), [["resources", "cards"], ["agents", "prs", "tasks"]], "two rows: what you reach for, then the machinery");
-  assert.deepEqual(empty.map(t => t.key), full.map(t => t.key).filter(k => k !== "cards"), "a count never moves a tile; Cards, like Resources, shows only once there is one (invariant 343: no 'Cards 0')");
+  assert.deepEqual(full.map(t => t.key), ["cards", "agents", "prs", "tasks"]);
+  assert.deepEqual(full.map(t => t.key), indexSections().filter(s => s !== "needs" && s !== "goal" && s !== "resources"), "the dock reads in the index's order, Resources left to the strip");
   assert.equal(full.find(t => t.key === "prs")!.words, "1 to fix", "the PRs tile says its most urgent state beside the count");
-  assert.equal(full.find(t => t.key === "resources")!.muted, false);
   assert.equal(full.find(t => t.key === "tasks")!.words, null, "a plain state adds no words");
-});
-
-test("272: with nothing pinned the Resources tile stays first and reads \"Resources · 2 found\"; with nothing found either, no tile", () => {
-  const counts = { prs: { count: 0, state: null, tone: "plain" as const }, agents: 1, tasks: { count: 0, state: null, tone: "plain" as const }, cards: 0 };
-  const onlyFound = dockTiles({ ...counts, resources: 0, found: 2 });
-  const r = onlyFound[0]!;
-  assert.equal(r.key, "resources", "still first: one order everywhere");
-  assert.equal(r.count, null, "no \"0\": nothing pinned has no count");
-  assert.equal([r.label, r.count, r.words].filter(x => x != null).join(" · "), "Resources · 2 found");
-  assert.equal(r.muted, true, "nothing pinned: muted");
-  const none = dockTiles({ ...counts, resources: 0, found: 0 });
-  assert.deepEqual(none.map(t => t.key), ["agents", "prs", "tasks"], "nothing pinned or found: no Resources tile (and no cards: no Cards tile)");
-  assert.deepEqual(dockRows(none).map(row => row.map(t => t.key)), [[], ["agents", "prs", "tasks"]], "the machinery keeps its own row (an empty first row draws nothing)");
-  assert.equal(dockTiles({ ...counts, resources: 1, found: 0 })[0]!.words, null, "pinned: the count, no found words");
+  const zero = dockTiles({ prs: { count: 0, state: null, tone: "plain" }, agents: 1, tasks: { count: 0, state: null, tone: "plain" }, cards: 0 });
+  assert.deepEqual(zero.map(t => t.key), ["agents"], "a section with nothing in it has no button: no Cards 0, PRs 0 or Tasks 0");
+  assert.ok(zero.every(t => t.count !== 0), "no tile ever reads 0");
+  const settled = dockTiles({ prs: { count: 0, state: null, tone: "plain", all: 4 }, agents: 0, tasks: { count: 0, state: null, tone: "plain", all: 2 }, cards: 0 });
+  assert.deepEqual(settled.map(t => [t.key, t.count]), [["prs", null], ["tasks", null]], "merged PRs and done tasks keep their button, with no 0");
 });
 
 test("225: Needs you shows every entry that fits its height, then \"N more\"", () => {
@@ -71,18 +58,16 @@ test("225, 272: a dock tile is as wide as its words first, so three tiles in a 3
   assert.match(dock, /flexBasis: "auto"/, "a tile starts at its content's width; only the spare room is shared");
 });
 
-test("225: a dock tile never cuts its name, count or status, on a phone or in the side panel", async () => {
+test("225: the dock is one compact row that never cuts a name, count or status", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../client/view-r.tsx", import.meta.url), "utf8");
   const dock = src.slice(src.indexOf("function DockBody("), src.indexOf("\n}\n", src.indexOf("function DockBody(")));
-  // Beta.28: a 390 px phone read "Agent…", "PRs 13 · 1 t…", "Tasks 46 · 1 waiting o…"; the side panel at 1440 "Ag…".
-  const two = dock.slice(dock.indexOf("{two ? <>"), dock.indexOf("</> : <>"));
-  assert.ok(two.length > 0, "a tile has a two-line form");
-  assert.doesNotMatch(two, /numberOfLines/, "no line clamp in the two-line form: its words wrap instead");
-  assert.match(two, /\{d\.words\}<\/Text>/, "the status is its own line under the name and count");
-  assert.match(dock, /dockOneLine\(/, "one rule picks the form on every surface, from measured words");
-  assert.doesNotMatch(dock, /compact \? <>|\{compact \?/, "the form is never picked by the surface alone");
-  assert.match(dock, /minHeight: compact \? 44 : 32/, "a wrapped tile grows, never shorter than its one-line height");
+  assert.doesNotMatch(dock, /dockRows|\{two \? <>/, "one row, no second row and no two-line tiles");
+  assert.doesNotMatch(dock, /borderWidth: 1, *\n? *borderColor: on/, "no bordered boxes");
+  assert.match(dock, /dockOneLine\(/, "one rule decides whether the statuses fit, from measured words");
+  assert.match(dock, /label\(d, one\)/, "a status is drawn only when the whole row holds every one: never cut");
+  assert.match(dock, /flexShrink: 0, fontSize/, "a tile's words never shrink into an ellipsis");
+  assert.match(dock, /height: compact \? 44 : 30/, "phones keep 44 px targets");
 });
 
 test("225: a dock row stays on one line only when every tile's words fit it", () => {

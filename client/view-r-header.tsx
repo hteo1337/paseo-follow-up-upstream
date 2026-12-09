@@ -115,10 +115,10 @@ export function ViewRHeader({ workspace: w, theme, compact, now, wide, width, on
     </View>
     {after}
   </View>;
-  // Narrow (the side panel, a phone; invariant 225): two short lines, the stack bar as the bottom edge. The status puts
-  // what waits first and drops words, never a count ("3 of 20 PRs merged" reads "3/20 merged"); when ↻ and the switch
-  // don't fit beside it they wrap to their own line instead of cutting it. The panel labels the switch "Auto" (its
-  // spoken label stays "Auto-send repairs"); a phone has room for the word. On a phone the bar has no per-PR presses.
+  // Narrow (the side panel, a phone; invariant 225): two short lines, the stack bar as the bottom edge. Line 1 holds the
+  // title and every control (↻, Auto, ⋯), so no line holds a lone button (ruling 7); line 2 is the counts alone. The
+  // status puts what waits first and drops words, never a count ("3 of 20 PRs merged" reads "3/20 merged"). The switch
+  // reads "Auto" (its spoken label stays "Auto-send repairs"). On a phone the bar has no per-PR presses.
   const short = (x: string) => x.replace(/^(\d+) of (\d+) PRs? merged/, "$1/$2 merged").replace(/^No PRs registered yet$/, "No PRs yet");
   const urgent = [...parts].sort((a, b) => Number(!(a.tone === "warning" || a.tone === "danger")) - Number(!(b.tone === "warning" || b.tone === "danger"))).map(x => ({ ...x, text: short(x.text) }));
   return <View testID="follow-up-head-narrow" style={{ paddingTop: compact ? 0 : 2 }}>
@@ -126,14 +126,17 @@ export function ViewRHeader({ workspace: w, theme, compact, now, wide, width, on
       {home}
       {titleLead}
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", paddingLeft: home ? 0 : 4 }}>{titleText(1)}</View>
-      <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, marginRight: compact ? -8 : -2 }}>{tools}</View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: compact ? -8 : -2 }}>
+        {refresh}
+        <Switch theme={theme} compact={compact} label="Auto" accessibilityLabel="Auto-send repairs" hint="Send repairs to the main agent on its own when the agent is idle. Off means each message waits for your click."
+          value={w.enable_auto_sends} disabled={autoPending} onChange={onAuto} />
+        {tools}
+      </View>
     </View>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6, minHeight: compact ? 40 : 28, paddingLeft: compact ? 16 : 12, paddingRight: compact ? 12 : 8 }}>
-      <Text accessibilityLiveRegion="polite" style={[t.meta, { flexShrink: 0, maxWidth: "100%", color: c.foregroundMuted }]}>
+    <View testID="follow-up-head-counts" style={{ flexDirection: "row", alignItems: "center", minHeight: compact ? 28 : 22, paddingLeft: compact ? 16 : 12, paddingRight: compact ? 16 : 12, paddingBottom: 2 }}>
+      <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[t.meta, { flexShrink: 1, color: c.foregroundMuted }]}>
         {urgent.map((part, i) => <Text key={part.text} {...press(part.tone, part.text)} style={toneOf(part.tone) ? { color: toneOf(part.tone), fontWeight: "600" } : { color: c.foreground }}>{i ? <Text style={{ color: c.foregroundMuted, fontWeight: "400" }}>{" · "}</Text> : null}{part.text}</Text>)}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginLeft: "auto" }}>{refresh}{compact ? auto : <Switch theme={theme} compact={compact} label="Auto" accessibilityLabel="Auto-send repairs" hint="Send repairs to the main agent on its own when the agent is idle. Off means each message waits for your click."
-        value={w.enable_auto_sends} disabled={autoPending} onChange={onAuto} />}</View>
     </View>
     {after}
     <View style={{ paddingTop: 4 }}><StackBar workspace={w} theme={theme} height={3} onOpen={compact ? undefined : onOpenPr} /></View>
