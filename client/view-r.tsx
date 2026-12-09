@@ -1514,7 +1514,11 @@ function useFitRows(base: number, total: number, reset: string) {
 function SendTile({ p, agentId }: { p: BoardProps; agentId: string }) {
   const { theme, compact } = p;
   const paseo = usePaseo();
-  return <View testID="follow-up-board-send">
+  const flat = useContext(FlatBoard);
+  // The reply box pads itself (12 on a phone, 14 on a desktop): on the board its field lines up with the tiles' edges,
+  // and on a flat board with the 16 px gutter.
+  const pad = compact ? 12 : 14;
+  return <View testID="follow-up-board-send" style={flat ? { marginHorizontal: 16 - pad } : { margin: -pad }}>
     <ReplyBox theme={theme} compact={compact} agentName="the main agent" hint={null} placeholder="Message the main agent" target={{ kind: "agent", agentId }} docked
       onSend={async (words, images) => { await paseo.agents.ref(agentId).send(words, images?.length ? { images } : undefined); }} />
   </View>;
