@@ -820,10 +820,10 @@ function Reader(props: ReaderProps) {
         // The index row's glyph and colour (needLook): one ask wears one icon in the row and the reader.
         const l = needLook({ kind: "item", item: n });
         // Its Send is here (invariant 317): the Messages strip below leaves a send that waits on you to Needs you.
-        // On the board (bare) the card stays compact: Send sits on the title's row, and the folded brief is left out (its
-        // repair is a row in the message below); on its own page both keep their place.
+        // On the board (bare) the card stays compact: Send sits on the title's row, and a folded brief's words (invariant
+        // f: the row a brief folds into carries them) take the place of the when-it-sends line; its own page keeps both.
         const send = <SendButton w={w} item={n} theme={theme} compact={compact} />;
-        body = <>{head(l.icon, headlineColor(l.tone, c), `Send ${n.what}`, needWords(n, w).line ?? undefined, bare && !compact ? send : undefined)}{bare ? null : briefWords}
+        body = <>{head(l.icon, headlineColor(l.tone, c), `Send ${n.what}`, bare && briefWords ? undefined : needWords(n, w).line ?? undefined, bare && !compact ? send : undefined)}{briefWords}
           {!(bare && !compact) && <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 4 }}>{send}</View>}
           <View style={{ marginHorizontal: compact ? -16 : -12 }}>{parts.messages}</View>
           {/* One compact card (rulings 2 and 3): the PRs this send is about are rows in its message above. A failing PR it
