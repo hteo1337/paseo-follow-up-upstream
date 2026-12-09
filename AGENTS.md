@@ -3902,8 +3902,13 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    (one on a phone and the side panel, then two from 800 px, so a 1440 window is two columns, three and four), never
    more than the content fills (`COLUMN_ROWS` rows a column; beside Needs you, as much as its column), so a sparse
    board on a wide screen is fewer, wider columns, never a blank half; each tile into the shortest column so far (the
-   lead's too, under it), never an empty column. On a phone and in the side panel the board is flat (`FlatBoard`):
-   full-bleed sections with hairlines and 16 px gutters, no tile frames and no icon column. The rules the 2026-12-08 review added:
+   lead's too, under it; by row estimates, then once by the tiles' measured heights, `balanceByHeight`), never an
+   empty column. A send step on the board stays one compact card: its repairs, then each failing PR it leaves out as
+   one row that says why ("Not in this send") with its one action, the PR's full page a press away. An agent row has
+   a live verb only while the agent runs; a closed or idle one reads "closed · last: …" (`agentWords`), and a closed
+   main agent's milestone reads "Last:", not "Now:". On a phone and in the side panel the board is flat
+   (`FlatBoard`): full-bleed sections with hairlines and 16 px gutters, no tile frames and no icon column. The rules
+   the 2026-12-08 review added:
    - **Nothing stretches.** Every tile keeps its own height: an empty bordered box reads broken, whitespace under a
      short column reads calm (2026-12-09 review); a chat with a line or two is never a tall empty box (round 5).
    - **Show what exists, once.** Agents whenever there is an agent; the activity from three columns up or whenever the

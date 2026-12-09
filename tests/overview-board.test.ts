@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardColumns, boardLayout, BOARD_COLUMNS_AT, SPARSE_TILES, type BoardInput, type BoardTile } from "../shared/overview-board";
+import { balanceByHeight, boardColumns, boardLayout, BOARD_COLUMNS_AT, SPARSE_TILES, type BoardInput, type BoardTile } from "../shared/overview-board";
 
 // the-overview-shows-the-whole-workspace (invariant 343): the Overview's board, every shape the live survey found
 // (numbers only) at every width the renders use.
@@ -105,4 +105,13 @@ test("343: where the newest card shows in full (four columns), the Cards tile li
   assert.ok(tiles(3).includes("card") && tiles(3).includes("cards"), "more cards: the tile lists the others");
   const three = boardLayout({ ...base, width: 1860, cards: 1 }).columns.flat();
   assert.ok(!three.includes("card") && three.includes("cards"), "fewer columns: no whole card, the tile lists it");
+});
+
+test("343: measured heights balance the board: each tile drops into the column shortest so far, the lead's too", () => {
+  const cols: BoardTile[][] = [["needs", "agent"], ["prs", "activity"], ["tasks", "agents"]];
+  const px = { needs: 240, agent: 40, prs: 420, tasks: 180, agents: 110, activity: 130 } as const;
+  const out = balanceByHeight(cols, px, 16);
+  assert.deepEqual(out[0], ["needs", "agent", "activity"], "Activity goes under the send box, the shortest column");
+  assert.deepEqual(out.flat().sort(), cols.flat().sort(), "every tile once");
+  assert.deepEqual(balanceByHeight(cols, { needs: 1 }, 16), cols, "unchanged until every tile has a height");
 });

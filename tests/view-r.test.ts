@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { displayPreferences, DISPLAY_KEYS, newViewOn } from "../shared/display";
 import { readFileSync } from "node:fs";
-import { foundWords, indexSections, MACHINERY, resourceRows, startsOpen, keyIntent, needsCount, needsEntries, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, queuedWords, readerFor, rowSelect, sectionSummary, stackRows } from "../shared/view-r";
+import { agentWords, foundWords, indexSections, MACHINERY, resourceRows, startsOpen, keyIntent, needsCount, needsEntries, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, queuedWords, readerFor, rowSelect, sectionSummary, stackRows } from "../shared/view-r";
 import { headline, needsYou } from "../shared/attention";
 import { agentTree, childrenOf, descendants, subagentCounts, type AgentInfo } from "../server/inbox";
 import { tasksFor } from "../server/tasks";
@@ -306,4 +306,11 @@ test("news-is-not-an-ask (281): the reader walks the asks and counts an update a
   assert.deepEqual(readerAsks([update]), [], "with no ask left, nothing takes the gone one's place");
   assert.deepEqual(readerPlace(update, [update]), { updates: true, at: 1, of: 1 }, "the update reads Updates · 1 of 1");
   assert.deepEqual(readerPlace(ask, [ask, update]), { updates: false, at: 1, of: 1 }, "the ask isn't counted with the update");
+});
+
+test("agentWords: a live verb only while the agent runs; closed or idle says so, then its last work", () => {
+  assert.equal(agentWords(true, "working", "Running filtered queries"), "Running filtered queries");
+  assert.equal(agentWords(false, "closed", "Running filtered queries"), "closed · last: running filtered queries");
+  assert.equal(agentWords(false, "idle", null), "idle");
+  assert.equal(agentWords(false, null, "Sampling PRs"), "Sampling PRs", "no state known: the work as it was");
 });

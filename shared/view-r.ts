@@ -483,3 +483,12 @@ export function navBack<P>(hist: readonly P[], start: P): { to: P; hist: P[] } {
   if (!hist.length) return { to: start, hist: [] };
   return { to: hist[hist.length - 1]!, hist: hist.slice(0, -1) };
 }
+
+/**
+ * An agent row's words (round 5 review): a live verb only while the agent runs. A closed or idle agent says its state
+ * first, then its last work ("closed · last: running filtered queries"), so a closed agent never reads as working.
+ */
+export function agentWords(running: boolean, state: string | null, work: string | null): string | null {
+  if (running || !state) return work ?? state;
+  return work ? `${state} · last: ${work.charAt(0).toLowerCase()}${work.slice(1)}` : state;
+}

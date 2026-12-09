@@ -31,7 +31,7 @@ import { resourceStrip } from "../shared/resource-strip";
 const resName = (i: LinkedViewItem, mainAgentId: string | null) => linkedRow(i, mainAgentId).title;
 import { openLinkQuietly } from "./open-link";
 import { QuestionBody, askedWords } from "./questions";
-import { PrDetail } from "./pr-sheet";
+import { AddToRepairs, PrDetail } from "./pr-sheet";
 import { RecentSteps } from "./agent-card";
 import { ReplyBox } from "./home";
 import { NeedsYouList } from "./needs-you";
@@ -39,6 +39,7 @@ import { DismissReveal } from "./dismiss";
 import { agentTreeRpc, sendRpc } from "../shared/contracts";
 import { freshLabel, pointedCards, stableOrder, startsFolded } from "../shared/card-view";
 import { ago, needsYou, stackOrder, type NeedItem } from "../shared/attention";
+import { mainClosed } from "../shared/main-closed";
 import { compactPrStatus, checksState } from "../shared/pr-status";
 import { followUpObligations } from "../shared/follow-up";
 import { workspaceNow, lowerLead } from "../shared/now";
@@ -47,9 +48,9 @@ import { SendButton } from "./send-control";
 import type { RowChip, RowChips } from "../shared/row-chips";
 import { CHIP_SLOP_DOWN } from "../shared/row-chips";
 import { linkedQuestion } from "../shared/task-status";
-import { prTally, capRows, unsettledRows, showAllWords, dockTiles, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
+import { agentWords, prTally, capRows, unsettledRows, showAllWords, dockTiles, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
 import { ResizableSplit } from "./split";
-import { boardLayout, COLUMN_MIN, LEAD_MIN, PAIR_MIN, TILE_ROWS, type BoardTile } from "../shared/overview-board";
+import { balanceByHeight, boardLayout, COLUMN_MIN, LEAD_MIN, PAIR_MIN, TILE_ROWS, type BoardTile } from "../shared/overview-board";
 import { readIndexFraction, writeIndexFraction } from "../shared/settings-nav";
 import { useViewVersion } from "./view-store";
 import { takeViewAt, useViewAt } from "./view-at";
@@ -493,8 +494,10 @@ function useIndexRows(w: Workspace, theme: Theme, now: number, inboxRows: readon
       const settled = n.role !== "main" && n.state.kind === "closed";
       const who = n.role === "main" ? "Main agent" : byAgent.get(n.agentId)?.title?.trim() || w.taskAgents?.[n.agentId]?.title?.trim() || "Another agent";
       const running = n.state.kind === "working" || n.state.kind === "compacting";
+      // A live verb only while it runs: a closed or idle agent says so, then its last work ("closed · last: …").
+      const work = n.work?.text && n.work.text !== who ? n.work.text : null;
       out.push({ key: `agent:${n.agentId}`, section: "agents", icon: running ? SPIN : "Bot", color: running ? runningColor(c) : c.foregroundMuted, title: who,
-        meta: (n.work?.text && n.work.text !== who ? n.work.text : null) ?? (n.state.text ? lowerLead(n.state.text) : null), open: { kind: "agent", id: n.agentId }, ...(settled ? { settled } : {}) });
+        meta: agentWords(running, n.state.text ? lowerLead(n.state.text) : n.state.kind === "closed" ? "closed" : null, work), open: { kind: "agent", id: n.agentId }, ...(settled ? { settled } : {}) });
       // Its unsettled subagents (invariant 271); closed ones join the tree on "Show all N".
       // From the list's counts, never the inbox row: an idle main agent has no row (invariant 316).
       const { live: subs, all: everyone } = subagentsOf(subagents, n.agentId);
@@ -818,9 +821,15 @@ function Reader(props: ReaderProps) {
         body = <>{head(l.icon, headlineColor(l.tone, c), `Send ${n.what}`, needWords(n, w).line ?? undefined)}{briefWords}
           <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 4 }}><SendButton w={w} item={n} theme={theme} compact={compact} /></View>
           <View style={{ marginHorizontal: compact ? -16 : -12 }}>{parts.messages}</View>
-          {failingPrs(w).map(p => <View key={p.key} style={{ marginTop: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: c.border }}>
-            <PrDetail workspace={w} prKey={p.key} intent={null} theme={theme} compact={compact} browserReady={browserReady} />
-          </View>)}</>;
+          {/* One compact card (rulings 2 and 3): the PRs this send is about are rows in its message above. A failing PR it
+              leaves out is one row that says why, with its one action; its full page is a press away. */}
+          {(() => {
+            const out = failingPrs(w).filter(p => !(n.prKeys ?? []).includes(p.key));
+            return out.length ? <View testID="follow-up-step-also" style={{ marginTop: 14, gap: 2 }}>
+              <Text accessibilityRole="header" style={[t.meta, { fontWeight: "600", marginBottom: 2 }]}>Not in this send</Text>
+              {out.map(p => <StepPrRow key={p.key} w={w} pr={p} theme={theme} compact={compact} onOpen={() => onPick({ kind: "pr", key: p.key })} />)}
+            </View> : null;
+          })()}</>;
       } else {
         // Every other ask (a hold, a retry, a stuck run, a check…) is Needs you's own row, with its own actions.
         // Flush: the reader's own measure, no first hairline (the nav's line is above it already; no empty band between them).
@@ -982,6 +991,30 @@ function Reader(props: ReaderProps) {
 const taskWordFor = (o: Workspace["obligations"][number], w: Workspace, entries: readonly NeedEntry[]) =>
   taskWord(o.status, taskWaitsOnYou(o, entries, w.questions), !!linkedQuestion(o, w)?.answer);
 const repairing = (p: Pr) => !!p.snapshot && p.snapshot.state === "OPEN" && (p.snapshot.failedChecks.length > 0 || !!p.snapshot.otherFailedChecks?.length || !!p.snapshot.conflict || !!p.snapshot.threads.length);
+/**
+ * A failing PR a send leaves out, as one row (the send step's card stays compact): why it isn't in the send, and its
+ * one action: Add to repairs for a failed optional check, else Open (its full page). The row itself opens the page.
+ */
+function StepPrRow({ w, pr, theme, compact, onOpen }: { w: Workspace; pr: Workspace["prs"][number]; theme: Theme; compact: boolean; onOpen: () => void }) {
+  const c = theme.colors; const t = text(c, compact); const s = pr.snapshot;
+  const optional = s?.otherFailedChecks ?? [];
+  const why = s?.conflict ? "conflicts with its base" : s?.failedChecks.length ? `required checks failed: ${s.failedChecks.join(", ")}` : optional.length ? `optional check failed (not required to merge): ${optional.join(", ")}` : "needs a look";
+  const title = s?.title ?? pr.stack;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`#${pr.number} ${title}, ${why}. Open its page`} onPress={onOpen}
+      style={st => ({ ...focusRing((st as { focused?: boolean }).focused, c, true), flex: 1, minWidth: 0, flexDirection: "row", gap: 9, paddingVertical: compact ? 8 : 5, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 6, backgroundColor: (st as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
+      <View style={{ paddingTop: 2 }}><Icon name="GitPullRequest" size={14} color={s?.conflict || s?.failedChecks.length ? c.statusDanger : readable(c.statusWarning, c)} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={[t.label, { fontWeight: "400" }]}><Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>#{pr.number} </Text><RichText plain style={{ color: c.foreground }}>{title}</RichText></Text>
+        <Text numberOfLines={1} style={[t.small, { color: c.foregroundMuted }]}>{why}</Text>
+      </View>
+    </Pressable>
+    {optional.length && !s?.conflict && !s?.failedChecks.length && s?.state === "OPEN"
+      ? <AddToRepairs workspace={w} pr={pr} check={optional[0]!} theme={theme} compact={compact} />
+      : <TileLink theme={theme} compact={compact} label="Open" a11y={`Open #${pr.number}'s page`} onPress={onOpen} />}
+  </View>;
+}
+
 const failingPrs = (w: Workspace) => w.prs.filter(p => p.snapshot?.state === "OPEN" && (p.snapshot.failedChecks.length > 0 || !!p.snapshot.otherFailedChecks?.length || p.snapshot.conflict));
 
 /** A subagent's line: its state in words and how long ago it last moved. */
@@ -1418,10 +1451,22 @@ function Board(p: BoardProps) {
   const pinned = open.length;
   // The Resources tile is for a list the strip can't show whole (invariant 349): only when its kinds fold into "+N".
   const stripFolds = bw > 0 && resourceStrip(open.map(i => ({ key: i.key, kind: i.kind, spec: !!i.spec })), Math.min(bw, 1100), { phone: compact }).more > 0;
-  const layout = boardLayout({ width: bw, phone: compact || beside, needs: asks.length, agent: !!main,
+  const planned = boardLayout({ width: bw, phone: compact || beside, needs: asks.length, agent: !!main,
     prs: w.prs.length ? Math.max(1, waits.length) : 0, tasks: index.all.filter(r => r.section === "tasks").length,
     agents: top("agents"), cards: cards.current.length + cards.earlier.length,
     resources: !compact && !beside && stripFolds ? pinned : 0, activity: activity.length });
+  // Balance by what the tiles measure (invariant 343): the row estimates place them first; once every tile has laid out
+  // at this width, each drops into the column shortest so far, once per width and plan, so nothing moves twice.
+  const plan = `${bw}|${planned.columns.map(col => col.join(",")).join("/")}`;
+  const tileH = useRef<{ plan: string; h: Partial<Record<BoardTile, number>> }>({ plan: "", h: {} });
+  const [balanced, setBalanced] = useState<{ plan: string; columns: BoardTile[][] } | null>(null);
+  const layout = balanced?.plan === plan ? { ...planned, columns: balanced.columns } : planned;
+  const tileLaid = (k: BoardTile) => (e: { nativeEvent: { layout: { height: number } } }) => {
+    if (planned.columns.length < 2 || balanced?.plan === plan) return;
+    if (tileH.current.plan !== plan) tileH.current = { plan, h: {} };
+    tileH.current.h[k] = Math.round(e.nativeEvent.layout.height);
+    if (planned.columns.flat().every(t => tileH.current.h[t] != null)) setBalanced({ plan, columns: balanceByHeight(planned.columns, tileH.current.h, 16) });
+  };
   const flat = beside || compact;
   const gap = flat ? 0 : 16;
   // Fill the screen (invariant 343): on a desktop board every column reaches the fold, its tiles grow into what is
@@ -1438,12 +1483,13 @@ function Board(p: BoardProps) {
   // Each column's room under its last tile, measured once per width and height with every stack closed: the PR
   // tile opens its stacks into it (ruling 6, stacks drawn connected), so a tall screen shows them without a press.
   // Heights are kept per board width (the first layout, stacks closed); the room under them follows the window's height.
-  const [colH, setColH] = useState<{ w: number; h: number[] }>({ w: 0, h: [] });
+  const drawn = `${bw}|${layout.columns.map(col => col.join(",")).join("/")}`;
+  const [colH, setColH] = useState<{ w: string; h: number[] }>({ w: "", h: [] });
   const colLaid = (j: number) => (e: { nativeEvent: { layout: { height: number } } }) => {
     const h = Math.round(e.nativeEvent.layout.height);
-    setColH(prev => prev.w === bw && prev.h[j] != null ? prev : { w: bw, h: Object.assign([...(prev.w === bw ? prev.h : [])], { [j]: h }) });
+    setColH(prev => prev.w === drawn && prev.h[j] != null ? prev : { w: drawn, h: Object.assign([...(prev.w === drawn ? prev.h : [])], { [j]: h }) });
   };
-  const below = (j: number) => room && colH.w === bw && colH.h[j] != null ? Math.max(0, room - colH.h[j]!) : 0;
+  const below = (j: number) => room && colH.w === drawn && colH.h[j] != null ? Math.max(0, room - colH.h[j]!) : 0;
   const tile = (k: BoardTile, j?: number): ReactNode => {
     switch (k) {
       case "needs": return <NeedsCard asks={asks} p={p} />;
@@ -1478,7 +1524,7 @@ function Board(p: BoardProps) {
       </>
       : <View ref={area} collapsable={false} onLayout={measure} testID="follow-up-board-columns"
         style={{ flexDirection: many ? "row" : "column", alignItems: "stretch", gap: many ? gap + 4 : gap, ...(room ? { minHeight: room } : null) }}>
-        {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 && col[0] === "needs" ? (layout.columns.length === 2 ? 1.6 : 1.4) : 1, minWidth: j === 0 && col[0] === "needs" ? LEAD_MIN : COLUMN_MIN, gap }}><View collapsable={false} onLayout={colLaid(j)} style={{ gap }}>{col.map(k => draw(k, j))}</View></View>)
+        {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 && col[0] === "needs" ? (layout.columns.length === 2 ? 1.6 : 1.4) : 1, minWidth: j === 0 && col[0] === "needs" ? LEAD_MIN : COLUMN_MIN, gap }}><View collapsable={false} onLayout={colLaid(j)} style={{ gap }}>{col.map(k => <View key={k} collapsable={false} onLayout={tileLaid(k)}>{draw(k, j)}</View>)}</View></View>)
           : col0.map(k => draw(k))}
       </View>}
   </View></FlatBoard.Provider>;
@@ -1561,6 +1607,8 @@ function BoardBand(p: BoardProps & { asks: number }) {
   const goal = w.goal?.trim() ?? "";
   const long = goal.length > GOAL_FOLD_CHARS || goal.includes("\n");
   const milestone = w.milestones?.[w.mainAgentId]?.now?.trim() || null;
+  // A closed main agent isn't on anything now: its last milestone reads "Last:", never a live "Now:".
+  const closed = mainClosed(w);
   // The spec first, then what was pinned, open ones only; the rest behind "N more" (the section's list) and "N found".
   const items = [...res.pinned.filter(i => !finishedLink(i))].sort((a, b) => Number(!!b.spec) - Number(!!a.spec));
   const openRes = (i: LinkedViewItem) => () => i.url ? openLinkQuietly(i.url, { workspaceId: w.id }) : onPick({ kind: "link", key: i.key });
@@ -1580,7 +1628,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
     {(!!milestone || !asks) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 18, rowGap: 6 }}>
       {!!milestone && <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 }}>
         {!flat && <Icon name="Flag" size={14} color={c.foregroundMuted} />}
-        <Text style={[t.body, { flexShrink: 1 }]}><Text style={{ color: c.foregroundMuted }}>Now: </Text>{milestone}</Text>
+        <Text style={[t.body, { flexShrink: 1 }]}><Text style={{ color: c.foregroundMuted }}>{closed ? "Last: " : "Now: "}</Text>{milestone}</Text>
       </View>}
       {!asks && <View testID="follow-up-board-nothing" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Icon name="CircleCheck" size={14} color={readable(c.statusSuccess, c)} />

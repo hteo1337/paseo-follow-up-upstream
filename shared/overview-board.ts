@@ -108,3 +108,28 @@ export function boardLayout(i: BoardInput): Board {
   }
   return { columns: columns.filter(c => c.length), paired: false };
 }
+
+/** The order tiles drop into columns after the lead (boardLayout's own order). */
+const DROP_ORDER: readonly BoardTile[] = ["agent", "prs", "tasks", "agents", "card", "cards", "resources", "activity"];
+
+/**
+ * The same board balanced by the tiles' measured heights (px), once they are known: the lead stays on top of the first
+ * column (with the send box under Needs you), and every other tile, in boardLayout's order, drops into the column that
+ * is shortest so far, the lead's too. Row estimates can't know a question's length or a PR row's two lines; this can.
+ * Returns the columns unchanged until every tile has a height.
+ */
+export function balanceByHeight(columns: readonly BoardTile[][], height: Partial<Record<BoardTile, number>>, gap: number): BoardTile[][] {
+  const all = columns.flat();
+  if (columns.length < 2 || all.some(t => height[t] == null)) return columns.map(c => [...c]);
+  const first = columns[0] ?? [];
+  const fixed: BoardTile[] = first[0] === "needs" ? (first[1] === "agent" ? ["needs", "agent"] : ["needs"]) : [];
+  const out: BoardTile[][] = columns.map((_, j) => j === 0 ? [...fixed] : []);
+  const h = out.map(c => c.reduce((n, t) => n + height[t]! + gap, 0));
+  const rest = all.filter(t => !fixed.includes(t)).sort((a, b) => DROP_ORDER.indexOf(a) - DROP_ORDER.indexOf(b));
+  for (const t of rest) {
+    let best = 0;
+    for (let k = 1; k < out.length; k++) if (h[k]! < h[best]!) best = k;
+    out[best]!.push(t); h[best]! += height[t]! + gap;
+  }
+  return out.some(c => !c.length) ? columns.map(c => [...c]) : out;
+}

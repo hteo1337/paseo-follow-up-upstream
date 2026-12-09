@@ -386,3 +386,13 @@ test("349: the board's resources are the old strip: a mark and count per kind on
     } finally { await v.done(); }
   }
 });
+
+test("343: the send step stays one compact card: its PRs are rows, a failing PR it leaves out is one row with one action, never a full PR page", async () => {
+  const src = await readFile(join(root, "client/view-r.tsx"), "utf8");
+  const step = src.slice(src.indexOf('} else if (n.kind === "send") {'), src.indexOf("// Every other ask (a hold"));
+  assert.ok(step.length > 100, "found the send step");
+  assert.ok(!step.includes("<PrDetail"), "no full PR page inside the step");
+  assert.match(step, /prKeys/, "the PRs the send is about aren't repeated under it");
+  assert.match(step, /<StepPrRow /, "a left-out failing PR is one row");
+  assert.match(step, /Not in this send/, "and says why it is there");
+});
