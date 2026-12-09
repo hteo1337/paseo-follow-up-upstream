@@ -3972,6 +3972,10 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    the 2026-12-08 review added:
    - **Nothing stretches.** Every tile keeps its own height: an empty bordered box reads broken, whitespace under a
      short column reads calm (2026-12-09 review); a chat with a line or two is never a tall empty box (round 5).
+   - **Fold only what doesn't fit** (rulings 4 and 5, round 5 review). Each column's room is the window's height under
+     the board less what its tiles draw folded; it goes to the column's tiles in `ROOM_ORDER` (every PR, then its
+     stacks open, more activity, every task...), each as much as folding nothing takes (`ColumnRoom`, `useFitRows`).
+     A tile weighs that full height in the balance, so a PR tile that will grow never reads as the short column.
    - **Show what exists, once.** Agents whenever there is an agent; the activity from three columns up or whenever the
      board holds fewer than `SPARSE_TILES` tiles, leaving out what the card already holds (an open ask); a Resources
      tile only when the strip folds kinds into "+N" (invariant 349). A sparse board looks small,

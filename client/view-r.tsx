@@ -1469,16 +1469,28 @@ function Board(p: BoardProps) {
     agents: top("agents"), cards: cards.current.length + cards.earlier.length,
     resources: !compact && !beside && stripFolds ? pinned : 0, activity: activity.length });
   // Balance by what the tiles measure (invariant 343): the row estimates place them first; once every tile has laid out
-  // at this width, each drops into the column shortest so far, once per width and plan, so nothing moves twice.
+  // at this width, each drops into the column shortest so far (balanceByHeight), by its full height: what it draws
+  // folded plus what it wants to fold nothing, so taking the room it is given never moves a tile. A late change (fonts,
+  // rows that load later) balances again, at most BALANCE_TRIES times per plan, so the board settles.
   const plan = `${bw}|${planned.columns.map(col => col.join(",")).join("/")}`;
-  const tileH = useRef<{ plan: string; h: Partial<Record<BoardTile, number>> }>({ plan: "", h: {} });
+  const tileH = useRef<{ plan: string; h: Partial<Record<BoardTile, number>>; used: Partial<Record<BoardTile, number>>; tries: number }>({ plan: "", h: {}, used: {}, tries: 0 });
   const [balanced, setBalanced] = useState<{ plan: string; columns: BoardTile[][] } | null>(null);
   const layout = balanced?.plan === plan ? { ...planned, columns: balanced.columns } : planned;
+  // What each tile takes of its column's room, and what it would take to fold nothing (px), as the tiles report them.
+  const [use, setUse] = useState<Partial<Record<BoardTile, { used: number; want: number }>>>({});
   const tileLaid = (k: BoardTile) => (e: { nativeEvent: { layout: { height: number } } }) => {
-    if (planned.columns.length < 2 || balanced?.plan === plan) return;
-    if (tileH.current.plan !== plan) tileH.current = { plan, h: {} };
-    tileH.current.h[k] = Math.round(e.nativeEvent.layout.height);
-    if (planned.columns.flat().every(t => tileH.current.h[t] != null)) setBalanced({ plan, columns: balanceByHeight(planned.columns, tileH.current.h, 16) });
+    if (planned.columns.length < 2) return;
+    if (tileH.current.plan !== plan) tileH.current = { plan, h: {}, used: {}, tries: 0 };
+    // A tile weighs what it will draw with the room it wants (every PR, its stacks open): a PR tile that will grow
+    // past the fold never counts as the short column, so the lead's column takes the next tile instead.
+    const folded = Math.round(e.nativeEvent.layout.height) - (use[k]?.used ?? 0) + (use[k]?.want ?? 0);
+    const was = tileH.current.h[k];
+    tileH.current.h[k] = folded;
+    if (!planned.columns.flat().every(t => tileH.current.h[t] != null)) return;
+    if (balanced?.plan === plan && (was == null || Math.abs(was - folded) < BALANCE_MOVE || tileH.current.tries >= BALANCE_TRIES)) return;
+    tileH.current.tries++;
+    const next = balanceByHeight(planned.columns, tileH.current.h, 16);
+    setBalanced(prev => prev?.plan === plan && JSON.stringify(prev.columns) === JSON.stringify(next) ? prev : { plan, columns: next });
   };
   const flat = beside || compact;
   const gap = flat ? 0 : 16;
@@ -1493,21 +1505,32 @@ function Board(p: BoardProps) {
   // A new width or height starts every tile from its base again, so a smaller window never keeps a bigger one's rows.
   const fit = `${bw}x${room}`;
   const newest = [...cards.current].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
-  // Each column's room under its last tile, measured once per width and height with every stack closed: the PR
-  // tile opens its stacks into it (ruling 6, stacks drawn connected), so a tall screen shows them without a press.
-  // Heights are kept per board width (the first layout, stacks closed); the room under them follows the window's height.
+  // Fold nothing while there is room (rulings 4 and 5): each column's room is the window's height under the board less
+  // what its tiles draw folded (the column's height less what they took of the room). The room goes to the column's
+  // tiles in ROOM_ORDER, each as much as it wants (every PR, its stacks open, more activity, every task), so only what
+  // doesn't fit the window folds. Folded heights don't depend on the room given, so the split settles in one pass.
   const drawn = `${bw}|${layout.columns.map(col => col.join(",")).join("/")}`;
   const [colH, setColH] = useState<{ w: string; h: number[] }>({ w: "", h: [] });
   const colLaid = (j: number) => (e: { nativeEvent: { layout: { height: number } } }) => {
     const h = Math.round(e.nativeEvent.layout.height);
-    setColH(prev => prev.w === drawn && prev.h[j] != null ? prev : { w: drawn, h: Object.assign([...(prev.w === drawn ? prev.h : [])], { [j]: h }) });
+    setColH(prev => prev.w === drawn && Math.abs((prev.h[j] ?? -99) - h) <= 2 ? prev : { w: drawn, h: Object.assign([...(prev.w === drawn ? prev.h : [])], { [j]: h }) });
   };
-  const below = (j: number) => room && colH.w === drawn && colH.h[j] != null ? Math.max(0, room - colH.h[j]!) : 0;
+  const grants: Partial<Record<BoardTile, number>> = {};
+  if (room && colH.w === drawn && layout.columns.length > 1) layout.columns.forEach((col, j) => {
+    const h = colH.h[j]; if (h == null) return;
+    let left = Math.max(0, room - (h - col.reduce((n, k) => n + (use[k]?.used ?? 0), 0)));
+    for (const k of [...col].sort((a, b) => ROOM_ORDER.indexOf(a) - ROOM_ORDER.indexOf(b))) {
+      const want = use[k]?.want ?? 0; if (!want || ROOM_ORDER.indexOf(k) < 0) continue;
+      grants[k] = Math.min(left, want); left -= grants[k]!;
+    }
+  });
+  const room4 = { px: (k: BoardTile) => grants[k] ?? 0, report: (k: BoardTile, used: number, want: number) =>
+    setUse(prev => { const was = prev[k]; return was && Math.abs(was.used - used) <= 2 && Math.abs(was.want - want) <= 2 ? prev : { ...prev, [k]: { used, want } }; }) };
   const tile = (k: BoardTile, j?: number): ReactNode => {
     switch (k) {
       case "needs": return <NeedsCard asks={asks} p={p} />;
       case "agent": return main ? <SendTile p={p} agentId={main.agentId} /> : null;
-      case "prs": return <PrTile {...p} waits={waits} fit={fit} below={j == null ? 0 : below(j)} />;
+      case "prs": return <PrTile {...p} waits={waits} fit={fit} />;
       case "tasks": return <ListTile p={p} section="tasks" icon="ListChecks" fit={fit} />;
       case "agents": return <ListTile p={p} section="agents" icon="Bot" fit={fit} />;
       case "resources": return <ListTile p={p} section="resources" icon="Pin" fit={fit} />;
@@ -1527,7 +1550,7 @@ function Board(p: BoardProps) {
   const [col0 = []] = layout.columns;
   const big: BoardTile[] = col0.filter(k => k === "needs" || k === "agent");
   const many = layout.columns.length > 1;
-  return <FlatBoard.Provider value={flat}><View testID="follow-up-overview" onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - bw) > 1) setBw(next); }} style={{ gap, opacity: bw ? 1 : 0 }}>
+  return <FlatBoard.Provider value={flat}><ColumnRoom.Provider value={room && layout.columns.length > 1 ? room4 : null}><View testID="follow-up-overview" onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - bw) > 1) setBw(next); }} style={{ gap, opacity: bw ? 1 : 0 }}>
     <View style={flat ? { paddingHorizontal: 16, paddingBottom: 12 } : null}><BoardBand {...p} asks={asks.length} /></View>
     {layout.paired ? <>
         {big.map(k => draw(k))}
@@ -1540,31 +1563,40 @@ function Board(p: BoardProps) {
         {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 && col[0] === "needs" ? (layout.columns.length === 2 ? 1.6 : 1.4) : 1, minWidth: j === 0 && col[0] === "needs" ? LEAD_MIN : COLUMN_MIN, gap }}><View collapsable={false} onLayout={colLaid(j)} style={{ gap }}>{col.map(k => <View key={k} collapsable={false} onLayout={tileLaid(k)}>{draw(k, j)}</View>)}</View></View>)
           : col0.map(k => draw(k))}
       </View>}
-  </View></FlatBoard.Provider>;
+  </View></ColumnRoom.Provider></FlatBoard.Provider>;
 }
 
+/** Board constants for the room split and the balance (invariant 343). */
+const ROOM_ORDER: readonly BoardTile[] = ["prs", "activity", "tasks", "agents", "cards", "resources"];
+const BALANCE_MOVE = 24;
+const BALANCE_TRIES = 4;
+/** About how tall one PR row inside an open stack is (one line, no state line under it). */
+const STACK_ROW_PX = 28;
+/** The room a board column gives each tile, and where tiles say what they take and would take (Board). */
+const ColumnRoom = createContext<{ px: (k: BoardTile) => number; report: (k: BoardTile, used: number, want: number) => void } | null>(null);
+
 /**
- * How many rows a list tile shows (invariant 343): its base, and while its frame has room under its rows (the column
- * stretched to the fold), as many more as fit, up to all of them. The frame and its content are measured; a row's height
- * is the rows' block over the rows shown. A new `reset` (the board's width or room) starts from the base again.
+ * How many rows a list tile shows (invariant 343): its base, and as many more as the room its column gives it (px)
+ * holds, up to all of them; a row's height is the rows' block over the rows shown. `more` is what the tile can open
+ * past its rows (a PR tile's stacks): it gets what the rows leave, and says what it took. The tile reports what it
+ * took of the room and what folding nothing would take, so the board splits each column's room once.
  */
-function useFitRows(base: number, total: number, reset: string) {
-  const [n, setN] = useState(base);
-  // Rows of room left once every row shows: measured once, so what the tile opens with it can't take it back.
-  const [spare, setSpare] = useState<number | null>(null);
-  const m = useRef({ frame: 0, content: 0, rows: 0 });
-  useEffect(() => { setN(base); setSpare(null); m.current = { frame: 0, content: 0, rows: 0 }; }, [reset, base]);
-  const shown = Math.min(n, total);
-  const settle = () => {
-    const { frame, content, rows } = m.current;
-    if (!frame || !content || !rows || !shown) return;
-    // The frame's own padding and border (about 24) are not room.
-    const per = rows / shown, room = frame - content - 24;
-    if (shown < total) { if (room >= per) setN(Math.min(total, shown + Math.floor(room / per))); return; }
-    setSpare(x => x ?? Math.max(0, Math.floor(room / per)));
+function useFitRows(base: number, total: number, tile: BoardTile, more?: (left: number, n: number) => { used: number; want: number }) {
+  const room = useContext(ColumnRoom);
+  const grant = room?.px(tile) ?? 0;
+  const [per, setPer] = useState(0);
+  const floor = Math.min(base, total);
+  const n = per ? Math.min(total, floor + Math.floor(grant / per)) : floor;
+  const rowsUsed = per ? (n - floor) * per : 0;
+  const extra = more?.(grant - rowsUsed, n) ?? { used: 0, want: 0 };
+  const used = Math.round(rowsUsed + extra.used), want = Math.round((per ? (total - floor) * per : 0) + extra.want);
+  useEffect(() => { room?.report(tile, used, want); }, [room, tile, used, want]);
+  const rows = (e: { nativeEvent: { layout: { height: number } } }) => {
+    const h = e.nativeEvent.layout.height; if (!n || !h) return;
+    const next = Math.round((h - extra.used) / n * 10) / 10;
+    setPer(prev => Math.abs(prev - next) < 1 ? prev : next);
   };
-  const on = (k: "frame" | "content" | "rows") => (e: { nativeEvent: { layout: { height: number } } }) => { m.current[k] = e.nativeEvent.layout.height; settle(); };
-  return { shown, spare, frame: on("frame"), content: on("content"), rows: on("rows") };
+  return { shown: n, left: grant - rowsUsed, rows };
 }
 
 /**
@@ -1706,28 +1738,26 @@ const STEPS_MAX_PANEL = 4;
 const SIDE_MAX = 560;
 
 /** A tile's frame and content, measured for useFitRows: the frame grows into the column, the content keeps its height. */
-function FitFrame({ testID, theme, compact, fit, children }: { testID: string; theme: Theme; compact: boolean; fit: ReturnType<typeof useFitRows>; children: ReactNode }) {
-  return <View testID={testID} onLayout={fit.frame} style={tileFrame(theme.colors, compact, false, useContext(FlatBoard))}>
-    <View onLayout={fit.content}>{children}</View>
-  </View>;
+function FitFrame({ testID, theme, compact, children }: { testID: string; theme: Theme; compact: boolean; fit?: unknown; children: ReactNode }) {
+  return <View testID={testID} style={tileFrame(theme.colors, compact, false, useContext(FlatBoard))}>{children}</View>;
 }
 
 /** Pull requests by what each waits on and who moves it (invariant 295's rows), alike ones as one; merged ones counted. */
-/** About how tall one PR row inside an open stack is (one line, no state line under it). */
-const STACK_ROW_PX = 26;
-function PrTile(p: BoardProps & { waits: ReturnType<typeof overviewWaits>; fit: string; /** The column's room under its last tile. */ below?: number }) {
+function PrTile(p: BoardProps & { waits: ReturnType<typeof overviewWaits>; fit: string }) {
   const { workspace: w, theme, compact, onPick, waits, openGroups, setOpenGroups } = p;
   const c = theme.colors; const t = text(c, compact);
   // The view's one PR count (prTally): open, with merged and closed beside it, as the header and the index say.
   const tally = prTally(w);
   // forge-refs (invariant 346): "!N" and "Merge requests" on GitLab, "#N" and "Pull requests" on GitHub.
   const noun = changeNoun(w.prs.map(x => x.repo));
-  const fit = useFitRows(TILE_ROWS.prs, waits.length, p.fit);
+  // Past its rows, the room opens the stacks (ruling 6: stacks drawn connected) once every PR row shows.
+  const stacks = (n: number) => waits.slice(0, n).reduce((k, r) => k + (r.kind === "pr" ? 0 : r.prs.length), 0) * STACK_ROW_PX;
+  const fit = useFitRows(TILE_ROWS.prs, waits.length, "prs", (left, n) => { const px = stacks(n); return { used: n === waits.length && px > 0 && left >= px ? px : 0, want: px }; });
   const shown = waits.slice(0, fit.shown);
   const rest = waits.length - shown.length;
   // With room for every PR, the stacks open on their own (all PRs show); a press then closes one.
   const hidden = shown.reduce((k, r) => k + (r.kind === "pr" ? 0 : r.prs.length), 0);
-  const auto = !rest && hidden > 0 && ((fit.spare ?? 0) >= hidden || (p.below ?? 0) >= hidden * STACK_ROW_PX);
+  const auto = !rest && hidden > 0 && fit.left >= hidden * STACK_ROW_PX;
   const prRow = (x: PrWait, inGroup = false) => <Pressable key={x.key} accessibilityRole="button" accessibilityLabel={`${prRef(x.key)} ${x.title}, ${x.words}`} onPress={() => onPick({ kind: "pr", key: x.key })}
     style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexDirection: "row", gap: 9, paddingVertical: compact ? 8 : 5, paddingHorizontal: 6, marginHorizontal: -6, paddingLeft: inGroup ? 30 : 6, borderRadius: 6, backgroundColor: (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     <View style={{ paddingTop: 2 }}><Icon name={x.tone === "draft" ? "GitPullRequestDraft" : "GitPullRequest"} size={14} color={toneColor(c, x.tone)} /></View>
@@ -1772,7 +1802,7 @@ function ListTile({ p, section, icon, fit: reset, skip = null }: { p: BoardProps
   const skipped = !!skip && index.all.some(r => r.key === skip) ? 1 : 0;
   const topRows = rows.filter(r => !r.depth);
   const sum = index.summary(section);
-  const fit = useFitRows(TILE_ROWS[section], topRows.length, reset);
+  const fit = useFitRows(TILE_ROWS[section], topRows.length, section);
   // Nested rows (a subagent tree) stay with their parent; the cap counts top-level rows.
   const shown: Row[] = []; let n = 0;
   for (const r of rows) { if (!r.depth) n++; if (n > fit.shown) break; shown.push(r); }
@@ -1797,7 +1827,7 @@ const ACTIVITY_INK = (c: Theme["colors"], tone: ActivityTone) => tone === "merge
 function ActivityTile({ p, rows: all, fit: reset }: { p: BoardProps; rows: ActivityRow[]; fit: string }) {
   const { theme, compact, now } = p;
   const c = theme.colors; const t = text(c, compact);
-  const fit = useFitRows(TILE_ROWS.activity, all.length, reset);
+  const fit = useFitRows(TILE_ROWS.activity, all.length, "activity");
   const rows = all.slice(0, fit.shown);
   return <FitFrame testID="follow-up-board-activity" theme={theme} compact={compact} fit={fit}>
     <TileHead theme={theme} compact={compact} icon="History" color={c.foregroundMuted} title="Activity" meta={rows[0] ? ago(rows[0].at, now) : null} />
