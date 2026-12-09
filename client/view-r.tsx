@@ -1437,17 +1437,18 @@ function Board(p: BoardProps) {
   const newest = [...cards.current].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
   // Each column's room under its last tile, measured once per width and height with every stack closed: the PR
   // tile opens its stacks into it (ruling 6, stacks drawn connected), so a tall screen shows them without a press.
-  const [colRoom, setColRoom] = useState<{ fit: string; px: number[] }>({ fit: "", px: [] });
+  // Heights are kept per board width (the first layout, stacks closed); the room under them follows the window's height.
+  const [colH, setColH] = useState<{ w: number; h: number[] }>({ w: 0, h: [] });
   const colLaid = (j: number) => (e: { nativeEvent: { layout: { height: number } } }) => {
-    if (!room) return;
-    const px = Math.max(0, Math.round(room - e.nativeEvent.layout.height));
-    setColRoom(prev => prev.fit === fit && prev.px[j] != null ? prev : { fit, px: Object.assign([...(prev.fit === fit ? prev.px : [])], { [j]: px }) });
+    const h = Math.round(e.nativeEvent.layout.height);
+    setColH(prev => prev.w === bw && prev.h[j] != null ? prev : { w: bw, h: Object.assign([...(prev.w === bw ? prev.h : [])], { [j]: h }) });
   };
+  const below = (j: number) => room && colH.w === bw && colH.h[j] != null ? Math.max(0, room - colH.h[j]!) : 0;
   const tile = (k: BoardTile, j?: number): ReactNode => {
     switch (k) {
       case "needs": return <NeedsCard asks={asks} p={p} />;
       case "agent": return main ? <SendTile p={p} agentId={main.agentId} /> : null;
-      case "prs": return <PrTile {...p} waits={waits} fit={fit} below={j == null ? 0 : colRoom.fit === fit ? colRoom.px[j] ?? 0 : 0} />;
+      case "prs": return <PrTile {...p} waits={waits} fit={fit} below={j == null ? 0 : below(j)} />;
       case "tasks": return <ListTile p={p} section="tasks" icon="ListChecks" fit={fit} />;
       case "agents": return <ListTile p={p} section="agents" icon="Bot" fit={fit} />;
       case "resources": return <ListTile p={p} section="resources" icon="Pin" fit={fit} />;
