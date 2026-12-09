@@ -396,3 +396,13 @@ test("343: the send step stays one compact card: its PRs are rows, a failing PR 
   assert.match(step, /<StepPrRow /, "a left-out failing PR is one row");
   assert.match(step, /Not in this send/, "and says why it is there");
 });
+
+test("#633 review: an open task in the new view's reader has Not needed, which opens the same sheet as the Tasks card's", { timeout: 240_000 }, async () => {
+  const v = await renderView(1440, "tab", "view-r-tab-not-needed");
+  try {
+    await v.press(/Run the idempotency-key backfill after #2142 deploys/);
+    assert.ok(v.probe.presses.some(p => p.label === "Mark Run the idempotency-key backfill after #2142 deploys not needed"), "the reader offers Not needed");
+    await v.press("Mark Run the idempotency-key backfill after #2142 deploys not needed");
+    assert.match(v.words(), /Why isn't it needed\?/, "the sheet asks why");
+  } finally { await v.done(); }
+});

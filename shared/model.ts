@@ -1,3 +1,4 @@
+import { realPrError } from "./pr-error";
 import { finishedPr, finishedTask } from "./finished";
 import { sendItems } from "./send-words";
 import { GITHUB_OFF } from "./github-setup";
@@ -23,7 +24,7 @@ import { artifactSchema, specSchema } from "./spec";
 import { CARD_LIMITS } from "./cards";
 import { storedMilestoneSchema } from "./now";
 import type { ListPr, ListWorkspace } from "./list";
-import { repoSchema } from "./forge";
+import { repoSchema, fullRefOf } from "./forge";
 
 /** Why a main-agent turn ended canceled (shared/status.ts cancelCause). */
 export const CANCEL_CAUSES = ["stop", "replaced", "compaction", "reload", "closed"] as const;
@@ -149,6 +150,12 @@ export const obligationSchema = z.object({
   blockedAt: z.string().optional(),
   /** When it was done or waived (ISO). Finished tasks are pruned 30 days later (shared/task-due.ts pruneFinished). */
   finishedAt: z.string().optional(),
+  /**
+   * Waived through Not needed (follow.waive-task): who marked it, `actorBy` form ("developer" for a click,
+   * "agent:<id>" for a confirmed waive_task); absent for a main agent's own update_obligation waive. Dropped when the
+   * task reopens. Its reason is the evidence.
+   */
+  waivedBy: z.string().max(200).optional(),
   /** Moved with its workspace to another host (`follow.workspace-moved`): finished here, live there (shared/workspace-transfer.ts). */
   movedTo: z.object({ host: z.string().trim().min(1).max(120), at: z.string() }).optional(),
   /**
@@ -406,7 +413,7 @@ export function completionGate(w: ListWorkspace, now = Date.now()): CompletionGa
   const unconfirmed: string[] = [];
   const add = (owner: BlockerOwner, text: string, contrary?: true) => blockers.push(contrary ? { owner, text, contrary } : { owner, text });
   for (const pr of w.prs) {
-    const ref = `${pr.repo}#${pr.number}`;
+    const ref = fullRefOf(pr.repo, pr.number);
     // Merged or closed is permanent: a later observation failure can't undo it.
     if (pr.snapshot?.complete && settled(pr)) {
       const deploy = deployState(pr, now);
@@ -414,7 +421,7 @@ export function completionGate(w: ListWorkspace, now = Date.now()): CompletionGa
       else if (deploy === "unconfirmed") unconfirmed.push(ref);
       continue;
     }
-    if (pr.error || !pr.snapshot?.complete || !pr.snapshot.observedAt || now - Date.parse(pr.snapshot.observedAt) > OBSERVATION_FRESH_MS) { add("wait", `Refresh status for ${ref}`); continue; }
+    if (realPrError(pr.error) || !pr.snapshot?.complete || !pr.snapshot.observedAt || now - Date.parse(pr.snapshot.observedAt) > OBSERVATION_FRESH_MS) { add("wait", `Refresh status for ${ref}`); continue; }
     add("developer", `Settle ${ref}`);
   }
   for (const o of followUpObligations(w).filter(o => !finishedTask(o))) add(waitsOnDeveloper(o, w.questions ?? []) ? "developer" : "agent", o.title);

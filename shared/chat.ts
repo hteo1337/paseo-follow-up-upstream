@@ -3,7 +3,7 @@ import { BRIDGE_TOOL, BRIDGE_SHELL_CALL, MCP_SERVERS, splitBatchText, isRecovery
 import { z } from "zod";
 import { toolResult } from "./tool-result";
 import { mcpIdentity } from "./tool-name";
-import { prRef } from "./forge";
+import { prOfUrl, prRef, refOf } from "./forge";
 
 /** Follow-up's own messages and tool calls, recognised in agent chats so they render as compact rows. */
 export const FOLLOW_TOOLS = ["workspace_status", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "declare_done", "ask_question", "record_answer", "withdraw_question", "set_spec", "note_question", "show_card", "context_reply"] as const;
@@ -108,8 +108,11 @@ export function toolRow(tool: FollowTool, status: "running" | "completed" | "fai
     case "sync_workspace": return { ...base, state: "done", line: str(input.summary) ? `Synced Follow-up · ${firstLine(str(input.summary))}` : "Synced Follow-up", more: str(input.summary) || more };
     case "enroll_workspace": return { ...base, state: "done", line: `Goal: ${firstLine(str(input.goal) || str(result?.goal))}`, more };
     case "register_pr": {
-      const repo = str(input.repo), number = str(input.number), parent = input.parentNumber ? ` on #${str(input.parentNumber)}` : "";
-      return { ...base, state: "done", line: `Registered ${repo ? `${repo.split("/")[1]} ` : ""}#${number}${input.stack ? ` in ${str(input.stack)}` : ""}${parent}`, more };
+      // A GitLab MR is registered by its URL: its reference reads "!12" (forge-refs).
+      const linked = str(input.url) ? prOfUrl(str(input.url)) : null;
+      const repo = linked?.repo ?? str(input.repo), number = linked?.number ?? str(input.number);
+      const parent = input.parentNumber ? ` on ${refOf(repo, str(input.parentNumber))}` : "";
+      return { ...base, state: "done", line: `Registered ${repo ? `${repo.split("/").at(-1)} ` : ""}${refOf(repo, number)}${input.stack ? ` in ${str(input.stack)}` : ""}${parent}`, more };
     }
     case "exclude_stack": return { ...base, state: "done", tone: "warning", line: `Excluded stack ${str(input.stack)}`, more: str(input.reason) || more };
     case "update_obligation": {
@@ -174,7 +177,7 @@ export const TOOL_PRESENTATION: Record<string, "routine" | "moment"> = {
   set_wait_for_jobs: "routine", set_feature: "routine", set_outside_runs: "routine", onboarding_status: "routine", onboarding_checks: "routine", set_onboarding: "routine", rank_status: "routine",
   rerank_priorities: "routine", overseer_status: "routine", overseer_start: "routine", overseer_restart: "routine", overseer_ask: "routine", catch_up_deck: "routine", daily_brief: "routine", context_requests: "routine", ask_context: "routine", context_reply: "routine", question_action: "routine", wait_for_checks: "routine",
   inbox_brief: "routine", brief_action: "routine", queue_list: "routine", queue_action: "routine", inbox_act: "routine", answer_question: "routine", dismiss_question: "routine", dismiss_item: "routine", alert_action: "routine", run_recovery: "routine",
-  set_workspace_spec: "routine", link_item: "routine", unlink_item: "routine", link_items: "routine", set_linked_items: "routine", set_task_trigger: "routine", pr_controls: "routine", browser_status: "routine", trust_bypass_status: "routine",
+  set_workspace_spec: "routine", link_item: "routine", unlink_item: "routine", link_items: "routine", set_linked_items: "routine", set_task_trigger: "routine", waive_task: "routine", pr_controls: "routine", browser_status: "routine", trust_bypass_status: "routine",
   release_notes: "routine", updates_status: "routine", check_updates: "routine", set_updates: "routine", install_update: "routine", send_to_paseo_status: "routine", set_up_send_to_paseo: "routine", retry_move: "routine", report_issue: "routine", report_send: "routine", make_main_agent: "routine", find_action: "routine", run_action: "routine", wait_prepare_job: "routine", wait_for_job: "routine", wait_get_job: "routine",
   // The developer's moments: the workspace is done, or the agent asked them something. needs_you runs every turn, so a
   // card there would be noise; the inbox already carries it.
