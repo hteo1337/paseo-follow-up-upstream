@@ -46,7 +46,10 @@ test("every shape draws every tile it has, once, at every width; the lead is fir
 test("Needs you leads whenever anything needs the developer; else the main agent's turn does", () => {
   assert.deepEqual(boardLayout({ ...SHAPES.quiet!, width: READER[3440], phone: false }).columns, [["agent"], ["agents"]]);
   const busy = boardLayout({ ...SHAPES.busy!, width: READER[1920], phone: false });
-  assert.deepEqual(busy.columns[0], ["needs", "agent"], "two columns: Needs you and the main agent together");
+  assert.deepEqual(busy.columns[0]!.slice(0, 2), ["needs", "agent"], "two columns: Needs you and the main agent together");
+  // The lead's column takes part in the balance: with more beside it than Needs you and the send box, a tile goes
+  // under them, never a blank half under the lead while the other column runs past the fold (ruling 5).
+  assert.ok(busy.columns[0]!.length > 2, `busy @1920: ${JSON.stringify(busy.columns)}`);
 });
 
 test("the newest card is drawn whole only with four columns", () => {

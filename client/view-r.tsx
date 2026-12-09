@@ -1435,11 +1435,19 @@ function Board(p: BoardProps) {
   // A new width or height starts every tile from its base again, so a smaller window never keeps a bigger one's rows.
   const fit = `${bw}x${room}`;
   const newest = [...cards.current].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
-  const tile = (k: BoardTile): ReactNode => {
+  // Each column's room under its last tile, measured once per width and height with every stack closed: the PR
+  // tile opens its stacks into it (ruling 6, stacks drawn connected), so a tall screen shows them without a press.
+  const [colRoom, setColRoom] = useState<{ fit: string; px: number[] }>({ fit: "", px: [] });
+  const colLaid = (j: number) => (e: { nativeEvent: { layout: { height: number } } }) => {
+    if (!room) return;
+    const px = Math.max(0, Math.round(room - e.nativeEvent.layout.height));
+    setColRoom(prev => prev.fit === fit && prev.px[j] != null ? prev : { fit, px: Object.assign([...(prev.fit === fit ? prev.px : [])], { [j]: px }) });
+  };
+  const tile = (k: BoardTile, j?: number): ReactNode => {
     switch (k) {
       case "needs": return <NeedsCard asks={asks} p={p} />;
       case "agent": return main ? <SendTile p={p} agentId={main.agentId} /> : null;
-      case "prs": return <PrTile {...p} waits={waits} fit={fit} />;
+      case "prs": return <PrTile {...p} waits={waits} fit={fit} below={j == null ? 0 : colRoom.fit === fit ? colRoom.px[j] ?? 0 : 0} />;
       case "tasks": return <ListTile p={p} section="tasks" icon="ListChecks" fit={fit} />;
       case "agents": return <ListTile p={p} section="agents" icon="Bot" fit={fit} />;
       case "resources": return <ListTile p={p} section="resources" icon="Pin" fit={fit} />;
@@ -1453,8 +1461,8 @@ function Board(p: BoardProps) {
     }
   };
   // Every tile keeps its own height (no empty frames); only the main agent's chat grows to the fold.
-  const draw = (k: BoardTile) => <CardBoundary key={k} drop theme={theme} compact={compact} name={`board:${k}`} report={{ part: "section", section: k }}>
-    {tile(k)}
+  const draw = (k: BoardTile, j?: number) => <CardBoundary key={k} drop theme={theme} compact={compact} name={`board:${k}`} report={{ part: "section", section: k }}>
+    {tile(k, j)}
   </CardBoundary>;
   const [col0 = []] = layout.columns;
   const big: BoardTile[] = col0.filter(k => k === "needs" || k === "agent");
@@ -1462,15 +1470,15 @@ function Board(p: BoardProps) {
   return <FlatBoard.Provider value={flat}><View testID="follow-up-overview" onLayout={e => { const next = Math.round(e.nativeEvent.layout.width); if (Math.abs(next - bw) > 1) setBw(next); }} style={{ gap, opacity: bw ? 1 : 0 }}>
     <View style={flat ? { paddingHorizontal: 16, paddingBottom: 12 } : null}><BoardBand {...p} asks={asks.length} /></View>
     {layout.paired ? <>
-        {big.map(draw)}
+        {big.map(k => draw(k))}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap }}>
           {col0.filter(k => !big.includes(k)).map(k => <View key={k} style={{ flexGrow: 1, flexBasis: `${PAIR_MIN / 2 - gap}px` as never, minWidth: 0 }}>{draw(k)}</View>)}
         </View>
       </>
       : <View ref={area} collapsable={false} onLayout={measure} testID="follow-up-board-columns"
         style={{ flexDirection: many ? "row" : "column", alignItems: "stretch", gap: many ? gap + 4 : gap, ...(room ? { minHeight: room } : null) }}>
-        {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 && col[0] === "needs" ? (layout.columns.length === 2 ? 1.6 : 1.4) : 1, minWidth: j === 0 && col[0] === "needs" ? LEAD_MIN : COLUMN_MIN, gap }}>{col.map(draw)}</View>)
-          : col0.map(draw)}
+        {many ? layout.columns.map((col, j) => <View key={j} style={{ flex: j === 0 && col[0] === "needs" ? (layout.columns.length === 2 ? 1.6 : 1.4) : 1, minWidth: j === 0 && col[0] === "needs" ? LEAD_MIN : COLUMN_MIN, gap }}><View collapsable={false} onLayout={colLaid(j)} style={{ gap }}>{col.map(k => draw(k, j))}</View></View>)
+          : col0.map(k => draw(k))}
       </View>}
   </View></FlatBoard.Provider>;
 }
@@ -1601,11 +1609,12 @@ function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
   const go = (j: number) => { const r = asks[j]; if (r) { last.current = j; setKey(r.key); } };
   const done = () => { const next = asks[at + 1] ?? asks[at - 1] ?? null; setKey(next?.key ?? null); };
   const warn = readable(c.statusWarning, c);
-  // Numbered steps fit beside the title up to STEPS_MAX asks on a desktop surface; a phone's 44 px targets don't.
-  const steps = !compact && asks.length <= STEPS_MAX;
+  // Numbered steps fit beside the title up to STEPS_MAX asks on a desktop surface, STEPS_MAX_PANEL in the side panel's
+  // narrow head (five wrapped "Needs you 5" onto two lines); a phone's 44 px targets don't.
+  const steps = !compact && asks.length <= (flat ? STEPS_MAX_PANEL : STEPS_MAX);
   return <View testID="follow-up-board-needs" style={[tileFrame(c, compact, false, flat), flat ? { paddingBottom: 14 } : { borderColor: withAlpha(c.statusWarning, 0.45), paddingBottom: compact ? 12 : 16 }]}>
     {/* One row (round 5): "Needs you 5", a numbered step per ask (1 to N like "2 of 6"; a question's own Q number is on
-        its page and in the index), then ‹ ›. Past STEPS_MAX asks, or on a phone, the steps give way to "2 of 9". */}
+        its page and in the index), then ‹ ›. Past STEPS_MAX asks (STEPS_MAX_PANEL in the side panel), or on a phone, the steps give way to "2 of 9". */}
     <TileHead theme={theme} compact={compact} icon="CircleAlert" color={warn} title="Needs you" count={asks.length} countColor={warn}>
       {asks.length > 1 && <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 1, minWidth: 0 }}>
         {steps ? <View accessibilityRole="list" style={{ flexDirection: "row", gap: 2, marginRight: 4 }}>
@@ -1626,6 +1635,7 @@ function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
 }
 
 const STEPS_MAX = 6;
+const STEPS_MAX_PANEL = 4;
 /** The PR column beside a wide PR, task or agent page. */
 const SIDE_MAX = 560;
 
@@ -1637,7 +1647,9 @@ function FitFrame({ testID, theme, compact, fit, children }: { testID: string; t
 }
 
 /** Pull requests by what each waits on and who moves it (invariant 295's rows), alike ones as one; merged ones counted. */
-function PrTile(p: BoardProps & { waits: ReturnType<typeof overviewWaits>; fit: string }) {
+/** About how tall one PR row inside an open stack is (one line, no state line under it). */
+const STACK_ROW_PX = 26;
+function PrTile(p: BoardProps & { waits: ReturnType<typeof overviewWaits>; fit: string; /** The column's room under its last tile. */ below?: number }) {
   const { workspace: w, theme, compact, onPick, waits, openGroups, setOpenGroups } = p;
   const c = theme.colors; const t = text(c, compact);
   // The view's one PR count (prTally): open, with merged and closed beside it, as the header and the index say.
@@ -1647,7 +1659,7 @@ function PrTile(p: BoardProps & { waits: ReturnType<typeof overviewWaits>; fit: 
   const rest = waits.length - shown.length;
   // With room for every PR, the stacks open on their own (all PRs show); a press then closes one.
   const hidden = shown.reduce((k, r) => k + (r.kind === "pr" ? 0 : r.prs.length), 0);
-  const auto = !rest && hidden > 0 && fit.spare != null && fit.spare >= hidden;
+  const auto = !rest && hidden > 0 && ((fit.spare ?? 0) >= hidden || (p.below ?? 0) >= hidden * STACK_ROW_PX);
   const prRow = (x: PrWait, inGroup = false) => <Pressable key={x.key} accessibilityRole="button" accessibilityLabel={`#${x.number} ${x.title}, ${x.words}`} onPress={() => onPick({ kind: "pr", key: x.key })}
     style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flexDirection: "row", gap: 9, paddingVertical: compact ? 8 : 5, paddingHorizontal: 6, marginHorizontal: -6, paddingLeft: inGroup ? 30 : 6, borderRadius: 6, backgroundColor: (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     <View style={{ paddingTop: 2 }}><Icon name={x.tone === "draft" ? "GitPullRequestDraft" : "GitPullRequest"} size={14} color={toneColor(c, x.tone)} /></View>

@@ -29,7 +29,7 @@ export type IndexSection = "goal" | "needs" | "resources" | "cards" | "agents" |
  * artifacts), then the cards; Agents, Pull requests and Tasks are the deep dive and start folded (`MACHINERY`). The
  * order isn't sortable: one good default, the same in the tab, the side panel's dock and on a phone.
  */
-export const INDEX_ORDER: readonly IndexSection[] = ["needs", "goal", "resources", "cards", "agents", "prs", "tasks"];
+export const INDEX_ORDER: readonly IndexSection[] = ["goal", "needs", "resources", "cards", "agents", "prs", "tasks"];
 export const indexSections = (): IndexSection[] => [...INDEX_ORDER];
 /** The deep-dive sections: folded until the developer opens one (per device), their header keeping count and state. */
 export const MACHINERY: readonly IndexSection[] = ["agents", "prs", "tasks"];

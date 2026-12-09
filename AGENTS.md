@@ -3337,7 +3337,8 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    of them closed, because Paseo closes a finished subagent (idle unload) and never archives it, so the old count only
    grew. Guarded by `tests/view-r-tab.test.ts` and `INVARIANTS`.
 272. **What you reach for first** (`what-you-reach-for-first`). The new view's index has one order on every surface (the
-   tab, Home's pane, the side panel, a phone): Needs you on top, the goal, Resources, Cards, then the machinery
+   tab, Home's pane, the side panel, a phone): the Overview pinned on top (2026-12-08: it is obvious you are on it),
+   Needs you right under it, Resources, Cards, then the machinery
    (Agents, Pull requests, Tasks) last, which starts folded with its header's count and most urgent state
    (`INDEX_ORDER`, `MACHINERY`, `startsOpen`, `shared/view-r.ts`). The side panel's dock reads in the same order, one
    row, Resources left to the board's strip (`dockTiles`, invariant 349). No section is sortable and no surface has
@@ -3891,8 +3892,8 @@ These are product rules. Each has tests, and breaking one is a bug even when the
 343. **The Overview shows the whole workspace** (`the-overview-shows-the-whole-workspace`). The new view opens on the
    Overview, a board of everything the developer needs to know at a glance, never on the first ask alone: the goal
    (two lines, Read all), what the main agent is on now, the resources strip (invariant 349); Needs you as **one card**
-   whose one head row counts its asks and steps through them numbered 1 to N with ‹ › ("2 of 9" past six asks and on a
-   phone), opens one at a time answerable in place (the reader's own page for it, `bare`; "Asked … by" in its title's
+   whose one head row counts its asks and steps through them numbered 1 to N with ‹ › ("2 of 9" past six asks, past
+   four in the side panel, and on a phone), opens one at a time answerable in place (the reader's own page for it, `bare`; "Asked … by" in its title's
    meta line, the one place the view says it), and moves to the next once answered; the main agent's send box (one
    small box, no history: the chat is the agent's own tab; never in the side panel, invariant 348); pull requests by what each waits on (invariant 295's rows);
    tasks, agents, resources, the recent activity Follow-up already keeps (`activityPage`, no new source) and cards.
@@ -3900,9 +3901,9 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    anything needs the developer, with the send box under it, else the send box; columns grow with the reader's width
    (one on a phone and the side panel, then two from 800 px, so a 1440 window is two columns, three and four), never
    more than the content fills (`COLUMN_ROWS` rows a column; beside Needs you, as much as its column), so a sparse
-   board on a wide screen is fewer, wider columns, never a blank half; each tile into the shortest column so far,
-   never an empty column. On a phone and in the side panel the board is flat (`FlatBoard`): full-bleed sections with
-   hairlines and 16 px gutters, no tile frames and no icon column. The rules the 2026-12-08 review added:
+   board on a wide screen is fewer, wider columns, never a blank half; each tile into the shortest column so far (the
+   lead's too, under it), never an empty column. On a phone and in the side panel the board is flat (`FlatBoard`):
+   full-bleed sections with hairlines and 16 px gutters, no tile frames and no icon column. The rules the 2026-12-08 review added:
    - **Nothing stretches.** Every tile keeps its own height: an empty bordered box reads broken, whitespace under a
      short column reads calm (2026-12-09 review); a chat with a line or two is never a tall empty box (round 5).
    - **Show what exists, once.** Agents whenever there is an agent; the activity from three columns up or whenever the

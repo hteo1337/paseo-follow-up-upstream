@@ -6,7 +6,8 @@
  * - The lead tile is Needs you (one card, browsed one ask at a time) when anything needs the developer, else the main
  *   agent's send box (ruling 2: one small box, no history): the first thing on the board is always what moves the work.
  * - The rest (the main agent when it isn't the lead, pull requests, tasks, agents, cards, the newest card whole) fill
- *   the other columns, each tile into the shortest column so far, in this order, so nothing sits under a blank half.
+ *   the columns, each tile into the shortest column so far (the lead's too, under it), in this order, so nothing sits
+ *   under a blank half.
  * - Columns grow with the width (`boardColumns`): one on a phone, the side panel and a narrow tab, then two (a 1440
  *   window), three and four. Never more columns than the content fills (`COLUMN_ROWS`), so a sparse board is fewer,
  *   wider columns.
@@ -98,11 +99,11 @@ export function boardLayout(i: BoardInput): Board {
   // grows into the rest of the column.
   let queue = rest;
   if (lead === "needs" && rest[0] === "agent") { columns[0]!.push("agent"); heights[0]! += weight("agent", i); queue = rest.slice(1); }
-  // A small lead (the main agent's send box) leaves its column to the balance; Needs you keeps its own.
-  const from = lead === "needs" ? 1 : 0;
+  // Every column takes part in the balance, the lead's too: once the others hold more than Needs you and the send box,
+  // the next tile goes under them, so a 1440 or 1920 board never leaves a blank half under the lead (ruling 5).
   for (const t of queue) {
-    let best = from;
-    for (let k = from; k < n; k++) if (heights[k]! < heights[best]!) best = k;
+    let best = 0;
+    for (let k = 0; k < n; k++) if (heights[k]! < heights[best]!) best = k;
     columns[best]!.push(t); heights[best]! += weight(t, i);
   }
   return { columns: columns.filter(c => c.length), paired: false };

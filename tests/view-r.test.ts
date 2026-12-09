@@ -126,8 +126,8 @@ test("223 keys-reach-the-reader: the index walks, Enter and → enter the reader
   assert.equal(k("k", { ctrl: true }), null, "a modified key stays Paseo's");
 });
 
-test("272 what-you-reach-for-first: one order everywhere, Needs you on top and the machinery last, folded", () => {
-  assert.deepEqual(indexSections(), ["needs", "goal", "resources", "cards", "agents", "prs", "tasks"]);
+test("272 what-you-reach-for-first: one order everywhere, the Overview pinned first, Needs you under it and the machinery last, folded", () => {
+  assert.deepEqual(indexSections(), ["goal", "needs", "resources", "cards", "agents", "prs", "tasks"]);
   assert.deepEqual(MACHINERY, ["agents", "prs", "tasks"], "Agents, PRs and Tasks are the deep dive");
   for (const s of indexSections()) assert.equal(startsOpen(s), !MACHINERY.includes(s), `${s} folds by default only when it is machinery`);
   assert.equal(indexSections.length, 0, "no surface picks its own order: the function takes no argument");
