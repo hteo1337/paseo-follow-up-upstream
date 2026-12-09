@@ -1,0 +1,1 @@
+- The new view's resources are the old strip again: the spec, then a count per source kind, on one line. The side panel is flatter: a two-row header, a one-row dock without zero counts, and no chat. A 1440 window shows two columns.

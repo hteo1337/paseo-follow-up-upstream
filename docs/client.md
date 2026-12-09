@@ -390,15 +390,23 @@ read, so an update starts with it off whatever it stored. On, `WorkspaceViewBody
 same sheets and actions.
 
 - **The Overview** (invariant 343, `Board` in `client/view-r.tsx`, the layout in `shared/overview-board.ts`): where
-  the view opens, and the index's first row. A band (the goal, Now, the spec and resources as one line of chips, a held
-  fix), then tiles: Needs you as one card (a numbered step per ask, one ask open and answerable in place, Previous and
-  Next) with the main agent's latest turn under it, Pull requests (invariant 295's rows), Tasks, Agents, Resources,
-  Activity (the log Follow-up keeps, `activityPage`) and Cards, and from four columns the newest card whole.
-  `boardLayout` picks the columns from the reader's width (1 under 1000 px, 2 under 1560, 3 under 2200, then 4; always
-  1 on a phone and in the side panel) and puts each tile in the shortest column. On a desktop the columns reach the
-  fold: tiles grow, lists show the rows that fit (`useFitRows`), the chat's steps grow (`RecentSteps` `height`). The
-  index marks the card's ask and, on the Overview, moves the card when an ask's row is pressed. Every PR count in the
-  view is `prTally` ("14 open, 3 merged"). On a phone and in the side panel the same board sits under the dock.
+  the view opens, and the index's first row. A band (the goal, Now, the resources strip, a held fix), then tiles: Needs
+  you as one card (one head row: "Needs you N", a numbered step per ask and ‹ ›; one ask open and answerable in place,
+  "Asked … by" in its title's meta line) with the main agent's send box under it (one small box, no history; never in
+  the side panel, invariant 348), Pull requests (invariant 295's rows), Tasks, Agents, Resources (only when the strip
+  folds), Activity (the log Follow-up keeps, `activityPage`) and Cards, and from four columns the newest card whole.
+  `boardLayout` picks the columns from the reader's width (1 under 800 px, 2 under 1500, 3 under 2200, then 4; always 1
+  on a phone and in the side panel), never more than the content fills (`COLUMN_ROWS`), and puts each tile in the
+  shortest column. The index marks the card's ask and, on the Overview, moves the card when an ask's row is pressed.
+  Every PR count in the view is `prTally` ("14 open, 3 merged"). On a phone and in the side panel the same board is
+  flat (`FlatBoard`: full-bleed sections, hairlines, 16 px gutters, no icon column) under the header's two rows (title,
+  ↻, Auto, ⋯; then the counts) and the dock (one compact row: Cards, Agents, PRs, Tasks, each only when its section has
+  something).
+- **The resources strip** (invariant 349, `client/resource-strip.tsx`, the fold in `shared/resource-strip.ts`): the
+  old view's references line on every board. "Spec ↗" opens the spec, then one mark and count per source kind; a kind
+  with one item opens it, with more a short list (name and key) and a Resources link. One line: kinds that don't fit
+  fold into "+N", which opens the Resources section. Without an index beside it (the side panel, a phone) it ends with
+  a chevron to the whole list.
 - **The index** (on the right of the reader, from 760; invariant 269): a divider the developer drags (← → on it, Enter
   or a double-click resets), its share kept per device (default the old column, 272-320 px by the view's width; never under 240 px). One line
   per thing in the workspace, in one fixed order on every surface (`indexSections`, `shared/view-r.ts`, invariant 272):

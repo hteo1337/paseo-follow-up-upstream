@@ -110,7 +110,7 @@ Paseo app (web, desktop, phone)          Paseo daemon (host)                    
 | Translations: Follow-up's own Language setting, the one text layer, the translators' export | `shared/i18n.ts`, `client/i18n.tsx`, `scripts/i18n-export.ts`, `locales/` | [translations](docs/translations.md) |
 | Self-update (check, install, watchdog, rollback), 2.0's move from 1.x | `server/plugin-move.ts`, `server/data-move.ts`, `shared/plugin-move.ts`, `shared/legacy.ts`, `server/updater.ts`, `server/update-registry.ts`, `server/update-provenance.ts`, `server/update-watchdog.mjs`, `server/updates.ts`, `shared/updates.ts`, `shared/update-policy.ts`, `client/updates.tsx` | [updates](docs/updates.md) |
 | Resource governor, never waking agents, worker memory, usage meters; the usage record and Follow-up's own model budget (invariant 203) | `server/governor.ts`, `server/memory.ts`, `server/agent-load.ts`, `server/usage.ts`, `shared/agent-load.ts`, `shared/resources.ts`, `shared/usage.ts`, `shared/usage-record.ts`, `server/usage-record.ts`, `server/turn-usage.ts` | [resources](docs/resources.md) |
-| The workspace view (Home's pane, side panel, tab), its agent card and section hints; the reply box's `/` list; the new view (index and reader, beta) | `client/view-r.tsx`, `client/view-r-header.tsx`, `shared/view-r.ts`, `shared/overview-board.ts`, `shared/overview-waits.ts`, `client/send-hold.ts`, `shared/question-layout.ts`, `client/option-list.tsx`, `shared/option-rows.ts`, `client/panel.tsx`, `client/card-boundary.tsx`, `client/agent-card.tsx`, `client/hint.tsx`, `client/tab-showing.ts`, `shared/tab-showing.ts`, `shared/workspace-layout.ts`, `client/large.tsx`, `client/slash-commands.tsx`, `client/float-over.ts`, `shared/agent-commands.ts`, `server/agent-commands.ts` | [client](docs/client.md#the-workspace-view) |
+| The workspace view (Home's pane, side panel, tab), its agent card and section hints; the reply box's `/` list; the new view (index and reader, beta) | `client/view-r.tsx`, `client/view-r-header.tsx`, `shared/view-r.ts`, `shared/overview-board.ts`, `shared/overview-waits.ts`, `client/resource-strip.tsx`, `shared/resource-strip.ts`, `client/send-hold.ts`, `shared/question-layout.ts`, `client/option-list.tsx`, `shared/option-rows.ts`, `client/panel.tsx`, `client/card-boundary.tsx`, `client/agent-card.tsx`, `client/hint.tsx`, `client/tab-showing.ts`, `shared/tab-showing.ts`, `shared/workspace-layout.ts`, `client/large.tsx`, `client/slash-commands.tsx`, `client/float-over.ts`, `shared/agent-commands.ts`, `server/agent-commands.ts` | [client](docs/client.md#the-workspace-view) |
 | The Chat section's body (steady height, read-back, Show more) and the reply box's draft (shared with the agent's composer) and growing height | `shared/turn-clamp.ts`, `client/composers.ts`, `shared/composer-text.ts`, `client/draft-text.ts`, `client/reply-draft.ts`, `shared/reply-draft.ts`, `client/grow.ts`, `shared/grow.ts` | [client](docs/client.md#chat-section), [client](docs/client.md#the-reply-draft) |
 | UI | `index.client.tsx`, `client/`, `client/question-title.tsx`, `shared/question-title.ts`, `client/kept.ts`, `client/last-known.ts`, `shared/last-known.ts`, `client/row-badges.tsx`, `shared/row-badges.ts`, `client/host-slot.tsx`, `client/dialog-frame.tsx`, `shared/dialog-fit.ts`, `client/field.tsx`, `shared/placeholder-fit.ts`, `client/keyboard.tsx`, `client/scroll-allowlist.ts`, `client/split.tsx`, `shared/split.ts`, `client/pane-allowlist.ts`, `client/search-key.ts`, `shared/search-key.ts`, `client/search-focus.ts`, `shared/search-focus.ts`, `client/layout-capture.ts`, `shared/send-shortcut.ts`, `shared/home-keys.ts`, `client/open-link.ts`, `shared/link-open.ts`, `shared/markdown.ts`, `client/text-image.tsx`, `client/full-window.tsx`, `shared/line-hover.ts`, `client/line-hover.tsx`, `client/hover-within.ts`, `shared/hover-within.ts` | [client](docs/client.md), [images in agent text](docs/client.md#images-in-agent-text) |
 | Chat card for agents and workspaces an agent creates | `shared/created.ts`, `server/created-items.ts`, `client/created.tsx` | [client](docs/client.md#created-agent-and-workspace-cards) |
@@ -2888,14 +2888,14 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    it leaves both. A folded Your questions row is no ask: the panel's Needs you stays empty with it. 2026-12-05, the
    sidebar said Answer over "Nothing needs you right now". Guarded by `tests/view-r.test.ts`.
 225. **The panel is Needs you and a dock** (`the-panel-is-needs-you-and-a-dock`). In the new view on a narrow surface
-   (the side panel, a phone), the header is two short lines whose status keeps every number ("3/20 merged") and puts
-   what waits first, then the dock: five tiles in two rows in the index's order (Resources, Cards; Agents,
-   PRs, Tasks; `dockTiles`, `shared/view-r.ts`, invariant 272) that never move, appear or drop with a count; the count
-   and the most urgent state change in place. Resources is the one exception: with nothing pinned it reads "Resources ·
-   2 found", muted, still first; with nothing pinned or found there is no Resources tile. A tile never cuts its name, count or
-   status: a row whose one-line words (measured) don't fit its width puts each status on a second line under the
-   name and count, wrapping rather than cut (`dockOneLine`); a row that fits stays one line (a wide side panel, a
-   phone's Resources · Cards). Guarded on the phone (360, 390, 412 px) and the side panel (1440 and wider) by
+   (the side panel, a phone), the header is two short lines: the title with ↻, Auto and ⋯ (no line holds a lone
+   button), then the counts, whose status keeps every number ("3/20 merged") and puts what waits first. Then the dock:
+   one compact row in the index's order (Cards, Agents, PRs, Tasks; `dockTiles`, `shared/view-r.ts`, invariant 272),
+   each only when its section has something (no "Cards 0"; a section whose items are all settled keeps its button
+   without a count), never a Resources tile (the board's strip has them, invariant 349). A tile never cuts its name,
+   count or status: the statuses show only when the whole row holds every one (`dockOneLine`, measured words), else
+   none is drawn and the tinted count and the tile's label carry it (round 5, 2026-12-09: the two rows of tall
+   bordered boxes went). Guarded on the phone (360, 390, 412 px) and the side panel (1440 and wider) by
    `dock words cut` in the view-r-panel renders. Under them the goal on one line, then Needs you filling what is left:
    every entry that fits its height and "N more" (`fitCount`), so at rest the panel never scrolls. A tile opens its list
    in Needs you's place under the view's one plain Back (invariant 270); a stack row opens its PRs in place and an
@@ -3339,8 +3339,8 @@ These are product rules. Each has tests, and breaking one is a bug even when the
 272. **What you reach for first** (`what-you-reach-for-first`). The new view's index has one order on every surface (the
    tab, Home's pane, the side panel, a phone): Needs you on top, the goal, Resources, Cards, then the machinery
    (Agents, Pull requests, Tasks) last, which starts folded with its header's count and most urgent state
-   (`INDEX_ORDER`, `MACHINERY`, `startsOpen`, `shared/view-r.ts`). The side panel's dock reads in the same order, two
-   rows: what you reach for, then the machinery (`dockTiles`, `dockRows`). No section is sortable and no surface has
+   (`INDEX_ORDER`, `MACHINERY`, `startsOpen`, `shared/view-r.ts`). The side panel's dock reads in the same order, one
+   row, Resources left to the board's strip (`dockTiles`, invariant 349). No section is sortable and no surface has
    its own order: one good default. 2026-12-05, the developer, on the side panel and the tab: "Needs you on top, then
    key resources (specs etc.), then cards, then Agents, PRs, Tasks". Guarded by `tests/view-r.test.ts`,
    `tests/view-r-panel.test.ts` and `INVARIANTS`.
@@ -3888,25 +3888,28 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    row badge. Guarded by `tests/phone-row-says-the-rail.test.ts`.
 343. **The Overview shows the whole workspace** (`the-overview-shows-the-whole-workspace`). The new view opens on the
    Overview, a board of everything the developer needs to know at a glance, never on the first ask alone: the goal
-   (two lines, Read all), what the main agent is on now, the spec and the pinned resources as one line of chips; Needs
-   you as **one card** that counts its asks, steps through them numbered 1 to N (as its "2 of 6" says), opens one at a
-   time answerable in place (the reader's own page for it, `bare`) with Previous and Next, and moves to the next once
-   answered; the main agent's latest turn and its reply box; pull requests by what each waits on (invariant 295's rows);
+   (two lines, Read all), what the main agent is on now, the resources strip (invariant 349); Needs you as **one card**
+   whose one head row counts its asks and steps through them numbered 1 to N with ‹ › ("2 of 9" past six asks and on a
+   phone), opens one at a time answerable in place (the reader's own page for it, `bare`; "Asked … by" in its title's
+   meta line, the one place the view says it), and moves to the next once answered; the main agent's send box (one
+   small box, no history: the chat is the agent's own tab; never in the side panel, invariant 348); pull requests by what each waits on (invariant 295's rows);
    tasks, agents, resources, the recent activity Follow-up already keeps (`activityPage`, no new source) and cards.
    Where each tile goes is one pure function (`boardLayout`, `shared/overview-board.ts`): Needs you leads when
-   anything needs the developer, with the main agent under it, else the main agent; columns grow with the reader's
-   width (one on a phone and the side panel, then two, three and four), each tile into the shortest column so far,
-   never an empty column. The rules the 2026-12-08 review added:
-   - **The chat fills the screen; nothing else stretches.** On a desktop the main agent's chat grows to the fold (the
-     window's height under the columns), its reply box at the bottom; no fixed height. Every other tile keeps its own
-     height: an empty bordered box reads broken, whitespace under a short column reads calm (2026-12-09 review).
+   anything needs the developer, with the send box under it, else the send box; columns grow with the reader's width
+   (one on a phone and the side panel, then two from 800 px, so a 1440 window is two columns, three and four), never
+   more than the content fills (`COLUMN_ROWS` rows a column; beside Needs you, as much as its column), so a sparse
+   board on a wide screen is fewer, wider columns, never a blank half; each tile into the shortest column so far,
+   never an empty column. On a phone and in the side panel the board is flat (`FlatBoard`): full-bleed sections with
+   hairlines and 16 px gutters, no tile frames and no icon column. The rules the 2026-12-08 review added:
+   - **Nothing stretches.** Every tile keeps its own height: an empty bordered box reads broken, whitespace under a
+     short column reads calm (2026-12-09 review); a chat with a line or two is never a tall empty box (round 5).
    - **Show what exists, once.** Agents whenever there is an agent; the activity from three columns up or whenever the
      board holds fewer than `SPARSE_TILES` tiles, leaving out what the card already holds (an open ask); a Resources
-     tile only when the band's chips (`BAND_CHIPS`) can't hold every pinned resource. A sparse board looks small,
+     tile only when the strip folds kinds into "+N" (invariant 349). A sparse board looks small,
      never padded with what is already on screen.
    - **A count lists what it counts.** The PR tile's rows are every open PR (`overviewPrRows`): the waits, then the
-     approved ones ("approved · ready to merge"). The phone's dock has no "Cards 0": Cards, like Resources, shows once
-     there is one. Where the newest card shows in full (four columns), the Cards tile lists only the
+     approved ones ("approved · ready to merge"). The dock has no button at zero ("Cards 0", "PRs 0"); a section
+     whose items are all settled keeps its button without a count. Where the newest card shows in full (four columns), the Cards tile lists only the
      others, and none means no tile.
    - **A card leads with why it is there.** A PR event's card ("Merge conflict to fix on #7307") shows the named PR's
      facts (`prState`), never the newest PR's, and its chips lead with what is wrong (a failed check, a conflict).
@@ -3951,6 +3954,19 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    not the sidebar to an agent tab)"; 2026-12-09, after round 4 still drew one: "don't show chat panel on the sidebar,
    I told you multiple times, it makes no sense". Guarded by `tests/view-r-tab.test.ts` (the panel at 440 px and on a
    phone draws the board with no Chat tile, header or send box).
+
+349. **Resources are the old strip** (`resources-are-the-old-strip`). Wherever the new view shows a workspace's
+   resources (the board's band, in the side panel, on a phone and on every desktop width), they are one line: "Spec ↗"
+   (opens the spec), then one mark and count per source kind in `LINKED_KINDS` order (`resourceStrip`,
+   `shared/resource-strip.ts`; `ResourceStrip`, `client/resource-strip.tsx`). A kind with one item opens it; with more,
+   a small list of its items (name, and key where there is one), each one click away, and a Resources link to the
+   section. Kinds that don't fit the row's measured width fold, last first, into one "+N" that opens the section; the
+   strip never wraps and never names a resource on the band. The side panel and a phone end it with a chevron to the
+   whole list (they have no index), and their dock has no Resources tile. A wide board's Resources tile shows only when
+   the strip folds, so it never repeats what the strip shows. The developer, 2026-12-09, on round 4's named chips: he
+   likes the old view's strip, "the pattern, in the panel and on desktop alike". Guarded by
+   `tests/resource-strip.test.ts` (the fold at 368/300/240/160 px, phone sizes) and `tests/view-r-tab.test.ts` (the
+   board's strip in the panel and on a phone, +N opening the section).
 
 ## Bugs
 
