@@ -54,7 +54,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   const wide = !compact && w >= WIDE_DETAIL;
   const github = forgeOf(s.repo) === "github";
   const reading = description.enabled ? <View style={{ flex: 1, minWidth: 0, maxWidth: 760, gap: 18 }}>
-    <View ref={anchors?.description} collapsable={false}><Block theme={theme} label="Description" action={edit ? <IconButton theme={theme} compact={compact} icon="Pencil" label={edit.label} tooltip onPress={() => ctx.openLink(edit.url)} /> : undefined}>
+    <View ref={anchors?.description} collapsable={false}><Block theme={theme} compact={compact} label="Description" action={edit ? <IconButton theme={theme} compact={compact} icon="Pencil" label={edit.label} tooltip onPress={() => ctx.openLink(edit.url)} /> : undefined}>
       {description.body ? <RichText markdown={c} style={t.body}>{bodyMarkdown(description.body)}</RichText>
         : description.loading ? <Text style={[t.body, { color: c.foregroundMuted }]}>Reading the description…</Text>
         : description.error ? <Text style={[t.body, { color: c.statusDanger }]}>{`Couldn't read the description: ${errorText(description.error)}`}</Text>
@@ -158,7 +158,7 @@ export function Conversation({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: 
   if (!detail.threads.length) return null;
   return <View accessibilityLabel="Conversation" testID="follow-up-pr-conversation" style={{ gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-      <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Conversation</Text>
+      <Text accessibilityRole="header" style={text(c, compact).section}>Conversation</Text>
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{conversationCount(detail.threads, detail.threadsTotal)}</Text>
     </View>
     {open.map(t => <ThreadCard key={t.id} ctx={ctx} s={s} thread={t} onAct={act} />)}
@@ -230,7 +230,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const total = totals.files;
   return <View accessibilityLabel="Files" testID="follow-up-pr-files" style={{ gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-      <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Files</Text>
+      <Text accessibilityRole="header" style={text(c, compact).section}>Files</Text>
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`${total}`}{totals.additions !== undefined && <>{" · "}<Text style={{ color: c.statusSuccess }}>{`+${totals.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${totals.deletions}`}</Text></>}</Text>
     </View>
     <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
@@ -366,9 +366,9 @@ function ThreadCard({ ctx, s, thread: t, onAct }: { ctx: DetailCtx; s: PrSubject
   </View>;
 }
 
-export function Block({ theme, label, children, action }: { theme: Theme; label: string; children: ReactNode; action?: ReactNode }) {
+export function Block({ theme, compact = false, label, children, action }: { theme: Theme; compact?: boolean; label: string; children: ReactNode; action?: ReactNode }) {
   const c = theme.colors;
-  const head = <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>{label}</Text>;
+  const head = <Text accessibilityRole="header" style={text(c, compact).section}>{label}</Text>;
   return <View style={{ gap: 8 }}>
     {action ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 22 }}><View style={{ flex: 1 }}>{head}</View>{action}</View> : head}
     {children}
@@ -402,8 +402,8 @@ export type FactsCtx = DetailCtx & {
 export function DetailFacts({ ctx, detail }: { ctx: DetailCtx; detail: PrDetail | undefined }) {
   const { theme, compact } = ctx; const t = text(theme.colors, compact);
   return <>
-    {!!detail?.linked.length && <Block theme={theme} label="Linked"><LinkedFacts ctx={ctx} detail={detail} compact={compact} /></Block>}
-    {!!detail?.assignees.length && <Block theme={theme} label="Assignees"><People theme={theme} people={detail.assignees} t={t} /></Block>}
+    {!!detail?.linked.length && <Block theme={theme} compact={compact} label="Linked"><LinkedFacts ctx={ctx} detail={detail} compact={compact} /></Block>}
+    {!!detail?.assignees.length && <Block theme={theme} compact={compact} label="Assignees"><People theme={theme} people={detail.assignees} t={t} /></Block>}
   </>;
 }
 
@@ -458,7 +458,7 @@ export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: Facts
             onPress={() => { if (on && ctx.picking === row.key && f.id === "reviewers") ctx.setPicking(null); setOpened(on ? null : f.id); }}
             style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32, paddingHorizontal: 2, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
             <Icon name={on ? "ChevronDown" : "ChevronRight"} size={13} color={c.foregroundMuted} />
-            <Text style={{ width: compact ? 82 : 76, color: c.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>{f.label}</Text>
+            <Text style={{ ...text(c, compact).section, width: compact ? 82 : 76 }}>{f.label}</Text>
             <Text numberOfLines={1} style={[t.meta, { flex: 1, color: c.foreground }]}>{f.text}</Text>
           </Pressable>
           {on && <View style={{ paddingLeft: 23, paddingRight: 2, paddingBottom: 10, paddingTop: 2 }}>{blocks[f.id]}</View>}
@@ -468,14 +468,14 @@ export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: Facts
     {canAuto && <View style={{ alignSelf: "flex-start" }}><Switch theme={theme} compact={compact} label="Merge when ready" value={p.autoMerge} onChange={on => ctx.act(on ? "auto_merge" : "auto_merge_off", [row.key])} /></View>}
   </View>;
   return <View style={{ gap: 18 }}>
-    <Block theme={theme} label="Status">
+    <Block theme={theme} compact={compact} label="Status">
       {statusLines}
       {canAuto && <View style={{ alignSelf: "flex-start" }}><Switch theme={theme} label="Merge when ready" value={p.autoMerge} onChange={on => ctx.act(on ? "auto_merge" : "auto_merge_off", [row.key])} hint={`${changeNoun([p.repo]).site} merges it once checks and reviews pass.`} /></View>}
     </Block>
-    {blocks.checks && <Block theme={theme} label="Checks">{blocks.checks}</Block>}
-    <Block theme={theme} label="Reviewers" action={<IconButton theme={theme} compact={compact} icon="RefreshCw" label={`Read ${changeNoun([p.repo]).site} again`} tooltip spinning={ctx.refreshing} disabled={ctx.refreshing} onPress={ctx.refresh} />}>{blocks.reviewers}</Block>
+    {blocks.checks && <Block theme={theme} compact={compact} label="Checks">{blocks.checks}</Block>}
+    <Block theme={theme} compact={compact} label="Reviewers" action={<IconButton theme={theme} compact={compact} icon="RefreshCw" label={`Read ${changeNoun([p.repo]).site} again`} tooltip spinning={ctx.refreshing} disabled={ctx.refreshing} onPress={ctx.refresh} />}>{blocks.reviewers}</Block>
     <DetailFacts ctx={ctx} detail={detail} />
-    {!!p.labels?.length && <Block theme={theme} label="Labels">
+    {!!p.labels?.length && <Block theme={theme} compact={compact} label="Labels">
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{p.labels.map(l => <View key={l} style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: c.border }}><Text style={{ color: c.foreground, fontSize: 12 }}>{l}</Text></View>)}</View>
     </Block>}
   </View>;

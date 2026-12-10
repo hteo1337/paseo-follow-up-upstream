@@ -37,7 +37,7 @@ display → Keyboard holds the one select, "Search from anywhere", with None las
 
 `layout.compact` is the phone signal. Desktop keeps the values above; phones use the same tokens through size-aware helpers in `client/kit.tsx`, never forked components.
 
-- **Type** (`text(colors, compact)`): headline 20/26, title 17/23, ask 16/22 (the one line per pane you act on), body and label 14/20, meta 12/17, small 11/15 (the floor), section 13/18 semibold muted in sentence case. Desktop section heads stay small caps, the sidebar view's group heads included: they are Home's groups, so they read as Home does (2026-11-29 polish audit P3-20), even beside Paseo's sentence-case "Workspaces". Native caps font scaling at 1.4 (meta and small 1.25).
+- **Type** (`text(colors, compact)`): headline 20/26, title 17/23, ask 16/22 (the one line per pane you act on), body and label 14/20, meta 12/17, small 11/15 (the floor), section 13/18 (desktop 12/16) semibold muted, in sentence case everywhere: every header, the sidebar view's group heads included, uses this one style and shows its words as written, never uppercase or small caps (invariant 358, 2026-12-10; it replaced the desktop small caps of the 2026-11-29 polish audit, P3-20), so Home's heads read as Paseo's own "Workspaces" does. Native caps font scaling at 1.4 (meta and small 1.25).
 - **Space** (`space(compact)`): 16 gutter and section gap, rows 12/16 padding and at least 48 tall, cards 14, controls 44.
 - **Targets**: everything tappable is 44 or more (chips get hit slop); adjacent targets sit 8 apart.
 - **Safe area** (`bottomInset`, `bottomGap`): anything on the bottom edge (the composer dock, the undo bar) clears `env(safe-area-inset-bottom)` on web, 24 on Android and 34 on iOS.

@@ -2444,8 +2444,8 @@ These are product rules. Each has tests, and breaking one is a bug even when the
 177. **The blocking bar is per row** (`the-blocking-bar-is-per-row`). The amber edge marks exactly the rows `blocksOn`
    picks (Needs you, tier 0), on Home, the sidebar view and phones alike (one `HomeList`), and the Overseer row while it
    asks or failed. It is `BlockingBar`, inset from the row's top and bottom, so two blocking rows side by side are two
-   marks, never one bracket; no row draws it as a full-height border. Group heads speak one case on desktop, the sidebar
-   view included: Home's small caps (`one-group-head-case`); phones keep sentence case. The Overseer row has one
+   marks, never one bracket; no row draws it as a full-height border. Group heads speak one case everywhere, the sidebar
+   view and phones included: sentence case in the kit's `section` style (`one-group-head-case`, invariant 358). The Overseer row has one
    subtitle while nothing happens (`OVERSEER_INVITE`), on every surface. 2026-11-29 polish audit (P2-11, P3-19, P3-20).
    Guarded by `tests/home-rows-say-once.test.ts`.
 178. **An answer in flight reads as a state** (`an-answer-in-flight-reads-as-a-state`). Activity's answer row says
@@ -4128,7 +4128,7 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    moving, the conversation. A pane at least `PANEL_SIDE_MIN` wide puts the message and the conversation side by side
    (`panelLayout`, `shared/overseer-panel.ts`); narrower panes and phones stack them, message first, with the reply box
    pinned under the scroll (`DockedPane`, invariant 43). Its conversation reads as invariant 1 says (`useTurn`), and an
-   Overseer that is off leaves the message and What's moving. Section headers are Home's small caps (`sectionHead`).
+   Overseer that is off leaves the message and What's moving. Section headers are the kit's `section`, in sentence case (`sectionHead`, invariant 358).
    2026-12-08, the Overseer day design: Home's brief pane, its Overseer pane and the sidebar row's chat said three
    things about one day in three places. Guarded by `tests/overseer-panel.test.ts`.
 339. **The panel says each thing once** (`the-panel-says-each-thing-once`). What's moving (`whatsMoving`,
@@ -4361,6 +4361,17 @@ These are product rules. Each has tests, and breaking one is a bug even when the
    `PRS_NAME` from `client/prs-entry.tsx`, which reached back to it, and a test that loaded the pair the other way
    round threw "Cannot access 'PRS_NAME' before initialization". Guarded by `tests/import-cycles.test.ts`, which
    builds the static graph from the source imports and names each cycle with the modules tangled in it.
+358. **Headers read in sentence case** (`headers-in-sentence-case`). Every Follow-up header (group heads on Home, the
+   sidebar view and phones, section heads in the workspace view, the Pull requests page and its pane, New, today's
+   message and the Overseer panel) is drawn in sentence case, as its words are written ("Catch up · 3 asks", "Needs
+   you"), in one style: the kit's `section` (`text(colors, compact).section`, `client/kit.tsx`: 12/16 semibold muted on
+   desktop, 13/18 on phones). No header transforms its words (no uppercase or small caps, no letter spacing), and none
+   styles itself: a header that needs a tone or a width spreads `section` and sets only that. Titles show as written, so
+   a project keeps its name's case. Supersedes 177's "Home's small caps" (2026-11-29 P3-20). 2026-12-10: desktop heads
+   read "CATCH UP · 3 ASKS" while the same heads on phones read "Catch up · 3 asks", and eleven headers outside the kit
+   (Pull requests' column heads and field labels, New's list heads, Home's Archived and Pinned) copied the uppercase
+   inline. Guarded by `tests/sentence-case-headers.test.ts` (a scan of `client/` and `index.client.tsx` for an
+   uppercase or small-caps transform, the kit token, and headers written in capitals).
 370. **The Pull requests page's keys are Home's walk plus its buttons** (`prs-keys-are-the-walk-plus-its-buttons`).
    On desktop web the page walks its rows through Home's one hook (`useListKeys`, invariant 27: J/K, ↑/↓, Home/End,
    ↵/O, S), with its own keys through the hook's `onExtra` under the same guards (never typing, never under a menu or

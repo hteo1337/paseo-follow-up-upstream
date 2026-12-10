@@ -103,11 +103,11 @@ test("the Assistant row has one subtitle while nothing happens, on every surface
   assert.match(row, /const line = marks\(o\.line, o\.ranges, c\);/, "no per-surface variant of the words");
 });
 
-test("one-group-head-case: the sidebar view's group heads are Home's small caps", async () => {
+test("one-group-head-case: every group head is the kit's section style, in sentence case (358)", async () => {
   const s = await src("client/home-list.tsx");
   const g = block(s, "function GroupHeader(");
-  assert.match(g, /style=\{touch \? \{[^}]+\} : \{[^}]*textTransform: "uppercase" \}\}/, "every desktop list, dense or not");
-  assert.match(block(s, "function SectionHeader("), /style=\{!touch \? \{/);
+  assert.match(g, /accessibilityRole="header" style=\{\{ \.\.\.text\(c, touch\)\.section, color: tone \?\? c\.foregroundMuted \}\}>\{title\}</, "every list, dense or not, phones too; the title as written");
+  assert.match(block(s, "function SectionHeader("), /\.\.\.text\(c, false\)\.section/);
 });
 
 test("an-answer-in-flight-reads-as-a-state: 'Sending · Something else · \"…\"', no took", () => {

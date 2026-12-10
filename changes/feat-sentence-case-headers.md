@@ -1,0 +1,1 @@
+- Every header reads in sentence case ("Catch up · 3 asks"), on desktop as on phones, in one style: Home's group heads, the Pull requests page and its pane, New and today's message no longer draw their headers in small caps.

@@ -24,7 +24,7 @@ import {
   ambiguousNote,
 } from "../shared/new-view";
 import { followDispatch, isFollowed } from "./dispatch-toast";
-import { errorText, useNow } from "./kit";
+import { errorText, text, useNow } from "./kit";
 import { ActionRow, Choices, focusRing } from "./action-row";
 import { Spinner } from "./motion";
 import { pushToast } from "./toast-store";
@@ -368,7 +368,7 @@ function SourcesPane({ sources, rows, selected, query, setQuery, onRow, onRefres
   return <View style={{ flex: 1, minHeight: 0 }}>
     {field && <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 }}><TaskField query={query} setQuery={setQuery} img={img} c={c} compact={compact} /></View>}
     <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: compact ? 16 : 16, paddingVertical: 6, gap: 6 }}>
-      <Text style={{ color: c.foregroundMuted, fontSize: compact ? 13 : 11, fontWeight: "600", letterSpacing: compact ? 0 : 0.5, textTransform: compact ? "none" : "uppercase" }}>{searching ? "Linear" : status === "missing" ? "Start from" : "My issues"}</Text>
+      <Text accessibilityRole="header" style={text(c, compact).section}>{searching ? "Linear" : status === "missing" ? "Start from" : "My issues"}</Text>
       <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>{searching ? `· “${searching}”` : status === "missing" ? "· a link or your words" : "· Linear · in progress and todo"}</Text>
       {status === "ok" && <Pressable accessibilityRole="button" accessibilityLabel="Read Linear again" hitSlop={8} onPress={onRefresh} style={{ width: compact ? 44 : 28, height: compact ? 44 : 28, alignItems: "center", justifyContent: "center" }}><Icon name="RefreshCw" size={14} color={c.foregroundMuted} /></Pressable>}
     </View>
@@ -393,7 +393,7 @@ function SourcesPane({ sources, rows, selected, query, setQuery, onRow, onRefres
         </View>)}
         {status === "ok" && !rows.length && !query && <Text style={{ color: c.foregroundMuted, fontSize: 12, paddingHorizontal: 16, paddingVertical: 8 }}>No issues in progress or todo. Describe the task, or paste a link.</Text>}
         {!!sources?.recent.length && !query && <View style={{ paddingHorizontal: compact ? 16 : 8, paddingTop: 14, gap: 4 }}>
-          <Text style={{ color: c.foregroundMuted, fontSize: compact ? 13 : 11, fontWeight: "600", letterSpacing: compact ? 0 : 0.5, textTransform: compact ? "none" : "uppercase" }}>Started from here</Text>
+          <Text accessibilityRole="header" style={text(c, compact).section}>Started from here</Text>
           {sources.recent.map(r => <Text key={r.id} numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12 }}>{r.title} · {r.actionName} · {r.state === "created" ? "started" : r.state}</Text>)}
         </View>}
       </ScrollView>}

@@ -414,9 +414,9 @@ test("today's message reads what to do first: Action items, Your main tasks, Sin
     assert.equal(out.error, null);
     const heads = out.r!.root.findAll(n => typeof n.type === "string" && n.props.accessibilityRole === "header" && typeof n.props.children === "string").map(n => n.props.children as string);
     assert.deepEqual(heads.filter(h => ["Action items", "Your main tasks", "Since yesterday", "The day"].includes(h)), ["Action items", "Your main tasks", "Since yesterday", "The day"], `order on ${compact ? "phones" : "desktop"}`);
-    // One header style on desktop and phones, Home's: small caps (the kit's desktop section), never sentence case.
+    // One header style on desktop and phones, Home's: the kit's desktop section, in sentence case (358).
     const styles = out.r!.root.findAll(n => typeof n.type === "string" && n.props.accessibilityRole === "header" && n.props.children === "Action items").map(n => Object.assign({}, ...([n.props.style].flat(9) as object[])) as { textTransform?: string; fontSize?: number });
-    assert.ok(styles.length && styles.every(s => s.textTransform === "uppercase" && s.fontSize === 11), `header style on ${compact ? "phones" : "desktop"}: ${JSON.stringify(styles)}`);
+    assert.ok(styles.length && styles.every(s => s.textTransform === undefined && s.fontSize === 12), `header style on ${compact ? "phones" : "desktop"}: ${JSON.stringify(styles)}`);
   }
 });
 

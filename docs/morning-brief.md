@@ -158,8 +158,8 @@ Today's page of the Assistant (`shared/daily-message.ts`, `server/daily-message.
 Assistant row's line and dot, its chat card, the message in the Assistant panel (below) and `daily_message`.
 
 The order is what to do first, then what happened: Catch up, Action items, Your main tasks, Since yesterday, The day,
-on every surface. Section headers are Home's small caps (the kit's desktop `section`, Follow-up's one group-head
-style), the same on desktop and phones; Home's own headers keep theirs.
+on every surface. Section headers are the kit's `section` in sentence case ("Catch up · 3 asks"), Follow-up's one header
+style (invariant 358), the same as Home's group heads.
 
 | Part | What | Built by |
 | --- | --- | --- |
@@ -209,7 +209,7 @@ Assistant is loaded, its saved transcript otherwise, never loading it; its open 
 the first start). A pane at least `PANEL_SIDE_MIN` (1100 px) wide puts the message and What's moving on the left and the
 conversation in a column on the right (`panelLayout`); narrower panes and phones stack them, message first, and the
 reply box ("Ask, or give a task") is pinned under the scroll (`DockedPane`). With the Assistant off the panel is the
-message and What's moving only. Section headers are Home's small caps.
+message and What's moving only. Section headers are the kit's `section`, in sentence case.
 
 **What's moving** (`whatsMoving`, `shared/overseer-panel.ts`; folded on phones): workspaces running now with what each
 is on (the now-line, else the row's line), at most 5 then "+N more working", then workspaces finished since the start

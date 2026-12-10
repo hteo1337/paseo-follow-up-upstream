@@ -25,7 +25,7 @@ export { errorText } from "../shared/errors";
 /**
  * The type scale. Desktop values are the long-standing ones; `compact` (phones) steps body and titles up for reading at
  * arm's length and keeps hierarchy in weight and colour: one 600 line per block, supporting text muted. `ask` is the one
- * line per pane you act on; `section` heads groups (sentence case on phones, small caps on desktop).
+ * line per pane you act on; `section` heads groups, in sentence case everywhere: the one header style (invariant 358).
  */
 export const text = (colors: Colors, compact = false) => {
   const cap = (n: number) => Platform.OS === "web" ? {} : { maxFontSizeMultiplier: n };
@@ -39,7 +39,7 @@ export const text = (colors: Colors, compact = false) => {
     label: { color: colors.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 20 : 18, fontWeight: "600" as const, ...cap(1.4) },
     section: compact
       ? { color: colors.foregroundMuted, fontSize: 13, lineHeight: 18, fontWeight: "600" as const, ...cap(1.25) }
-      : { color: colors.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600" as const, letterSpacing: 0.5, textTransform: "uppercase" as const },
+      : { color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "600" as const },
   };
 };
 

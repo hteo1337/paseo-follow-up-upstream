@@ -60,8 +60,8 @@ export function useDailyMessage(revision: string): { view: DayView | null; error
 const clockOf = (iso: string, timeZone?: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...(timeZone ? { timeZone } : {}) });
 
 /**
- * A section header in Home's small caps (the kit's desktop `section`, Follow-up's one group-head style), on desktop and
- * phones alike: the message is Follow-up's, so it reads like Home rather than like Paseo's sentence-case settings.
+ * A section header in the kit's desktop `section`, Follow-up's one header style (sentence case, invariant 358), on
+ * desktop and phones alike: the message is Follow-up's, so it reads like Home's group heads.
  */
 export const sectionHead = (c: Theme["colors"]) => text(c, false).section;
 

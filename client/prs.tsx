@@ -633,7 +633,7 @@ const HEADS: Partial<Record<Column, { label: string; align: "left" | "right" | "
 
 function ColumnHeads({ theme, cols, widths }: { theme: Theme; cols: Column[]; widths: Partial<Record<Column, number>> }) {
   const c = theme.colors;
-  const style = { color: c.foregroundMuted, fontSize: 10, lineHeight: 14, fontWeight: "600" as const, letterSpacing: 0.5, textTransform: "uppercase" as const };
+  const style = text(c, false).section;
   return <View style={{ flexDirection: "row", alignItems: "center", gap: CELL_GAP, paddingLeft: 12, paddingRight: 6, height: 26, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ width: LEAD_W }} />
     <Text style={[style, { flex: 1 }]}>Title</Text>
