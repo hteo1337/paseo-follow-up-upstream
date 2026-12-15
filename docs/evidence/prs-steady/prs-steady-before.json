@@ -1,0 +1,90 @@
+[
+  {
+    "shot": "prs-steady-hold-1440-light",
+    "landedMs": 1421,
+    "under": [
+      "example/app#2222",
+      "example/app#2222",
+      "example/app#2222",
+      "example/app#2222"
+    ],
+    "pill": null,
+    "orderBefore": [
+      "review|example/app#2210",
+      "review|example/web#318",
+      "review|example/app#2215",
+      "returned|example/app#2201",
+      "ready|example/app#2220",
+      "ready|example/app#2221",
+      "ready|example/app#2222",
+      "ready|example/app#2205",
+      "noreviewers|example/web#330",
+      "waiting|example/web#334",
+      "waiting|example/app#2207",
+      "author|example/app#2217",
+      "author|example/app#2198",
+      "drafts|example/app#2212"
+    ],
+    "orderAfter": [
+      "review|example/app#2215",
+      "review|example/app#2210",
+      "review|example/web#318",
+      "returned|example/app#2201",
+      "ready|example/app#2207",
+      "ready|example/app#2220",
+      "ready|example/app#2221",
+      "ready|example/app#2222",
+      "ready|example/app#2205",
+      "noreviewers|example/web#330",
+      "waiting|example/web#334",
+      "author|example/app#2217",
+      "author|example/app#2198",
+      "drafts|example/app#2212"
+    ],
+    "ok": true
+  },
+  {
+    "shot": "prs-steady-hold-1440-dark",
+    "landedMs": 1428,
+    "under": [
+      "example/app#2222",
+      "example/app#2222",
+      "example/app#2222",
+      "example/app#2222"
+    ],
+    "pill": null,
+    "orderBefore": [
+      "review|example/app#2210",
+      "review|example/web#318",
+      "review|example/app#2215",
+      "returned|example/app#2201",
+      "ready|example/app#2220",
+      "ready|example/app#2221",
+      "ready|example/app#2222",
+      "ready|example/app#2205",
+      "noreviewers|example/web#330",
+      "waiting|example/web#334",
+      "waiting|example/app#2207",
+      "author|example/app#2217",
+      "author|example/app#2198",
+      "drafts|example/app#2212"
+    ],
+    "orderAfter": [
+      "review|example/app#2215",
+      "review|example/app#2210",
+      "review|example/web#318",
+      "returned|example/app#2201",
+      "ready|example/app#2207",
+      "ready|example/app#2220",
+      "ready|example/app#2221",
+      "ready|example/app#2222",
+      "ready|example/app#2205",
+      "noreviewers|example/web#330",
+      "waiting|example/web#334",
+      "author|example/app#2217",
+      "author|example/app#2198",
+      "drafts|example/app#2212"
+    ],
+    "ok": true
+  }
+]
