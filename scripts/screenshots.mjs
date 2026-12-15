@@ -53,7 +53,7 @@ const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? 
 // What's new reinstalls the plugin as the CHANGELOG's newest stable, so it goes last: every other shot shows the version under test.
 const SHOTS = ["setup", "home", "sidebar", "panel", "questions", "pill", "pr-sheet", "phone", "linked-items", "notes-home", "notes-panel", "tasks", "tasks-sheet", "tasks-phone", "whats-new"];
 /** Opt-in review sets, never part of the README run: they seed extra workspaces of their own. */
-const REVIEW_SHOTS = ["overview-v4", "question-block", "needs-you-chips", "closed-settled", "cards", "badges", "spinner-phase", "enter-send", "chat-section", "own-sort", "sidebar-search", "sidebar-filter-key", "menu-bounds", "outside-runs", "tasks-view", "not-needed", "settings-tabs", "settings-search", "dictation", "local-titles", "shortcut", "search-focus", "split", "rowchips", "needs-you-states", "own-answer", "dock-in-view", "keyboard-room", "search-wrap", "strip-wrap", "done-brief", "pick-notes", "review-mode", "deploy-check", "feeds", "put-in-chat", "sending", "pr-link", "merge-click", "reviewers-click", "catch-up", "icon", "home-keys", "more-context", "dismiss", "layout-search", "pr-scale", "paged-lists", "pr-stats-settings", "morning-brief", "older-briefs", "new", "pr-stats", "pr-stats-off", "archive", "paste-images", "attach-images", "compass", "compass-suggest", "compass-readers", "batch-churn", "scheduled-tasks", "your-questions", "now-line", "peek", "steps-md", "chat-images", "pr-now", "panel-folds", "optimistic-answers", "workspace-view", "side-panel", "question-links", "gallery", "frames", "onboarding", "setup-popup", "setup-twice", "advanced", "chat-questions", "progress", "slash-commands", "first-frame", "dialog-fit", "agent-card", "feature-switches", "switches", "md-list", "notes-after-update", "i18n", "instant-remove", "who-merges", "gitlab", "restart", "view-r", "view-r-panel", "view-r-resources", "copy-workspace", "running-needs", "one-row", "config-options", "needs-you-rows", "person-part", "question-number", "question-layout", "task-ask", "question-answers", "send-setup", "sidebar-setup", "question-hover", "own-repos", "phone-answer", "attention", "approvals", "tasks-waiting", "updates", "stale-rows", "working-filter", "replied-open", "done-check", "activity-filter", "phone-sidebar", "sidebar-overlap", "read-pill", "chip-clip", "pointer-ask", "split-scroll", "subagents-idle", "prs", "prs-keys", "prs-gitlab", "day-message", "overseer-panel", "overseer-panel-rows", "overseer-setup", "usage-stats", "prs-menu", "prs-markdown", "prs-images", "prs-undo", "prs-reviewers", "prs-sections", "header-button", "prs-facts", "prs-instant", "pr-sheet-detail", "important", "sidebar-locate", "group-alike", "sidebar-rows", "sidebar-rows-empty", "show-wide", "prs-send-fix", "prs-review", "pr-stats-header", "prs-links", "sidebar-mark", "prs-design", "prs-files-tree", "prs-limit", "prs-pane-list", "prs-polish", "pane-width", "restack-waiting", "pr-hover", "report-local", "brief-design", "activity", "tool-policy"];
+const REVIEW_SHOTS = ["overview-v4", "question-block", "needs-you-chips", "closed-settled", "cards", "badges", "spinner-phase", "enter-send", "chat-section", "own-sort", "sidebar-search", "sidebar-filter-key", "menu-bounds", "outside-runs", "tasks-view", "not-needed", "settings-tabs", "settings-search", "dictation", "local-titles", "shortcut", "search-focus", "split", "rowchips", "needs-you-states", "own-answer", "dock-in-view", "keyboard-room", "search-wrap", "strip-wrap", "done-brief", "pick-notes", "review-mode", "deploy-check", "feeds", "put-in-chat", "sending", "pr-link", "merge-click", "reviewers-click", "catch-up", "icon", "home-keys", "more-context", "dismiss", "layout-search", "pr-scale", "paged-lists", "pr-stats-settings", "morning-brief", "older-briefs", "new", "pr-stats", "pr-stats-off", "archive", "paste-images", "attach-images", "compass", "compass-suggest", "compass-readers", "batch-churn", "scheduled-tasks", "your-questions", "now-line", "peek", "steps-md", "chat-images", "pr-now", "panel-folds", "optimistic-answers", "workspace-view", "side-panel", "question-links", "gallery", "frames", "onboarding", "setup-popup", "setup-twice", "advanced", "chat-questions", "progress", "slash-commands", "first-frame", "dialog-fit", "agent-card", "feature-switches", "switches", "md-list", "notes-after-update", "i18n", "instant-remove", "who-merges", "gitlab", "restart", "view-r", "view-r-panel", "view-r-resources", "copy-workspace", "running-needs", "one-row", "config-options", "needs-you-rows", "person-part", "question-number", "question-layout", "task-ask", "question-answers", "send-setup", "sidebar-setup", "question-hover", "own-repos", "phone-answer", "attention", "approvals", "tasks-waiting", "updates", "stale-rows", "working-filter", "replied-open", "done-check", "activity-filter", "phone-sidebar", "sidebar-overlap", "read-pill", "chip-clip", "pointer-ask", "split-scroll", "subagents-idle", "prs", "prs-keys", "prs-gitlab", "day-message", "overseer-panel", "overseer-panel-rows", "overseer-setup", "usage-stats", "prs-menu", "prs-markdown", "prs-images", "prs-undo", "prs-reviewers", "prs-sections", "header-button", "prs-facts", "prs-instant", "pr-sheet-detail", "important", "sidebar-locate", "group-alike", "sidebar-rows", "sidebar-rows-empty", "show-wide", "prs-send-fix", "prs-review", "pr-stats-header", "prs-links", "sidebar-mark", "prs-design", "prs-files-tree", "prs-limit", "prs-pane-list", "prs-polish", "pane-width", "restack-waiting", "pr-hover", "report-local", "brief-design", "activity", "tool-policy", "prs-steady"];
 /** Pasted images and their Add image button share one harness setup (an Overseer and the fixture provider taking images). */
 const PASTE_LIKE = only => only.includes("paste-images") || only.includes("attach-images");
 const only = arg("--only") ? arg("--only").split(",").map(s => s.trim()).filter(Boolean) : SHOTS;
@@ -5211,6 +5211,7 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
   if (only.includes("prs-images")) await prsImagesShots({ shoot, call });
   if (only.includes("prs-links")) await prsLinksShots({ shoot, call });
   if (only.includes("prs-design")) await prsDesignShots({ shoot, call });
+  if (only.includes("prs-steady")) await prsSteadyShots({ shoot, call });
   if (only.includes("prs-pane-list")) await prsPaneListShots({ shoot, call });
   if (only.includes("prs-polish")) await prsPolishShots({ shoot, call });
   if (only.includes("prs-facts")) await prsFactsShots({ shoot, call });
@@ -13672,6 +13673,13 @@ function prsSearchReply(variables = {}) {
     // Merging: auto-merge on.
     node({ repo: "example/web", n: 327, title: "Bump the date picker", hours: 1.5, decision: "APPROVED", merge: "BLOCKED", auto: true, reviews: [[omar, "APPROVED", 2]], checks: [check("test", "RUNNING"), check("lint")], add: 6, del: 6, files: 2 }),
   ];
+  // prs-steady (invariant 489): the next search after the page drew its list: #2207 is approved and lands on top of
+  // Ready to merge (above the row under the pointer), #2215 was updated and goes to the top of Needs your review.
+  if (PRS_STEADY.resort) {
+    const at = n => open.findIndex(p => p.number === n && p.repository.nameWithOwner === "example/app");
+    open[at(2207)] = node({ n: 2207, title: "Rename the billing contact field", hours: 0.2, decision: "APPROVED", merge: "CLEAN", reviews: [[omar, "APPROVED", 0.3]], add: 22, del: 22, files: 5, labels: ["billing"] });
+    open[at(2215)] = node({ n: 2215, title: "Show the plan limit on the usage page", author: ["omar-s", "Omar Saleh"], hours: 0.1, asked: [kai, rin], add: 58, del: 12, files: 3 });
+  }
   const merged = [node({ n: 2196, title: "Drop the old export endpoint", hours: 3, merged: 3, decision: "APPROVED", merge: "CLEAN", reviews: [[dana, "APPROVED", 5]], add: 0, del: 212, files: 6 })];
   const key = p => ({ repository: { nameWithOwner: p.repository.nameWithOwner }, number: p.number });
   const empty = PRS_FIXTURE.empty;
@@ -14917,6 +14925,245 @@ async function prsDesignShots({ shoot, call }) {
   if (bad.length) fail(`prs-design: ${JSON.stringify(bad)}`);
 }
 
+/**
+ * prs-steady (invariant 489, `rows-never-move-under-the-pointer`): the Pull requests page draws the worker's last list,
+ * the pointer parks on Ready to merge's first Merge, then the next search lands with the PRs re-sorted (#2207 approved
+ * on top of Ready to merge, #2215 to the top of Needs your review). The fake's search waits on a gate the flow opens
+ * once the pointer is parked, so every frame is timed from the read landing.
+ * - hold (1440): a frame strip from load to 900 ms after the read lands; the row under the pointer stays #2205 and an
+ *   "N updates" pill shows. `--prs-steady-before` (run on main's client) shoots the same strip and checks nothing: the
+ *   row under the pointer becomes another PR.
+ * - leave / pill (1440): the pointer leaving the list, or the pill's press, draws the new order.
+ * - refused (1440 after leave, 390 touch): a press on the row that moved within 500 ms shows the hint and sends no
+ *   follow.pr-batch; the same press 600 ms later (the page's clock moved on) sends one. Batch frames are recorded and
+ *   swallowed, so nothing merges.
+ * - unconfirmed (1440, 390): a merge the forge never confirmed (an `uncertain` outcome put into the page's read):
+ *   "Merge not confirmed: …" with Check, no Retry.
+ * Every shot gets red boxes (screenshot-highlight) on a `-marked` copy. Writes prs-steady.json.
+ */
+let PRS_STEADY = { resort: false, gate: null };
+async function prsSteadyHandle(req) {
+  if (PRS_STEADY.gate && req.path === "graphql" && isPageSearch(req.body?.query ?? "")) await PRS_STEADY.gate.promise;
+  return prsHandle(req);
+}
+async function prsSteadyShots({ shoot, call }) {
+  const before = argv.includes("--prs-steady-before");
+  const results = [];
+  const HIGHLIGHT = join(process.env.HOME, ".claude/skills/screenshot-highlight/highlight.mjs");
+  const frames = join(out, "prs-steady-frames"); await fs.mkdir(frames, { recursive: true });
+  const url = () => `${ORIGIN.replace(/\/$/, "")}/h/${SERVER_ID}/plugin/follow-up/surface/prs?${new URLSearchParams({ "param.n": String(Date.now()) })}`;
+  const UNDER = "example/app#2205"; const JUMPER = "example/app#2207";
+  const HINT = /The list just changed under the pointer/;
+  // The worker's last list in the original order, then a search held at the gate that returns the re-sorted one.
+  const reset = async () => {
+    PRS_STEADY.gate?.open(); PRS_STEADY = { resort: false, gate: null };
+    const v = await call("follow.pr-inbox", { fresh: true, wait: true });
+    for (const p of v.prs ?? []) await call("follow.pr-seen", { key: `${p.repo}#${p.number}`, updatedAt: p.updatedAt });
+  };
+  const arm = async () => {
+    let open; const promise = new Promise(r => { open = r; });
+    PRS_STEADY = { resort: true, gate: { promise, open } };
+    await call("follow.pr-inbox", { fresh: true });
+  };
+  await reset();
+  // follow.pr-batch frames from the page: recorded and never sent on (no PR merges). `inject`: an uncertain merge
+  // outcome for #2205 put into every follow.pr-inbox reply.
+  const route = (log, inject) => ws => {
+    const server = ws.connectToServer();
+    ws.onMessage(m => { if (typeof m === "string" && m.includes("follow.pr-batch")) { log.push({ at: Date.now(), frame: m.slice(0, 300) }); return; } server.send(m); });
+    server.onMessage(m => {
+      if (!inject || typeof m !== "string" || !m.includes('"outcomes"')) return ws.send(m);
+      const walk = x => {
+        if (typeof x === "string" && x.startsWith("{") && x.includes('"outcomes"')) { try { return JSON.stringify(walk(JSON.parse(x))); } catch { return x; } }
+        if (Array.isArray(x)) return x.map(walk);
+        if (x && typeof x === "object") {
+          const o = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, walk(v)]));
+          if (o.outcomes && typeof o.outcomes === "object" && Array.isArray(o.prs)) o.outcomes = { ...o.outcomes, [UNDER]: { action: "merge", state: "uncertain", result: "Graphite didn't answer in time. The merge may still go through: check the PR before trying again.", at: BASE + VIEW } };
+          return o;
+        }
+        return x;
+      };
+      try { ws.send(JSON.stringify(walk(JSON.parse(m)))); } catch { ws.send(m); }
+    });
+  };
+  const visible = l => l.filter({ visible: true }).first();
+  const rowOf = (page, key) => visible(page.locator(`[data-pr-key="${key}"]`));
+  const mergeOf = (page, key) => visible(rowOf(page, key).getByRole("button", { name: /^Merge\b/ }));
+  /** The page's drawn order (section|key) and the PR under (x, y). */
+  const state = (page, at) => page.evaluate(({ x, y, on }) => {
+    const order = [...document.querySelectorAll("[data-pr-key]")].filter(el => el.getBoundingClientRect().width > 0).map(el => `${el.getAttribute("data-pr-section")}|${el.getAttribute("data-pr-key")}`);
+    const under = on ? document.elementFromPoint(x, y)?.closest("[data-pr-key]")?.getAttribute("data-pr-key") ?? null : null;
+    const pill = [...document.querySelectorAll('[data-testid="follow-up-prs-updates"]')].find(el => el.getBoundingClientRect().width > 0);
+    return { order: [...new Set(order)], under, pill: pill ? pill.innerText.trim() : null, hint: /The list just changed under the pointer/.test(document.body.innerText) };
+  }, at ? { ...at, on: true } : { x: 0, y: 0, on: false });
+  const rectOf = async (page, loc, pad = 4) => { const b = await loc.boundingBox().catch(() => null); if (!b) return null; const d = await page.evaluate(() => devicePixelRatio); return [b.x - pad, b.y - pad, b.width + 2 * pad, b.height + 2 * pad].map(n => Math.max(0, Math.round(n * d))); };
+  const textBox = (page, re) => rectOf(page, visible(page.getByText(re)));
+  const mark = async (file, boxes) => {
+    const bs = boxes.filter(Boolean);
+    if (!bs.length || !existsSync(file)) return null;
+    const outFile = file.replace(/\.png$/, "-marked.png");
+    await exec(process.execPath, [HIGHLIGHT, file, ...bs.flatMap(b => ["--box", b.join(",")]), "-o", outFile]);
+    return outFile;
+  };
+  const shotFile = name => join(out, `follow-up-${name}.png`);
+  const open = async (page, vp) => {
+    await page.setViewportSize(vp); await openHome(page); await page.goto(url());
+    await rowOf(page, UNDER).waitFor({ timeout: 60_000 }); await page.waitForTimeout(600);
+  };
+  /** Parks the pointer on #2205's Merge, opens the gate and waits for the read to land: the pill (after) or a new order. */
+  const land = async (page, o = {}) => {
+    const m = mergeOf(page, UNDER); await m.waitFor({ timeout: 30_000 });
+    const b = await m.boundingBox(); const at = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+    if (!o.touch) { await page.mouse.move(at.x, at.y - 60, { steps: 3 }); await page.mouse.move(at.x, at.y, { steps: 3 }); page.keepPointer = true; }
+    await page.waitForTimeout(300);
+    const s0 = await state(page, at); const boxes = { merge: await rectOf(page, m) };
+    const strip = [];
+    if (o.strip) { const f = join(frames, `${o.strip}-0.png`); await page.screenshot({ path: f, animations: "disabled", caret: "hide" }); strip.push({ file: f, label: "Loaded: pointer on #2205's Merge", under: s0.under, box: boxes.merge }); }
+    const opened = Date.now(); PRS_STEADY.gate.open();
+    let s = s0; let landed = null;
+    for (const t0 = Date.now(); Date.now() - t0 < 8000; await page.waitForTimeout(25)) {
+      s = await state(page, at);
+      if (s.pill || s.order.join() !== s0.order.join()) { landed = Date.now(); break; }
+    }
+    if (o.strip) for (const ms of [0, 150, 400, 900]) {
+      const wait = landed ? landed + ms - Date.now() : 0; if (wait > 0) await page.waitForTimeout(wait);
+      const took = landed ? Date.now() - landed : null;
+      const f = join(frames, `${o.strip}-${ms}.png`); await page.screenshot({ path: f, animations: "disabled", caret: "hide" });
+      const st = await state(page, at);
+      const pillBox = st.pill ? await rectOf(page, visible(page.getByTestId("follow-up-prs-updates"))) : null;
+      strip.push({ file: f, label: `${took ?? "?"} ms after the new read landed`, under: st.under, pill: st.pill, box: boxes.merge, pillBox });
+    }
+    return { at, s0, s: await state(page, at), landed: landed ? landed - opened : null, strip, boxes };
+  };
+  const composeStrip = async (name, vp, theme, strip, caption) => {
+    const marked = [];
+    for (const f of strip) marked.push(await mark(f.file, [f.box, f.pillBox]) ?? f.file);
+    const w = vp.width; const h = vp.height;
+    const imgs = await Promise.all(marked.map(async f => `data:image/png;base64,${(await fs.readFile(f)).toString("base64")}`));
+    const W = (w / 2) * strip.length + 16 * (strip.length + 1); const H = h / 2 + 96;
+    await shoot(name, { width: W, height: H }, theme, async page => {
+      await page.setViewportSize({ width: W, height: H });
+      const bg = theme === "light" ? "#f2f2f0" : "#0b0b0c"; const ink = theme === "light" ? "#1d1d1f" : "#e8e8ea";
+      await page.setContent(`<body style="margin:0;background:${bg};color:${ink};font:13px -apple-system,Helvetica,Arial,sans-serif">
+        <div style="padding:12px 16px 0;font-weight:600">${caption}</div>
+        <div style="display:flex;gap:16px;padding:10px 16px">${strip.map((f, i) => `<figure style="margin:0;width:${w / 2}px"><img src="${imgs[i]}" style="width:${w / 2}px;height:${h / 2}px;border:1px solid #8884;border-radius:6px;display:block"><figcaption style="margin-top:6px">${f.label}: under the pointer <b>${(f.under ?? "nothing").replace("example/app", "")}</b>${f.pill ? ` · pill “${f.pill}”` : ""}</figcaption></figure>`).join("")}</div></body>`);
+      await page.evaluate(() => Promise.all([...document.images].map(i => i.decode())));
+    }, { noWide: true });
+  };
+  const DESK = { width: 1440, height: 900 }; const PHONE_W = { width: 390, height: 844 };
+  for (const theme of ["light", "dark"]) {
+    // 1. The hold (after) or the swap (before), as a frame strip, and the held page itself.
+    let hold = null;
+    await reset(); await arm();
+    await shoot(`prs-steady-hold-1440-${theme}`, DESK, theme, async page => {
+      await open(page, DESK);
+      hold = await land(page, { strip: `${before ? "before" : "after"}-1440-${theme}` });
+      hold.boxes.pill = hold.s.pill ? await rectOf(page, visible(page.getByTestId("follow-up-prs-updates"))) : null;
+      hold.boxes.row = await rectOf(page, rowOf(page, hold.s.under ?? UNDER), 2);
+    }, { noWide: true });
+    const underAll = hold?.strip.slice(1).map(f => f.under) ?? [];
+    results.push({ shot: `prs-steady-hold-1440-${theme}`, landedMs: hold?.landed, under: underAll, pill: hold?.s.pill ?? null, orderBefore: hold?.s0.order, orderAfter: hold?.s.order,
+      ok: before ? true : !!hold?.landed && underAll.length === 4 && underAll.every(k => k === UNDER) && /^\d+ updates?$/.test(hold.s.pill ?? "") && hold.s.order.join() === hold.s0.order.join() });
+    await mark(shotFile(`prs-steady-hold-1440-${theme}`), [hold?.boxes.pill, hold?.boxes.merge]);
+    if (hold?.strip.length) await composeStrip(`prs-steady-strip-${before ? "before" : "after"}-1440-${theme}`, DESK, theme, hold.strip,
+      before ? "Before (main): the read lands and another PR slides under the parked pointer" : "After: the read lands, the rows hold under the pointer and a pill counts the changes");
+    if (before) continue;
+    // 2a. The pointer leaving applies the new order; 3. a click right back on the row that moved is refused, 600 ms later it runs.
+    const sent = [];
+    await reset(); await arm();
+    let leave = null;
+    await shoot(`prs-steady-leave-1440-${theme}`, DESK, theme, async page => {
+      await open(page, DESK); const l = await land(page);
+      await page.mouse.move(DESK.width - 4, 4, { steps: 4 }); await page.waitForTimeout(500);
+      const s = await state(page, null);
+      leave = { order: s.order, pill: s.pill, top: s.order.filter(k => k.startsWith("ready|"))[0] ?? null, held: l.s.order };
+      leave.box = await rectOf(page, rowOf(page, JUMPER), 2);
+      page.keepPointer = true;
+    }, { noWide: true });
+    results.push({ shot: `prs-steady-leave-1440-${theme}`, ...leave, ok: !!leave && !leave.pill && leave.top === `ready|${JUMPER}` && leave.order.join() !== leave.held.join() });
+    await mark(shotFile(`prs-steady-leave-1440-${theme}`), [leave?.box]);
+    await reset(); await arm();
+    let refused = null;
+    await shoot(`prs-steady-refused-1440-${theme}`, DESK, theme, async page => {
+      await open(page, DESK); await land(page);
+      await page.mouse.move(DESK.width - 4, 4, { steps: 4 }); await page.waitForTimeout(400);
+      // Back on the first row of Ready to merge, which just moved there: the press is refused.
+      const m = mergeOf(page, JUMPER); const b = await m.boundingBox();
+      const n0 = sent.length;
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(700);
+      const s1 = await state(page, null); const n1 = sent.length;
+      refused = { hint: s1.hint, batchesAfterFastPress: n1 - n0 };
+      refused.hintBox = await textBox(page, HINT); refused.mergeBox = await rectOf(page, m);
+      page.keepPointer = true;
+    }, { noWide: true, ws: route(sent, false) });
+    results.push({ shot: `prs-steady-refused-1440-${theme}`, ...refused, ok: !!refused && refused.hint && refused.batchesAfterFastPress === 0 });
+    await mark(shotFile(`prs-steady-refused-1440-${theme}`), [refused?.hintBox, refused?.mergeBox]);
+    // The same press after the move is 600 ms old runs (the page's clock moves on; the harness freezes it).
+    await reset(); await arm();
+    let late = null;
+    await shoot(`prs-steady-late-1440-${theme}`, DESK, theme, async page => {
+      await open(page, DESK); await land(page);
+      await page.mouse.move(DESK.width - 4, 4, { steps: 4 }); await page.waitForTimeout(400);
+      await page.clock.setFixedTime(BASE + VIEW + 600);
+      const m = mergeOf(page, JUMPER); const b = await m.boundingBox();
+      const n0 = sent.length;
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(800);
+      late = { hint: (await state(page, null)).hint, batches: sent.length - n0, frame: sent.at(-1)?.frame ?? null };
+      late.rowBox = await rectOf(page, rowOf(page, JUMPER), 2);
+      page.keepPointer = true;
+    }, { noWide: true, ws: route(sent, false) });
+    results.push({ shot: `prs-steady-late-1440-${theme}`, ...late, ok: !!late && !late.hint && late.batches >= 1 && /2207/.test(late.frame ?? "") });
+    await mark(shotFile(`prs-steady-late-1440-${theme}`), [late?.rowBox]);
+    // 2b. The pill's press applies the new order.
+    await reset(); await arm();
+    let pill = null;
+    await shoot(`prs-steady-pill-1440-${theme}`, DESK, theme, async page => {
+      await open(page, DESK); const l = await land(page);
+      await visible(page.getByTestId("follow-up-prs-updates")).click(); await page.waitForTimeout(500);
+      const s = await state(page, null);
+      pill = { was: l.s.pill, pill: s.pill, top: s.order.filter(k => k.startsWith("ready|"))[0] ?? null, changed: s.order.join() !== l.s.order.join() };
+      pill.box = await rectOf(page, rowOf(page, JUMPER), 2);
+      page.keepPointer = true;
+    }, { noWide: true });
+    results.push({ shot: `prs-steady-pill-1440-${theme}`, ...pill, ok: !!pill && !!pill.was && !pill.pill && pill.top === `ready|${JUMPER}` && pill.changed });
+    await mark(shotFile(`prs-steady-pill-1440-${theme}`), [pill?.box]);
+    // 3 (touch). A phone has no hover: the rows move; a tap on the moved row within 500 ms is refused, 600 ms later it runs.
+    await reset(); await arm();
+    let touch = null;
+    await shoot(`prs-steady-refused-390-${theme}`, PHONE_W, theme, async page => {
+      await open(page, PHONE_W); const l = await land(page, { touch: true });
+      // On a phone #2205's place now holds another PR (no hover holds the list): tap the Merge now there.
+      const m = mergeOf(page, JUMPER); await m.waitFor({ timeout: 10_000 });
+      const n0 = sent.length; await m.tap(); await page.waitForTimeout(700);
+      touch = { moved: l.s.order.join() !== l.s0.order.join(), hint: (await state(page, null)).hint, batchesAfterFastTap: sent.length - n0 };
+      touch.hintBox = await textBox(page, HINT); touch.mergeBox = await rectOf(page, m);
+      await page.clock.setFixedTime(BASE + VIEW + 600);
+      const n1 = sent.length; await m.tap(); await page.waitForTimeout(800);
+      touch.batchesAfterLateTap = sent.length - n1;
+    }, { mobile: true, ws: route(sent, false) });
+    results.push({ shot: `prs-steady-refused-390-${theme}`, ...touch, ok: !!touch && touch.moved && touch.hint && touch.batchesAfterFastTap === 0 && touch.batchesAfterLateTap >= 1 });
+    await mark(shotFile(`prs-steady-refused-390-${theme}`), [touch?.hintBox, touch?.mergeBox]);
+    // 4. An unconfirmed merge: "Merge not confirmed: …" with Check, never Retry.
+    await reset();
+    for (const [size, vp] of [["1440", DESK], ["390", PHONE_W]]) {
+      let u = null;
+      await shoot(`prs-steady-unconfirmed-${size}-${theme}`, vp, theme, async page => {
+        await open(page, vp);
+        const row = rowOf(page, UNDER);
+        await visible(row.getByText(/Merge not confirmed:/)).waitFor({ timeout: 20_000 }).catch(() => {});
+        const t = await row.innerText();
+        u = { line: (/Merge not confirmed:[^\n]*/.exec(t) ?? [null])[0], check: await row.getByRole("button", { name: /^Check$/ }).filter({ visible: true }).count(), retry: await row.getByRole("button", { name: /^Retry$/ }).filter({ visible: true }).count() };
+        u.box = await rectOf(page, row, 2);
+      }, { noWide: true, ws: route([], true), ...(size === "390" ? { mobile: true } : {}) });
+      results.push({ shot: `prs-steady-unconfirmed-${size}-${theme}`, ...u, ok: !!u?.line && u.check >= 1 && u.retry === 0 });
+      await mark(shotFile(`prs-steady-unconfirmed-${size}-${theme}`), [u?.box]);
+    }
+  }
+  PRS_STEADY.gate?.open(); PRS_STEADY = { resort: false, gate: null };
+  await fs.writeFile(join(out, before ? "prs-steady-before.json" : "prs-steady.json"), JSON.stringify(results, null, 2));
+  const bad = results.filter(r => !r.ok);
+  if (bad.length) fail(`prs-steady: ${JSON.stringify(bad)}`);
+}
 /**
  * prs-links (invariants 421, 422): the page's repository filter and a review bot's image links, at 1440, 2560 and the
  * phone, light and dark. The filter: a click opens a menu listing All repositories and each repository, the list stays
@@ -18452,7 +18699,7 @@ try {
   await writePrImages(join(root, "pr-images"));
   await fs.writeFile(join(home, "gh-fixture.json"), JSON.stringify({ ...pulls(), ...(only.includes("pr-scale") ? prScalePulls() : {}), ...(only.includes("pr-stats-settings") ? { _statsSearch: 1840 } : {}), ...(only.includes("prs-undo") ? prsUndoPulls() : {}), ...(only.includes("prs-send-fix") ? prsSendFixPulls() : {}), ...(only.includes("pr-hover") ? prHoverPulls() : {}) }));
   if (only.includes("pr-stats-settings")) await seedPrStatsSettings(join(home, "plugin-data", "follow-up"));
-  if (only.includes("pr-stats") || only.includes("pr-stats-header") || only.includes("prs") || only.includes("prs-keys") || only.includes("prs-menu") || only.includes("prs-sections") || only.includes("prs-undo") || only.includes("prs-send-fix") || only.includes("prs-markdown") || only.includes("prs-images") || only.includes("prs-links") || only.includes("prs-design") || only.includes("prs-pane-list") || only.includes("prs-polish") || only.includes("prs-facts") || only.includes("prs-review")) await seedPrStats(join(home, "plugin-data", "follow-up"));
+  if (only.includes("pr-stats") || only.includes("pr-stats-header") || only.includes("prs") || only.includes("prs-keys") || only.includes("prs-menu") || only.includes("prs-sections") || only.includes("prs-undo") || only.includes("prs-send-fix") || only.includes("prs-markdown") || only.includes("prs-images") || only.includes("prs-links") || only.includes("prs-design") || only.includes("prs-steady") || only.includes("prs-pane-list") || only.includes("prs-polish") || only.includes("prs-facts") || only.includes("prs-review")) await seedPrStats(join(home, "plugin-data", "follow-up"));
   if (!variant || variant.gh) { await fs.writeFile(join(bin, "gh"), fakeGh(join(home, "gh-fixture.json"))); await fs.chmod(join(bin, "gh"), 0o700); }
   // Stand-ins Paseo finds on PATH (it only checks the binary resolves): never the host's real CLI, and they never run a model.
   for (const id of (variant?.providers ?? []).filter(p => p === "claude" || p === "codex")) { await fs.writeFile(join(bin, id), id === "codex" && variant.codexTrust ? codexHooksStandIn(variant.codexTrust) : `#!/bin/sh\ncase "$1" in --version|-v) echo "${id} 1.0.0 (stand-in)"; exit 0;; esac\nexec cat >/dev/null\n`); await fs.chmod(join(bin, id), 0o700); }
@@ -18470,7 +18717,7 @@ try {
     // overseer-setup: the day's GitHub read (review-requested:@me, as the active account) answers, with nothing asked.
     ...(only.includes("overseer-setup") ? { active: "fixture-example", handle: ({ path }) => path.startsWith("search/issues") ? { status: 200, body: { total_count: 0, items: [] } } : path === "user" ? { status: 200, body: { login: "alice-example" } } : null } : {}),
     ...(only.includes("prs-instant") ? { handle: prsSlowHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
-    ...(only.includes("prs") || only.includes("pr-stats-header") || only.includes("prs-keys") || only.includes("prs-menu") || only.includes("prs-sections") || only.includes("prs-undo") || only.includes("prs-send-fix") || only.includes("prs-markdown") || only.includes("prs-images") || only.includes("prs-links") || only.includes("prs-design") || only.includes("prs-pane-list") || only.includes("prs-polish") || only.includes("prs-facts") || only.includes("prs-review") || only.includes("prs-reviewers") || only.includes("prs-gitlab") || only.includes("pr-sheet-detail") || only.includes("prs-limit") || only.includes("prs-files-tree") || only.includes("pr-hover") ? { handle: prsHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}) });
+    ...(only.includes("prs") || only.includes("pr-stats-header") || only.includes("prs-keys") || only.includes("prs-menu") || only.includes("prs-sections") || only.includes("prs-undo") || only.includes("prs-send-fix") || only.includes("prs-markdown") || only.includes("prs-images") || only.includes("prs-links") || only.includes("prs-design") || only.includes("prs-steady") || only.includes("prs-pane-list") || only.includes("prs-polish") || only.includes("prs-facts") || only.includes("prs-review") || only.includes("prs-reviewers") || only.includes("prs-gitlab") || only.includes("pr-sheet-detail") || only.includes("prs-limit") || only.includes("prs-files-tree") || only.includes("pr-hover") ? { handle: only.includes("prs-steady") ? prsSteadyHandle : prsHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}) });
   if (variant?.gh) await fs.writeFile(join(root, "gh-auth"), `#!/bin/sh\n[ "$1" = auth ] && [ "$2" = token ] && echo fixture-token-example && exit 0\nexit 1\n`);
   // No mcpproxy for a stranger: harnessEnv's stub, which exits like a missing tool. overseer-setup: a teammate's host,
   // where mcpproxy isn't installed at all (ENOENT, below), so the agent reader is the host and the invite shows.
