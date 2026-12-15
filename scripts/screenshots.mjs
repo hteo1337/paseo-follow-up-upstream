@@ -14943,7 +14943,9 @@ async function prsDesignShots({ shoot, call }) {
  */
 let PRS_STEADY = { resort: false, gate: null };
 async function prsSteadyHandle(req) {
-  if (PRS_STEADY.gate && req.path === "graphql" && isPageSearch(req.body?.query ?? "")) await PRS_STEADY.gate.promise;
+  if (req.path === "graphql" && isPageSearch(req.body?.query ?? "")) {
+    if (PRS_STEADY.gate) await PRS_STEADY.gate.promise;
+  }
   return prsHandle(req);
 }
 async function prsSteadyShots({ shoot, call }) {
@@ -14999,8 +15001,11 @@ async function prsSteadyShots({ shoot, call }) {
   const rectOf = async (page, loc, pad = 4) => { const b = await loc.boundingBox().catch(() => null); if (!b) return null; const d = await page.evaluate(() => devicePixelRatio); return [b.x - pad, b.y - pad, b.width + 2 * pad, b.height + 2 * pad].map(n => Math.max(0, Math.round(n * d))); };
   const textBox = (page, re) => rectOf(page, visible(page.getByText(re)));
   const mark = async (file, boxes) => {
-    const bs = boxes.filter(Boolean);
-    if (!bs.length || !existsSync(file)) return null;
+    if (!existsSync(file)) return null;
+    // Boxes are clamped to the frame (the shot is the window; a row past it is cut at its edge).
+    const head = await fs.readFile(file); const W = head.readUInt32BE(16), H = head.readUInt32BE(20);
+    const bs = boxes.filter(Boolean).map(([x, y, w, h]) => { const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(W - 1, x + w), y1 = Math.min(H - 1, y + h); return x1 - x0 > 4 && y1 - y0 > 4 ? [x0, y0, x1 - x0, y1 - y0] : null; }).filter(Boolean);
+    if (!bs.length) return null;
     const outFile = file.replace(/\.png$/, "-marked.png");
     await exec(process.execPath, [HIGHLIGHT, file, ...bs.flatMap(b => ["--box", b.join(",")]), "-o", outFile]);
     return outFile;
@@ -15018,7 +15023,7 @@ async function prsSteadyShots({ shoot, call }) {
     await page.waitForTimeout(300);
     const s0 = await state(page, at); const boxes = { merge: await rectOf(page, m) };
     const strip = [];
-    if (o.strip) { const f = join(frames, `${o.strip}-0.png`); await page.screenshot({ path: f, animations: "disabled", caret: "hide" }); strip.push({ file: f, label: "Loaded: pointer on #2205's Merge", under: s0.under, box: boxes.merge }); }
+    if (o.strip) { const f = join(frames, `${o.strip}-loaded.png`); await page.screenshot({ path: f, animations: "disabled", caret: "hide" }); strip.push({ file: f, label: "Loaded: pointer on #2205's Merge", under: s0.under, box: boxes.merge }); }
     const opened = Date.now(); PRS_STEADY.gate.open();
     let s = s0; let landed = null;
     for (const t0 = Date.now(); Date.now() - t0 < 8000; await page.waitForTimeout(25)) {
@@ -15137,12 +15142,22 @@ async function prsSteadyShots({ shoot, call }) {
       const n0 = sent.length; await m.tap(); await page.waitForTimeout(700);
       touch = { moved: l.s.order.join() !== l.s0.order.join(), hint: (await state(page, null)).hint, batchesAfterFastTap: sent.length - n0 };
       touch.hintBox = await textBox(page, HINT); touch.mergeBox = await rectOf(page, m);
-      await page.clock.setFixedTime(BASE + VIEW + 600);
-      const n1 = sent.length; await m.tap(); await page.waitForTimeout(800);
-      touch.batchesAfterLateTap = sent.length - n1;
     }, { mobile: true, ws: route(sent, false) });
-    results.push({ shot: `prs-steady-refused-390-${theme}`, ...touch, ok: !!touch && touch.moved && touch.hint && touch.batchesAfterFastTap === 0 && touch.batchesAfterLateTap >= 1 });
+    results.push({ shot: `prs-steady-refused-390-${theme}`, ...touch, ok: !!touch && touch.moved && touch.hint && touch.batchesAfterFastTap === 0 });
     await mark(shotFile(`prs-steady-refused-390-${theme}`), [touch?.hintBox, touch?.mergeBox]);
+    // The same tap once the move is 600 ms old runs.
+    await reset(); await arm();
+    let lateTouch = null;
+    await shoot(`prs-steady-late-390-${theme}`, PHONE_W, theme, async page => {
+      await open(page, PHONE_W); await land(page, { touch: true });
+      const m = mergeOf(page, JUMPER); await m.waitFor({ timeout: 10_000 });
+      await page.clock.setFixedTime(BASE + VIEW + 600);
+      const n0 = sent.length; await m.tap(); await page.waitForTimeout(800);
+      lateTouch = { hint: (await state(page, null)).hint, batches: sent.length - n0, frame: sent.at(-1)?.frame ?? null };
+      lateTouch.rowBox = await rectOf(page, rowOf(page, JUMPER), 2);
+    }, { mobile: true, ws: route(sent, false) });
+    results.push({ shot: `prs-steady-late-390-${theme}`, ...lateTouch, ok: !!lateTouch && !lateTouch.hint && lateTouch.batches >= 1 && /2207/.test(lateTouch.frame ?? "") });
+    await mark(shotFile(`prs-steady-late-390-${theme}`), [lateTouch?.rowBox]);
     // 4. An unconfirmed merge: "Merge not confirmed: …" with Check, never Retry.
     await reset();
     for (const [size, vp] of [["1440", DESK], ["390", PHONE_W]]) {
@@ -15151,6 +15166,7 @@ async function prsSteadyShots({ shoot, call }) {
         await open(page, vp);
         const row = rowOf(page, UNDER);
         await visible(row.getByText(/Merge not confirmed:/)).waitFor({ timeout: 20_000 }).catch(() => {});
+        await row.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(300);
         const t = await row.innerText();
         u = { line: (/Merge not confirmed:[^\n]*/.exec(t) ?? [null])[0], check: await row.getByRole("button", { name: /^Check$/ }).filter({ visible: true }).count(), retry: await row.getByRole("button", { name: /^Retry$/ }).filter({ visible: true }).count() };
         u.box = await rectOf(page, row, 2);
