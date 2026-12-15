@@ -8612,7 +8612,16 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
         let kb = null;
         if (s.keyboard) {
           const editing = await page.evaluate(() => { const a = document.activeElement; return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable); });
-          if (!editing) { await page.setViewportSize(s.size); await page.waitForTimeout(400); }
+          if (!editing) {
+            await page.setViewportSize(s.size);
+            // Let the sheet finish sliding (it can start late): the bar's rect unchanged for 1.5 s (at most 6 s).
+            let last = "", since = Date.now();
+            for (const end = Date.now() + 6000; Date.now() < end && Date.now() - since < 1500;) {
+              await page.waitForTimeout(100);
+              const r = JSON.stringify(await bar(page).boundingBox().catch(() => null));
+              if (r !== last) { last = r; since = Date.now(); }
+            }
+          }
           kb = editing ? "info: keyboard stayed up (an editable field kept focus)" : "info: keyboard went away when the mic started";
         }
         await mark(page, `follow-up-${name}`, mic);
