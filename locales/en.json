@@ -64,6 +64,18 @@
       "showUpdates": "Show {{updates}}",
       "check": "Check",
       "notConfirmed": "{{verb}} not confirmed: {{reason}}"
+    },
+    "rerun": {
+      "label": "Rerun failed checks",
+      "running": "Rerunning…",
+      "done": "Checks rerunning",
+      "onPr": "Rerun failed checks on {{pr}}"
+    },
+    "checks": {
+      "optionalTag": " · optional",
+      "inRepairs": "In repairs",
+      "addToRepairs": "Add to repairs",
+      "addToRepairsLabel": "Add {{check}} to the repairs for {{pr}}"
     }
   },
   "settings": {

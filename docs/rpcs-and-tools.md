@@ -115,7 +115,8 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `add_reviewers` | `follow.request-reviewers` | planned |
 | `merge`, `enable_merge_when_ready`, `disable_merge_when_ready` | `follow.prepare-pr-action`, `follow.confirm-pr-action` | planned |
 | `send_repairs` | `follow.send` | write |
-| `add_repair` | `follow.control` (`repairCheck`) | write. Add to repairs beside a failing optional check in the new view's PR reader (invariant 222). |
+| `add_repair` | `follow.control` (`repairCheck`) | write. Add to repairs beside a failing optional check in the new view's PR reader and the Pull requests pane (invariant 222). |
+| `rerun_checks` | `follow.rerun-checks` | planned. Rerun failed checks on tracked PRs by key, the PR sheet's and Needs you's button (invariant 476); `pr_batch` `rerun_checks` is the Pull requests page's. |
 | `set_auto_send`, `clear_hold`, `retry_batch` | `follow.control` | write. `set_auto_send` with `task` is the task sheet's Auto-send switch (`taskAuto`); `retry_batch` with `task` is a capped task's Retry (`retryTask`). |
 | `snooze_workspace` | `follow.control` (`snooze`) | planned; Later and Bring back now on a workspace-only Needs-you row |
 | `make_main_agent` | `follow.control` (`mainAgentId`) | planned; claim rules in `checkMainClaim` |
@@ -339,7 +340,7 @@ every 5 s until it works, from a 10 s cache in the worker; never on Home or a ti
 | --- | --- |
 | Home, the workspace view (side panel, tab), pill | `follow.agent-titles` (every agent's `[id, title, workspaceId]` for search, and `active`, each workspace's newest agent activity for Display's Active filter, from the worker's directory; exempt in `PARITY`: agents list agents with Paseo's `list_agents`), `follow.list`, `follow.get`, `follow.activity` (the Activity card's pages, `shared/history.ts`), `follow.control`, `follow.send`, `follow.recover`, `follow.refresh`, `follow.answer-question`, `follow.dismiss`, `follow.alert-act`, `follow.workspace-spec`, `follow.set-task-trigger`, `follow.waive-task`, `follow.workspace-about`, `follow.rename-status`, `follow.rename-workspace`, `follow.priorities`, `follow.usage`, `follow.rank-status`, `follow.rank-now` |
 | Needs-you inbox and brief card | `follow.inbox-list`, `follow.inbox-act`, `follow.inbox-brief`, `follow.brief-action` |
-| PR sheet | `follow.pr-control-status`, `follow.prepare-pr-action`, `follow.confirm-pr-action`, `follow.check-pr-action`, `follow.request-reviewers`, `follow.browser-status` |
+| PR sheet | `follow.pr-control-status`, `follow.prepare-pr-action`, `follow.confirm-pr-action`, `follow.check-pr-action`, `follow.request-reviewers`, `follow.rerun-checks`, `follow.browser-status` |
 | Assistant card | `follow.overseer-status`, `follow.overseer-start`, `follow.overseer-restart`, `follow.overseer-ask` |
 | Every field whose words reach an agent (pasted images) | `follow.image-support` (asked once per recipient when the first image is added: "<Provider> can't take images; remove them to send."), and `images` on `follow.dispatch`, `follow.overseer-ask`, `follow.context-ask`, `follow.answer-question` and `follow.brief-action` |
 | Images in agent text (every RichText) | `follow.attachment-image` (read-only: `{ src }`, an image Paseo attached to a message: only a file directly in a `paseo-attachments[-x]` folder (or its `user-<uid>/` folder) of the host's temp dir, symlinks resolved, an image by its extension and bytes, at most 5 MB; returns `{ mimeType, data }`, refuses anything else; [client.md](client.md#images-in-agent-text)) |

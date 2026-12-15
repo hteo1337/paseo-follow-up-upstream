@@ -49,6 +49,8 @@ import { boundReply } from "./bounded-reply";
 import { dispatchInputSchema } from "../shared/dispatch";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
 import { prKeySchema, fullRefOf } from "../shared/forge";
+import { rerunBlock } from "../shared/rerun-checks";
+import type { RerunTarget } from "./pr-actions";
 import { buildInbox, type PrInboxView } from "../shared/pr-inbox";
 import { sendWords } from "../shared/pr-menu";
 
@@ -76,14 +78,14 @@ export function rowPrs(state: State, r: InboxRow, now: number): PrLink[] {
   return [...out.values()];
 }
 
-export const AGENT_TOOLS = ["make_main_agent", "list_prs", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "send_repairs", "set_auto_send", "clear_hold", "retry_batch", "add_repair", "track", "inbox_list", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "workspace_about", "agent_settings", "brief_settings", "set_brief_settings", "brief_plan", "set_brief_plan", "brief_chat_search", "brief_sources", "set_brief_sources", "compass", "compass_find", "set_compass", "read_compass", "compass_note", "why_suggested", "follow_settings", "set_follow_settings", "set_report_destination", "project_settings", "set_project_tracking", "pr_workflow", "set_pr_workflow", "pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections", "pr_stats", "pr_stats_settings", "set_pr_stats", "reviewer_settings", "reviewer_suggestions", "save_reviewers", "set_agent_setting", "set_wait_for_jobs", "set_outside_runs", "features", "set_feature", "onboarding_status", "onboarding_checks", "set_onboarding", "priorities", "rank_status", "rerank_priorities", "usage", "overseer_status", "overseer_start", "overseer_restart", "overseer_ask", "inbox_brief", "brief_action", "queue_list", "queue_action", "inbox_act", "answer_question", "dismiss_question", "dismiss_item", "run_recovery", "refresh", "set_workspace_spec", "set_task_trigger", "waive_task", "pr_controls", "browser_status", "send_to_paseo_status", "set_up_send_to_paseo", "alert_action", "trust_bypass_status", "release_notes", "link_items", "set_linked_items", "updates_status", "check_updates", "set_updates", "install_update", "display_settings", "set_display", "question_settings", "set_question_mode", "retry_move", "report_issue", "report_send", "ai_rename", "pin_workspace", "catch_up_deck", "daily_brief", "daily_message", "regenerate_day", "sources_scan", "source_test", "source_connect", "source_sign_in", "context_requests", "ask_context", "question_action", "dispatch", "linear_queue", "sweep_queue", "dispatch_sources", "dispatch_records", "dispatch_undo", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "workspace_cards", "card_action", "usage_stats", "activity", "retry_job", "pr_send_to_agent", "mark_important"] as const;
+export const AGENT_TOOLS = ["make_main_agent", "list_prs", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "send_repairs", "set_auto_send", "clear_hold", "retry_batch", "add_repair", "rerun_checks", "track", "inbox_list", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "workspace_about", "agent_settings", "brief_settings", "set_brief_settings", "brief_plan", "set_brief_plan", "brief_chat_search", "brief_sources", "set_brief_sources", "compass", "compass_find", "set_compass", "read_compass", "compass_note", "why_suggested", "follow_settings", "set_follow_settings", "set_report_destination", "project_settings", "set_project_tracking", "pr_workflow", "set_pr_workflow", "pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections", "pr_stats", "pr_stats_settings", "set_pr_stats", "reviewer_settings", "reviewer_suggestions", "save_reviewers", "set_agent_setting", "set_wait_for_jobs", "set_outside_runs", "features", "set_feature", "onboarding_status", "onboarding_checks", "set_onboarding", "priorities", "rank_status", "rerank_priorities", "usage", "overseer_status", "overseer_start", "overseer_restart", "overseer_ask", "inbox_brief", "brief_action", "queue_list", "queue_action", "inbox_act", "answer_question", "dismiss_question", "dismiss_item", "run_recovery", "refresh", "set_workspace_spec", "set_task_trigger", "waive_task", "pr_controls", "browser_status", "send_to_paseo_status", "set_up_send_to_paseo", "alert_action", "trust_bypass_status", "release_notes", "link_items", "set_linked_items", "updates_status", "check_updates", "set_updates", "install_update", "display_settings", "set_display", "question_settings", "set_question_mode", "retry_move", "report_issue", "report_send", "ai_rename", "pin_workspace", "catch_up_deck", "daily_brief", "daily_message", "regenerate_day", "sources_scan", "source_test", "source_connect", "source_sign_in", "context_requests", "ask_context", "question_action", "dispatch", "linear_queue", "sweep_queue", "dispatch_sources", "dispatch_records", "dispatch_undo", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "workspace_cards", "card_action", "usage_stats", "activity", "retry_job", "pr_send_to_agent", "mark_important"] as const;
 export type AgentTool = typeof AGENT_TOOLS[number];
 /** Tools that only read. */
 export const READ_ONLY_TOOLS: readonly AgentTool[] = ["list_prs", "inbox_list", "workspace_about", "agent_settings", "display_settings", "question_settings", ...RPC_TOOLS.filter(t => t.kind === "read").map(t => t.name as AgentTool)];
 /** Tools that can't be undone from Follow-up. */
 export const DESTRUCTIVE_TOOLS: readonly AgentTool[] = ["merge"];
 /** Tools that plan first and run only with `confirm: true` and the plan's id. */
-export const PLANNED_TOOLS: readonly AgentTool[] = ["make_main_agent", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "set_display", "set_question_mode", "ai_rename", "pin_workspace", "dispatch", "pr_send_to_agent", ...RPC_TOOLS.filter(t => t.kind === "planned").map(t => t.name as AgentTool), "mark_important"];
+export const PLANNED_TOOLS: readonly AgentTool[] = ["make_main_agent", "add_reviewers", "rerun_checks", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "set_display", "set_question_mode", "ai_rename", "pin_workspace", "dispatch", "pr_send_to_agent", ...RPC_TOOLS.filter(t => t.kind === "planned").map(t => t.name as AgentTool), "mark_important"];
 /** Tools with a dry run and confirm of their own (not AgentActions' plans): report_issue (server/report-issue/). */
 export const SELF_PLANNED_TOOLS: readonly AgentTool[] = ["report_issue"];
 const RPC_TOOL = new Map<string, RpcTool>(RPC_TOOLS.map(t => [t.name, t]));
@@ -211,6 +213,9 @@ export type AgentActionDeps = {
     prepare(workspaceId: string, key: string, kind: "merge" | "enable_mwr" | "disable_mwr"): Promise<ActionPlan>;
     confirm(planId: string, scope: "target" | "downstack"): Promise<Result>;
     requestReviewers(workspaceId: string, key: string, logins?: string[]): Promise<Result>;
+    /** Rerun failed checks (invariant 476): the target from the stored snapshot, and the one run. */
+    rerunTarget?(workspaceId: string, key: string): Promise<RerunTarget>;
+    rerunChecks?(t: RerunTarget): Promise<Result>;
   };
   engine: { sendPending(workspaceId: string, batchId: string): Promise<Workspace>; activate(workspaceId: string): Promise<Workspace>; /** Re-derives the queued message inside a store write (Engine.settleTasks). */ settleTasks?(w: Workspace): void };
   inbox: {
@@ -277,6 +282,7 @@ export const TOOL_INPUT = {
   set_auto_send: z.strictObject({ workspace: id, value: z.boolean(), task: z.string().max(400).optional() }),
   clear_hold: z.strictObject({ workspace: id }),
   add_repair: z.strictObject({ workspace: id, prKey, check: z.string().trim().min(1).max(200) }),
+  rerun_checks: z.strictObject({ prs: z.array(prKey).min(1).max(SCALE.perWorkspace).optional(), ...confirm }),
   retry_batch: z.strictObject({ workspace: id, batchId: id.optional(), task: z.string().max(400).optional() }).refine(a => !!a.batchId !== !!a.task, "retry_batch: give batchId or task, not both"),
   track: z.strictObject({ workspace: id }),
   inbox_list: z.strictObject({ flagged_only: z.boolean().optional(), ...pageInput }),
@@ -367,6 +373,7 @@ export class AgentActions {
           ...(workflows ? { prWorkflow: { default: workflows.default, reviewFix: workflows.reviewFix, reviewComments: workflows.reviewComments ?? "reply", repos: workflows.repos.map(r => ({ repo: r.repo, workflow: r.effective, setting: r.setting, why: r.reason, reviewFix: r.reviewFix ?? workflows.reviewFix, reviewComments: r.reviewComments ?? workflows.reviewComments ?? "reply" })), change: "The developer changes these in Follow-up settings → Following → Shipping PRs." } } : {}) };
       }
       case "add_reviewers": return this.planReviewers(caller, args);
+      case "rerun_checks": return this.planRerun(caller, args);
       case "merge": return this.planPr(caller, tool, "merge", args);
       case "enable_merge_when_ready": return this.planPr(caller, tool, "enable_mwr", args);
       case "disable_merge_when_ready": return this.planPr(caller, tool, "disable_mwr", args);
@@ -610,6 +617,36 @@ export class AgentActions {
       return { results };
     }) : null;
     return { dryRun: true, planId, rows, next: planId ? `Show the developer this plan if they haven't approved it; then call add_reviewers with confirm=true and planId=${planId}. Blocked rows are skipped.` : "Nothing to request." };
+  }
+
+  /**
+   * Rerun failed checks (invariant 476): the dry run names each PR and what it would rerun, or why not (`rerunBlock`,
+   * the rule every surface offers the button by); the confirm runs `PrActions.rerunChecks`, the path the buttons take.
+   */
+  private async planRerun(caller: string, args: { prs?: string[] }) {
+    if (!args.prs?.length) throw new Error("rerun_checks: give prs (owner/repo#number keys from list_prs).");
+    const { rerunTarget, rerunChecks } = this.d.prActions;
+    if (!rerunTarget || !rerunChecks) throw new Error("Rerunning checks isn't available here.");
+    const state = await this.d.store.snapshot();
+    const rows = await Promise.all([...new Set(args.prs)].map(async key => {
+      try {
+        const { w, p } = this.findPr(state, key);
+        const target = await rerunTarget.call(this.d.prActions, w.id, p.key);
+        const block = rerunBlock(target);
+        return { pr: p.key, workspaceId: w.id, title: p.snapshot?.title ?? null, failed: target.failedNames, target, blockers: block ? [block] : [] };
+      } catch (error) { return { pr: key, workspaceId: null, title: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
+    }));
+    const ready = rows.filter(r => !r.blockers.length);
+    const planId = ready.length ? this.plan(caller, "rerun_checks", async () => {
+      const results = [];
+      for (const r of ready) {
+        const out = await rerunChecks.call(this.d.prActions, r.target!).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
+        await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "rerun_checks");
+        results.push({ pr: r.pr, ...out });
+      }
+      return { results };
+    }) : null;
+    return { dryRun: true, planId, rows: rows.map(({ target: _t, ...r }) => r), next: planId ? `Run only if the developer asked for it: call rerun_checks with confirm=true and planId=${planId}. Blocked rows are skipped.` : "Nothing to rerun." };
   }
 
   /** Merge and merge-when-ready: Follow-up's own action plan (plan, then confirm), with its blockers. */

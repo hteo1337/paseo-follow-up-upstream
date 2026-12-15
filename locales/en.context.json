@@ -185,6 +185,38 @@
       "text": "{{verb}} not confirmed: {{reason}}",
       "context": "Pull requests page. Line under a row whose action the forge never confirmed. {{verb}} is the action (Merge), {{reason}} what the forge said."
     },
+    "prs.rerun.label": {
+      "text": "Rerun failed checks",
+      "context": "Button and menu item: run a PR's failed CI checks again."
+    },
+    "prs.rerun.running": {
+      "text": "Rerunning…",
+      "context": "The same button while the request is going out."
+    },
+    "prs.rerun.done": {
+      "text": "Checks rerunning",
+      "context": "Shown in place of the button once the checks were asked to run again."
+    },
+    "prs.rerun.onPr": {
+      "text": "Rerun failed checks on {{pr}}",
+      "context": "Screen-reader label of the button. {{pr}} is the PR's reference, e.g. \"#12\"."
+    },
+    "prs.checks.optionalTag": {
+      "text": " · optional",
+      "context": "After a failing check's name in a PR's Checks list: the check isn't required to merge. Keep the leading space and dot."
+    },
+    "prs.checks.inRepairs": {
+      "text": "In repairs",
+      "context": "Shown in place of the Add to repairs button once the failing check is in the next message to the main agent."
+    },
+    "prs.checks.addToRepairs": {
+      "text": "Add to repairs",
+      "context": "Button beside a failing optional check: adds it to the repairs the main agent is asked to make."
+    },
+    "prs.checks.addToRepairsLabel": {
+      "text": "Add {{check}} to the repairs for {{pr}}",
+      "context": "Screen-reader label of that button. {{check}} is the check's name, {{pr}} the PR's reference, e.g. \"#12\"."
+    },
     "settings.questions.agentsAskDecisionsTheyCanTMake": {
       "text": "Agents ask decisions they can't make themselves in Follow-up, with lettered options and a recommendation. The mode tells the agent what to do until you answer, and applies to questions asked from now on. Big questions, ones that would reach outside this computer or that most of the work depends on, always wait.",
       "context": "Settings → Agents → With your agents. Help popover paragraph explaining the question modes and when an agent must wait for an answer."

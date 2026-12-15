@@ -296,6 +296,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.recover": { tools: ["run_recovery"] },
   "follow.refresh": { tools: ["refresh"] },
   "follow.request-reviewers": { tools: ["add_reviewers"] },
+  "follow.rerun-checks": { tools: ["rerun_checks"] },
   "follow.prepare-pr-action": { tools: ["merge", "enable_merge_when_ready", "disable_merge_when_ready"] },
   "follow.confirm-pr-action": { tools: ["merge", "enable_merge_when_ready", "disable_merge_when_ready"] },
   "follow.check-pr-action": { exempt: "The PR sheet polls a confirmed action's progress; the agent's confirm call returns that result itself." },

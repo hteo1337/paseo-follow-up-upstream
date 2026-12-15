@@ -1,4 +1,5 @@
 import { changeNoun, refOf } from "./forge";
+import { RERUN_LABEL } from "./rerun-checks";
 import { changesAsk, forgeActs, refuseWhy, type InboxPr, type Row } from "./pr-inbox";
 import type { RowMenuItem } from "./row-menu";
 
@@ -10,7 +11,7 @@ import type { RowMenuItem } from "./row-menu";
  * forge can't take (FORGE_ACTIONS) or a surface can't serve (Dispatch off) is left out, never shown dead. Each item's
  * ROW_ACTIONS entry names the agent tool that does the same (agent parity).
  */
-export const PR_MENU_ACTIONS = ["pr_open", "pr_copy_link", "pr_send_agent", "pr_open_workspace", "pr_auto_merge", "pr_draft", "pr_pick_reviewers"] as const;
+export const PR_MENU_ACTIONS = ["pr_open", "pr_copy_link", "pr_send_agent", "pr_open_workspace", "pr_auto_merge", "pr_draft", "pr_pick_reviewers", "pr_rerun_checks"] as const;
 export type PrMenuAction = typeof PR_MENU_ACTIONS[number];
 
 export type PrMenuInput = {
@@ -46,6 +47,8 @@ export function prRowMenu({ row, workspace, dispatch }: PrMenuInput): RowMenuIte
   ];
   if (workspace) items.push({ key: "workspace", action: "pr_open_workspace", label: "Open workspace", icon: "PanelRightOpen", arg: p.workspace });
   else if (dispatch) items.push({ key: "send", action: "pr_send_agent", label: "Send to an agent", icon: "Bot", hint: sendWords(row), arg: sendWords(row) });
+  // Rerun failed checks (invariant 476): anyone's PR with failed checks, given write access; the rule pr_batch refuses by.
+  if (refuseWhy("rerun_checks", row) === null) items.push({ key: "rerun", action: "pr_rerun_checks", label: RERUN_LABEL, icon: "RotateCcw" });
   if (!row.mine || p.state !== "OPEN") return items;
   const s = row.section;
   // A stacked child sits in its base's section but may have reviewers of its own: offer only what pr_batch takes.

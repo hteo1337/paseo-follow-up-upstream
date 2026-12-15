@@ -1,0 +1,2 @@
+- Rerun failed checks from Follow-up: on a pull request in Home and the side panel, on the Needs you card about it, and on the Pull requests page (one pull request or a selection). Agents can do it too.
+- The Pull requests page can add a failing optional check to a tracked pull request's repairs, like the workspace view.

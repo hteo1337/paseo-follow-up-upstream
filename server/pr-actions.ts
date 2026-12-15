@@ -14,6 +14,11 @@ import { allAssigned, alreadyAsked, askedFor, noteAsked, noReviewers, reviewerLa
 import { chooseMethod, GithubWriteError, ReviewRequestError } from "./github";
 import { errorText, plainError } from "../shared/errors";
 import { forgeOf, repoOfKey, refOf, sameRepo } from "../shared/forge";
+import { cacheAge } from "../shared/cache-age";
+import { RERUN_HOLD_MS, rerunBlock, rerunResultText, type RerunSubject } from "../shared/rerun-checks";
+
+/** One PR to rerun the failed checks of (invariant 476): what `rerunBlock` reads, plus its key, number and failing names. */
+export type RerunTarget = RerunSubject & { key: string; number: number; failedNames: string[] };
 
 function active(w: Workspace) {
   if (!w.enable_tracking || w.archived) throw new Error("This workspace is not actively tracked.");
@@ -35,13 +40,16 @@ export class PrActions {
   private reads = new Map<string, Promise<BrowserPr[]>>();
   private running = new Set<Promise<unknown>>();
   private reviewerRequests = new Map<string, Promise<{ state: "submitted" | "failed" | "uncertain"; result: string }>>();
+  /** Reruns in flight and the last submitted one per PR head (invariant 476): a second click shares or answers from it. */
+  private reruns = new Map<string, Promise<{ state: "submitted" | "failed" | "uncertain"; result: string }>>();
+  private rerunAt = new Map<string, { at: number; result: string }>();
   /** The repository's saved merge method (Settings), used when GitHub still allows it. */
   savedMethod: (repo: string) => MergeMethod | null = () => null;
   /** Pause between a parent's merge and its child's, while GitHub recomputes the child's mergeability. */
   settle = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
   /** Re-derives a workspace's queued tasks inside the write that records a merge (Engine.settleTasks). */
   settleTasks: (w: Workspace) => void = () => undefined;
-  constructor(private store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "requestReviewers" | "merge" | "autoMerge" | "retarget" | "offNow" | "writeOffNow" | "approve" | "unapprove" | "ready" | "removeReviewers">>, private graphite: Pick<Graphite, "merge" | "invalidate">, readonly browser: BrowserBridge, private now = Date.now, private reviewersFor: (repo: string) => ReviewerEntry[] = repo => askedFor(repo, null).reviewers) {}
+  constructor(private store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "requestReviewers" | "merge" | "autoMerge" | "retarget" | "offNow" | "writeOffNow" | "approve" | "unapprove" | "ready" | "removeReviewers" | "rerunFailed">>, private graphite: Pick<Graphite, "merge" | "invalidate">, readonly browser: BrowserBridge, private now = Date.now, private reviewersFor: (repo: string) => ReviewerEntry[] = repo => askedFor(repo, null).reviewers) {}
 
   private async fresh(workspaceId: string): Promise<Workspace> {
     const saved = findWorkspace(await this.store.snapshot(), workspaceId); active(saved);
@@ -195,6 +203,51 @@ export class PrActions {
     if (state === "submitted") noteAsked(pr.repo, reviewers.map(r => r.login), this.now(), key);
     // Who was asked, so the page's Undo takes back exactly them (invariant 372).
     return { state, result, ...(state === "submitted" ? { asked: reviewers.map(r => r.login) } : {}) };
+  }
+  /**
+   * Rerun failed checks (invariant 476, `rerun-failed-checks-is-one-action`): the one server path every surface and
+   * agent tool reaches (the PR sheet, Needs you's card and the `rerun_checks` tool through `follow.rerun-checks`, the
+   * Pull requests page and `pr_batch` through `PrInbox.act`). The rule (`rerunBlock`) is asked again here, a second
+   * click at the same head inside `RERUN_HOLD_MS` answers from the first (no second request to GitHub), and two clicks
+   * in flight share one run.
+   */
+  rerunChecks(t: RerunTarget): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string }> {
+    const at = `${t.key}@${t.head}`;
+    const pending = this.reruns.get(at);
+    if (pending) return pending;
+    const held = this.rerunAt.get(at);
+    if (held && cacheAge(this.now(), held.at) < RERUN_HOLD_MS) return Promise.resolve({ state: "submitted", result: held.result });
+    const work = this.executeRerun(t).then(out => {
+      // Only the holds still inside their window are kept, so the map stays as small as the last two minutes' clicks.
+      for (const [k, v] of this.rerunAt) if (cacheAge(this.now(), v.at) >= RERUN_HOLD_MS) this.rerunAt.delete(k);
+      if (out.state === "submitted") this.rerunAt.set(at, { at: this.now(), result: out.result });
+      return out;
+    });
+    this.reruns.set(at, work); this.running.add(work);
+    void work.finally(() => { this.reruns.delete(at); this.running.delete(work); }).catch(() => undefined);
+    return work;
+  }
+  /** A tracked PR's rerun target, from its stored snapshot: required and optional failures alike (any red check reruns). */
+  async rerunTarget(workspaceId: string, key: string): Promise<RerunTarget> {
+    const w = findWorkspace(await this.store.snapshot(), workspaceId);
+    const p = w.prs.find(x => x.key === key);
+    if (!p) throw new Error("This PR is outside the workspace's inventory.");
+    const s = p.snapshot;
+    const failedNames = [...s?.failedChecks ?? [], ...s?.otherFailedChecks ?? []];
+    return { key: p.key, repo: p.repo, number: p.number, head: s?.head ?? "", state: s?.state ?? "UNKNOWN", failed: failedNames.length, failedNames };
+  }
+  private async executeRerun(t: RerunTarget): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string }> {
+    await this.needGithub("Rerunning checks", true, t.repo);
+    const block = rerunBlock(t);
+    if (block) return { state: "failed", result: `Can't rerun checks on ${refOf(t.repo, t.number)}: ${block}.` };
+    if (!this.github.rerunFailed) return { state: "failed", result: "Rerunning checks isn't available here." };
+    try {
+      const out = await this.github.rerunFailed({ repo: t.repo, number: t.number }, t.head, t.failedNames);
+      const words = rerunResultText(t.repo, t.number, out);
+      return { state: "submitted", result: out.refused.length ? `${words} GitHub refused ${out.refused.join("; ")}.` : words };
+    } catch (error) {
+      return { state: error instanceof GithubWriteError && error.uncertain ? "uncertain" : "failed", result: error instanceof Error ? errorText(plainError(error)) : "GitHub did not confirm the rerun." };
+    }
   }
   /**
    * The Pull requests page's actions (docs/prs.md#actions-without-a-workspace, invariant 327). Where the PRs come from

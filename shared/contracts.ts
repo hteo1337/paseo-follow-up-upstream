@@ -143,6 +143,11 @@ export const preparePrActionRpc = defineRpc({ name: "follow.prepare-pr-action", 
 export const confirmPrActionRpc = defineRpc({ name: "follow.confirm-pr-action", input: z.object({ planId: idSchema, scope: z.enum(["target", "downstack"]) }), output: actionResultSchema });
 export const checkPrActionRpc = defineRpc({ name: "follow.check-pr-action", input: z.object({ workspaceId: idSchema, actionId: idSchema }), output: actionResultSchema });
 /** `reviewers` picks who to ask for this PR only (the picker); `remember` also saves them as the repository's list. */
+/**
+ * Rerun failed checks (invariant 476): a tracked PR's failed checks run again on GitHub, the same `PrActions.rerunChecks`
+ * the Pull requests page's `rerun_checks` reaches. The PR sheet, Needs you's card and the `rerun_checks` tool call it.
+ */
+export const rerunChecksRpc = defineRpc({ name: "follow.rerun-checks", input: z.object({ workspaceId: idSchema, prKey: idSchema }), output: actionResultSchema });
 export const requestReviewersRpc = defineRpc({ name: "follow.request-reviewers", input: z.object({ workspaceId: idSchema, prKey: idSchema, reviewers: z.array(reviewerEntrySchema).min(1).max(MAX_REVIEWERS).optional(), remember: z.boolean().optional() }), output: actionResultSchema });
 /**
  * `noReview`: the repositories set to No review on the repository (pr-workflow.json). `review`: everything that decides

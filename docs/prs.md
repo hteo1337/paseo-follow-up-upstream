@@ -424,6 +424,28 @@ the cold start's spawns and compares).
 - **Agents** use `merge`, `enable_merge_when_ready` and `disable_merge_when_ready`, which plan and then confirm.
 - **Interrupted sends.** A reload mid-send marks the action `uncertain`.
 
+### Rerun failed checks
+
+One action, built once (invariant 476): the PR sheet and reader (Home's pane, the side panel), Needs you's card about a
+tracked PR with failing checks, and the Pull requests page (pane, row menu, batch bar) all offer **Rerun failed
+checks**, by one rule (`rerunBlock`, `shared/rerun-checks.ts`) and through one server path (`PrActions.rerunChecks`).
+Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page), each a dry run, then a confirm.
+
+- **What it sends GitHub** (`Github.rerunFailed`): one read of the head commit's latest check runs, then
+  `actions/runs/{id}/rerun-failed-jobs` once per failed GitHub Actions run (only its failed jobs run again) and
+  `check-suites/{id}/rerequest` once per other app's failed suite. A failed commit status can't be rerun from GitHub's
+  API; the result names it. All of it is counted under "Merges, reviews and other actions" at the caller's priority.
+- **Double clicks:** a click in flight is shared, and a second one at the same head within two minutes answers from
+  the first without asking GitHub again. After a rerun, the button reads "Checks rerunning" until the PR's head or its
+  failing checks change; the next read shows the checks running.
+- **On Needs you's cards:** a card that names a PR offers it for that PR; one that names none (a repair batch's "Send
+  1 repair", a brief like "1 repair ready") offers it beside Send only while exactly one open PR in the workspace has
+  failing checks (`onlyFailingPr`, `client/check-actions.tsx`), so it never guesses between two.
+- **Not offered:** a closed PR, one whose checks pass, a head Follow-up hasn't read, a repository the developer can't
+  write to (the page knows from its read), and GitLab merge requests (pipelines aren't retried yet).
+- **Add to repairs on the page:** the pane lists a tracked PR's failing optional checks (not required to merge) with
+  Add to repairs beside each, the same `follow.control` write as the workspace sheet (invariant 222).
+
 ## The Pull requests page
 
 Since 2.8 Follow-up has a page of its own for pull requests: screen `prs`, opened from its sidebar row ("Follow-up: Pull requests",

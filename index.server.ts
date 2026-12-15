@@ -1512,6 +1512,14 @@ export default function contribute(server: PluginServerContext) {
     if (reviewers && remember) await reviewerStore.save(repoOfKey(prKey), reviewers);
     const result = await actions.requestReviewers(workspaceId, prKey, reviewers?.map(r => r.login)); void engine.nudge(workspaceId); return result;
   });
+  // Rerun failed checks (invariant 476): the one server path, from the tracked PR's stored snapshot.
+  handle(rpc.rerunChecksRpc, async ({ workspaceId, prKey }) => {
+    await githubFirst("Rerunning checks", repoOfKey(prKey)); await requireReady();
+    const result = await actions.rerunChecks(await actions.rerunTarget(workspaceId, prKey));
+    // The next pass reads its checks at the running cadence (they're queued on GitHub now).
+    if (result.state === "submitted") void engine.nudge(workspaceId);
+    return result;
+  });
   const reviewerSettings = async () => {
     const config = await reviewerStore.read();
     const seen = new Set(Object.keys(config.repos));
@@ -1621,6 +1629,14 @@ export default function contribute(server: PluginServerContext) {
     workspaceTitle: async id => (await store.snapshot()).workspaces.find(w => w.id === id)?.title ?? null,
     // Send fix (invariant 397): the tracked PR's queued repair, and the send Send now and send_repairs make.
     repairOf: async (workspaceId, key) => { const w = (await store.snapshot()).workspaces.find(x => x.id === workspaceId); return w ? repairOf(w, key) : null; },
+    // Add to repairs from the pane (invariant 222): the tracked PR's failing optional checks and the ones already added.
+    optionalChecks: async (workspaceId, key) => {
+      const p = (await store.snapshot()).workspaces.find(x => x.id === workspaceId)?.prs.find(x => x.key === key);
+      const failed = p?.snapshot?.state === "OPEN" ? (p.snapshot.otherFailedChecks ?? []).slice(0, 50) : [];
+      return failed.length ? { failed, added: (p!.repairChecks ?? []).filter(c => failed.includes(c)) } : null;
+    },
+    // Rerun failed checks (invariant 476): the page's row, pane, batch bar and pr_batch reach the same action.
+    rerunChecks: t => actions.rerunChecks(t),
     sendFix: async workspaceId => {
       await requireReady();
       const w = findWorkspace(await store.snapshot(), workspaceId);

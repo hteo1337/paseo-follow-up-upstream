@@ -6,20 +6,22 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRS_KEY } from "./prs-entry";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, Segmented, SubmitScope, type Segment, Switch, text, focusRing, type Theme } from "./kit";
+import { useText } from "./i18n";
 import { isLight, mergedColor, withAlpha, type Colors } from "./theme";
 import { usePagedList } from "./paged-list";
 import { ReviewerPicker } from "./reviewers";
 import { RichText } from "./rich-text";
 import { PrImagesContext } from "./text-image";
 import { ReviewBodyView, ReviewDescription } from "./pr-review";
-import { changeNoun, forgeOf, parsePrKey } from "../shared/forge";
+import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
+import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
 import { Field } from "./field";
 import { useKept } from "./kept";
 import { useAvatar } from "./face";
 import {
   age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, hangingIndent, PATCH_LINES,
-  canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts,
+  canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
   type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
   type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
   issueStateWord, issueTone, limitLine, mergeWhenReadyShown, reviewerStateWord,
@@ -618,6 +620,18 @@ export const toneInk = (c: Colors, t: Tone) => t === "danger" ? c.statusDanger :
 /** Amber text on a light page needs a darker ink to read (DESIGN.md's readable rule). */
 export const warnInk = (c: Colors) => isLight(c) ? "#a15c00" : c.statusWarning;
 
+/**
+ * Rerun failed checks on the Pull requests page (invariant 476): one click beside the pane head's "N checks failed",
+ * the page's own pr_batch action and the same server path as every surface's. Null when the rule refuses it.
+ */
+export function PaneRerun({ theme, compact, row, outcome, act }: { theme: Theme; compact: boolean; row: Row; outcome: { action: string; phase: string } | undefined; act: (action: "rerun_checks", keys: string[]) => void }) {
+  const tr = useText();
+  if (refuseWhy("rerun_checks", row) !== null) return null;
+  const mine = outcome?.action === "rerun_checks" ? outcome.phase : null;
+  return <SmallButton theme={theme} compact={compact} title={tr(mine === "running" ? "prs.rerun.running" : mine === "done" ? "prs.rerun.done" : "prs.rerun.label")}
+    icon={mine === "done" ? "Check" : "RotateCcw"} spinning={mine === "running"} disabled={mine === "running" || mine === "done"} onPress={() => act("rerun_checks", [row.key])} />;
+}
+
 export function SmallButton({ theme, compact, title, onPress, kind = "secondary", icon, spinning, disabled }: { theme: Theme; compact: boolean; title: string; onPress: () => void; kind?: "primary" | "secondary"; icon?: string; spinning?: boolean; disabled?: boolean }) {
   const c = theme.colors;
   const primary = kind === "primary";
@@ -707,7 +721,7 @@ function People({ theme, repo, people, t }: { theme: Theme; repo: string | null;
 
 /** Checks: the bar, the failed ones by name, and View all (every check in place from the pane's read, else the forge's tab). */
 function ChecksFacts({ ctx, row, detail, compact }: { ctx: FactsCtx; row: Row; detail: PrDetail | undefined; compact: boolean }) {
-  const { theme } = ctx; const c = theme.colors; const t = text(c, compact);
+  const { theme } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
   const p = row.pr; const ck = p.checks;
   const total = Math.max(1, ck.passed + ck.failed + ck.running);
   const [all, setAll] = useKept(`prs:${row.key}:checks-all`, false);
@@ -723,6 +737,12 @@ function ChecksFacts({ ctx, row, detail, compact }: { ctx: FactsCtx; row: Row; d
       <View style={{ flex: ck.passed / total, backgroundColor: c.statusSuccess }} /><View style={{ flex: ck.failed / total, backgroundColor: c.statusDanger }} /><View style={{ flex: ck.running / total, backgroundColor: withAlpha(c.foregroundMuted, 0.5) }} />
     </View>
     <Text style={t.meta}>{checksWords(ck)}</Text>
+    {/* Each failing optional check of a tracked PR with Add to repairs (invariant 222), as on the workspace sheet. */}
+    {!ctx.readOnly && p.workspace && p.optionalChecks?.failed.map(check => <View key={check} style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <Icon name="CircleX" size={13} color={warnInk(c)} />
+      <Text style={[t.meta, { flex: 1, minWidth: 140, color: c.foreground }]}>{check}<Text style={{ color: c.foregroundMuted }}>{tr("prs.checks.optionalTag")}</Text></Text>
+      <AddCheckToRepairs workspaceId={p.workspace!} prKey={row.key} prRef={refOf(p.repo, p.number)} check={check} added={p.optionalChecks!.added.includes(check)} theme={theme} compact={compact} />
+    </View>)}
     {all && listed && <View accessibilityLabel="Every check" style={{ gap: 2 }}>
       {paged.shown.map((k, i) => <Pressable key={`${k.name}-${(paged.info?.from ?? 0) + i}`} accessibilityRole={k.url ? "link" : undefined} disabled={!k.url} onPress={() => k.url && ctx.openLink(k.url)}
         accessibilityLabel={`${k.name}, ${k.state}`}

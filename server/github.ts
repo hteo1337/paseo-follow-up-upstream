@@ -13,6 +13,7 @@ import { githubSetup, type GithubSetup } from "./github-setup";
 import { githubOffText, type GithubOff } from "../shared/github-setup";
 import { splitReviewers, TEAM_SLUG, USER_LOGIN } from "../shared/reviewers";
 import { forgeOf } from "../shared/forge";
+import { RERUN_CONCLUSIONS } from "../shared/rerun-checks";
 import type { Gitlab } from "./gitlab";
 const exec = promisify(execFile);
 type Node = Record<string, any>;
@@ -309,6 +310,37 @@ export class Github {
     if (!reviewers.length || reviewers.some(login => !USER_LOGIN.test(login) && !TEAM_SLUG.test(login))) throw new Error("No eligible reviewers selected.");
     const { users, teams } = splitReviewers(reviewers);
     return this.write(["api", "--method", "DELETE", `repos/${pr.repo}/pulls/${pr.number}/requested_reviewers`, ...users.flatMap(login => ["-f", `reviewers[]=${login}`]), ...teams.flatMap(slug => ["-f", `team_reviewers[]=${slug}`])], pr.repo, "GitHub did not confirm removing the review request. Check state before trying again.");
+  }
+  /**
+   * Rerun failed checks on one commit (invariant 476): one read of the commit's latest check runs, then GitHub Actions'
+   * rerun-failed-jobs once per failed workflow run and a check-suite rerequest once per other app's failed suite. A
+   * commit status (the old statuses API) has no rerun on GitHub, so its names come back for the caller to say so. Every
+   * request is counted under PR actions at the caller's priority (invariant 439): a click stays a click.
+   */
+  async rerunFailed(pr: Pick<Pr, "repo" | "number">, head: string, failedNames: readonly string[] = []): Promise<{ reran: string[]; external: string[]; statuses: string[]; refused: string[] }> {
+    if (forgeOf(pr.repo) === "gitlab") throw new Error("Follow-up can't rerun GitLab pipelines yet.");
+    if (!/^[0-9a-f]{7,64}$/i.test(head)) throw new Error("This PR's latest commit isn't read yet. Refresh first.");
+    type Run = { name?: string; status?: string; conclusion?: string | null; details_url?: string | null; app?: { slug?: string } | null; check_suite?: { id?: number } | null };
+    const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/commits/${head}/check-runs?filter=latest&per_page=100`)) as { check_runs?: Run[] };
+    const failed = (read.check_runs ?? []).filter(r => r.status === "completed" && RERUN_CONCLUSIONS.has(r.conclusion ?? ""));
+    const runs = new Map<string, string[]>(); const suites = new Map<number, string[]>();
+    for (const r of failed) {
+      const name = r.name ?? "check";
+      const run = r.app?.slug === "github-actions" ? /\/actions\/runs\/(\d+)/.exec(r.details_url ?? "")?.[1] : undefined;
+      if (run) runs.set(run, [...runs.get(run) ?? [], name]);
+      else if (r.check_suite?.id) suites.set(r.check_suite.id, [...suites.get(r.check_suite.id) ?? [], name]);
+    }
+    const reran: string[] = []; const external: string[] = []; const refused: string[] = [];
+    const post = async (path: string, names: string[], into: string[]) => {
+      try { await this.run(["api", "--method", "POST", path], pr.repo); into.push(...names); }
+      catch (error) { const e = writeError(error, "GitHub did not confirm the rerun."); if (!e.uncertain) refused.push(`${names.join(", ")} (${e.message.replace(/^GitHub refused it: /, "")})`); else throw e; }
+    };
+    for (const [id, names] of runs) await post(`repos/${pr.repo}/actions/runs/${id}/rerun-failed-jobs`, names, reran);
+    for (const [id, names] of suites) await post(`repos/${pr.repo}/check-suites/${id}/rerequest`, names, external);
+    const runNames = new Set(failed.map(r => r.name ?? "check"));
+    const statuses = failedNames.filter(n => !runNames.has(n));
+    if (!reran.length && !external.length && refused.length) throw new GithubWriteError(`GitHub refused the rerun: ${refused.join("; ")}`, false);
+    return { reran, external, statuses, refused };
   }
   /** Point a stacked PR at a new base after its parent merged, when GitHub (or GitLab) didn't already. */
   async retarget(pr: Pick<Pr, "repo" | "number">, base: string): Promise<void> {

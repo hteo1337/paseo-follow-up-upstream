@@ -2,6 +2,7 @@ import { allQuestions } from "../shared/outside-run";
 import { PagedRows } from "./paged-list";
 import { LinkWorkspaceProvider, openLinkQuietly } from "./open-link";
 import { SendButton } from "./send-control";
+import { onlyFailingPr, RerunChecksButton } from "./check-actions";
 import { FINISH_ASK } from "../shared/status";
 import { sendOutcome } from "../shared/sending";
 import { View, type StyleProp, type ViewStyle } from "react-native";
@@ -169,8 +170,15 @@ export function NeedsYouList({ workspace: w, theme, compact, actions, now = Date
       accessibilityLabel={item.title} loading={running} disabled={busy || running || !left.length} onPress={() => { for (const v of left) v.run(); actions.after?.(); }} />;
   };
   // A second, quieter action after the primary and its PR link, so the link never wraps onto a line of its own.
+  // A repair for failing checks: Rerun failed checks beside Send (invariant 476), when one PR's checks fail.
+  const failing = onlyFailingPr(w.prs);
   const secondary = (item: NeedItem) => item.kind === "person"
     ? <Button theme={theme} compact={compact} kind="ghost" icon="RotateCcw" title={compact ? "Hand back" : "Hand back to agent"} accessibilityLabel={`Hand it back to ${agentName(w)}: ${item.title}`} loading={retryTask.isPending} disabled={busy} onPress={() => retryTask.mutate(item.taskKey)} />
+    : item.kind === "send" && failing ? (compact
+      // Phones: Send and Rerun don't fit one line at 390, so Rerun takes its own line, pulled left by the ghost
+      // button's padding so its icon lines up with Send's edge. Desktop keeps it beside Send.
+      ? <View style={{ flexBasis: "100%", flexDirection: "row" }}><View style={{ marginLeft: -14 }}><RerunChecksButton workspaceId={w.id} pr={failing} theme={theme} compact={compact} /></View></View>
+      : <RerunChecksButton workspaceId={w.id} pr={failing} theme={theme} compact={compact} />)
     : null;
   return <LinkWorkspaceProvider workspaceId={w.id}><PrLinksProvider prs={prLinksByNumber(w.prs)}><View>
     <PagedRows items={items} theme={theme} compact={compact} noun="items" row={(item, index) => {

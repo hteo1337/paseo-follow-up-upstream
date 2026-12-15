@@ -64,6 +64,7 @@ export const ROW_ACTIONS = {
   pr_open_workspace: { exempt: "Navigation: opens the workspace that owns the PR and changes nothing." },
   pr_auto_merge: { tool: "pr_batch", note: "action: \"auto_merge\" or \"auto_merge_off\"." },
   pr_draft: { tool: "pr_batch", note: "action: \"draft\"." },
+  pr_rerun_checks: { tool: "pr_batch", note: "action: \"rerun_checks\" (rerun_checks does the same for a tracked PR by its key)." },
   pr_pick_reviewers: { tool: "pr_batch", note: "action: \"add_reviewers\" with reviewers: the logins picked." },
   // A Pull requests section card's gear (shared/pr-sections.ts, invariant 375): each sends the whole new sections value.
   section_sort: { tool: "set_pr_sections", note: "prefs[<section id>].sort." },

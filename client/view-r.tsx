@@ -46,6 +46,7 @@ import { followUpObligations } from "../shared/follow-up";
 import { workspaceNow, lowerLead } from "../shared/now";
 import { ChipLine, useRowChipActions, type ChipRow } from "./row-chips";
 import { SendButton } from "./send-control";
+import { onlyFailingPr, RerunChecksButton } from "./check-actions";
 import type { RowChip, RowChips } from "../shared/row-chips";
 import { CHIP_SLOP_DOWN } from "../shared/row-chips";
 import { linkedQuestion } from "../shared/task-status";
@@ -822,7 +823,7 @@ function Reader(props: ReaderProps) {
         const l = needLook({ kind: "item", item: n });
         // Its Send is here (invariant 317): the Messages strip below leaves a send that waits on you to Needs you.
         body = <>{head(l.icon, headlineColor(l.tone, c), `Send ${n.what}`, needWords(n, w).line ?? undefined)}{briefWords}
-          <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 4 }}><SendButton w={w} item={n} theme={theme} compact={compact} /></View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12, marginBottom: 4 }}><SendButton w={w} item={n} theme={theme} compact={compact} />{(() => { const failing = onlyFailingPr(w.prs); return failing && <RerunChecksButton workspaceId={w.id} pr={failing} theme={theme} compact={compact} />; })()}</View>
           <View style={{ marginHorizontal: compact ? -16 : -12 }}>{parts.messages}</View>
           {failingPrs(w).map(p => <View key={p.key} style={{ marginTop: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: c.border }}>
             <PrDetail workspace={w} prKey={p.key} intent={null} theme={theme} compact={compact} browserReady={browserReady} />

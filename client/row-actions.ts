@@ -198,7 +198,7 @@ export function runResourceAction(item: Pick<RowMenuItem, "action">, r: Resource
 /** What a Pull requests row's menu acts on (client/prs.tsx): the page's own handlers, each its button's path. */
 export type PrMenuTarget = {
   url: string; title: string; openLink: (url: string) => void; openWorkspace?: () => void;
-  /** follow.pr-batch, the path the row's buttons and pr_batch run. */ act: (action: "auto_merge" | "auto_merge_off" | "draft") => void;
+  /** follow.pr-batch, the path the row's buttons and pr_batch run. */ act: (action: "auto_merge" | "auto_merge_off" | "draft" | "rerun_checks") => void;
   /** Opens the pane on the PR with the reviewer picker showing. */ pickReviewers: () => void;
 };
 
@@ -214,6 +214,7 @@ export function runPrAction(item: Pick<RowMenuItem, "action" | "arg">, p: PrMenu
     case "pr_open_workspace": return runAction({ label: "Open workspace", run: async () => p.openWorkspace?.(), success: null });
     case "pr_auto_merge": return runAction({ label: item.arg === "auto_merge_off" ? "Turn off auto-merge" : "Auto-merge", run: async () => p.act(item.arg === "auto_merge_off" ? "auto_merge_off" : "auto_merge"), success: null });
     case "pr_draft": return runAction({ label: "Mark as draft", run: async () => p.act("draft"), success: null });
+    case "pr_rerun_checks": return runAction({ label: textNow()("prs.rerun.label"), run: async () => p.act("rerun_checks"), success: null });
     case "pr_pick_reviewers": return runAction({ label: "Pick reviewers", run: async () => p.pickReviewers(), success: null });
     default: return Promise.resolve(false);
   }
