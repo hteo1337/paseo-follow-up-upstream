@@ -629,6 +629,8 @@ export class PrInbox {
   private viewSync(c: Cache | null, seen: Record<string, number>, sections: PrSections): PrInboxView {
     for (const [k, o] of this.outcomes) if (cacheAge(this.now(), o.at) > 10 * 60_000) this.outcomes.delete(k);
     for (const [k, w] of this.writes) if (cacheAge(this.now(), w.at) > WRITE_KEEP_MS) this.writes.delete(k);
+    // A merge the forge never confirmed is settled by the read: the PR merged means it went through, never "failed".
+    for (const [k, o] of this.outcomes) if (o.action === "merge" && o.state === "uncertain" && c?.prs.some(p => prKey(p) === k && p.state === "MERGED")) this.outcomes.set(k, { ...o, state: "submitted", result: "" });
     return { prs: c?.prs ?? [], logins: c?.logins ?? [], seen, sections, customKeys: c?.customKeys ?? {}, customErrors: c?.customErrors ?? {}, at: c?.at ?? null, error: c?.error ?? null, waitUntil: c?.waitUntil ?? null, outcomes: Object.fromEntries(this.outcomes), reading: !!this.inflight };
   }
 

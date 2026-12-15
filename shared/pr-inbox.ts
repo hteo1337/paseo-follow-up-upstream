@@ -239,7 +239,8 @@ export const threadPlanSchema = z.object({
 export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 
 /** What an action on a row is doing or did (drawn on the row; rows keep their place: keepInPlace). */
-export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string };
+/** `unconfirmed`: a failed phase whose write may have gone through (the forge never answered): no Retry, a Check instead. */
+export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean };
 
 /** The row's and the pane's button once review comments are written (invariant 385): "Submit review · 2". */
 export const submitLabel = (n: number) => `Submit review · ${n}`;
