@@ -2,6 +2,20 @@
 
 What changed in each version of Follow-up, newest first. Follow-up shows "What's new" after an update that brings new release notes: the curated part of each stable release since you last looked (betas install quietly; Settings → General can turn it off), and every version's notes from Home's version line.
 
+## 2.8.1 (2026-12-15)
+
+One fix for 2.8.0.
+
+- **Merge always acts on the PR you aimed at.** Pull requests rows no longer move under your pointer, and a click on a row that just moved does nothing. An unconfirmed Graphite merge says so instead of "failed".
+
+<details><summary>All 1 change since 2.8.0</summary>
+
+### Fixes
+
+- The Pull requests page no longer moves rows under your pointer, and a click on a row that just moved does nothing, so Merge always acts on the PR you aimed at. An unconfirmed Graphite merge says so instead of "failed".
+
+</details>
+
 ## 2.8.0 (2026-12-11)
 
 A Pull requests page, GitLab merge requests, one Home for all your Paseo hosts, and the Assistant.

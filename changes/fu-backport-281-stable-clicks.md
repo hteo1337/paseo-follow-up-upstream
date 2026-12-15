@@ -1,1 +1,0 @@
-- The Pull requests page no longer moves rows under your pointer, and a click on a row that just moved does nothing, so Merge always acts on the PR you aimed at. An unconfirmed Graphite merge says so instead of "failed".
