@@ -435,6 +435,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **What it lists.** Every open PR the developer authored, reviewed, is assigned or is asked to review (themselves or a team), plus
   their PRs merged in the last 24 hours, read with one GitHub search per signed-in account (`server/pr-inbox.ts`,
   `graphqlAs`). Not only tracked workspaces' PRs: a colleague's PR waiting on the developer's review is here too.
+- **Rows hold still under the pointer** (invariant 489). The page draws the worker's last list at once and the fresh
+  search a moment later; while the pointer is over the list, that read changes no row's place (`shared/steady-rows.ts`,
+  `client/steady-rows.ts`), and a quiet "N updates" pill over the list's top, or the pointer leaving, shows the new
+  order. A press on a row that moved in the last 500 ms, or on another PR than the one under the pointer when the press
+  began, does nothing and says so. A merge Graphite never confirmed reads "Merge not confirmed" with Check, never
+  "failed" with Retry, until a read shows it merged.
 - **The pane's width** (invariant 423). The pane opens at half the page and grows to the wide pane (its facts
   column) only while the list keeps 560 px for its titles and row facts (`prPaneFraction`, `shared/split.ts`): about
   560 px in a 1440 window, 800 in a 1920 one and 1120 in a 2560 one, the same however you got there, until you drag it.
