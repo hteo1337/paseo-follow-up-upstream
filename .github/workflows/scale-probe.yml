@@ -1,72 +1,57 @@
 name: Scale probe
 
-# confirm-drift-with-a-paired-probe: a same-runner paired probe of test:scale, BASE's tree against HEAD's. Each job runs
-# test:scale on both trees on ONE runner, base then head on odd jobs and head then base on even ones, so a pair shares
-# its machine and cross-runner level (CI's pool reads ±5 MB apart on the same tree) drops out of the difference.
-# scripts/scale-probe.mjs starts it (--start, or --release-check when scale-drift is red on main) and judges it
-# (--verdict): the median head - base pair against the drift limits. Never part of a PR's checks, and its runs are
-# not ci.yml's, so scale-readings never counts them as gate readings. #850 and #875 ran the same shape by hand.
-# The title is how scale-probe.mjs finds a probe for one (base, head) again (titleOf).
-run-name: scale probe ${{ inputs.base }} vs ${{ inputs.head }}
+# planted-steps-are-caught: how often the test:scale gate (budget plus the same-runner round) catches a planted +10, +15
+# and +20 MB. Each job runs test:scale on one runner plain, +10, +15, +20 (scale-check --retain-mb), plain again.
+# scripts/scale-planted.mjs starts it (--start) and prints the catch-rate table (--verdict --run <id>). Rerun it whenever a
+# budget is re-derived; the PR that moves a budget carries the table. Never part of a PR's checks, and its runs are not
+# ci.yml's, so scale-readings never counts them as gate readings.
+# probe/planted-rederive: scale-planted.yml run through scale-probe.yml's dispatch (scale-planted.yml isn't on main yet). Not for merge.
+run-name: scale planted ${{ inputs.head }}
 on:
   workflow_dispatch:
     inputs:
       base:
-        description: "The tree to compare against (a sha or tag: the budget's tree, PEAK_PROBE_BASE)"
+        description: "unused"
         required: true
       head:
-        description: "The tree under test (a sha, usually main's head)"
+        description: "The tree whose gate to measure (a full sha)"
         required: true
 
-# Read-only token: the probe reads the repository and nothing else.
+# Read-only token: it reads the repository and nothing else.
 permissions:
   contents: read
 
-# One probe per (base, head): a second start for the same pair queues behind the first instead of spending 4 more runners.
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.base }}-${{ inputs.head }}
+  group: ${{ github.workflow }}-${{ inputs.head }}
   cancel-in-progress: false
 
 jobs:
-  pair:
+  planted:
     runs-on: ubuntu-latest
-    # Two test:scale runs (~20 min each) and two installs: twice that bounds a hung run.
-    timeout-minutes: 80
+    # Five test:scale runs (~12 min each) and an install.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
-      # Four pairs: enough for a median of the differences (#875: four pairs read +3 +3 +1 -2), and at most four runners.
       max-parallel: 4
       matrix:
         n: [1, 2, 3, 4]
-    name: pair (${{ matrix.n }})
+    name: planted (${{ matrix.n }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.base }}
-          path: base
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
           ref: ${{ inputs.head }}
-          path: head
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: (cd base && npm ci) && (cd head && npm ci)
+      - run: npm ci
       # The same CLIs as verify (ci.yml): the scale check drives a real (isolated) Paseo daemon.
       - run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
-      # A tree over its own budget still prints its scale-diag line; the probe reads the line, not the exit code.
-      - name: Paired runs
-        env:
-          N: ${{ matrix.n }}
-          # ci-measures-a-capped-young-generation: the budgets describe the worker under CI_YOUNG_CAP_MB (scale-budget.mjs).
-          # A base tree older than test:scale's --young-cap would run uncapped, so both trees get the cap here; the
-          # harness passes NODE_OPTIONS on to the daemon and so to the worker. Keep it equal to CI_YOUNG_CAP_MB.
-          NODE_OPTIONS: --max-semi-space-size=8
+      # A run over its budget still prints its scale-diag line; the table reads the line, not the exit code.
+      - name: Plain and planted runs
         run: |
-          if [ $(( N % 2 )) -eq 1 ]; then order="base head"; else order="head base"; fi
-          for t in $order; do
-            echo "PROBE-TREE $t"
-            (cd "$t" && npm run test:scale 2>&1 | grep -E 'scale-diag') || true
+          for mb in 0 10 15 20 0; do
+            echo "PLANTED-RUN $mb"
+            if [ "$mb" = 0 ]; then npm run test:scale 2>&1 | grep -E 'scale-diag|MB, budget' || true
+            else npm run test:scale -- --retain-mb "$mb" 2>&1 | grep -E 'scale-diag|MB, budget' || true; fi
           done
