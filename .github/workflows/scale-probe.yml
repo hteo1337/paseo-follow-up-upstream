@@ -31,7 +31,7 @@ jobs:
   pair:
     runs-on: ubuntu-latest
     # Two test:scale runs (~20 min each) and two installs: twice that bounds a hung run.
-    timeout-minutes: 80
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       # Four pairs: enough for a median of the differences (#875: four pairs read +3 +3 +1 -2), and at most four runners.
@@ -57,12 +57,12 @@ jobs:
       # The same CLIs as verify (ci.yml): the scale check drives a real (isolated) Paseo daemon.
       - run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
       # A tree over its own budget still prints its scale-diag line; the probe reads the line, not the exit code.
-      - name: Paired runs
-        env:
-          N: ${{ matrix.n }}
+      # probe/young-cap-readings (not for merge): four runs of head's test:scale on one runner, the second with a planted
+      # +10 MB (scale-check --retain-mb 10): fixture readings under the young-generation cap, and the planted regression.
+      - name: Capped runs
         run: |
-          if [ $(( N % 2 )) -eq 1 ]; then order="base head"; else order="head base"; fi
-          for t in $order; do
-            echo "PROBE-TREE $t"
-            (cd "$t" && npm run test:scale 2>&1 | grep -E 'scale-diag') || true
+          for t in plain retain plain plain; do
+            echo "PROBE-RUN $t"
+            if [ "$t" = retain ]; then extra="-- --retain-mb 10"; else extra=""; fi
+            (cd head && npm run test:scale $extra 2>&1 | grep -E 'scale-diag|over [0-9.]+ MB') || true
           done
