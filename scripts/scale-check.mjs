@@ -94,7 +94,7 @@ const RETAIN_MB = Number(arg("retain-mb", "0"));
 const LEAK_MB = Number(arg("leak-mb-per-min", "0"));
 const preloads = [(RETAIN_MB > 0 || LEAK_MB > 0) && `--require ${join(dirname(fileURLToPath(import.meta.url)), "scale-retain.cjs")}`];
 // The live host's allocator env (LIVE_MALLOC_ENV), whatever the caller's shell has: CI and a local run measure alike.
-const env = harnessEnv(root, { home, strip: github?.strip ?? [], set: { ...LIVE_MALLOC_ENV, ...(RETAIN_MB > 0 ? { SCALE_RETAIN_MB: String(RETAIN_MB) } : {}), ...(LEAK_MB > 0 ? { SCALE_LEAK_MB_PER_MIN: String(LEAK_MB) } : {}), ...(traceFile ? { FOLLOW_UP_REQUEST_TRACE: traceFile } : {}), ...(heapDir || cpuDir || allocDir || RETAIN_MB > 0 || LEAK_MB > 0 ? { NODE_OPTIONS: [...preloads, heapDir && `--heapsnapshot-signal=SIGUSR2 --diagnostic-dir=${heapDir}`, cpuDir && `--cpu-prof --cpu-prof-dir=${cpuDir}`, allocDir && `--require ${join(dirname(fileURLToPath(import.meta.url)), "alloc-prof.cjs")}`].filter(Boolean).join(" ") } : {}), ...(allocDir ? { FOLLOW_UP_ALLOC_PROF: allocDir, ...(process.env.FOLLOW_UP_ALLOC_PROF_WINDOWS ? { FOLLOW_UP_ALLOC_PROF_WINDOWS: process.env.FOLLOW_UP_ALLOC_PROF_WINDOWS } : {}) } : {}), ...(arg("cycles", null) ? { SCALE_GH_EPOCH: join(root, "gh-epoch") } : {}), ...(titleIndexCheck ? { CLAUDE_CONFIG_DIR: join(root, "claude") } : {}), PASEO_DAEMON_URL: counted, PASEO_RELAY_ENABLED: "false", ...(github?.env ?? {}) } });
+const env = harnessEnv(root, { home, strip: github?.strip ?? [], set: { ...LIVE_MALLOC_ENV, SCALE_BEAT_MS: "10000", ...(RETAIN_MB > 0 ? { SCALE_RETAIN_MB: String(RETAIN_MB) } : {}), ...(LEAK_MB > 0 ? { SCALE_LEAK_MB_PER_MIN: String(LEAK_MB) } : {}), ...(traceFile ? { FOLLOW_UP_REQUEST_TRACE: traceFile } : {}), ...(heapDir || cpuDir || allocDir || RETAIN_MB > 0 || LEAK_MB > 0 ? { NODE_OPTIONS: [...preloads, heapDir && `--heapsnapshot-signal=SIGUSR2 --diagnostic-dir=${heapDir}`, cpuDir && `--cpu-prof --cpu-prof-dir=${cpuDir}`, allocDir && `--require ${join(dirname(fileURLToPath(import.meta.url)), "alloc-prof.cjs")}`].filter(Boolean).join(" ") } : {}), ...(allocDir ? { FOLLOW_UP_ALLOC_PROF: allocDir, ...(process.env.FOLLOW_UP_ALLOC_PROF_WINDOWS ? { FOLLOW_UP_ALLOC_PROF_WINDOWS: process.env.FOLLOW_UP_ALLOC_PROF_WINDOWS } : {}) } : {}), ...(arg("cycles", null) ? { SCALE_GH_EPOCH: join(root, "gh-epoch") } : {}), ...(titleIndexCheck ? { CLAUDE_CONFIG_DIR: join(root, "claude") } : {}), PASEO_DAEMON_URL: counted, PASEO_RELAY_ENABLED: "false", ...(github?.env ?? {}) } });
 const cli = async (...args) => JSON.parse((await exec("paseo", ["--home", home, "--json", ...args], { env, timeout: 120_000, maxBuffer: 8 << 20 })).stdout);
 let daemon = null; let client = null;
 const start = async () => {
@@ -395,7 +395,8 @@ try {
     // Live load (--live-mix, --app-burst) reads the whole window as before: its samples are indexed by the burst.
     const phased = !mix && !burst;
     const beatPath = join(home, "plugin-data/follow-up/heartbeat.json");
-    const beatSettles = async () => (JSON.parse(await readFile(beatPath, "utf8").catch(() => "{}")).memory?.settles ?? []).map(x => x.at);
+    const idleBeats = new Map();
+    const beatSettles = async () => { const m = JSON.parse(await readFile(beatPath, "utf8").catch(() => "{}")).memory; if (m?.at) idleBeats.set(m.at, { s: Math.round((m.at - started) / 1000), rss: Math.round(m.rssMb), heap: Math.round(m.heapUsedMb), heapTotal: Math.round(m.heapTotalMb), young: m.youngMb === null || m.youngMb === undefined ? null : Math.round(m.youngMb), ext: Math.round(m.externalMb), ab: Math.round(m.arrayBuffersMb) }); return (m?.settles ?? []).map(x => x.at); };
     const sampleAts = [Date.now()]; const settleAts = new Set(phased ? await beatSettles() : []); let nextBeat = Date.now() + 5_000;
     let windowFrom = phased ? phasedWindowStart(started, [...settleAts]) : started;
     const capAt = started + IDLE_MS + IDLE_EXTRA_WINDOWS * (SETTLE_CLEAR_MS + IDLE_MS);
@@ -453,7 +454,7 @@ try {
     worker.idleInPhase = phased ? idleInPhase(worker.idleSettles, windowS) !== false && ![...settleAts].some(at => at > judgedFrom - SETTLE_CLEAR_MS && at <= ended) : null;
     worker.idleWindowS = windowS;
     // probe/idle-settle-floor: every settle of the whole idle phase with its before/after, and the phase's samples every 5 s.
-    worker.idleFloorDiag = { settles: (JSON.parse(await readFile(beatPath, "utf8").catch(() => "{}")).memory?.settles ?? []).filter(x => x.at >= started - 600_000 && x.at <= ended).map(x => ({ s: Math.round((x.at - started) / 1000), before: x.beforeMb, after: x.afterMb, forced: x.forced })), samplesMb: idleSamples.filter((_, i) => i % 10 === 0).map(Math.round), windowFromS: Math.round((judgedFrom - started) / 1000) };
+    worker.idleFloorDiag = { settles: (JSON.parse(await readFile(beatPath, "utf8").catch(() => "{}")).memory?.settles ?? []).filter(x => x.at >= started - 600_000 && x.at <= ended).map(x => ({ s: Math.round((x.at - started) / 1000), before: x.beforeMb, after: x.afterMb, forced: x.forced })), samplesMb: idleSamples.filter((_, i) => i % 10 === 0).map(Math.round), windowFromS: Math.round((judgedFrom - started) / 1000), beats: [...idleBeats.values()] };
     // The seeded Progress runs were read: an even workspace shows its run, an odd one none.
     if (progressRuns) {
       const ran = await client.invokePluginRpc("follow-up", "follow.get", { workspaceId: created[0].workspaceId }).catch(() => null);

@@ -1009,7 +1009,7 @@ export default function contribute(server: PluginServerContext) {
     if (oneHost()) prStats.tick();
     // Startup is done once the first tick is: release what it grew, then return what each later burst grows
     // (memory-returns-after-a-burst, server/memory.ts) and report the worker's memory in heartbeat.json.
-    if (!compacted) { compacted = true; compactHeap(); if (!stopped) memoryWatch = watchMemory({ heartbeatFile: join(directory, "heartbeat.json") }); }
+    if (!compacted) { compacted = true; compactHeap(); if (!stopped) memoryWatch = watchMemory({ heartbeatFile: join(directory, "heartbeat.json"), ...(process.env.SCALE_BEAT_MS ? { beatMs: Number(process.env.SCALE_BEAT_MS) } : {}) }); }
     // gitlab-host-check-is-lazy: hosts met during start-up are asked whether they are a GitLab only now (server/gitlab-hosts.ts).
     gitlabHosts.start();
     if (!stopped) timer = setTimeout(() => void loop(), TICK_MS);
