@@ -452,6 +452,8 @@ try {
     const windowS = Math.round((ended - judgedFrom) / 1000);
     worker.idleInPhase = phased ? idleInPhase(worker.idleSettles, windowS) !== false && ![...settleAts].some(at => at > judgedFrom - SETTLE_CLEAR_MS && at <= ended) : null;
     worker.idleWindowS = windowS;
+    // probe/idle-settle-floor: every settle of the whole idle phase with its before/after, and the phase's samples every 5 s.
+    worker.idleFloorDiag = { settles: (JSON.parse(await readFile(beatPath, "utf8").catch(() => "{}")).memory?.settles ?? []).filter(x => x.at >= started - 600_000 && x.at <= ended).map(x => ({ s: Math.round((x.at - started) / 1000), before: x.beforeMb, after: x.afterMb, forced: x.forced })), samplesMb: idleSamples.filter((_, i) => i % 10 === 0).map(Math.round), windowFromS: Math.round((judgedFrom - started) / 1000) };
     // The seeded Progress runs were read: an even workspace shows its run, an odd one none.
     if (progressRuns) {
       const ran = await client.invokePluginRpc("follow-up", "follow.get", { workspaceId: created[0].workspaceId }).catch(() => null);
@@ -496,7 +498,7 @@ try {
     const first = trace.coldPeakMb ?? worker.lifetimePeakRssMb; const later = [];
     for (let k = 1; k < COLD_STARTS; k++) later.push(await laterColdStart());
     worker.coldPeaks = peakVerdict([first, ...later], budget.rssMb);
-    console.log(`scale-diag ${JSON.stringify({ peakMb: worker.lifetimePeakRssMb, coldPeaksMb: worker.coldPeaks.peaksMb, judgedPeakMb: worker.coldPeaks.medianMb, idleMedianMb: worker.idleMedianRssMb, cpuPct: worker.cpuPct, idleSettles: worker.idleSettles, idleInPhase: worker.idleInPhase, idleWindows: worker.idleWindows, idleWaitS: worker.idleWaitS, idleWindowS: worker.idleWindowS, peakSplit: trace.peakSplit, heapTotalMb: trace.peakHeapTotalMb, runner: worker.runner })}`);
+    console.log(`scale-diag ${JSON.stringify({ peakMb: worker.lifetimePeakRssMb, coldPeaksMb: worker.coldPeaks.peaksMb, judgedPeakMb: worker.coldPeaks.medianMb, idleMedianMb: worker.idleMedianRssMb, cpuPct: worker.cpuPct, idleSettles: worker.idleSettles, idleInPhase: worker.idleInPhase, idleWindows: worker.idleWindows, idleWaitS: worker.idleWaitS, idleWindowS: worker.idleWindowS, idleFloorDiag: worker.idleFloorDiag, peakSplit: trace.peakSplit, heapTotalMb: trace.peakHeapTotalMb, runner: worker.runner })}`);
   }
   // The peak budget judges the cold starts' median (coldPeaks, below), start-up tick included: 2026-11-12's spike was over before idle began.
   // The idle budget judges the window's median (a GC sawtooth's one spike decides nothing); the peak is reported.
