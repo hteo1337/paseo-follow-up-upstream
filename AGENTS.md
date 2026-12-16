@@ -80,6 +80,9 @@ Paseo app (web, desktop, phone)          Paseo daemon (host)                    
 
 ## File index
 
+One section per subsystem, one file per line. A new file goes on its own line in its subsystem, next to the files it
+works with; a new subsystem gets its own section.
+
 ### Worker entry, RPC wiring, session attach, teardown
 
 - `index.server.ts`
