@@ -24,6 +24,10 @@ const stateKey = ["follow-up", "source-setup-state"];
 let openPanel: () => void = () => undefined;
 export function registerOpenOverseer(open: () => void): () => void { openPanel = open; return () => { if (openPanel === open) openPanel = () => undefined; }; }
 export const openOverseerPanel = () => openPanel();
+// The Assistant's real chat with today's panel beside it (docs/assistant-cards.md, Part 2); false where Paseo can't.
+let openChat: () => boolean = () => false;
+export function registerOpenAssistantChat(open: () => boolean): () => void { openChat = open; return () => { if (openChat === open) openChat = () => false; }; }
+export const openAssistantChat = () => openChat();
 // Setup's state moved (a start, an Apply, Build today's message): every reader reads it again. No query client needed
 // by the writers, so a surface outside one (New's dialog in its tests) can start setup too.
 const moved = new Set<() => void>();

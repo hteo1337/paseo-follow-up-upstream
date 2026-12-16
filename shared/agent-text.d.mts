@@ -53,6 +53,7 @@ export const BAND_NOTES: { team: string; coordinators: string };
 export function ownerLine(id: string, title: string): string;
 export function handoffLine(id: string, title: string, who: string, state: string, minutes: number): string;
 export const ownerDueHeader: string;
+export function loadLine(agents: number, total: number): string;
 export function rollupLine(green: readonly string[], failing: number, who: string, running: number): string;
 export function routedVerdictLine(who: string, failing: boolean): string;
 export function routedWaitLine(refs: readonly string[]): string;

@@ -1,0 +1,1 @@
+- With Follow-up on two hosts or more, Dispatch has a Host row: pick the machine the new workspace starts on. It picks where you started work last, and the Assistant can start work on another host too.

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AgentToolDefinition, AgentToolContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { actionTools, callableTools, checkArgs, compact, overseerTools, runTool, schemas, SETUP_ACTIONS, toolList, type ToolTuple } from "./mcp.mjs";
+import { actionTools, callableTools, checkArgs, compact, overseerList, runTool, schemas, SETUP_ACTIONS, toolList, type ToolTuple } from "./mcp.mjs";
 import type { Role } from "./scopes";
 import { featureOffError } from "../shared/agent-text.mjs";
 
@@ -35,7 +35,7 @@ function withOverseer(list: ToolTuple[], overseer: boolean, acting: boolean, off
   if (!overseer) return list;
   // Setup actions need the actions lease, as every action does.
   const setup = acting ? (actionTools as ToolTuple[]).filter(t => SETUP_ACTIONS.includes(t[0]) && !off.includes(t[0]) && !list.some(a => a[0] === t[0])) : [];
-  return [...list, ...overseerTools, ...setup];
+  return [...list, ...overseerList(list, off), ...setup];
 }
 
 /**

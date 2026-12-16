@@ -13,7 +13,7 @@ import { ImageAttachmentsRow } from "./image-attach";
 import { dropUnsent, keepUnsent, OVERSEER_ASK_KEY, unsent } from "./unsent-images";
 import { Pressable, Text } from "./text";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { fleetNavigation, setFleetRouter, useRoutedRpc as useRpc } from "./fleet";
+import { fleetNavigation, setFleetRouter, useRoutedRpc as useRpc, type FleetSources } from "./fleet";
 import { FleetFoot, WithFleet, type FleetView } from "./fleet-view";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { ScrollView } from "./keyboard";
@@ -108,6 +108,8 @@ export const HOME_SCREEN = "follow-up";
 
 export type HomeDeps = {
   sources: HomeSources;
+  /** Every host merged (two hosts or more), for Dispatch's Host row (invariant 505); absent with one host. */
+  fleet?: FleetSources | null;
   /** Follow-up's settings, on a category when given (the setup flow's deep links). */
   openSettings(category?: string): void;
   /** Opens the workspace view as a tab in the main area (`follow-up-view`). */
@@ -184,7 +186,7 @@ function FleetHome({ f, ...props }: PluginScreenProps & { deps: HomeDeps; onboar
   const fleetDeps = useMemo<HomeDeps>(() => {
     if (!fleet) return deps;
     const inbox = f.sources.inbox;
-    return { ...deps, sources: f.sources, openPanel: f.openView, dockSide: f.dockSide, hostLines: f.lines,
+    return { ...deps, fleet, sources: f.sources, openPanel: f.openView, dockSide: f.dockSide, hostLines: f.lines,
       hostLabel: s => (s.workspaceId ? fleet.hostLabelOf(s.workspaceId) : null) || (s.agentId ? fleet.ownerOfAgent(s.agentId)?.label || null : null),
       briefDeps: { ...deps.briefDeps, signOff: agentId => void inbox.signOff([agentId]), workspace: id => f.sources.live.get(id), openPanel: f.openView,
         row: agentId => inbox.rows().find(r => r.agentId === agentId) ?? null, noteDone: (agentId, cancel) => inbox.noteDone(agentId, cancel),
@@ -343,7 +345,7 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
   // settles it (a no-op where the home feed pushes dispatches).
   useEffect(() => onDispatchSettled(() => deps.sources.extras.refreshDispatches()), []); // eslint-disable-line react-hooks/exhaustive-deps
   const dispatchRows = <DispatchRows records={dispatches} theme={theme} compact={compact} navigation={navigation} />;
-  const newHost = dispatchOn ? <NewHost theme={theme} layout={layout} navigation={navigation} openSettings={() => deps.openSettings()} /> : null;
+  const newHost = dispatchOn ? <NewHost theme={theme} layout={layout} navigation={navigation} fleet={deps.fleet ?? null} openSettings={() => deps.openSettings()} /> : null;
   const [replyFocus, setReplyFocus] = useState(0);
   useEffect(() => {
     if (!takeOneShot("ask", params.ask)) return;
@@ -400,7 +402,7 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
   if (params.view === "activity" || params.view === "usage" || params.view === "log") return <View style={{ flex: 1 }}>
     <ActivityPage key={params.n ?? "activity"} theme={theme} compact={compact} period={params.period ?? (params.view === "log" ? "today" : undefined)}
       section={params.section ?? (params.view === "usage" ? "ai" : params.view === "log" ? "did" : undefined)}
-      deps={{ onHome: deps.openHome, openSettings: deps.openSettings, log: (since, small) => useActivityLog(deps.sources, since, theme, small, key => { setSelected(key); deps.openHome(); }, deps.openHome) }} />
+      deps={{ onHome: deps.openHome, openSettings: deps.openSettings, fleet: deps.fleet ?? null, log: (since, small) => useActivityLog(deps.sources, since, theme, small, key => { setSelected(key); deps.openHome(); }, deps.openHome) }} />
     {updateSheets}
   </View>;
   if (params.view === "queue") return <View style={{ flex: 1 }}>

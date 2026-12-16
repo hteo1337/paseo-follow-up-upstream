@@ -37,7 +37,7 @@ import type { OverseerRowState } from "./home-list";
 import type { HomeDeps } from "./home";
 import { ReplyBox } from "./reply-box";
 import { useAgentLive } from "./agent-live";
-import { SETUP_CARD_ID, SetupProvider, useSetupState, useStartSetup } from "./source-setup";
+import { openAssistantChat, SETUP_CARD_ID, SetupProvider, useSetupState, useStartSetup } from "./source-setup";
 import { SourceStrip, useLiveSources } from "./source-strip";
 
 type Nav = PluginScreenProps["navigation"];
@@ -59,13 +59,18 @@ export type OverseerPanelProps = {
    * once. False for Home's detail pane with nothing selected, where it reads only once looked at (`useSeenOnShow`).
    */
   opened?: boolean;
+  /**
+   * False beside the Assistant's real chat (docs/assistant-cards.md, Part 2): Paseo's own timeline and composer are
+   * the conversation, so the panel draws today's message and What's moving only.
+   */
+  chat?: boolean;
 };
 
 /** "Codex · GPT-6-Luna · low" → "GPT-6-Luna · low": the button already says it's the Overseer's provider change. */
 const short = (summary: string) => summary.split(" · ").slice(1).join(" · ") || summary;
 
 export function OverseerPanel(props: OverseerPanelProps) {
-  const { theme, compact, o, model, catchUp = null, onRow, focus = 0, pending = null, agentId, agentModel, restartWith, configured, deps, navigation, onBack, opened = true } = props;
+  const { theme, compact, o, model, catchUp = null, onRow, focus = 0, pending = null, agentId, agentModel, restartWith, configured, deps, navigation, onBack, opened = true, chat = true } = props;
   const c = theme.colors; const t = text(c, compact);
   const toast = useToast();
   const hostLabel = useAssistantHostLabel();
@@ -141,14 +146,18 @@ export function OverseerPanel(props: OverseerPanelProps) {
   const [selectedSource, setSelectedSource] = useState<string | null>(null);
   // The header row (invariant 472): what the Assistant can read now, on one line; it carries the one Connect.
   const rowShown = compassOn && live.loaded;
-  const openFull = agentId && navigation ? () => navigation.openAgent({ agentId }) : null;
+  // Its chat, with this panel beside it where Paseo can (openAssistantChat); never offered beside the chat itself.
+  const openFull = chat && agentId && navigation ? () => { if (!openAssistantChat()) navigation.openAgent({ agentId }); } : null;
   const restartRow = agentId && restartWith ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: compact ? "nowrap" : "wrap" }}>
     <Text numberOfLines={2} style={[t.meta, { flex: 1, minWidth: compact ? 0 : 180 }]}>{compact ? `Settings say ${short(restartWith)}` : `Running ${agentModel ?? "its first model"} · Settings say ${restartWith}`}</Text>
     <Button theme={theme} compact={compact} icon="RefreshCw" title={compact ? "Restart" : `Restart with ${short(restartWith)}`} accessibilityLabel={`Restart with ${short(restartWith)}`}
       accessibilityHint={`Starts a new Assistant on ${restartWith} and hands it the recent conversation`} loading={restarting} onPress={() => void restart()} />
   </View> : null;
-  const header = <View style={{ paddingHorizontal: compact ? 16 : 20, paddingVertical: compact ? 8 : 12, gap: 6, borderBottomWidth: 1, borderBottomColor: c.border }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : undefined }}>
+  // Beside the real chat (chat false) Paseo's tab says "Today" and the chat's own header names the Assistant and its
+  // model, so the identity line goes; what only this panel says (Restart, the sources row) stays, and with neither
+  // there is no header at all.
+  const header = !chat && !restartRow && !rowShown ? null : <View style={{ paddingHorizontal: compact ? 16 : 20, paddingVertical: compact ? 8 : 12, gap: 6, borderBottomWidth: 1, borderBottomColor: c.border }}>
+    {chat && <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : undefined }}>
       {onBack && <IconButton theme={theme} compact={compact} icon="ChevronLeft" label="Back to Home" onPress={onBack} />}
       <Icon name="MessagesSquare" size={16} color={c.foreground} />
       <Text accessibilityRole="header" style={[t.title, { fontSize: compact ? 17 : 16 }]}>Assistant</Text>
@@ -157,7 +166,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
       {openFull && (compact
         ? <IconButton theme={theme} compact icon="PanelRightOpen" label="Open full" onPress={openFull} />
         : <Button theme={theme} icon="PanelRightOpen" iconAlign="end" title="Open full" accessibilityHint="Opens the Assistant's whole chat" onPress={openFull} />)}
-    </View>
+    </View>}
     {/* Settings → Agents changed: offered, never done mid-conversation on its own. */}
     {restartRow}
     {rowShown && <SourceStrip theme={theme} compact={compact} assistantOn={!!o} live={live.rows} reads={view?.message?.reads ?? null} selected={selectedSource} onSelect={setSelectedSource}
@@ -191,7 +200,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
   </View>;
   const convoTitle = !o ? null : <Text accessibilityRole="header" style={sectionHead(c)}>{setup ? "Setting up your sources" : "Conversation"}</Text>;
   // The reply box, drawn as DockedPane's dock (a-focused-field-and-its-send-stay-in-view).
-  const reply = started && agentId ? <ReplyBox theme={theme} compact={compact} agentName="the Assistant" placeholder="Ask, or give a task" hint={null} focus={focus} target={{ kind: "overseer" }}
+  const reply = chat && started && agentId ? <ReplyBox theme={theme} compact={compact} agentName="the Assistant" placeholder="Ask, or give a task" hint={null} focus={focus} target={{ kind: "overseer" }}
     onSend={async (words, images) => { await agent.handle!.send(words, images?.length ? { images } : undefined); inbox.refresh(); }} /> : null;
   const pad = compact ? 16 : 20;
 
@@ -199,7 +208,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
     {header}
     <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: pad, gap: 24, maxWidth: width >= 1700 ? Math.max(760, width - Math.min(560, Math.round(width * 0.42)) - 8) : 760, paddingBottom: 32 }}>{message}{moving}</ScrollView>
-      {o && <View style={{ width: setup ? Math.round(width * 0.56) : Math.min(560, Math.round(width * 0.42)), borderLeftWidth: 1, borderLeftColor: c.border }}>
+      {o && chat && <View style={{ width: setup ? Math.round(width * 0.56) : Math.min(560, Math.round(width * 0.42)), borderLeftWidth: 1, borderLeftColor: c.border }}>
         <DockedPane compact={false} scrollRef={convoScroll} style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: pad, gap: 12, paddingBottom: 24 }}
           dock={({ typingInContent }) => reply && !typingInContent && <View style={[{ borderTopWidth: 1, borderTopColor: c.border }, bottomInset(compact)]}>{reply}</View>}>
           {convoTitle}{conversation}
@@ -210,14 +219,14 @@ export function OverseerPanel(props: OverseerPanelProps) {
   return <View testID="follow-up-overseer-panel" onLayout={onLayout} style={{ flex: 1, backgroundColor: c.surface0 }}>
     <DockedPane compact={compact} header={header} scrollRef={setup ? convoScroll : undefined} style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: pad, gap: 24, paddingBottom: 32 }}
       dock={({ typingInContent }) => reply && !typingInContent && <View style={[{ borderTopWidth: 1, borderTopColor: c.border }, bottomInset(compact)]}>{reply}</View>}>
-      {setup ? <>
+      {setup && chat ? <>
         {/* Setup stacked: the conversation first, today's message folded under it. */}
         <View style={{ gap: 12 }}>{convoTitle}{conversation}</View>
         {message && <Section theme={theme} compact={compact} title="Today so far" open={false}>{message}</Section>}
       </> : <>
         {message}
         {moving}
-        {o && <View style={{ gap: 12, borderTopWidth: message ? 1 : 0, borderTopColor: c.border, paddingTop: message ? 16 : 0 }}>{convoTitle}{conversation}</View>}
+        {o && chat && <View style={{ gap: 12, borderTopWidth: message ? 1 : 0, borderTopColor: c.border, paddingTop: message ? 16 : 0 }}>{convoTitle}{conversation}</View>}
       </>}
     </DockedPane>
   </View>;

@@ -103,10 +103,11 @@ export const FEATURES = [
   {
     id: "coordination", label: "Coordination tips", category: "agents", store: "agents", field: "enable_coordination_tips", default: true,
     does: "When a workspace's open tasks grow, the main agent gets one short tip on splitting the work: a few agents, or coordinators that run their own.",
-    off: "Off: no tips. Task owners and quiet hand-offs are still followed.",
+    off: "Off: no tips. Task owners, quiet hand-offs and the main agent's load are still followed.",
     tools: [],
     gates: [
       { id: "coordination:note", kind: "data", where: "index.server.ts", what: "the tip in update_obligation's reply" },
+      { id: "coordination:load", kind: "data", where: "index.server.ts", what: "the load advice in sync_workspace's reply" },
     ],
   },
   {

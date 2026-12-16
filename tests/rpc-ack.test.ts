@@ -36,6 +36,8 @@ const INPUT: Record<string, unknown> = {
   "follow.answer-question": { workspaceId: FIXTURE.workspaceId, questionId: FIXTURE.questionId, choice: "A", action: "send" },
   // The queue screen's Sweep now starts the sweep and replies; the screen polls the view while it runs.
   "follow.sweep-queue": { wait: false },
+  // A role's agent (the screen's write): the load threshold alone, a write with no catalog, would reply at once.
+  "follow.set-agent-setting": { role: "about", entry: null },
 };
 /** The developer's answers: these must succeed in time, not just fail fast. */
 const MUST_SUCCEED = new Set(Object.keys(INPUT));

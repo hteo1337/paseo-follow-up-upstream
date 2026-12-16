@@ -27,6 +27,13 @@
 //   shows the Hosts card with B behind and Update; then B waiting for its agents; then B stopped (its version when last
 //   seen); then what updates_status tells an agent on A; then the card at 1440, 2560 and the phone, light and dark
 //   (10r-<size>-<scheme>). Nothing is installed.
+// --usage: the-usage-page-sums-every-host (invariant 508). Each host's usage record is seeded with invented calls; Follow-up
+//   activity on host A at AI sums both (the "Every host" line, each line's split), host B's agent read (usage_stats)
+//   sums them once the page handed them over, and with B stopped the page names it as not counted. Renders at 1440,
+//   2560 and phone, light and dark.
+// --dispatch: dispatch-starts-on-the-chosen-host (invariant 505). Dispatch on Home (host A) with its Host row; pick
+//   host-b; Start a task from words, read back from B's dispatch records (and none on A); dispatch's dry run on A
+//   with host "host-b"; then the dialog at 1440, 2560 and the phone, light and dark (11r-<size>-<scheme>).
 // Shots: <out>/<mode>-<step>.png at 1440x1000, light. Prints one JSON summary (also <out>/<mode>-summary.json): per
 // surface, which seeded workspace titles it lists, by host, and any error text or console errors seen.
 // It reports what the app shows; it asserts only that the harness itself came up.
@@ -477,9 +484,80 @@ try {
     await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
   };
 
-  if (argv.includes("--hosts-card")) {
+  // 11. dispatch-starts-on-the-chosen-host (invariant 505): Dispatch on Home (host A) shows the Host row with two
+  // hosts; picking host-b moves the dialog there, and Start creates the workspace on B (read back from B's records).
+  const dispatchDialog = () => page.getByRole("dialog", { name: "Dispatch" }).filter({ visible: true }).first();
+  const openDispatch = async () => { await page.goto(`${homeUrl(ORIGIN, hosts.a.serverId)}?param.new=${Date.now()}`); await closeSheets(); await settle(6000); return dispatchDialog().waitFor({ timeout: 15_000 }).then(() => true, () => false); };
+  const hostRow = async () => {
+    const row = page.getByTestId("follow-up-new-host").filter({ visible: true }).first();
+    if (!(await row.isVisible().catch(() => false))) return { hostRow: null };
+    const chips = await row.locator('[role="radio"]').evaluateAll(els => els.map(e => ({ label: e.getAttribute("aria-label"), checked: e.getAttribute("aria-checked"), text: e.textContent })));
+    return { hostRow: chips, why: await page.getByTestId("follow-up-new-host-why").filter({ visible: true }).first().innerText({ timeout: 2000 }).catch(() => null) };
+  };
+  const recordsOn = async h => (await call(h, "follow.dispatch-records", {}).catch(e => ({ records: [], error: String(e.message) }))).records?.map(r => ({ title: r.title ?? r.source?.title ?? null, state: r.state ?? r.status ?? null })) ?? null;
+  const dispatchSteps = async () => {
+    // The Host row is part of the preview, so it shows once there is a source: type the task first.
+    const describe = async () => { await page.getByPlaceholder("Describe the task, or paste a link").filter({ visible: true }).first().fill("Acme: add a CSV export for invoices"); await settle(4000);
+      // On a phone the preview is the next step: tap the source row to open it.
+      if ((page.viewportSize()?.width ?? 1440) < 600) { await page.getByRole("button", { name: /^Start from your words/ }).filter({ visible: true }).first().click({ timeout: 8000 }).catch(() => {}); await settle(3000); } };
+    const pickHostChip = async h => { await page.getByTestId(`follow-up-new-host-${h.serverId}`).filter({ visible: true }).first().click({ timeout: 8000 }); await settle(4000); };
+    await step("11a-host-row", "Dispatch on Home (host A), a task typed: the Host row with both hosts and why one is picked", async () => { const opened = await openDispatch(); await describe(); return { opened, ...(await hostRow()) }; });
+    await step("11a2-pick-a", "Pick host-a: the projects are A's", async () => { await pickHostChip(hosts.a); return hostRow(); });
+    await step("11b-pick-b", "Pick host-b: the dialog's projects and preview come from B", async () => { await pickHostChip(hosts.b); return hostRow(); });
+    await step("11c-start-on-b", "Pick B's project and Start: the workspace is created on host B", async () => {
+      const project = page.getByRole("button", { name: /^Start in acme-b-0/ }).filter({ visible: true }).first();
+      const picked = await project.click({ timeout: 8000 }).then(() => true, () => false); await settle(5000);
+      const go = page.getByRole("button", { name: /^Create PR/ }).filter({ visible: true }).first();
+      const started = await go.click({ timeout: 8000 }).then(() => true, () => false);
+      const onB = await waitUntil("B's dispatch record", async () => { const r = await recordsOn(hosts.b); return r?.length ? r : null; }, { baseMs: 30_000 }).catch(() => []);
+      return { picked, started, onB, onA: await recordsOn(hosts.a) };
+    });
+    // What the agent tools say: dispatch's dry run on A names both hosts (follow.agent-act, the tool's own path).
+    await step("11d-agent-dry-run", "dispatch's dry run on host A with host: host-b", async () => ({ dryRun: await call(hosts.a, "follow.agent-act", { agentId: hosts.a.workspaces[0].agentId, tool: "dispatch", args: { source: "Acme: add a CSV export for invoices", host: "host-b" } }).catch(e => ({ error: String(e.message) })) }));
+    for (const [size, viewport] of [["1440", { width: 1440, height: 1000 }], ["2560", { width: 2560, height: 1440 }], ["phone", { width: 390, height: 844 }]]) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme });
+      await step(`11r-${size}-${scheme}`, `Dispatch's Host row at ${size}, ${scheme}`, async () => { const opened = await openDispatch(); await describe(); return { opened, ...(await hostRow()) }; });
+    }
+    await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
+  };
+
+  // 12. the-usage-page-sums-every-host (invariant 508): invented calls in each host's usage record, summed on the page.
+  const usageSteps = async () => {
+    const now = Date.now();
+    const rec = (o) => JSON.stringify({ v: 1, at: new Date(now - o.min * 60_000).toISOString(), kind: o.kind ?? "job", name: o.name, trigger: o.trigger ?? "background", provider: "claude",
+      model: o.model ?? "claude-haiku-4-5", workspaceId: o.ws ?? null, ok: true, reason: null, inputTokens: o.tokens, cachedInputTokens: 0, outputTokens: Math.round(o.tokens / 10), costUsd: o.cost ?? o.tokens / 1e6, durationMs: 1200 });
+    const seed = {
+      a: [{ name: "about", min: 20, tokens: 30_000 }, { name: "about", min: 70, tokens: 26_000 }, { name: "rank", min: 50, tokens: 90_000 },
+        { name: "auto-send", kind: "agent-turn", ws: hosts.a.workspaces[0]?.workspaceId, min: 15, tokens: 420_000, model: "claude-sonnet-4-5", cost: 1.4 }],
+      b: [{ name: "auto-send", kind: "agent-turn", ws: hosts.b.workspaces[0]?.workspaceId, min: 35, tokens: 610_000, model: "claude-sonnet-4-5", cost: 2.1 },
+        { name: "compass-extract", min: 80, tokens: 120_000, model: "claude-sonnet-4-5" }, { name: "about", min: 40, tokens: 18_000 }],
+    };
+    for (const name of ["a", "b"]) await fs.writeFile(join(hosts[name].home, "plugin-data", "follow-up", "usage.jsonl"), seed[name].map(rec).join("\n") + "\n");
+    const openUsage = async () => { await page.goto(`${homeUrl(ORIGIN, hosts.a.serverId)}?param.view=activity&param.section=ai&param.period=today&param.n=${Date.now()}`); await closeSheets(); await settle(8000); };
+    const aiText = async () => (await page.getByTestId("activity-ai").filter({ visible: true }).first().innerText({ timeout: 10_000 }).catch(() => "")).replace(/\s+/g, " ").slice(0, 600);
+    const hostsLine = async () => (await page.getByTestId("usage-hosts").filter({ visible: true }).first().innerText({ timeout: 5000 }).catch(() => null));
+    const agentRead = async h => { const r = await call(h, "follow.agent-act", { agentId: h.workspaces[0].agentId, tool: "usage_stats", args: { period: "today" } }).catch(e => ({ error: String(e.message) }));
+      const s = r?.result ?? r?.output ?? r; return { tokens: s?.tokens ?? null, calls: s?.calls ?? null, hosts: s?.hosts?.map(x => ({ label: x.label, counted: x.counted, reason: x.reason, tokens: x.tokens })) ?? null, error: s?.error ?? null }; };
+    await step("12a-usage-every-host", "Follow-up activity on host A at AI: every host summed", async () => { await openUsage(); return { hostsLine: await hostsLine(), ai: await aiText() }; });
+    await step("12b-agent-read-b", "usage_stats on host B after the page handed the numbers over", async () => ({ b: await agentRead(hosts.b), a: await agentRead(hosts.a) }));
+    for (const [size, viewport] of [["1440", { width: 1440, height: 1000 }], ["2560", { width: 2560, height: 1440 }], ["phone", { width: 390, height: 844 }]]) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme });
+      await step(`12r-${size}-${scheme}`, `Follow-up activity's AI over both hosts at ${size}, ${scheme}`, async () => { await openUsage(); return { hostsLine: await hostsLine() }; });
+    }
+    await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
+    await stopDaemon(hosts.b);
+    await step("12c-usage-b-stopped", "Follow-up activity on host A with host B stopped: B named, not counted", async () => { await openUsage(); return { hostsLine: await hostsLine(), ai: await aiText() }; });
+  };
+
+  if (argv.includes("--usage")) {
+    if (mode !== "both") throw new Error("--usage needs --follow-up both");
+    await usageSteps();
+  } else if (argv.includes("--hosts-card")) {
     if (mode !== "both") throw new Error("--hosts-card needs --follow-up both");
     await hostsCardSteps();
+  } else if (argv.includes("--dispatch")) {
+    if (mode !== "both") throw new Error("--dispatch needs --follow-up both");
+    await dispatchSteps();
   } else if (argv.includes("--assistant")) {
     if (mode !== "both") throw new Error("--assistant needs --follow-up both");
     await assistantSteps();

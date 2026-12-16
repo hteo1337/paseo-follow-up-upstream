@@ -4,6 +4,28 @@ import { randomUUID } from "node:crypto";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+/**
+ * A scripted turn spans a plausible time, so no render reads "Worked for 0s" (2026-12-16, #868: Paseo's turn footer is
+ * the last item's time minus the user message's, both stamped by the daemon on receipt, and a replay 15 ms apart read
+ * 0 s). Under screenshots.mjs's shot clock (FOLLOW_SHOTS_CLOCK: {fake, real, rate}, nearly frozen) a real sleep moves
+ * nothing, so the turn moves the clock on by FIXTURE_TURN_SECONDS (default 7) before its last item, and waits past the
+ * clock file's 100 ms re-read. Outside renders (no shot clock) it does nothing and costs no time. A script's own
+ * `{ gate }` with `worked` still sets the clock absolutely afterwards.
+ */
+export const FIXTURE_TURN_SECONDS = 7;
+export async function spanTurn() {
+  const file = process.env.FOLLOW_SHOTS_CLOCK;
+  const seconds = Number(process.env.FIXTURE_TURN_SECONDS ?? FIXTURE_TURN_SECONDS);
+  if (!file || !(seconds > 0)) return;
+  const clock = JSON.parse(await readFile(file, "utf8").catch(() => "null")) as { fake: number; real: number; rate: number } | null;
+  if (!clock) return;
+  // Real time, whatever Date the clock preload installed: performance's origin and offset never shift.
+  const real = Math.round(performance.timeOrigin + performance.now());
+  const fake = Math.round(clock.fake + (real - clock.real) * clock.rate);
+  await writeFile(file, JSON.stringify({ ...clock, fake: fake + seconds * 1000, real }));
+  await new Promise(resolve => setTimeout(resolve, 250));
+}
+
 export default function contribute(server: PluginServerContext) {
   server.registerProvider({
     id: "followup-fixture", label: "Follow-up test agent",
@@ -66,7 +88,9 @@ export default function contribute(server: PluginServerContext) {
                 await rpcClient?.connect();
                 // An item may name the last RPC's result, `{{rpc.<key>}}`, so a tool call carries the id the server made.
                 let last: Record<string, unknown> = {};
-                for (const step of steps) {
+                const lastItem = steps.reduce((n, step, i) => step.item ? i : n, -1);
+                for (const [i, step] of steps.entries()) {
+                  if (i === lastItem) await spanTurn();
                   if (step.item) {
                     const filled = JSON.parse(JSON.stringify(step.item).replace(/\{\{rpc\.(\w+)\}\}/g, (_, k: string) => String(last[k] ?? "")));
                     const item = { id: randomUUID(), ...filled };

@@ -225,6 +225,10 @@ export type DigestFile = {
   hash: string;
   /** Resting rows carry `resting` and a title-only line; the hook lists them in one compact line. */
   rows: { id: string; group: HomeGroupId; line: string; hash: string; resting?: true }[];
+  /** Presses on the Assistant's cards since its last turn, one line each (docs/assistant-cards.md). */
+  cards?: string[];
+  /** Each press's id, in `cards` order: the hook shows an id once, so a press carried into two turns is read once. */
+  cardIds?: string[];
   /**
    * Compass's block (compass-without-the-overseer): this week's plan and up to 12 live notes, `who · until · what ·
    * workspace or unplaced · note id`. Absent without a live note. The Overseer reads Compass here and through the
@@ -236,7 +240,7 @@ export type DigestFile = {
 };
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 /** The digest file. Only meaningful fields go into the hash, so a ticking age never counts as a change. */
-export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, compass: readonly string[] = [], filter: string | null = null): DigestFile {
+export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, compass: readonly string[] = [], filter: string | null = null, cards: readonly string[] = [], cardIds: readonly string[] = []): DigestFile {
   const ordered = orderRows(rows);
   const out = ordered.map(r => {
     if (r.dormant) { const line = `${clip(r.title, 50)} ws=${r.workspaceId}`; return { id: r.workspaceId, group: r.group, line, hash: hash(`rest|${line}`), resting: true as const }; }
@@ -244,10 +248,13 @@ export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, 
   });
   return {
     version: 1, agentId, at: new Date(now).toISOString(), total: ordered.length, needs: ordered.filter(r => r.group === "needs").length,
-    hash: hash(`${agentId}|${out.map(r => `${r.id}:${r.hash}`).join(",")}${compass.length ? `|c:${compass.join("\n")}` : ""}${filter ? `|f:${filter}` : ""}`), rows: out,
+    hash: hash(`${agentId}|${out.map(r => `${r.id}:${r.hash}`).join(",")}${compass.length ? `|c:${compass.join("\n")}` : ""}${filter ? `|f:${filter}` : ""}${cards.length ? `|k:${cards.join("\n")}` : ""}`), rows: out,
     ...(compass.length ? { compass: [...compass] } : {}),
     // Display's filters (shared/filters.ts): what the developer is looking at; the Assistant still sees every workspace.
     ...(filter ? { filter } : {}),
+    // What the developer pressed on the Assistant's own cards since its last turn (shared/card-prs.ts clickLine).
+    ...(cards.length ? { cards: [...cards] } : {}),
+    ...(cards.length && cardIds.length === cards.length ? { cardIds: [...cardIds] } : {}),
   };
 }
 

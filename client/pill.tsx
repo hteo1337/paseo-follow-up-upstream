@@ -28,6 +28,7 @@ import { PrSheet } from "./pr-sheet";
 import { QuestionSheet, QuestionStepper } from "./questions";
 import { useReviewerSettings } from "./reviewers";
 import { textNow, useText } from "./i18n";
+import { visibleAgents } from "./visible-agents";
 import type { TextKey } from "../shared/i18n";
 
 export const PILL_ID = "follow-up";
@@ -95,11 +96,15 @@ export function contributeFollowUpPill(client: PluginClientContext, deps: Deps) 
   const Canvas = popoverCanvas({ createElement, Fragment, View, ScrollView }, raw);
   const Content = (props: PluginButtonContentProps) => <PillPopover {...props} deps={deps} Canvas={Canvas} raw={raw} />;
 
+  // pill-registers-only-agents-on-screen: on Paseo 0.20+ a pill item reports the composers on screen, and only those
+  // agents get a pill registered; an older host registers one per wanted agent (client/visible-agents.ts).
+  const visible = visibleAgents(client, "Follow-up");
   const publish = () => {
     const now = Date.now();
     const recent = inbox.recent();
     const wanted = new Map<string, { target: Target; state: Exclude<PillState, null> }>();
     for (const [agentId, target] of targets(inbox.rows(), live.all(), now)) {
+      if (visible && !visible.has(agentId, target.workspaceId)) continue;
       const state = stateFor(target, recent, now, inbox.doneWindow(agentId));
       if (state) wanted.set(agentId, { target, state });
     }
@@ -127,10 +132,11 @@ export function contributeFollowUpPill(client: PluginClientContext, deps: Deps) 
   };
   const offInbox = inbox.subscribe(publish);
   const offLive = live.subscribe(publish);
+  const offVisible = visible?.subscribe(publish);
   // Ages count up between polls.
   const ticker = setInterval(publish, 60_000);
   publish();
-  return () => { offInbox(); offLive(); clearInterval(ticker); if (undoTimer) clearTimeout(undoTimer); for (const p of pills.values()) p.pill.remove(); pills.clear(); };
+  return () => { offInbox(); offLive(); offVisible?.(); visible?.dispose(); clearInterval(ticker); if (undoTimer) clearTimeout(undoTimer); for (const p of pills.values()) p.pill.remove(); pills.clear(); };
 }
 
 function Chip({ title, onPress, theme, compact, testID, laterLabel }: { testID: string; title: string; laterLabel: string; onPress: () => void; theme: Theme; compact: boolean }) {

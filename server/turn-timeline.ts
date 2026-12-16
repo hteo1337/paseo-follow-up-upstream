@@ -1,5 +1,6 @@
 import type { Daemon } from "./daemon";
 import { cacheAge } from "../shared/cache-age";
+import { isAgentNote } from "../shared/message-sender";
 
 /**
  * A turn's timeline is read once (a-turn-s-timeline-is-read-once). Run T, 2026-11-13 (a copy of a live install, 20
@@ -29,7 +30,7 @@ export const TURN_READ_KEEP_MS = 120_000;
 
 export const startsTurn = (item: unknown): boolean => {
   const i = item as { type?: string; name?: string; callId?: string; agentMessage?: unknown } | null;
-  return !!i && (i.type === "user_message" || i.type === "tool_call" && (i.name === "agent_message" || !!i.agentMessage || !!i.callId?.startsWith("paseo-agent-message:") || i.name === "heartbeat" && !!i.callId?.startsWith("paseo-system:")));
+  return !!i && (i.type === "user_message" || (isAgentNote(i) || i.type === "tool_call" && i.name === "heartbeat" && !!i.callId?.startsWith("paseo-system:")));
 };
 /**
  * One copy per entry, the newest read's (a-turn-end-check-reads-only-its-turn). Paseo hands back an entry whole, under

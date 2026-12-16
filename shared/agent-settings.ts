@@ -60,7 +60,10 @@ export type SavedRole = z.infer<typeof savedRoleSchema>;
 /** `enable_wait`: Wait for background jobs (shared/wait.ts); absent means on. */
 /** `enable_outside_runs`: Show Progress runs (docs/outside-runs.md); absent means on. */
 /** `enable_coordination_tips`: Coordination tips (docs/coordination.md); absent means on. */
-export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_coordination_tips?: boolean };
+/** `agent_messages_per_hour`: the load threshold (docs/coordination.md section 3); absent means LOAD.agentMessagesPerHour. */
+export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_coordination_tips?: boolean; agent_messages_per_hour?: number };
+/** The load threshold's bounds: whole turns an hour. */
+export const agentMessagesPerHourSchema = z.number().int().min(1).max(200);
 export const EMPTY_AGENT_SETTINGS: AgentSettingsFile = { version: 1, roles: {} };
 
 /** A role as used: every field filled in. `model: null` is the provider's default (for the Overseer: the newest Opus). */
@@ -133,7 +136,8 @@ export function parseAgentSettings(raw: unknown): { file: AgentSettingsFile; inv
   const wait = raw && typeof raw === "object" ? (raw as { enable_wait?: unknown }).enable_wait : undefined;
   const outside = raw && typeof raw === "object" ? (raw as { enable_outside_runs?: unknown }).enable_outside_runs : undefined;
   const tips = raw && typeof raw === "object" ? (raw as { enable_coordination_tips?: unknown }).enable_coordination_tips : undefined;
-  return { file: { version: 1, roles, ...(typeof wait === "boolean" ? { enable_wait: wait } : {}), ...(typeof outside === "boolean" ? { enable_outside_runs: outside } : {}), ...(typeof tips === "boolean" ? { enable_coordination_tips: tips } : {}) }, invalid };
+  const perHour = agentMessagesPerHourSchema.safeParse(raw && typeof raw === "object" ? (raw as { agent_messages_per_hour?: unknown }).agent_messages_per_hour : undefined);
+  return { file: { version: 1, roles, ...(typeof wait === "boolean" ? { enable_wait: wait } : {}), ...(typeof outside === "boolean" ? { enable_outside_runs: outside } : {}), ...(typeof tips === "boolean" ? { enable_coordination_tips: tips } : {}), ...(perHour.success ? { agent_messages_per_hour: perHour.data } : {}) }, invalid };
 }
 
 /** The role as used. A provider that changed without a model drops the old model, thinking and mode. */
@@ -222,6 +226,8 @@ export const agentSettingsViewSchema = z.object({
    * and Progress's own question mode for the Questions line. Optional so an older worker's reply still parses.
    */
   outsideRuns: z.object({ plugin: z.string().default("Progress"), enabled: z.boolean(), seen: z.boolean(), unknownFormat: z.string().nullable(), answersUnknown: z.boolean(), ownerQuestionMode: z.enum(["stop", "work-around", "keep-building"]) }).optional(),
+  /** Agent-started turns an hour from which the main agent's load speaks (docs/coordination.md section 3); set_agent_setting `agent_messages_per_hour`. */
+  agentMessagesPerHour: z.number().optional(),
 });
 export type AgentSettingsView = z.infer<typeof agentSettingsViewSchema>;
 

@@ -32,6 +32,11 @@ import { tint, withAlpha, type Colors, type Theme } from "./theme";
 import { createHostSlot } from "./host-slot";
 import { FILL, FullWindow } from "./full-window";
 import { NEW_NAME, NEW_OF, NEW_WORK } from "../shared/new-name";
+import { useText } from "./i18n";
+import type { Tr } from "../shared/i18n";
+import type { FleetCopy, FleetSources } from "./fleet";
+import { assistantRpc } from "./assistant-host";
+import { carryOverrides, defaultDispatchHost, dispatchHostOptions, hostReason, hostTag, hostWhyLine, lastDispatchHost, projectChoices, showHostRow, type DispatchHostOption, type HostWhy } from "../shared/dispatch-host";
 import { DictatedField } from "./dictation";
 
 /**
@@ -51,7 +56,9 @@ import { DictatedField } from "./dictation";
  * words the form opens with in its note for the agent (the Pull requests page's Send to an agent, invariant 371); the
  * developer can change or clear them, and nothing starts until they pick an action.
  */
-export type NewRequest = { source?: string; reopen?: "agent" | "base" | null; note?: string };
+export type NewRequest = { source?: string; reopen?: "agent" | "base" | null; note?: string;
+  /** The host to start on (dispatch-starts-on-the-chosen-host, invariant 505): a retry of a dispatch on that host. */
+  hostId?: string };
 const slot = createHostSlot<NewRequest>();
 /**
  * Opens New on the Home on screen. With none on screen (a chat in front, or only a Home Paseo keeps mounted behind),
@@ -176,11 +183,15 @@ function agentText(plan: DispatchPlan): string {
   return p?.mode ? `${plan.agent} · ${p.mode}` : plan.agent || `${NEW_OF} default agent`;
 }
 
-function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img }: {
+function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img, hostRow, pickProject }: {
+  /** Dispatch's Host row (two hosts or more, invariant 505), first above Project. */
+  hostRow?: ReactNode;
+  /** A project picked from the full list; with a Host row it may be another host's (that host comes with it). */
+  pickProject?: (id: string) => void;
   /** The dialog's pasted images: a paste or drop on the note adds them too (shown here on a phone, under the task field on desktop). */
   img: ImageAttachments;
   plan: DispatchPlan; overrides: Overrides; setOverrides: (o: Overrides) => void; c: Colors; compact: boolean; busy: boolean;
-  catalog: Catalog | null; loadCatalog: () => void; projects: { id: string; name: string }[] | null; loadProjects: () => void; saveBase: (projectId: string, base: string) => void;
+  catalog: Catalog | null; loadCatalog: () => void; projects: { id: string; name: string; hint?: string }[] | null; loadProjects: () => void; saveBase: (projectId: string, base: string) => void;
   instructions: boolean; setInstructions: (v: boolean) => void; reopen?: "agent" | "base" | null;
 }) {
   const [open, setOpen] = useState<Open>(reopen ?? null);
@@ -190,10 +201,11 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
   const pr = plan.source.kind === "pr";
   const ambiguous = plan.where.how === "ambiguous";
   const { ask: askLine, note: noteLine } = ambiguousNote(plan.source.team, plan.where.reason);
-  const candidates = (projects ?? plan.where.candidates.map(x => ({ id: x.id, name: x.name }))).map(p => ({ id: p.id, label: p.name, on: p.id === plan.where.projectId, hint: plan.where.candidates.find(x => x.id === p.id)?.lastUsed ? "last used" : undefined }));
+  const candidates = (projects ?? plan.where.candidates.map(x => ({ id: x.id, name: x.name }))).map(p => ({ id: p.id, label: p.name, on: p.id === plan.where.projectId, hint: (p as { hint?: string }).hint ?? (plan.where.candidates.find(x => x.id === p.id)?.lastUsed ? "last used" : undefined) }));
   const provider = catalog?.providers.find(p => p.id === (overrides.agent?.provider ?? plan.agentPick.picked?.provider));
   return <View style={{ gap: compact ? 16 : 14, opacity: busy ? 0.6 : 1 }} pointerEvents={busy ? "none" : "auto"}>
     <SourceCard plan={plan} c={c} compact={compact} images={img.images.length} />
+    {hostRow}
     {plan.existing && <View accessibilityRole="alert" style={{ flexDirection: "row", gap: 10, padding: 12, borderRadius: 8, backgroundColor: c.surface2 }}>
       <Icon name="ExternalLink" size={16} color={c.foreground} />
       <View style={{ flex: 1 }}>
@@ -209,7 +221,7 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
       : <Field c={c} compact={compact} label="Project" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.where.how === "words" ? plan.where.reason : plan.where.guess ? "Guess: last used project" : plan.where.how === "picked" && plan.source.team ? `Saved for ${plan.source.team} · change it in Settings → ${NEW_WORK}` : plan.where.reason}</Text>}>
         <Chip c={c} compact={compact} icon="Folder" label={plan.where.projectName ?? "Pick"} dashed={plan.where.guess} open={open === "project"} accessibilityLabel={`Project: ${plan.where.projectName}. Change`} onPress={() => { loadProjects(); toggle("project"); }} />
       </Field>}
-    {open === "project" && <Choices c={c} compact={compact} items={candidates} onPick={id => { set({ projectId: id }); setOpen(null); }} />}
+    {open === "project" && <Choices c={c} compact={compact} items={candidates} onPick={id => { if (pickProject) pickProject(id); else set({ projectId: id }); setOpen(null); }} />}
     {ambiguous ? <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>From, branch and agent fill in once you pick a project.</Text> : <View style={{ gap: compact ? 16 : 14 }}>
       {plan.base && <Field c={c} compact={compact} label="From" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.base.reason}</Text>}>
         {open === "base" ? <EditLine c={c} compact={compact} label="Base branch" value={plan.base.name} onDone={v => { setOpen(null); if (v && v !== plan.base?.name) { set({ base: v }); if (plan.where.projectId) saveBase(plan.where.projectId, v); } }} />
@@ -262,6 +274,32 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         </Pressable>}
     </View>}
   </View>;
+}
+
+// ---------- the host (dispatch-starts-on-the-chosen-host, invariant 505) ----------
+
+/**
+ * Dispatch's Host row with two hosts or more: one chip per host Paseo lists, the chosen one ringed and checked. A host
+ * that can't take work (offline, no Follow-up) is muted with its reason and never pressed. Beside the chips, why
+ * this host (or that a picked project moved it).
+ */
+function HostRow({ options, chosen, why, moved, onPick, c, compact, tr }: { options: readonly DispatchHostOption[]; chosen: string; why: HostWhy | "picked"; moved: string | null; onPick: (hostId: string) => void; c: Colors; compact: boolean; tr: Tr }) {
+  return <Field c={c} compact={compact} label={tr("dispatch.host.label")} reason={<Text testID="follow-up-new-host-why" style={{ color: moved ? c.foreground : c.foregroundMuted, fontSize: 12 }}>{moved ?? hostWhyLine(why, tr)}</Text>}>
+    <View testID="follow-up-new-host" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {options.map(o => {
+        const on = o.hostId === chosen; const reason = hostReason(o, tr); const tag = hostTag(o, tr); const off = o.state !== "ready";
+        return <Pressable key={o.hostId} testID={`follow-up-new-host-${o.hostId}`} accessibilityRole="radio" aria-checked={on} aria-disabled={off} accessibilityState={{ checked: on, disabled: off }} accessibilityLabel={reason ?? tr("dispatch.host.chipLabel", { host: o.label })}
+          disabled={off} onPress={() => onPick(o.hostId)}
+          style={(s: Hover) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderStyle: off ? "dashed" : "solid",
+            borderColor: on ? c.accent : c.border, backgroundColor: off ? "transparent" : s.pressed ? c.surface2 : s.hovered || on ? c.surface1 : c.surface0, maxWidth: "100%", ...focusRing(c, s.focused) })}>
+          <Icon name="Server" size={14} color={off ? c.foregroundMuted : c.foreground} />
+          <Text numberOfLines={1} style={{ color: off ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, fontWeight: on ? "600" : "400", flexShrink: 1 }}>{o.label}</Text>
+          {tag && <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, flexShrink: 1 }}>{tag}</Text>}
+          {on && <Icon name="Check" size={13} color={c.foreground} />}
+        </Pressable>;
+      })}
+    </View>
+  </Field>;
 }
 
 // ---------- the list ----------
@@ -438,20 +476,55 @@ export function barKeyAction(bar: ReturnType<typeof actionBar>, k: "second" | "t
   const all = bar.kind === "existing" ? [...bar.others, ...bar.more] : [bar.primary, bar.second, ...bar.more];
   return all.find(b => b?.key === want)?.id ?? null;
 }
-export function NewDialog({ request, theme, layout, navigation, onClose, openSettings }: { request: NewRequest; theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string }): void }; onClose: () => void; openSettings?: () => void }) {
+type Call = <I, O>(contract: unknown, input: I) => Promise<O>;
+const callOf = (rpc: FleetCopy["rpc"]) => rpc as unknown as Call;
+export function NewDialog({ request, theme, layout, navigation, onClose, openSettings, fleet = null }: { request: NewRequest; theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string; serverId?: string }): void }; onClose: () => void; openSettings?: () => void; fleet?: FleetSources | null }) {
   const c = theme.colors; const compact = layout.compact;
+  const tr = useText();
+  // dispatch-starts-on-the-chosen-host (invariant 505): with two hosts or more, a Host row, and every read and the
+  // dispatch itself go through the chosen host's copy, so the record, the toast and Undo live with the workspace.
+  const hostCopies = useMemo(() => (fleet?.copies ?? []).filter(x => x.hostId), [fleet]);
+  const multi = !!fleet && showHostRow(hostCopies);
+  const hostOptions = useMemo(() => (multi ? dispatchHostOptions(fleet!.hosts, hostCopies) : []), [multi, fleet, hostCopies]);
+  const readyCopies = hostCopies.filter(x => hostOptions.some(o => o.hostId === x.hostId && o.state === "ready"));
+  const here = fleet?.lead.hostId ?? "";
+  const [host, setHost] = useState<{ hostId: string; why: HostWhy | "picked" } | null>(null);
+  const [moved, setMoved] = useState<string | null>(null);
+  const target = multi && host ? hostCopies.find(x => x.hostId === host.hostId) ?? null : null;
+  const hostLabel = (id: string) => hostOptions.find(o => o.hostId === id)?.label ?? id;
+  // The chosen copy's client, or null for this copy's own (one host, or this host chosen).
+  const viaRef = useRef<FleetCopy["rpc"] | null>(null);
+  viaRef.current = target && target !== fleet?.lead ? target.rpc : null;
+  // The default needs every host's last dispatch; nothing is previewed until it is known (one host: at once).
+  const [hostSettled, setHostSettled] = useState(!multi);
+  useEffect(() => {
+    if (!multi) return;
+    let done = false;
+    const settle = (last: string | null) => {
+      if (done) return; done = true;
+      // Counted when the default is decided, not at mount: a copy's live list may still be loading then (it read 0).
+      const tracked = Object.fromEntries(hostCopies.map(x => [x.hostId, x.sources.live.all().length]));
+      const d = defaultDispatchHost(hostOptions, { asked: request.hostId, last, tracked, here });
+      setHost(h => h ?? (d ? { hostId: d.hostId, why: d.why } : null)); setHostSettled(true);
+    };
+    const wait = setTimeout(() => settle(null), 1500);
+    void Promise.all(readyCopies.map(x => callOf(x.rpc)<object, { records: DispatchRecord[] }>(dispatchRecordsRpc, {}).then(o => ({ hostId: x.hostId, records: o.records }), () => ({ hostId: x.hostId, records: [] }))))
+      .then(all => settle(lastDispatchHost(all)));
+    return () => { clearTimeout(wait); done = true; };
+  }, [multi]); // eslint-disable-line react-hooks/exhaustive-deps
   // The callers, kept in a ref: effects below must not re-run (and re-read) because a host hands out new functions.
   const calls = { readSources: useRpc(dispatchSourcesRpc), readPreview: useRpc(dispatchPreviewRpc), send: useRpc(dispatchRpc), readRecords: useRpc(dispatchRecordsRpc),
     undoRpc: useRpc(dispatchUndoRpc), readSettings: useRpc(dispatchSettingsRpc), writeSettings: useRpc(setDispatchSettingsRpc), readAgents: useRpc(agentSettingsRpc) };
   const rpcs = useRef(calls); rpcs.current = calls;
-  const readSources = (i: Parameters<typeof calls.readSources>[0]) => rpcs.current.readSources(i);
-  const readPreview = (i: Parameters<typeof calls.readPreview>[0]) => rpcs.current.readPreview(i);
-  const send = (i: Parameters<typeof calls.send>[0]) => rpcs.current.send(i);
-  const readRecords = (i: Parameters<typeof calls.readRecords>[0]) => rpcs.current.readRecords(i);
-  const undoRpc = (i: Parameters<typeof calls.undoRpc>[0]) => rpcs.current.undoRpc(i);
-  const readSettings = (i: Parameters<typeof calls.readSettings>[0]) => rpcs.current.readSettings(i);
-  const writeSettings = (i: Parameters<typeof calls.writeSettings>[0]) => rpcs.current.writeSettings(i);
-  const readAgents = (i: Parameters<typeof calls.readAgents>[0]) => rpcs.current.readAgents(i);
+  /** `local`, or the same RPC through `rpc` (the chosen host's copy) when there is one. */
+  const via = <I, O>(contract: unknown, local: (i: I) => Promise<O>, rpc: FleetCopy["rpc"] | null = viaRef.current) => (i: I): Promise<O> => (rpc ? callOf(rpc)<I, O>(contract, i) : local(i));
+  // My issues are one list for every host: the Assistant's host's (it runs the Linear queue), whichever host is chosen.
+  const readSources = (i: Parameters<typeof calls.readSources>[0]) => via(dispatchSourcesRpc, rpcs.current.readSources, multi ? assistantRpc() : null)(i);
+  const readPreview = (i: Parameters<typeof calls.readPreview>[0]) => via(dispatchPreviewRpc, rpcs.current.readPreview)(i);
+  const send = (i: Parameters<typeof calls.send>[0]) => via(dispatchRpc, rpcs.current.send)(i);
+  const readSettings = (i: Parameters<typeof calls.readSettings>[0]) => via(dispatchSettingsRpc, rpcs.current.readSettings)(i);
+  const writeSettings = (i: Parameters<typeof calls.writeSettings>[0]) => via(setDispatchSettingsRpc, rpcs.current.writeSettings)(i);
+  const readAgents = (i: Parameters<typeof calls.readAgents>[0]) => via(agentSettingsRpc, rpcs.current.readAgents)(i);
   const [sources, setSources] = useState<DispatchSources | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   // The words typed survive a view rebuild; a request bringing its own source (a pasted link) starts from that source.
@@ -501,7 +574,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   // One preview per selection or change, the newest winning.
   const seq = useRef(0);
   useEffect(() => {
-    if (!source) return;
+    if (!source || !hostSettled) return;
     const n = ++seq.current;
     const t = setTimeout(() => {
       readPreview({ source, ...overrides, note: overrides.note || undefined }).then(p => { if (n === seq.current) { setPlanFor(prev => samePlan(prev, source, rowId, p as DispatchPlan)); setPlanError(null); } })
@@ -509,7 +582,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     }, planFor?.source === source || planFor?.rowId === rowId ? 150 : 0);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, JSON.stringify(overrides)]);
+  }, [source, JSON.stringify(overrides), host?.hostId, hostSettled]);
   // The preview on screen is the selected row's: another row's shows nothing until its own arrives, and the same row
   // keeps its last preview while the next one loads (typing never blanks it, preview-stays-while-typing).
   const planNow = steadyPlan(planFor, source, rowId);
@@ -532,19 +605,21 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       // the-words-name-the-project: a project guessed from the words starts where the preview showed it, even if the
       // words moved on in the 150 ms before the next preview.
       const shownGuess = planNow?.where.how === "words" && !overrides.projectId && planNow.where.projectId ? { projectId: planNow.where.projectId } : {};
+      // The toast reads and undoes on the host the dispatch went to, whatever the dialog shows after it closes.
+      const sentVia = viaRef.current; const sentHost = target && target !== fleet?.lead ? target.hostId : null;
       const out = await send({ source, actionId, ...shownGuess, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
       // dispatch-is-quick: accepted is enough. The sheet closes now and a toast follows the dispatch to the end.
       img.clear(); setQuery(request.source ?? "");
       followDispatch(out.record, {
-        read: () => readRecords({}) as Promise<{ records: DispatchRecord[] }>,
-        undo: dispatchId => undoRpc({ dispatchId }) as Promise<DispatchRecord>,
-        openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId }) : undefined,
-        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field }),
+        read: () => via(dispatchRecordsRpc, rpcs.current.readRecords, sentVia)({}) as Promise<{ records: DispatchRecord[] }>,
+        undo: dispatchId => via(dispatchUndoRpc, rpcs.current.undoRpc, sentVia)({ dispatchId }) as Promise<DispatchRecord>,
+        openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId, ...(sentHost ? { serverId: sentHost } : {}) }) : undefined,
+        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field, ...(host ? { hostId: host.hostId } : {}) }),
       });
       onClose();
     } catch (e) { setPhase({ kind: "edit" }); setPlanError(errorText(e)); }
   };
-  const openWorkspace = (workspaceId: string) => { navigation?.openWorkspace({ workspaceId }); onClose(); };
+  const openWorkspace = (workspaceId: string) => { navigation?.openWorkspace({ workspaceId, ...(target && target !== fleet?.lead ? { serverId: target.hostId } : {}) }); onClose(); };
   const overseerOn = useFeatureOn("overseer");
   const { start: startSetup } = useStartSetup();
   const setupLinear = overseerOn ? () => { onClose(); void startSetup(); } : undefined;
@@ -584,7 +659,33 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   }, [compact]);
 
   const loadCatalog = () => { if (!catalog) readAgents({ catalog: true }).then(v => setCatalog(v.catalog)).catch(() => setCatalog({ providers: [], error: null, fetchedAt: null })); };
-  const loadProjects = () => { if (!projects) readSettings({}).then(v => setProjects((v as { projects: { id: string; name: string }[] }).projects)).catch(() => undefined); };
+  type Projects = { id: string; name: string }[];
+  const projectsOf = (rpc: FleetCopy["rpc"]) => callOf(rpc)<object, { projects: Projects }>(dispatchSettingsRpc, {}).then(v => v.projects, () => [] as Projects);
+  // With a Host row, every ready host's projects: one only another host has is offered too, and picking it moves the host.
+  const [byHost, setByHost] = useState<{ hostId: string; projects: Projects }[] | null>(null);
+  const loadProjects = () => {
+    if (multi) { if (!byHost) void Promise.all(readyCopies.map(x => projectsOf(x.rpc).then(projects => ({ hostId: x.hostId, projects })))).then(setByHost); return; }
+    if (!projects) readSettings({}).then(v => setProjects((v as { projects: Projects }).projects)).catch(() => undefined);
+  };
+  const choices = multi && byHost && host ? projectChoices(host.hostId, byHost) : null;
+  const shownProjects = choices ? choices.map((p, i) => p.hostId === host!.hostId ? { id: p.id, name: p.name } : { id: `other:${i}`, name: p.name, hint: tr("dispatch.host.on", { host: hostLabel(p.hostId) }) }) : projects;
+  /** Moves Dispatch to another host: the developer's words stay, the project carries by name, the old host's base and agent go. */
+  const switchHost = async (hostId: string, pick?: { id: string; name: string }) => {
+    if (!host || hostId === host.hostId) return;
+    const copy = hostCopies.find(x => x.hostId === hostId);
+    if (!copy) return;
+    const from = planNow?.where.projectId && planNow.where.projectName ? [{ id: planNow.where.projectId, name: planNow.where.projectName }] : [];
+    const to = pick ? [] : byHost?.find(h => h.hostId === hostId)?.projects ?? (overrides.projectId ? await projectsOf(copy.rpc) : []);
+    const next = pick ? { ...carryOverrides(overrides, [], []), projectId: pick.id } : carryOverrides(overrides, from, to);
+    setHost({ hostId, why: "picked" }); setMoved(pick ? tr("dispatch.host.moved", { project: pick.name, host: hostLabel(hostId) }) : null);
+    setCatalog(null); setPlanFor(null); setOverrides(next);
+  };
+  const pickProject = choices ? (id: string) => {
+    const m = /^other:(\d+)$/.exec(id);
+    const p = m ? choices[Number(m[1])] : null;
+    if (p) void switchHost(p.hostId, { id: p.id, name: p.name }); else { setMoved(null); setOverrides({ ...overrides, projectId: id }); }
+  } : undefined;
+  const hostRow = multi && host ? <HostRow options={hostOptions} chosen={host.hostId} why={host.why} moved={moved} onPick={id => { void switchHost(id); }} c={c} compact={compact} tr={tr} /> : undefined;
   const saveBase = (projectId: string, base: string) => { void writeSettings({ bases: { [projectId]: base } }).catch(() => undefined); };
 
   const onRow = (r: NewRow) => {
@@ -594,7 +695,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     if (compact) setScreen("preview");
   };
 
-  const right = planNow ? <Preview plan={planNow} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={projects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} />
+  const right = planNow ? <Preview plan={planNow} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={shownProjects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} hostRow={hostRow} pickProject={pickProject} />
     : source ? <View style={{ padding: 16 }}><Spinner color={c.foregroundMuted} size={14} label="Reading the source" /></View>
     : row?.kind === "fold" ? <TakenPane row={row} rows={rows} c={c} />
     : <View style={{ padding: 24, gap: 6 }}>
@@ -628,7 +729,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
           {planNow && askInDock ? <ProjectAsk plan={planNow} c={c} compact onPick={projectId => setOverrides({ ...overrides, projectId })} onOther={() => setScreen("preview")} />
             : planNow && <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
             <KindGlyph kind={planNow.source.kind} color={c.foregroundMuted} />
-            <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 13, flex: 1 }}>{[targetLine(planNow), img.images.length ? imagesWord(img.images.length) : ""].filter(Boolean).join(" · ")}</Text>
+            <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 13, flex: 1 }}>{[targetLine(planNow, host && multi ? tr("dispatch.host.on", { host: hostLabel(host.hostId) }) : null), img.images.length ? imagesWord(img.images.length) : ""].filter(Boolean).join(" · ")}</Text>
           </View>}
           {!onPreview && errorLine}
           {planNow ? <ActionRow bar={bar} c={c} compact reason={!asking} onAction={id => void start(id)} onOpen={openWorkspace} more={more} setMore={setMore} /> : null}
@@ -671,12 +772,12 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
  * Mount on Home: the host on screen shows New while it's open (pickNewHost). Desktop web: a dialog over everything (FullWindow, one
  * scrim across Paseo's sidebar too). Phones: a full screen over Home.
  */
-export function NewHost({ theme, layout, navigation, openSettings }: { theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string }): void }; openSettings?: () => void }) {
+export function NewHost({ theme, layout, navigation, openSettings, fleet = null }: { theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string; serverId?: string }): void }; openSettings?: () => void; fleet?: FleetSources | null }) {
   const { request, probe: anchor } = slot.useHost();
   const win = useWindowDimensions();
   if (!request) return anchor;
   const c = theme.colors;
-  const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
+  const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} fleet={fleet} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
   if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
   const width = Math.min(1060, win.width - 64), height = Math.min(796, win.height - 64);
   return <>{anchor}<FullWindow onClose={closeNew}><View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, alignItems: "center", justifyContent: "center" }}>

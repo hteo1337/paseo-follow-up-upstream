@@ -8,7 +8,7 @@ import { CARDS_NOTE, cardAsInput } from "../shared/cards";
 import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
-import { AGENT_ROLES, savedRoleSchema } from "../shared/agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema } from "../shared/agent-settings";
 import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/workflows";
 import { prStatsInputSchema, setPrStatsInputSchema, statsRepoName } from "../shared/pr-stats-settings";
@@ -123,7 +123,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ repo: repo.nullable().optional(), reviewers: reviewerListSchema.optional(), ...confirm }), toRpc: a => ({ repo: a.repo ?? null, reviewers: a.reviewers }) },
   // Settings → Agents
   { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
-    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), ...confirm }) },
+    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
   // The big features' switches (shared/features.mjs, invariant 242): the same RPC Settings and the usage page call.
@@ -412,6 +412,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.updates": { tools: ["updates_status", "check_updates"] },
   "follow.set-updates": { tools: ["set_updates"] },
   "follow.install-update": { tools: ["install_update"] },
+  "follow.usage-seen": { exempt: "The usage page hands each host every other host's own model use (invariant 508); usage_stats and activity on that host read the sums, with each host's `hosts` entry." },
   "follow.hosts-seen": { exempt: "The Hosts card hands each host what it saw of every host; updates_status's hosts tells an agent. Each host's Update is install_update on that host." },
   "follow.client-drop": { exempt: "The client reports a part of the view a boundary left out (invariant 266), for the developer to read on the host; nothing for an agent to do." },
   "follow.client-time-zone": { exempt: "The device reports its timezone so an agent's tonight/tomorrow match the developer's clock; nothing for an agent to do." },

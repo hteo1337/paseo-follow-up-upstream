@@ -1,6 +1,6 @@
 import { extractLinks, keysFromBranch } from "./about";
 import type { LinkRef } from "./linked";
-import { messageSender } from "./message-sender";
+import { isAgentNote, messageSender } from "./message-sender";
 
 /**
  * Linked items' passive ingress (1.4.0-beta.30): references in text Follow-up already reads. Pure.
@@ -55,7 +55,7 @@ function entryRefs(item: Item): LinkRef[] {
   if (item.type === "assistant_message" && typeof item.text === "string") return refsIn(item.text, false);
   if (item.type === "tool_call" && typeof item.name === "string") {
     // Paseo 0.15 projects another agent's message as a tool call: prose, not a receipt.
-    if (item.name === "agent_message" || item.name === "heartbeat") return refsIn(stringsOf(item.detail?.input).join("\n"), false);
+    if (isAgentNote(item) || item.name === "heartbeat") return refsIn(stringsOf(item.detail?.input).join("\n"), false);
     if (item.status !== "completed" || item.error) return [];
     return receiptRefs(item.name, item.detail?.input);
   }

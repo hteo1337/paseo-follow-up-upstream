@@ -4,6 +4,7 @@ import { featuresOff } from "./agent-text.mjs";
 import { answerLine, questionLine } from "./your-questions";
 import type { ContextRequest } from "./catch-up";
 import type { ListQuestion } from "./list";
+import { prsBlockInput, type PrsBlock } from "./cards";
 
 /**
  * Follow-up's own moments in an agent's chat, as compact cards like the created card (shared/created.ts): a card the
@@ -16,7 +17,11 @@ export const MOMENT_VERSION = 1;
 
 export const momentCardSchema = z.discriminatedUnion("kind", [
   /** show_card: the first show of each card in a chat. */
-  z.object({ kind: z.literal("card"), workspaceId: z.string().nullable(), id: z.string(), title: z.string() }),
+  /**
+   * `prs`: the card's blocks of Follow-up objects (references only, docs/assistant-cards.md), which the chat draws in
+   * place, live; a card without one stays the link to the workspace view.
+   */
+  z.object({ kind: z.literal("card"), workspaceId: z.string().nullable(), id: z.string(), title: z.string(), prs: z.array(z.object({ id: z.string().optional(), keys: z.array(z.string()), more: z.array(z.string()).optional(), action: z.string().optional(), all: z.string().optional() })).optional() }),
   /** ask_question: the question the agent asked the developer. */
   z.object({ kind: z.literal("question"), workspaceId: z.string().nullable(), id: z.string(), title: z.string() }),
   /** note_question: the developer's chat question, kept on Your questions with its answer. */
@@ -39,6 +44,12 @@ function first(ledger: MomentLedger, key: string, callId: string): boolean {
   return true;
 }
 
+/** A show_card call's `prs` blocks as the agent sent them (checked again here: the chat never draws an unchecked key). */
+export function objectBlocks(blocks: unknown): PrsBlock[] {
+  if (!Array.isArray(blocks)) return [];
+  return blocks.flatMap(b => { const r = prsBlockInput.safeParse(b); return r.success ? [r.data] : []; });
+}
+
 /** The moment card for one finished call, or null (not a card tool, unfinished, refused, switched off, or a repeat). */
 export function momentCard(item: TimelineToolCall, ledger: MomentLedger, display: Record<string, unknown> | null = null): MomentCard | null {
   const call = followCall(item);
@@ -51,7 +62,8 @@ export function momentCard(item: TimelineToolCall, ledger: MomentLedger, display
     const id = str(result?.id) ?? str(input.id);
     if (input.remove === true || result?.shown === false || !id) return null;
     const workspaceId = str(result?.workspaceId);
-    return first(ledger, `card\0${workspaceId}\0${id}`, item.callId) ? { kind: "card", workspaceId, id, title: str(input.title) ?? id } : null;
+    const prs = objectBlocks(input.blocks);
+    return first(ledger, `card\0${workspaceId}\0${id}`, item.callId) ? { kind: "card", workspaceId, id, title: str(input.title) ?? id, ...(prs.length ? { prs } : {}) } : null;
   }
   if (tool === "ask_question") {
     const q = record(result?.question) ? result!.question as Record<string, unknown> : null;

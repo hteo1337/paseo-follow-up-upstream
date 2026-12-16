@@ -1,5 +1,5 @@
-import { userStep } from "./home";
-import { workItems } from "./message-sender";
+import { itemStep } from "./home";
+import { isAgentNote, workItems } from "./message-sender";
 import { ago } from "./attention";
 import { followToolOf, toolRow, FOLLOW_TOOL_ICON } from "./chat";
 import { toolResult } from "./tool-result";
@@ -117,8 +117,7 @@ export function stepOf(item: TurnItem): TurnStep {
   return { icon: "Wrench", verb: tense(running, "Calling", "Called"), target: name ? readable(name) : undefined, status };
 }
 
-const isAgentMessage = (it: TurnItem) => it.type === "tool_call" && (it.name === "agent_message" || !!(it as { agentMessage?: unknown }).agentMessage);
-const isStep = (it: TurnItem) => (it.type === "tool_call" && !isAgentMessage(it)) || it.type === "reasoning";
+const isStep = (it: TurnItem) => (it.type === "tool_call" && !isAgentNote(it)) || it.type === "reasoning";
 const emptyCounts = (): RunCounts => ({ thoughts: 0, commands: 0, read: 0, edited: 0, searches: 0, other: 0, paseo: 0 });
 function count(c: RunCounts, it: TurnItem, files: { read: Set<string>; edited: Set<string> }) {
   if (it.type === "reasoning") { c.thoughts++; return; }
@@ -167,7 +166,8 @@ export function foldTurn(all: readonly TurnItem[], live: boolean, opts: FoldOpti
   const replyChars = full ? FULL_REPLY_CHARS : REPLY_CHARS, messageChars = full ? FULL_MESSAGE_CHARS : MESSAGE_CHARS;
   let start = -1, found = 0, older = false;
   for (let i = items.length - 1; i >= 0; i--) {
-    if (!(items[i]!.type === "user_message" && items[i]!.text && userStep(items[i]!.text!))) continue;
+    // A turn starts at a message in either shape: the developer's, or a note from anyone (a-note-from-another-agent-is-its-own-turn).
+    if (!itemStep(items[i] as never)) continue;
     if (found === want) { older = true; break; }
     start = i; found++;
   }
@@ -201,9 +201,10 @@ export function foldTurn(all: readonly TurnItem[], live: boolean, opts: FoldOpti
       return;
     }
     closeRun();
-    if (it.type === "user_message" && it.text) {
+    if ((it.type === "user_message" && it.text) || isAgentNote(it)) {
+      // A message ends the reply before it, whichever shape it came in: the agent's next words are a new reply.
       reply = null;
-      const s = userStep(it.text);
+      const s = itemStep(it as never);
       if (s?.kind === "you") rows.push({ kind: "you", text: capStart(s.text.trim(), messageChars) });
       else if (s?.kind === "message") rows.push({ kind: "message", from: s.from, text: capStart(s.text.trim(), messageChars) });
     } else if (it.type === "assistant_message" && it.text) {

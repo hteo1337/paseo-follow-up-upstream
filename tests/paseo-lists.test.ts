@@ -45,17 +45,17 @@ test("paseo-lists-come-from-the-host: opening the client lists no workspace or a
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   try {
     stores.clearLastKnown();
-    const { client, calls } = paseoHost(rows(171));
+    const { client, calls } = paseoHost(rows(200));
     const end = stores.startLastKnownClient();
     const extras = stores.createHomeExtras(client);
     const workspaces = stores.createPaseoWorkspaces(client);
     await settle();
     // A surface mounts on a 0.21+ host: membership comes from its state, no listing.
-    workspaces.adopt(hostState(rows(171)));
+    workspaces.adopt(hostState(rows(200)));
     mock.timers.tick(100); await settle();
     assert.ok(calls.length > 0, "the subscriptions are opened");
     for (const c of calls) assert.ok(c.limit === 1 && !c.cursor, `a ${c.kind} listing at open: limit ${c.limit}, cursor ${c.cursor}`);
-    assert.equal(workspaces.all().length, 171, "every workspace is on the list");
+    assert.equal(workspaces.all().length, 200, "every workspace is on the list");
     await extras.stop(); await workspaces.stop(); end();
   } finally { mock.timers.reset(); }
 });
@@ -127,14 +127,14 @@ test("paseo-lists-come-from-the-host: a phone open with nothing kept lists nothi
     stores.clearLastKnown();
     const whole = (calls: Call[]) => calls.filter(c => c.kind === "workspaces" && !c.subscribe).length;
 
-    // Android keeps nothing between opens (sessionStorage): 171 rows come from the state, and nothing is listed.
-    let h = paseoHost(rows(171));
+    // Android keeps nothing between opens (sessionStorage): 200 rows come from the state, and nothing is listed.
+    let h = paseoHost(rows(200));
     let ws = stores.createPaseoWorkspaces(h.client);
-    ws.adopt(hostState(rows(171)));
+    ws.adopt(hostState(rows(200)));
     mock.timers.tick(60_000); await settle();
     assert.equal(whole(h.calls), 0, "no listing at open or after");
     assert.equal(h.refreshed.length, 0);
-    assert.equal(ws.all().length, 171);
+    assert.equal(ws.all().length, 200);
     await ws.stop();
 
     // A surface outside the host's state provider hands over nothing; an older host (no state at all) lists once.

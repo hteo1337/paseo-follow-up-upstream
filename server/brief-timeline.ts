@@ -9,11 +9,13 @@ export class BriefTimeline {
    * `enabled`: Display `enable_chat_cards` (off-means-fully-off). Off, no card is appended to any chat: a brief that
    * arrives is dropped, not held for later. Unknown is on (invariant 7).
    */
-  constructor(private o: { loaded(id: string): Promise<LoadSignals | null>; current(id: string): Promise<Brief | null>; append(id: string, brief: Brief): Promise<void>; enabled?(): Promise<boolean>; sealed?(id: string, briefId: string): boolean }) {}
+  constructor(private o: { loaded(id: string): Promise<LoadSignals | null>; current(id: string): Promise<Brief | null>; append(id: string, brief: Brief): Promise<void>; enabled?(): Promise<boolean>; quiet?(id: string): Promise<boolean>; sealed?(id: string, briefId: string): boolean }) {}
   private async on(): Promise<boolean> { return this.o.enabled ? await this.o.enabled().catch(() => true) : true; }
 
   async sink(id: string, brief: Brief): Promise<void> {
     if (!await this.on()) { this.pending.delete(id); return; }
+    // A chat where a finish without an ask is noise (the Assistant's Q&A): no card; an ask it states still gets one.
+    if ((brief.kind === "done" || brief.kind === "unknown") && await this.o.quiet?.(id).catch(() => false)) { this.pending.delete(id); return; }
     const previous = this.pending.get(id);
     this.pending.set(id, { brief, deferred: previous?.brief.id === brief.id && previous.deferred || false });
     await this.deliver(id);

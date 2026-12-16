@@ -1,3 +1,4 @@
+import type { TurnLoad } from "./turn-load";
 import { realPrError } from "../shared/pr-error";
 import { withLiveStatus } from "../shared/agent-load";
 import { prLink } from "../shared/presentation";
@@ -296,6 +297,10 @@ export type BriefHost = {
 /** Sends one message to the brief's agent. */
 export type Send = (text: string, messageId: string) => Promise<void>;
 export type InboxOptions = {
+  /** The main agent's load (docs/coordination.md section 3): each root agent's turn start, by what started it. */
+  load?: TurnLoad;
+  /** Agent-started turns an hour from which a row carries its turn times for the developer's phrase (agents.json). */
+  loadThreshold?: () => Promise<number>;
   /** The inbox file's write window (INBOX_WRITE_MS in the worker; 0 writes through, for tests). */
   writeMs?: number;
   enabled: () => Promise<{ enable_inbox: boolean; enable_inbox_pr_closed: boolean }>;
@@ -520,6 +525,7 @@ export class Inbox {
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     const prompt = turnPrompt(items);
     const sender = prompt.from ?? await classify(prompt.message, agent.id, at, this.o.sources);
+    this.o.load?.record(agent.id, sender, at);
     // Only the developer's own message answers the open brief. Another agent's message, Follow-up's prompts, a
     // continuation after compaction or a schedule start a turn but leave the card open: its questions still are.
     // A developer's /compact asks for a compaction, not an answer: the ask stays open (a-compaction-is-not-a-finish).
@@ -1293,6 +1299,7 @@ export class Inbox {
     const briefStats = briefShare(state, this.now());
     const overseerId = await this.o.overseer?.().catch(() => null) ?? null;
     const now = this.now();
+    const loadAt = this.o.load && this.o.loadThreshold ? await this.o.loadThreshold().catch(() => null) : null;
     // Stale-while-revalidate: answer from the last directory snapshot and refresh after; the client polls this list, so
     // the next poll carries the fresh one. Only the very first list waits, briefly (tests/rpc-ack.test.ts).
     if (!this.cache || cacheAge(now, this.cache.at) > LIST_FRESH_MS) void this.refreshDirectory().catch(() => undefined);
@@ -1344,6 +1351,8 @@ export class Inbox {
       turnStartedAt,
       ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
       ...(quotas.has(agent.id) ? { quota: quotas.get(agent.id)! } : {}),
+      // The developer's load phrase (coordination section 3): only at or above the threshold, counted on the client's clock.
+      ...(loadAt !== null && this.o.load!.counts(agent.id, now).agents >= loadAt ? { load: { threshold: loadAt, ...this.o.load!.times(agent.id, now)! } } : {}),
       };
     };
     const rows: InboxRow[] = [];

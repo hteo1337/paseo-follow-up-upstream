@@ -81,7 +81,7 @@ type Sub = { name: string; push(event: unknown): void; close(error?: Error): voi
 export function fakeHost(withFeeds: boolean, answers: Record<string, unknown> = {}) {
   const calls: { at: number; name: string }[] = [];
   const subscriptions: string[] = [];
-  const subscribed: { at: number; name: string }[] = [];
+  const subscribed: { at: number; name: string; input: unknown; sent: string }[] = [];
   const open: Sub[] = [];
   let mode: (name: string) => SubscribeMode = () => "serve";
   const client: Record<string, unknown> = {
@@ -89,8 +89,8 @@ export function fakeHost(withFeeds: boolean, answers: Record<string, unknown> = 
     paseo: { agents: { subscribe: () => () => undefined, list: async () => ({ entries: [], pageInfo: { nextCursor: null }, subscription: { release: async () => undefined } }) } },
     addSidebarHeaderItem: () => () => undefined,
   };
-  if (withFeeds) client.subscribe = (contract: { name: string }, _input: unknown, onEvent: (e: unknown) => void, options?: { onClosed?: (c: { error?: Error }) => void }) => {
-    subscriptions.push(contract.name); subscribed.push({ at: Date.now(), name: contract.name });
+  if (withFeeds) client.subscribe = (contract: { name: string }, input: unknown, onEvent: (e: unknown) => void, options?: { onClosed?: (c: { error?: Error }) => void }) => {
+    subscriptions.push(contract.name); subscribed.push({ at: Date.now(), name: contract.name, input, sent: JSON.stringify(input ?? null) });
     const m = mode(contract.name);
     if (m === "throw") throw new Error(`no subscription ${contract.name}`);
     let released = false;

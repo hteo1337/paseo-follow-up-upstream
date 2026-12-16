@@ -16,13 +16,15 @@ export type ToastItem = { id: number; tone: ToastTone; message: string; actions:
   /** Not dropped to make room while it lasts (an Undo window whose work waits on it). */
   keep?: boolean;
   /** Not drawn: the surface that started it shows its message and Undo itself (a held chip row on a phone). */
-  hidden?: boolean };
+  hidden?: boolean;
+  /** Raised from a card in Paseo's chat: on desktop it sits above the composer, over the chat column, never on the pane's chrome. */
+  near?: boolean };
 /** How long a toast lasts, whether it is kept, and what runs when it times out (not when it's dismissed or acted on). */
 export const REPORT_THIS = "Report this";
 let reportError: ((message: string, at: number) => void) | null = null;
 /** Set once by the client: what an error toast's Report this does (open the Report sheet with the error). */
 export function setReportError(open: ((message: string, at: number) => void) | null): void { reportError = open; }
-export type ToastOptions = { durationMs?: number; keep?: boolean; hidden?: boolean; onExpire?: () => void };
+export type ToastOptions = { durationMs?: number; keep?: boolean; hidden?: boolean; near?: boolean; onExpire?: () => void };
 
 const MAX = 3;
 const DURATION_MS = 4_000;
@@ -54,7 +56,7 @@ export function pushToast(tone: ToastTone, message: string, actions: ToastAction
   // Every Follow-up error can be reported from where it happened (docs/report-issue.md): Report this opens the sheet with it.
   if (tone === "error" && reportError && !actions.some(a => (a.kind === "report" || a.label === REPORT_THIS))) { const at = Date.now(); actions = [...actions, { kind: "report", label: textNow()("app.toastStore.reportThis"), onPress: () => { dismissToast(id); reportError!(message, at); } }]; }
   const sticky = tone === "error";
-  items = [...items, { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(options.hidden ? { hidden: true } : {}) }];
+  items = [...items, { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(options.hidden ? { hidden: true } : {}), ...(options.near ? { near: true } : {}) }];
   // A hidden toast takes no room on screen, so it never pushes a drawn one out.
   while (items.filter(t => !t.hidden).length > MAX) {
     const drop = items.findIndex(t => !t.sticky && !t.keep && !t.hidden);
@@ -75,7 +77,7 @@ export function updateToast(id: number, tone: ToastTone, message: string, action
   if (at < 0) return false;
   const old = timers.get(id); if (old?.handle) clearTimeout(old.handle); timers.delete(id);
   const sticky = tone === "error";
-  items = items.map(x => x.id === id ? { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(x.hidden ? { hidden: true } : {}) } : x);
+  items = items.map(x => x.id === id ? { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(x.hidden ? { hidden: true } : {}), ...(x.near || options.near ? { near: true } : {}) } : x);
   emit();
   if (!sticky) { const t: Timer = { handle: null, left: options.durationMs ?? DURATION_MS, since: 0, onExpire: options.onExpire }; timers.set(id, t); arm(id, t); }
   return true;

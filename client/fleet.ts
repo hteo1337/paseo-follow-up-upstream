@@ -56,6 +56,10 @@ export type FleetSources = HomeSources & {
   hostOf(workspaceId: string): string | null;
   /** That host's label, every host's included (the-detail-header-names-the-host, invariant 403). */
   hostLabelOf(workspaceId: string): string | null;
+  /** Every copy on the page, the mounted one first (Dispatch's Host row, invariant 505). */
+  copies: readonly FleetCopy[];
+  /** Every host Paseo lists, in its order (Dispatch's Host row draws the ones without a copy muted). */
+  hosts: readonly SidebarHost[];
 };
 
 export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[], hosts: readonly SidebarHost[], plain: readonly PlainWorkspace[], chosen: FleetCopy | null = null): FleetSources {
@@ -197,7 +201,7 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   const hostOf = (id: string): string | null => ownerOf(id)?.hostId || plain.find(x => x.workspace.id === id)?.hostId || null;
   return {
     paseo, live, inbox, extras,
-    ownerOf, ownerOfAgent, lead, hostOf, assistant,
+    ownerOf, ownerOfAgent, lead, hostOf, assistant, copies, hosts,
     assistantLabel: chosen ? labelOf.get(chosen.hostId) ?? chosen.label : null,
     hostLabelOf: id => { const h = hostOf(id); return h ? labelOf.get(h) ?? null : null; },
     openView: id => (ownerOf(id) ?? lead).openView(id),

@@ -34,6 +34,8 @@ import { setOpenUsage } from "./client/agents";
 import { StatsPage, type StatsParams, type StatsRepoLink } from "./client/pr-stats";
 import { MODE } from "./shared/catch-up";
 import { FollowPanel } from "./client/panel";
+import { AssistantSide } from "./client/assistant-side";
+import { Dimensions } from "react-native";
 import { createPaseoWorkspaces, useHomeModel, HostWorkspaces, type PaseoWorkspaces } from "./client/home-data";
 import { waitingFor, waitingForPr } from "./shared/home";
 import { createHomeExtras } from "./client/home-view";
@@ -64,7 +66,7 @@ import { OWN_VERSION } from "./shared/own-version";
 import { FLEET_CONTRACT } from "./shared/sidebar-hosts";
 import { contributeBrief } from "./client/brief";
 import { contributeDayCard } from "./client/daily-message";
-import { registerOpenOverseer } from "./client/source-setup";
+import { registerOpenAssistantChat, registerOpenOverseer } from "./client/source-setup";
 import { clientDropRpc, clientTimeZoneRpc, setOnboardingRpc } from "./shared/contracts";
 import { setDropSender } from "./client/drop-report";
 import { createSettings } from "./client/settings-screens";
@@ -91,6 +93,8 @@ const OVERVIEW = HOME_SCREEN;
  */
 const PANEL = "follow-up";
 const VIEW = "follow-up-view";
+/** The panel beside the Assistant's chat (client/assistant-side.tsx). */
+const ASSISTANT_PANEL = "follow-up-assistant";
 /** A card an agent shows, larger: its own screen, `{ workspaceId, card }`. */
 const CARD_SCREEN = "follow-up-card";
 /** Tells the kept records whose host this client is (invariant 213), from the host a mounted surface was given. */
@@ -183,7 +187,10 @@ export default function contribute(host: PluginClientContext) {
     if (stopped || headers.has(workspaceId)) return;
     // The header button opens the workspace view as a tab, or in the side panel (Display header_button_opens,
     // invariant 352); a second press goes back or closes it (shared/header-press.ts).
-    headers.set(workspaceId, client.addHeaderButton({ id: "follow-up", workspaceId, button: { title: textNow()("app.index.followUp"), icon: HeaderIcon, behavior: { kind: "action", onPress() { pressHeader(workspaceId, headerButtonOpens(displayValues()), { panels: { side: PANEL, view: VIEW }, layout: layoutOf(workspaceId), previous: headerPrevious, open: target => (target === "side" ? dockSide : openPanel)(workspaceId) }); } } } }));
+    headers.set(workspaceId, client.addHeaderButton({ id: "follow-up", workspaceId, button: { title: textNow()("app.index.followUp"), icon: HeaderIcon, behavior: { kind: "action", onPress() {
+      // The Assistant's own workspace: its button toggles today's panel beside the chat (a phone: the Explorer overlay).
+      if (sources.extras.overseer()?.workspaceId === workspaceId && openAssistantPanel(workspaceId, true)) { pressHeader(workspaceId, "side", { panels: { side: ASSISTANT_PANEL, view: VIEW }, layout: layoutOf(workspaceId), previous: headerPrevious, open: () => void openAssistantPanel(workspaceId) }); return; }
+      pressHeader(workspaceId, headerButtonOpens(displayValues()), { panels: { side: PANEL, view: VIEW }, layout: layoutOf(workspaceId), previous: headerPrevious, open: target => (target === "side" ? dockSide : openPanel)(workspaceId) }); } } } }));
   };
   const paseoWorkspaces = createPaseoWorkspaces(client, { onAdd: register, onRemove: id => { headers.get(id)?.remove(); headers.delete(id); } });
   const extras = createHomeExtras(client);
@@ -220,8 +227,42 @@ export default function contribute(host: PluginClientContext) {
     noteDone: (agentId, cancel) => inbox.noteDone(agentId, cancel), endDone: agentId => inbox.endDone(agentId),
     holdAnswered: agentId => inbox.holdAnswered(agentId),
   };
-  // The Overseer panel alone, full width (client/overseer-panel.tsx): the sidebar's Overseer row and the day card.
-  const openOverseer = () => client.openScreen({ screenId: OVERVIEW, params: { view: "overseer", n: String(Date.now()) } });
+  // The Assistant (docs/assistant-cards.md, Part 2): its real chat with today's panel beside it (Paseo 0.21's layout;
+  // a phone has no splits, so the panel is the Explorer overlay). Without that API, or before the Assistant runs, the
+  // panel alone, full width, as before (client/overseer-panel.tsx): the sidebar's Overseer row and the day card.
+  // Today's panel in the Assistant's workspace: the side pane, or on a phone (no splits) the Explorer overlay. `check`
+  // only says whether Paseo can (its layout API, Paseo 0.21). False when it can't or doesn't know the workspace yet.
+  const openAssistantPanel = (workspaceId: string, check = false): boolean => {
+    const layout = layoutOf(workspaceId) as unknown as { open?(t: { panelId: string }, o: { placement: { type: "beside" | "explorer" } }): unknown } | null;
+    if (typeof layout?.open !== "function") return false;
+    if (check) return true;
+    try { layout.open({ panelId: ASSISTANT_PANEL }, { placement: { type: phoneWidth() ? "explorer" : "beside" } }); return true; } catch { return false; }
+  };
+  const phoneWidth = () => Dimensions.get("window").width < 768;
+  // Its real chat; on a desktop with the panel beside. A phone opens the chat full screen, the panel one tap away on
+  // the header's Follow-up button (above).
+  // The chat opens first, in the main pane; the panel goes beside it in the background once the chat's tab is there
+  // (opened first, the side pane took focus and the chat landed in it). A phone keeps the chat alone.
+  const openAssistantChat = (): boolean => {
+    const status = sources.extras.overseer();
+    const workspaceId = status?.workspaceId;
+    if (!status?.agentId || !workspaceId || !openAssistantPanel(workspaceId, true)) return false;
+    client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), open: status.agentId } });
+    if (!phoneWidth()) {
+      const layout = layoutOf(workspaceId) as unknown as { get(): { tabs: readonly { panelId: string }[] }; subscribe?(f: () => void): () => void };
+      const chatThere = () => layout.get().tabs.some(t => !t.panelId.endsWith(ASSISTANT_PANEL) && !t.panelId.includes("launcher"));
+      let done = false;
+      const place = () => { if (done) return; done = true; off?.(); clearTimeout(timer); try { (layoutOf(workspaceId) as unknown as { open(t: { panelId: string }, o: object): unknown }).open({ panelId: ASSISTANT_PANEL }, { placement: { type: "beside" }, intent: "background" }); } catch { /* not known yet */ } };
+      const off = layout.subscribe?.(() => { if (chatThere()) place(); });
+      const timer = setTimeout(place, 4000);
+      if (chatThere()) place();
+    }
+    return true;
+  };
+  const openOverseer = () => {
+    if (openAssistantChat()) return;
+    client.openScreen({ screenId: OVERVIEW, params: { view: "overseer", n: String(Date.now()) } });
+  };
   const openItem = (key: string, extra: { question?: string; at?: string } = {}) => client.openScreen({ screenId: OVERVIEW, params: { item: key, ...(extra.question ? { question: extra.question } : {}), ...(extra.at ? { at: extra.at } : {}) } });
   const homeDeps = { sources, openSettings, openPanel, dockSide, openLog, openActivity, openQueue, openCatchUp, openStats, openPrs, openUsage, openHome: openOverview, openGroup, openItem, briefDeps, searchKey, newKey };
   // The Pull requests page (client/prs.tsx): its list, or Stats under its header switch.
@@ -243,6 +284,7 @@ export default function contribute(host: PluginClientContext) {
   const Overview = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowHome {...props} deps={homeDeps} />{reportHost(props)}</KeyboardRoom>;
   const Panel = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowPanel {...props} place="panel" openSettings={openSettings} openOverview={openOverview} openView={openPanel} dockSide={dockSide} inbox={inbox} live={store} briefDeps={briefDeps} sources={sources} />{reportHost(props)}</KeyboardRoom>;
   const ViewTab = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowPanel {...props} place="tab" openSettings={openSettings} openOverview={openOverview} dockSide={dockSide} inbox={inbox} live={store} briefDeps={briefDeps} sources={sources} />{reportHost(props)}</KeyboardRoom>;
+  const AssistantPanel = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><AssistantSide props={props} deps={homeDeps} />{reportHost(props)}</KeyboardRoom>;
   const Large = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><LargeRedirect {...props} openView={openPanel} /></KeyboardRoom>;
   // A card an agent shows, on its own screen (client/shown-cards.tsx): Open large, and a phone's tap on a question's card row.
   const CardLarge = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><CardScreen {...props} live={store} /><ToastHost theme={props.theme} compact={props.layout.compact} /></KeyboardRoom>;
@@ -251,6 +293,7 @@ export default function contribute(host: PluginClientContext) {
   bindOpenPrPage(target => client.openScreen({ screenId: PRS_SCREEN, params: linkParams(target, Date.now()) }));
   const removers: (() => unknown)[] = [
     registerOpenOverseer(openOverseer),
+    registerOpenAssistantChat(openAssistantChat),
     client.addScreen({ id: OVERVIEW, title: textNow()("app.index.followUp"), Component: Overview }),
     client.addScreen({ id: PRS_SCREEN, title: () => prsNoun().Many, Component: Prs }),
     client.addScreen({ id: LARGE_SCREEN, title: params => store.get(params.workspaceId ?? "")?.title ?? textNow()("app.index.followUp"), Component: Large }),
@@ -261,6 +304,7 @@ export default function contribute(host: PluginClientContext) {
     settings.remove, settingsCopy.remove,
     client.addWorkspacePanel({ id: PANEL, title: textNow()("app.index.followUpSidePanel"), icon: FOLLOW_UP_ICON, locations: ["explorer", "workspace"], Component: Panel }),
     client.addWorkspacePanel({ id: VIEW, title: textNow()("app.index.followUp"), icon: FOLLOW_UP_ICON, locations: ["workspace"], Component: ViewTab }),
+    client.addWorkspacePanel({ id: ASSISTANT_PANEL, title: textNow()("app.index.assistantPanel"), icon: FOLLOW_UP_ICON, locations: ["workspace", "explorer"], Component: AssistantPanel }),
     client.addCommandCenterItem({ id: "open-follow-up", title: textNow()("app.index.followUpOpenForThisWorkspace"), icon: FOLLOW_UP_ICON, keywords: ["PR", "stack", "repairs", "done", "archive", "expand", "full screen", "larger view"], context: "workspace", onSelect({ openPanel }) { openPanel(VIEW, { location: "workspace" }); } }),
     client.addCommandCenterItem({ id: "open-follow-up-side", title: textNow()("app.index.followUpOpenInTheSidePanel"), icon: "PanelRight", keywords: ["sidebar", "explorer", "dock", "PR", "stack"], context: "workspace", onSelect({ openPanel }) { openPanel(PANEL, { location: "explorer" }); } }),
     client.addCommandCenterItem({ id: "open-follow-up-spec", title: textNow()("app.index.followUpOpenTheSpec"), icon: "FileText", keywords: ["spec", "artifact", "plan", "doc", "design"], context: "workspace", onSelect({ workspace, openPanel }) {
@@ -304,7 +348,7 @@ export default function contribute(host: PluginClientContext) {
       if (newView && target.kind !== "questions") openViewAt(workspaceId, target);
       if (!compact && dockBesideChat() !== false) dockSide(workspaceId); else openPanel(workspaceId);
       if (!newView && target.kind === "question") revealQuestion(workspaceId, target.id);
-    } }),
+    }, openPrs }),
     contributeFollowUpPill(client, { inbox, live: store, openPanel, openNext }),
     // Paseo 0.17.1+: Done on sidebar workspace rows, in place of the worker's Done label (client/row-badges.tsx).
     contributeRowBadges(scaled, store),

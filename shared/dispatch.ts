@@ -401,7 +401,9 @@ export function resolveWhere(input: WhereInput): Where {
   const at = (p: WhereProject, how: WhereHow, reason: string, guess = false): Where => ({ projectId: p.id, projectName: p.name, how, reason, guess, candidates: [] });
   const ambiguous = (reason: string): Where => ({ projectId: null, projectName: null, how: "ambiguous", reason, guess: false, candidates: candidates() });
   if (input.picked) {
-    const p = byId.get(input.picked);
+    // A pick names a project by id; a dispatch queued on another host (invariant 505) can only know its name.
+    const want = input.picked.toLowerCase();
+    const p = byId.get(input.picked) ?? input.projects.find(x => x.name.toLowerCase() === want);
     return p ? at(p, "picked", "Your pick") : ambiguous("That project isn't in Paseo any more. Pick another.");
   }
   const { source } = input;

@@ -1,11 +1,12 @@
 # Vendored dictation client
 
 A copy of the recorder from the paseo-dictation plugin (`client/session.ts`, `client/web.ts`, `client/host-mic.ts`,
-`client/errors.ts`, `client/capture.ts`, `client/wave.ts`, `client/text.ts` and `shared/audio.ts`), from its `main` with
-`fix/offline-never-loses` (#10) merged (the mic can end on its own, a dropped connection never loses a recording, the
-phone app's own recorder).
+`client/errors.ts`, `client/capture.ts`, `client/wave.ts`, `client/text.ts`, `client/setup-line.ts` and `shared/audio.ts`),
+from its `main`: the mic can end on its own, a dropped connection never loses a recording, the phone app's own
+recorder, every part is kept until the host has it (#31), and a crash loses seconds, never a part, while recovery
+never takes a recording another tab is still making (#32).
 
-**Synced from paseo-dictation `87bd1c3`** (its main, with #10). To sync again, diff that plugin from this commit to its new head and
+**Synced from paseo-dictation `6105176`** (its main 0.1.0-beta.4 with #33, the review follow-ups). To sync again, diff that plugin from this commit to its new head and
 copy the changed files (and their tests, `tests/dictation-kit-*.test.ts` here), then update this line. A new
 sentence the recorder can show needs a text key in `engineWords` (`client/dictation-engine.ts`); the i18n guard
 checks that.

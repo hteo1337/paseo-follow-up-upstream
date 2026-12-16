@@ -3,7 +3,7 @@ import { textNow } from "./i18n";
 import { useEffect, useSyncExternalStore } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { chooseAssistantHost, COURIER_MIN_MS, FLEET_HOSTS_MAX, needsTelling, replacedLine, RETIRED_LINE_MS, retiredLine, type AssistantChoice, type FleetFacts, type HostCandidate } from "../shared/assistant-host";
-import { fleetDeliverRpc, fleetFactsRpc, fleetOutboxAckRpc, fleetRowsOutRpc, fleetRowsRpc, setFleetRpc } from "../shared/contracts";
+import { dispatchRpc, fleetDeliverRpc, fleetFactsRpc, fleetOutboxAckRpc, fleetRowsOutRpc, fleetRowsRpc, setFleetRpc } from "../shared/contracts";
 
 /**
  * one-assistant-on-one-host (invariant 478), the app's side. Only the app sees every host, so it chooses the
@@ -116,20 +116,37 @@ export async function runCourier(now = Date.now()): Promise<void> {
   if (!choice || !lead || !lead.online || cacheAge(now, s.courierAt) < COURIER_MIN_MS) return;
   s.courierAt = now;
   const others = s.copies.filter(c => c !== lead && c.online).slice(0, FLEET_HOSTS_MAX - 1);
-  const hosts = (await Promise.all(others.map(async c => {
-    const out = await call(c)<object, { rows: unknown[] }>(fleetRowsOutRpc, {}).catch(() => null);
-    return out ? { hostId: c.hostId, label: c.label, at: now, rows: out.rows } : null;
-  }))).filter(<T,>(x: T | null): x is T => !!x);
-  const out = await call(lead)<object, { outbox: { id: string; hostId: string; agentId: string; text: string; by?: "developer" }[] }>(fleetRowsRpc, { hosts }).catch(() => null);
-  if (!out?.outbox.length) return;
+  const outs = await Promise.all(others.map(async c => ({ c, out: await call(c)<object, { rows: unknown[]; outbox?: Queued[] }>(fleetRowsOutRpc, {}).catch(() => null) })));
+  const hosts = outs.flatMap(({ c, out }) => out ? [{ hostId: c.hostId, label: c.label, at: now, rows: out.rows }] : []);
+  const out = await call(lead)<object, { outbox: Queued[] }>(fleetRowsRpc, { hosts }).catch(() => null);
+  // The Assistant's queued sends and dispatches, then each other host's own queued dispatches (invariant 505).
+  await deliver(lead, out?.outbox ?? [], s.copies);
+  for (const { c, out: o } of outs) if (o?.outbox?.length) await deliver(c, o.outbox, s.copies);
+}
+
+type Queued = { id: string; hostId: string; agentId: string; text: string; by?: "developer"; dispatch?: Record<string, unknown> };
+/**
+ * Delivers `from`'s queued items through each target host's own copy and acks them back to `from`. A send goes on that
+ * host's message queue (`follow.fleet-deliver`); a dispatch starts there through its own `follow.dispatch`
+ * (dispatch-starts-on-the-chosen-host, invariant 505) and is acked at once, so a later failed ack can't start it twice.
+ * An offline or gone target keeps its items queued (they expire after a day).
+ */
+async function deliver(from: AssistantCopy, items: readonly Queued[], copies: readonly AssistantCopy[]): Promise<void> {
+  if (!items.length) return;
   const delivered: string[] = [], failed: { id: string; error: string }[] = [];
-  for (const item of out.outbox) {
-    const owner = others.find(c => c.hostId === item.hostId);
-    if (!owner) continue; // offline or gone: stays queued (and expires after a day)
+  const reason = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 500);
+  for (const item of items) {
+    const owner = copies.find(c => c.hostId === item.hostId && c.online && c !== from);
+    if (!owner) continue;
+    if (item.dispatch) {
+      const ok = await call(owner)(dispatchRpc, item.dispatch).then(() => true, (e: unknown) => { failed.push({ id: item.id, error: reason(e) }); return false; });
+      if (ok) await call(from)(fleetOutboxAckRpc, { delivered: [item.id] }).catch(() => undefined);
+      continue;
+    }
     await call(owner)(fleetDeliverRpc, { id: item.id, agentId: item.agentId, text: item.text, ...(item.by ? { by: item.by } : {}) })
-      .then(() => delivered.push(item.id), (e: unknown) => failed.push({ id: item.id, error: String((e as Error)?.message ?? e).slice(0, 500) }));
+      .then(() => delivered.push(item.id), (e: unknown) => failed.push({ id: item.id, error: reason(e) }));
   }
-  if (delivered.length || failed.length) await call(lead)(fleetOutboxAckRpc, { delivered, failed }).catch(() => undefined);
+  if (delivered.length || failed.length) await call(from)(fleetOutboxAckRpc, { delivered, failed }).catch(() => undefined);
 }
 
 /** The slow beat: facts again (cached `FACTS_MS`) and the Assistant's queued sends, with nothing else changing. */

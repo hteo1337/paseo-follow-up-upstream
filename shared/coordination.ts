@@ -79,6 +79,43 @@ export function quietHandoffs(w: Workspace): Array<{ id: string; key: string; re
 }
 
 /**
+ * The main agent's load (docs/coordination.md, section 3; invariant `the-main-agents-load-is-counted`): its turns started
+ * in the last hour by what started them, from the inbox's own classification of each turn start (no read of its own).
+ * The developer: their message (or a decision they clicked). Agents: another agent's message or a child's report.
+ * Follow-up: its batch, recovery, hook continuation, an Assistant forward or a scheduled start. Other: anything else
+ * (Paseo's system prompts, a session continuation, a deferred message, a start nobody can name).
+ */
+/** Turns per agent kept for the window; a busier hour counts the newest (the inbox row's bound too). */
+export const LOAD_TURNS_MAX = 200;
+export const LOAD = {
+  windowMs: 3_600_000,
+  cap: LOAD_TURNS_MAX,
+  /** Agent-started turns an hour from which the advice and the developer's phrase speak (agents.json can change it). */
+  agentMessagesPerHour: 12,
+} as const;
+export const LOAD_SOURCES = ["developer", "agents", "followUp", "other"] as const;
+export type LoadSource = typeof LOAD_SOURCES[number];
+export type LoadCounts = Record<LoadSource, number> & { total: number };
+
+/** The inbox classifier's sender (server/inbox-classifier.ts) as a load source. */
+export function loadSource(sender: string): LoadSource {
+  return sender === "tom" ? "developer" : sender === "agent" ? "agents" : sender === "follow-up" || sender === "schedule" ? "followUp" : "other";
+}
+/** Counts of turn starts (`[at, source]`) within the window ending `now`. */
+export function loadCounts(turns: readonly (readonly [number, LoadSource])[], now: number): LoadCounts {
+  const out: LoadCounts = { developer: 0, agents: 0, followUp: 0, other: 0, total: 0 };
+  for (const [at, source] of turns) if (now - at < LOAD.windowMs && at <= now) { out[source]++; out.total++; }
+  return out;
+}
+/** The developer's phrase on the main agent's line, only at or above the threshold: "20 messages in the last hour · 14 from agents". */
+export function loadPhrase(counts: Pick<LoadCounts, "agents" | "total"> | null, threshold: number): string | null {
+  if (!counts || counts.agents < threshold) return null;
+  return `${counts.total} messages in the last hour · ${counts.agents} from agents`;
+}
+/** Hand-offs waiting: open tasks of the workspace whose owner isn't the main agent. */
+export const handoffsWaiting = (w: Workspace): number => w.obligations.filter(o => handedOff(w, o)).length;
+
+/**
  * Why the engine's read found a workspace's main agent unavailable (server/daemon.ts observe): archived, gone, or moved.
  * A coordinator in that state can't take its PRs' repairs, so they stay with the main agent.
  */

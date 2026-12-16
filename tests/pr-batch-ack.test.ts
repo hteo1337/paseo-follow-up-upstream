@@ -242,3 +242,24 @@ test("a-page-batch-replies-once-queued: a read from before the ack holding an EA
   assert.deepEqual(batchResults(later, b2.batch, [KEYS[0]!], { queued: b2.boot, read: inbox.boot }), [{ key: KEYS[0]!, state: "uncertain", result: "" }], "a later batch still takes the PR over");
   await inbox.close();
 });
+
+test("a-page-batch-replies-once-queued: a queued batch hands its own answers to onSettled once its writes ran (an Assistant card's press is recorded with them)", async t => {
+  const dir = await tempDir(t, "pr-batch-ack-");
+  withReviewers(t);
+  let open!: () => void; const gate = new Promise<void>(res => { open = res; });
+  const inbox = trackPersistence(dir, new PrInbox(deps(dir, gate, [])));
+  const got: { results?: { key: string; state: string }[] } = {};
+  const reply = await inbox.batch("add_reviewers", [KEYS[0]!], undefined, { ack: true, onSettled: results => { got.results = results; } });
+  assert.equal(reply.results[0]!.state, "running");
+  assert.equal(got.results, undefined, "nothing before GitHub answers");
+  open();
+  await until(() => !!got.results, "onSettled");
+  assert.deepEqual(got.results!.map(r => [r.key, r.state]), [[KEYS[0], "submitted"]]);
+  await inbox.close();
+});
+
+test("a-page-batch-replies-once-queued: the worker records a queued card press from onSettled, never with running results", async () => {
+  const src = await readFile("index.server.ts", "utf8");
+  assert.match(src, /onSettled: results => record\(results, refused\)/);
+  assert.match(src, /if \(!ack\) record\(out\.results, out\.refused\);/);
+});

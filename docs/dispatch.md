@@ -20,6 +20,7 @@ to do. Phase 1 shipped in three PRs: the core and the agent tools, the dialog an
 | `shared/new-settings.ts` | Settings → Dispatch as pure data: each action row (its ⌘↵/⌥↵/⌥⇧↵ key, PRs only, Edited, Added by an agent, Reset and Delete), the learned teams offered as rules, the category's line. |
 | `client/new-settings.tsx` | Settings → Dispatch (`NewWorkCategory`): Actions, Where work goes, Bases. |
 | `shared/workspace-name.ts` | How a workspace Follow-up opens for the developer's work is named (`workspaceName`, `paseoNamesFrom`; invariant 458). |
+| `shared/dispatch-host.ts` | Several hosts (invariant 505): the Host row's choices and their states (`dispatchHostOptions`), the default (`defaultDispatchHost`), the Project choices across hosts (`projectChoices`), what a host change keeps (`carryOverrides`), and how the agent tools' `host` lands (`resolveDispatchHost`). |
 | `server/dispatch.ts` | `DispatchStore` (`dispatch.json`) and `DispatchService`: sources, preview, dispatch, the background create, retries, cancel, Undo, and the action and settings edits. Every outside effect is an injected dependency, so tests run it on a fake Paseo. |
 
 ## Actions
@@ -258,6 +259,34 @@ Settings id and file names keep `new`). Every user-facing string that names it b
 (`OLD_NAMES`). `tests/new-row.test.ts` fails on a literal name for this feature in `client/`, `shared/`, the entry or
 the dispatch server. Agent tool descriptions and these docs name it in words and follow a rename by hand.
 
+## Several hosts
+
+With Follow-up on two hosts or more (dispatch-starts-on-the-chosen-host, invariant 505) the preview starts with a
+**Host** row, above Project: one chip per host Paseo lists, the chosen one ringed and checked. A host that can't take
+work is a muted dashed chip with its reason ("laptop is offline", "build-box has no Follow-up") and never the default.
+With one host nothing is drawn.
+
+- **The default**, in order: the host the request asked for (a failed dispatch's Change agent or Change base reopens
+  on its host); the host the developer started work on last (the newest record any host's `dispatch.json` holds, so it
+  follows them to every device); the host with most of their tracked workspaces, when one clearly has most; this host.
+  The line beside the chips says which ("Where you started work last").
+- **What follows the host:** every read and the dispatch go through the chosen host's own copy (`follow.dispatch-preview`,
+  `follow.dispatch`, `follow.dispatch-settings`, `follow.agent-settings`), so the project's base, the agent choices
+  and the branches are that host's, and the record, the toast, its Undo and Open workspace live with the workspace.
+  My issues stay one list, read on the Assistant's host (it runs the Linear queue).
+- **Projects:** Other… lists the chosen host's projects, then any only another host has, tagged "on laptop"; picking
+  one moves the Host chip with it and says so ("acme/api is only on laptop"). A repository on both hosts shows once.
+- **Changing host** keeps the developer's words (title, branch, workspace kind, note, pasted images) and the project
+  when the new host has one of the same name; the old host's base and agent pick go.
+- The phone's dock line names the host after the project ("ACME-142 · acme/app on dev-box from main · Claude").
+
+Agents: `dispatch` and `start_workspace` take `host` (a label or id); the dry run lists `hosts` and the default (this
+host). A worker can't reach another host, so another host's dispatch is planned without a preview (that host's own
+Dispatch picks the rest; `projectId` may be a project's name there) and, once confirmed, queued in `fleet.json`'s
+outbox. The app's courier (`runCourier`, invariant 478) starts it through that host's own `follow.dispatch` the next
+time the app is open with both online, acking it at once; this host's own queue rides on `follow.fleet-rows-out`.
+Pasted images never queue. An unknown host is refused with the hosts, and nothing starts.
+
 ## Agent tools
 
 `dispatch` (planned), `dispatch_sources`, `dispatch_records`, `dispatch_undo` (planned), `dispatch_actions`,
@@ -268,4 +297,3 @@ the dispatch server. Agent tool descriptions and these docs name it in words and
 
 - Starting in an existing worktree.
 - Attachments (images, files) with the source.
-- Picking a host other than this daemon.

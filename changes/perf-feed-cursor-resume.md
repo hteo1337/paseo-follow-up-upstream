@@ -1,0 +1,1 @@
+- After a dropped connection, Follow-up catches up with only what changed while you were away, instead of reloading every workspace.

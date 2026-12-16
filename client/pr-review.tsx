@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRaiseWhile } from "./raise-over";
 import { Image, Platform, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
@@ -169,6 +170,8 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style 
     d.addEventListener("keydown", key as never);
     return () => d.removeEventListener("keydown", key as never);
   }, [selection]);
+  // The floating Comment button draws past this section (over Conversation's header): its section rises meanwhile.
+  useRaiseWhile(!!selection && !composing);
   if (!on) return <RichText markdown={c} style={style}>{body}</RichText>;
   const viewed = viewing ? images.find(i => i.index === viewing.index) : undefined;
   const draw: DrawMode | undefined = viewing && viewed ? { boxes: boxesOf(viewed.src),

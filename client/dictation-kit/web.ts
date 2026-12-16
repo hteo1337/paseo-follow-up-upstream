@@ -2,6 +2,7 @@
 // Native clients get no mic here; see capture.ts for how a host recordAudio API plugs in.
 import { Platform } from "react-native";
 import { joinPrompt } from "./text";
+import { ownLine, type LineElement } from "./setup-line";
 import { MIC_TAKEN, type StoredChunk } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
@@ -117,7 +118,11 @@ export type MirroredChunk = StoredChunk;
 const key = (chunk: Pick<MirroredChunk, "host" | "id" | "seq">) => `${chunk.host}/${chunk.id}/${String(chunk.seq).padStart(4, "0")}`;
 
 export const mirror = {
-  async put(chunk: MirroredChunk) { await run("readwrite", (store) => store.put(chunk, key(chunk))).catch(() => undefined); },
+  /** False when this device couldn't keep it (no IndexedDB here, or the write failed): the bar then never says it's saved. */
+  async put(chunk: MirroredChunk): Promise<boolean> {
+    if (!db()) return false;
+    try { await run("readwrite", (store) => store.put(chunk, key(chunk))); return true; } catch { return false; }
+  },
   async drop(chunk: Pick<MirroredChunk, "host" | "id" | "seq">) { await run("readwrite", (store) => store.delete(key(chunk))).catch(() => undefined); },
   async pending(host: string): Promise<MirroredChunk[]> {
     const all = await run<MirroredChunk[]>("readonly", (store) => store.getAll()).catch(() => undefined);
@@ -220,6 +225,12 @@ export function watchRailWidth(node: unknown, onWidth: (width: number) => void):
   observer.observe(rail);
   onWidth(rail.clientWidth);
   return () => observer.disconnect();
+}
+
+/** New workspace: the live bar on a line of its own, last among the setup fields (client/setup-line.ts). */
+export function ownSetupLine(node: unknown): () => void {
+  if (!isWeb || !node || typeof g.getComputedStyle !== "function") return () => undefined;
+  return ownLine(node as LineElement, (element) => g.getComputedStyle(element));
 }
 
 /**

@@ -3,10 +3,10 @@ import { HOME_GROUPS, type HomeModel, type Workstream } from "./home";
 
 /**
  * a-phone-open-draws-the-last-sidebar (invariant 873): what the sidebar view drew, kept for the next open. Not its
- * inputs: the tracked list behind the rows is 2.3 MB of JSON at 171 workspaces (over every storage cap, and a
+ * inputs: the tracked list behind the rows is 2.3 MB of JSON at about 170 workspaces (over every storage cap, and a
  * compressed copy took ~570 ms to inflate on the phone's Hermes), while the rows the sidebar draws are a few hundred
  * bytes each. The rows are the output of shared/status.ts and buildHome, so a cached frame can't disagree with the
- * live one's rules, and every row and count is there (no "60 of 171" on the first frame).
+ * live one's rules, and every row and count is there (no "60 of 170" on the first frame).
  *
  * Pure: the record's shape, its version check and its validation. client/kept-sidebar.ts keeps and draws it.
  */

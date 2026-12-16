@@ -118,6 +118,18 @@ export class FleetStore {
     this.save();
     return item;
   }
+  /**
+   * A dispatch for another host (dispatch-starts-on-the-chosen-host, invariant 505): kept until the app starts it
+   * through that host's own copy. Same cap and day-long expiry as a send.
+   */
+  async queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<OutboxItem> {
+    await this.load();
+    if (this.file.outbox.length >= OUTBOX_MAX) throw new Error(`${OUTBOX_MAX} items already wait for other hosts; open ${host.label} so they go, then try again.`);
+    const item: OutboxItem = { id: randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId: "", text, at: this.now(), dispatch: input };
+    this.file = { ...this.file, outbox: [...this.file.outbox, item] };
+    this.save();
+    return item;
+  }
   /** What the app should deliver now; items older than a day move to `expired` instead (edge 34). */
   async due(): Promise<OutboxItem[]> {
     await this.load();

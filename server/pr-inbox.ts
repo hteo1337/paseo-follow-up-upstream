@@ -764,7 +764,7 @@ export class PrInbox {
    * "running" with the batch's id, the writes run after the reply, one batch after another, and the rows and the Undo
    * follow the outcomes (a-page-batch-replies-once-queued). Without it (an agent's pr_batch) it waits for the answers.
    */
-  async batch(action: BatchKind, keys: readonly string[], reviewers?: string[], o: { ack?: boolean } = {}): Promise<{ results: { key: string; state: string; result: string; reviewers?: string[] }[]; refused: BatchPlan["refused"]; batch: string; boot: string }> {
+  async batch(action: BatchKind, keys: readonly string[], reviewers?: string[], o: { ack?: boolean; onSettled?: (results: { key: string; state: string; result: string }[]) => void } = {}): Promise<{ results: { key: string; state: string; result: string; reviewers?: string[] }[]; refused: BatchPlan["refused"]; batch: string; boot: string }> {
     if (!BATCH_ACTIONS.includes(action)) throw new Error(`Unknown action ${action}.`);
     if (reviewers?.length && action !== "add_reviewers" && action !== "remove_reviewers") throw new Error("Reviewers go only with add_reviewers or remove_reviewers.");
     if (action === "remove_reviewers" && !reviewers?.length) throw new Error("remove_reviewers takes reviewers: the logins whose review request to take back.");
@@ -775,10 +775,12 @@ export class PrInbox {
     for (const r of plan.runs) this.claims.set(r.key, batch);
     if (!o.ack) return { ...(await this.runBatch(action, plan, inbox, reviewers, batch)), batch, boot: this.boot };
     for (const r of plan.runs) this.outcomes.set(r.key, { batch, action, state: "running", result: "", at: this.now() });
-    const run = this.batches.then(() => this.runBatch(action, plan, inbox, reviewers, batch)).then(() => undefined, (e: unknown) => {
+    // `onSettled`: the batch's own answers once its writes ran (an Assistant card's press is recorded with them).
+    const run = this.batches.then(() => this.runBatch(action, plan, inbox, reviewers, batch)).then(r => { o.onSettled?.(r.results); }, (e: unknown) => {
       // A batch that throws as a whole: each PR still running says why, so no row spins for good.
       const why = e instanceof Error ? e.message : String(e);
       for (const r of plan.runs) if (this.outcomes.get(r.key)?.batch === batch && this.outcomes.get(r.key)?.state === "running") this.outcomes.set(r.key, { batch, action, state: "failed", result: why, at: this.now() });
+      o.onSettled?.(plan.runs.map(r => ({ key: r.key, state: "failed", result: why })));
     });
     this.batches = run;
     return { results: plan.runs.map(r => ({ key: r.key, state: "running", result: "" })), refused: plan.refused, batch, boot: this.boot };

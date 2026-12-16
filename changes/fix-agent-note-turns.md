@@ -1,0 +1,1 @@
+- The Chat section shows each message another agent sends as its own row, and the agent's replies on either side no longer run together.

@@ -71,11 +71,19 @@ export function overseerDigest(file, seen, now = Date.now(), { needsMax = 20, ch
   // with links; compass_note pins, edits, unpins or tells (dry run, then confirm).
   const compass = Array.isArray(file?.compass) ? file.compass.filter(l => typeof l === "string") : [];
   if (compass.length) { lines.push("Compass (the developer's priority sources, as notes: who · until · what · where · note id; run_action compass for all, compass_note to act):"); for (const l of compass) lines.push(`- ${l}`); }
+  // Presses on the Assistant's own cards since its last turn (docs/assistant-cards.md): first, so truncation never drops them.
+  // Each press once: a press carried into two turns (a rebuild before the hook read) is skipped by its id.
+  const shownBefore = new Set(Array.isArray(seen?.cards) ? seen.cards : []);
+  const ids = Array.isArray(file?.cardIds) ? file.cardIds : [];
+  const fresh = Array.isArray(file?.cards) ? file.cards.map((l, i) => ({ l, id: typeof ids[i] === "string" && ids[i] ? ids[i] : null })).filter(x => typeof x.l === "string" && !(x.id && shownBefore.has(x.id))).slice(0, 20) : [];
+  const pressed = fresh.map(x => x.l);
+  const shown = [...shownBefore, ...fresh.flatMap(x => x.id ? [x.id] : [])].slice(-60);
+  if (pressed.length) lines.unshift("On your cards since your last turn (what the developer pressed and what happened; show_card {id} reads a card back):", ...pressed.map(l => `- ${l}`));
   // Display's filters (shared/filters.ts): what the developer is looking at; the rule for it is in the Assistant's prompt.
   if (typeof file?.filter === "string" && file.filter) lines.unshift(`Display filter: ${file.filter}.`);
   let text = "";
   for (const l of lines) { if (text.length + l.length + 1 > chars) { text += "- …truncated: use workstreams()\n"; break; } text += l + "\n"; }
-  return { text: text.trimEnd(), seen: { at: now, rows: Object.fromEntries(all.map(r => [r.id, r.hash])) } };
+  return { text: text.trimEnd(), seen: { at: now, rows: Object.fromEntries(all.map(r => [r.id, r.hash])), ...(shown.length ? { cards: shown } : {}) } };
 }
 /**
  * a-derived-view-is-built-when-read: the worker builds overseer-digest.json when the Overseer's turn starts, usually before

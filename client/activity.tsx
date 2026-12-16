@@ -1,12 +1,17 @@
 import { StatsSkeleton } from "./page-skeleton";
 import { monoFamily } from "./rich-text";
 import { useViewChoice } from "./view-choice";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { pluginActivityRpc, retryJobRpc, setFeatureRpc } from "../shared/contracts";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { pluginActivityRpc, retryJobRpc, setFeatureRpc, usageSeenRpc, usageStatsRpc } from "../shared/contracts";
+import type { UsageHostInput } from "../shared/usage-fleet";
+import type { UsageStats } from "../shared/usage-stats";
+import type { FleetSources } from "./fleet";
+import { useText } from "./i18n";
 import { heldWords, sinceWords, type ActivityPage as Page, type Attention, type JobRow, type Section, type Tone } from "../shared/activity-page";
 import { BUCKET_LABEL, countWords, leftWords, pathDetail, type GithubUsageView } from "../shared/github-usage";
 import { PERIOD_LABEL, PERIODS, tokenWords, type UsagePeriod } from "../shared/usage-stats";
@@ -30,15 +35,71 @@ export type ActivityDeps = {
   openSettings: (category?: string) => void;
   /** What it did's log rows for the period (Home's LogView rows, client/home.tsx), and the "left for you" line. */
   log: (since: number, compact: boolean) => { rows: ReactNode; count: number };
+  /** Every host's copy (client/fleet.ts): with two hosts or more the AI part sums every host (invariant 508). */
+  fleet?: FleetSources | null;
 };
 const keyOf = (p: UsagePeriod) => ["follow-up", "plugin-activity", p];
+type Call = <I, O>(contract: unknown, input: I) => Promise<O>;
+const callOf = (rpc: PluginClientContext["rpc"]) => rpc as unknown as Call;
+/** What each copy was last handed (on `globalThis`, shared by every copy), so an open page sends a host nothing new. */
+const sentUsage = (): Map<string, string> => ((globalThis as { __followUpUsageSeen?: Map<string, string> }).__followUpUsageSeen ??= new Map());
+/** A host's hand-over is sent again at least this often while the page is open, so an agent's read there stays fresh. */
+const RESEND_MS = 10 * 60_000;
+
+/**
+ * the-usage-page-sums-every-host (invariant 508). With two hosts or more: each host's own use, read through its own
+ * copy (`scope: "host"`), in Paseo's host order; the mounted copy's own is read by the Activity read itself. Null with
+ * one host. `ready` once every online host has answered or failed.
+ */
+function useEveryHost(fleet: FleetSources | null | undefined, period: UsagePeriod): { hosts: UsageHostInput[] | null; ready: boolean } {
+  const copies = fleet && fleet.copies.length > 1 ? fleet.hosts.flatMap(h => fleet.copies.filter(c => c.hostId === h.serverId)) : [];
+  const lead = fleet?.lead;
+  const reads = useQueries({ queries: copies.map(c => ({
+    queryKey: ["follow-up", "usage-host", c.hostId, period],
+    queryFn: () => callOf(c.rpc)<object, UsageStats>(usageStatsRpc, { period, scope: "host" }),
+    enabled: c.online && c !== lead, staleTime: 20_000, refetchInterval: 30_000, retry: false,
+  })) });
+  if (!fleet || copies.length < 2 || !lead || !copies.includes(lead)) return { hosts: null, ready: true };
+  const hosts = copies.map((c, i): UsageHostInput => {
+    const r = reads[i]!;
+    if (c === lead) return { hostId: c.hostId, label: c.label, here: true, reason: null, stats: null };
+    return { hostId: c.hostId, label: c.label, here: false, reason: !c.online ? "offline" : r.data ? null : "unread", stats: c.online ? (r.data as UsageStats | undefined) ?? null : null };
+  });
+  return { hosts, ready: copies.every((c, i) => c === lead || !c.online || !reads[i]!.isPending) };
+}
+
+/** Hands every other host what this page read (`follow.usage-seen`), when it changed, so `usage_stats` there sums too. */
+function useHandOver(fleet: FleetSources | null | undefined, period: UsagePeriod, hosts: UsageHostInput[] | null, own: UsageStats | null) {
+  const bucket = Math.floor(Date.now() / RESEND_MS);
+  const key = hosts && own ? `${period}|${bucket}|${own.tokens}:${own.calls}|${hosts.map(h => `${h.hostId}:${h.reason}:${h.stats?.tokens}:${h.stats?.calls}`).join("|")}` : "";
+  useEffect(() => {
+    if (!fleet || !hosts || !own) return;
+    const at = new Date().toISOString();
+    for (const c of fleet.copies) {
+      if (c === fleet.lead || !c.online) continue;
+      const k = `${c.hostId}|${key}`;
+      if (sentUsage().get(`${c.hostId}|${period}`) === k) continue;
+      sentUsage().set(`${c.hostId}|${period}`, k);
+      const given = hosts.map(h => h.here ? { ...h, here: false, stats: own } : h.hostId === c.hostId ? { ...h, here: true, stats: null, reason: null } : h);
+      // An older copy has no such call: its agents read their own host only, as before.
+      void callOf(c.rpc)(usageSeenRpc, { period, at, hosts: given }).catch(() => undefined);
+    }
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 export function ActivityPage({ theme, compact, period: initial, section, deps }: { theme: Theme; compact: boolean; period?: string; section?: string; deps: ActivityDeps }) {
   const c = theme.colors; const t = text(c, compact); const sp = space(compact);
   const read = useRpc(pluginActivityRpc);
   // Saved per developer (invariant 500); a link's own period applies to its visit only.
   const [period, setPeriod] = useViewChoice<UsagePeriod>("usage_period", "window", initial);
-  const query = useQuery({ queryKey: keyOf(period), queryFn: () => read({ period }), placeholderData: prev => prev, staleTime: 20_000, refetchInterval: 30_000 });
+  const every = useEveryHost(deps.fleet, period);
+  const hostsKey = every.hosts?.map(h => `${h.hostId}:${h.reason}:${h.stats?.tokens}:${h.stats?.calls}`).join("|") ?? "";
+  // The page's own read from the mounted host: with several hosts it carries the others' own use, summed there.
+  const query = useQuery({ queryKey: [...keyOf(period), hostsKey], queryFn: () => read(every.hosts ? { period, hosts: every.hosts } : { period }), enabled: every.ready,
+    placeholderData: prev => prev, staleTime: 20_000, refetchInterval: 30_000 });
+  const ownRead = useQuery({ queryKey: ["follow-up", "usage-host", deps.fleet?.lead.hostId ?? "", period], enabled: !!every.hosts, staleTime: 20_000, refetchInterval: 30_000, retry: false,
+    queryFn: () => callOf(deps.fleet!.lead.rpc)<object, UsageStats>(usageStatsRpc, { period, scope: "host" }) });
+  useHandOver(deps.fleet, period, every.hosts, ownRead.data ?? null);
   const [width, setWidth] = useState(0);
   const anchors = useRef<Partial<Record<Section, unknown>>>({});
   const scroll = useRef<{ scrollTo?: (o: { y: number; animated: boolean }) => void } | null>(null);
@@ -89,7 +150,7 @@ const NARROW_FOLD = 4;
 const NARROW_WIDTH = 900;
 function Body({ theme, compact, p, cols, width, deps, jump, anchor }: { theme: Theme; compact: boolean; p: Page; cols: number; width: number; deps: ActivityDeps; jump: (s: Section) => void; anchor: (s: Section) => (r: unknown) => void }) {
   const narrow = compact || width < NARROW_WIDTH;
-  const c = theme.colors; const t = text(c, compact);
+  const c = theme.colors; const t = text(c, compact); const tr = useText();
   const since = Date.parse(p.cost.ai.from);
   const log = deps.log(since, compact);
   const now = p.attention.length ? <Block id="now" key="now" anchor={anchor("now")} title="Right now" theme={theme} compact={compact}><RightNow theme={theme} compact={compact} p={p} jump={jump} openSources={() => deps.openSettings("brief")} /></Block> : null;
@@ -101,8 +162,11 @@ function Body({ theme, compact, p, cols, width, deps, jump, anchor }: { theme: T
   </Block>;
   const when = p.when.buckets.some(b => b.tokens || b.requests) ? <Block id="when" key="when" anchor={anchor("cost")} title="What it cost · When" theme={theme} compact={compact}><When theme={theme} compact={compact} p={p} /></Block> : null;
   const ai = <Block id="ai" key="ai" anchor={anchor("ai")} title="AI" theme={theme} compact={compact}><AiUsage theme={theme} compact={compact} fold={narrow ? NARROW_FOLD : undefined} s={p.cost.ai} deps={{ onHome: deps.onHome, openAgents: () => deps.openSettings("agents") }} /></Block>;
-  const gh = p.cost.github && (p.cost.github.accounts.length || p.cost.github.day.calls) ? <Block id="github" key="github" anchor={anchor("github")} title="GitHub" theme={theme} compact={compact}><GithubCost theme={theme} compact={compact} g={p.cost.github} now={p.now} preview={narrow ? NARROW_FOLD : 6} /></Block> : null;
-  const machine = <Block id="machine" key="machine" anchor={anchor("machine")} title="Machine" theme={theme} compact={compact}><MachineCost theme={theme} compact={compact} p={p} /></Block>;
+  // With several hosts only AI sums them (invariant 508); GitHub and the machine are the mounted host's, and say so.
+  const here = p.cost.ai.hosts?.find(h => h.here)?.label || null;
+  const hereTitle = (title: string) => here ? tr("app.usageHosts.thisHost", { title, host: here }) : title;
+  const gh = p.cost.github && (p.cost.github.accounts.length || p.cost.github.day.calls) ? <Block id="github" key="github" anchor={anchor("github")} title={hereTitle("GitHub")} theme={theme} compact={compact}><GithubCost theme={theme} compact={compact} g={p.cost.github} now={p.now} preview={narrow ? NARROW_FOLD : 6} /></Block> : null;
+  const machine = <Block id="machine" key="machine" anchor={anchor("machine")} title={hereTitle("Machine")} theme={theme} compact={compact}><MachineCost theme={theme} compact={compact} p={p} /></Block>;
   const present = (xs: (ReactNode | null)[]) => xs.filter(Boolean) as ReactNode[];
   // The columns, by width (DESIGN.md "Layout"): an empty column is dropped, never drawn empty.
   const layout: ReactNode = cols === 1 ? <Column items={present([now, jobs, did, when, ai, gh, machine])} />

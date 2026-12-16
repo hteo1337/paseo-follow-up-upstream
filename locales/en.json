@@ -4,6 +4,7 @@
       "followUp": "Follow-up",
       "followUpSettings": "Follow-up settings",
       "followUpSidePanel": "Follow-up side panel",
+      "assistantPanel": "Today",
       "followUpOpenForThisWorkspace": "Follow-up: open for this workspace",
       "followUpOpenInTheSidePanel": "Follow-up: open in the side panel",
       "followUpOpenTheSpec": "Follow-up: open the spec",
@@ -303,6 +304,15 @@
       "nothing": "Nothing needs you here right now.",
       "readFailed": "Couldn't read Follow-up: {{error}}"
     },
+    "usageHosts": {
+      "every": "Every host: {{parts}}",
+      "part": "{{host}} {{tokens}}",
+      "offline": "{{host}} is offline, so its use isn't counted.",
+      "unread": "Couldn't read {{host}}'s use, so it isn't counted.",
+      "unseen": "{{host}} isn't counted: open Follow-up activity in the app to read it.",
+      "onHost": "on {{host}}",
+      "thisHost": "{{title}} · {{host}}"
+    },
     "dictation": {
       "dictate": "Dictate",
       "dictateKey": "Dictate (V)",
@@ -328,6 +338,7 @@
       "didntStart": "Dictation didn't start.",
       "engineFailed": "The engine couldn't transcribe it.",
       "offline": "Saved on this device. It goes to your host when you're back online.",
+      "unsaved": "Couldn't save on this device. Keep this page open until you're back online.",
       "notConnected": "Follow-up isn't connected to its host.",
       "micWentQuiet": "The mic stopped sending sound, so the recording stopped there. What you said is kept.",
       "micWentQuietNothing": "The mic stopped sending sound, so the recording stopped there.",
@@ -345,7 +356,18 @@
       "orphaned": "Your dictation finished after its box closed. It's saved in Settings → Dictation."
     }
   },
-  "cards": {},
+  "cards": {
+    "prs": {
+      "openAll": "Open all in Pull requests",
+      "count": "{{count}} pull requests",
+      "countOne": "1 pull request",
+      "reading": "Reading the pull requests",
+      "requesting": "Requesting…",
+      "openOne": "Open {{ref}} {{title}} in Pull requests, {{word}}",
+      "changed": ", changed since shown",
+      "undo": "Undo"
+    }
+  },
   "common": {
     "retry": "Retry"
   },
@@ -365,6 +387,23 @@
     }
   },
   "dispatch": {
+    "host": {
+      "label": "Host",
+      "chipLabel": "Host: {{host}}",
+      "offline": "{{host}} is offline",
+      "none": "{{host}} has no Follow-up",
+      "older": "{{host}} runs an older Follow-up",
+      "offlineTag": "offline",
+      "noneTag": "no Follow-up",
+      "olderTag": "older Follow-up",
+      "whyPicked": "Your pick",
+      "whyAsked": "Where you started from",
+      "whyLast": "Where you started work last",
+      "whyMost": "Most of your workspaces are here",
+      "whyHere": "This host",
+      "on": "on {{host}}",
+      "moved": "{{project}} is only on {{host}}"
+    },
     "actions": {
       "readingThePlan": "Reading the plan"
     }

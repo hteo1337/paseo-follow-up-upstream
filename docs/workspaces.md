@@ -428,6 +428,22 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     moves the workspace's open tasks into a bigger band (`bandNote`: Team from 3, Coordinators from 6, data in
     `COORDINATION.bands`); Solo, a move down and a move within a band say nothing. Each tip ends "The developer's own
     instructions win." Off drops the tip only.
+  - **The main agent's load** (invariant 886, `the-main-agents-load-is-counted`, `server/turn-load.ts`). The inbox's
+    `turnStarted` already classifies what started each root turn; `TurnLoad` keeps the last hour of those starts per
+    agent in memory (at most 200, nothing on the tick, an agent with an empty hour is dropped) by source (`loadSource`):
+    **developer** (their message or a decision they clicked), **agents** (another agent's message or a child's report),
+    **Follow-up** (a batch, recovery, hook continuation, Assistant forward or scheduled start) and **other** (Paseo
+    system prompts, session continuations, deferred messages, unknown). Facts, kept with Coordination tips off:
+    `workspace_status` `load` = `lastHour` (the counts; null while the Needs-you inbox is off, since that is what
+    classifies), `handoffsWaiting` (open tasks handed to another agent) and `agentMessagesPerHour` (the threshold,
+    agents.json `agent_messages_per_hour`, default 12, set with `set_agent_setting`). Advice, gated by
+    `coordination:load`: when the main agent's agent-started turns reach the threshold, its next `sync_workspace` reply
+    carries `coordination` (`loadLine`): "14 of your 20 turns this hour started from agent reports: give each area a
+    coordinator so its reports stop there. The developer's own instructions win.", at most once an hour. The
+    developer's phrase: above the threshold only, the main agent's line in the workspace view adds "20 messages in the
+    last hour · 14 from agents" (the inbox row carries the turn times, `load`, and the client counts them on its own
+    clock, so the phrase leaves when the hour passes with no new read; a time ahead of that clock, from a device behind
+    the host's, counts as now).
   - **PR routing** (invariant `pr-events-go-to-the-pr-owner`, docs/coordination.md question 1 = A). A workspace's
     **coordinators** (`coordinatorsOf`) are the main agents of other active workspaces (tracked, not archived, not
     dormant, the last read found them neither gone nor `MAIN_UNAVAILABLE`) that own one of its open handed-off tasks,
@@ -444,7 +460,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `hook-state/rollup-<agent>.json` `prs`, which the worker also writes when the agent's own watch told it), never for
     running alone. Merges stay with the main agent. These are facts: Coordination tips off changes none of it.
     Providers without the hook don't hear the roll-up yet.
-  Guarded by `tests/coordination.test.ts` and `tests/pr-routing.test.ts` (invariant 876).
+  Guarded by `tests/coordination.test.ts`, `tests/pr-routing.test.ts` (invariant 876) and `tests/coordination-load.test.ts` (invariant 886).
 - **Writing tasks.** `update_obligation` writes tasks (`server/obligations.ts`). `afterPrs` uses `owner/repo#number`
   keys. `title` is for a new task; an update by id keeps the stored title unless it passes a new one (invariant 256,
   `title-kept-by-id`). A refusal ends with one valid call, unless it already names the tasks by id (`tasksListed`).

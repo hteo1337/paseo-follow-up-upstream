@@ -47,7 +47,8 @@ const undoable = (action: BatchKind, key: string) => action !== "approve" || for
 /**
  * The toast a batch gets: one for the whole batch, over the PRs it changed (a refused or failed one has nothing to
  * take back), or null when the action has no Undo or nothing changed. Add reviewers' Undo takes back exactly who each
- * PR was asked, one call per distinct list.
+ * PR was asked, one call per distinct list. `say`: the caller's own message over what changed (an Assistant card's
+ * "Asked Ana, Ben to review #2241"); the page keeps its own.
  */
 /**
  * A page batch's answer, read from follow.pr-inbox's outcomes (a-page-batch-replies-once-queued): null while any of its
@@ -83,14 +84,14 @@ export function batchResults(outcomes: Readonly<Record<string, { state: string; 
   return out;
 }
 
-export function undoToast(action: BatchKind, results: readonly BatchResult[]): UndoToast | null {
+export function undoToast(action: BatchKind, results: readonly BatchResult[], say?: (done: readonly BatchResult[]) => string): UndoToast | null {
   const inverse = UNDO_OF[action]; const words = WORDS[action];
   if (!inverse || !words) return null;
   const done = results.filter(r => r.state === "submitted" && undoable(action, r.key) && (action !== "add_reviewers" || r.reviewers?.length));
   if (!done.length) return null;
   const repos = done.map(r => parsePrKey(r.key)?.repo ?? "");
   const first = parsePrKey(done[0]!.key);
-  const message = done.length === 1 && first ? words.one(refOf(first.repo, first.number)) : words.many(done.length, changeNoun(repos).shorts);
+  const message = say ? say(done) : done.length === 1 && first ? words.one(refOf(first.repo, first.number)) : words.many(done.length, changeNoun(repos).shorts);
   if (action !== "add_reviewers") return { message, runs: [{ action: inverse, keys: done.map(r => r.key) }] };
   const byList = new Map<string, UndoRun>();
   for (const r of done) {
@@ -140,7 +141,7 @@ export type UndoEffects = {
  * hasn't answered; the Undo window starts when the answer lands, so a slow write still leaves all of it. Add reviewers waits for the answer as before: its
  * Undo takes back exactly who was asked, which only the answer says. Actions with no inverse get no toast.
  */
-export function undoFlow(action: BatchKind, keys: readonly string[], fx: UndoEffects): { settle: (results: readonly BatchResult[]) => void; undo: () => void } {
+export function undoFlow(action: BatchKind, keys: readonly string[], fx: UndoEffects, say?: (done: readonly BatchResult[]) => string): { settle: (results: readonly BatchResult[]) => void; undo: () => void } {
   const early = action === "add_reviewers" ? null : undoToast(action, keys.map(key => ({ key, state: "submitted", result: "" })));
   let runs: UndoRun[] | null = null; let pressed = false; let done = false;
   const go = () => { if (done || !runs) return; done = true; for (const r of runs) fx.run(r.action, r.keys, r.reviewers); };
@@ -149,7 +150,7 @@ export function undoFlow(action: BatchKind, keys: readonly string[], fx: UndoEff
   return {
     undo,
     settle(results) {
-      const t = undoToast(action, results);
+      const t = undoToast(action, results, say);
       runs = t?.runs ?? [];
       if (pressed) { go(); return; }
       if (!t) { if (id !== null) fx.dismiss(id); return; }

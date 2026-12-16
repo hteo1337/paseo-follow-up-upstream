@@ -29,6 +29,36 @@ export const CLIENT_EXTERNALS = [
 export const SHIPPED_ENTRY = "index.client.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+/**
+ * Paseo's compile turns each `import { a as X } from "react"` into `import_react12 = require("react")` and every use of
+ * X into `(0, import_react12.a)`, and doesn't minify those names: ~300 KB of the bundle once our own names are short.
+ * So each external is read once, into one short namespace (`import * as _e from "react"`, a name no other binding has), and every
+ * named or default import becomes a short local (`var X = _e.a`). Externals are the host's finished modules (no cycle with ours), so
+ * reading them at start is what the live binding would read.
+ */
+function readExternalsOnce({ types: t }) {
+  return {
+    visitor: {
+      Program(path) {
+        const spaces = new Map(); const locals = []; const keep = [];
+        for (const stmt of path.get("body")) {
+          if (!stmt.isImportDeclaration() || !CLIENT_EXTERNALS.includes(stmt.node.source.value)) { keep.push(stmt.node); continue; }
+          const from = stmt.node.source.value;
+          for (const s of stmt.node.specifiers) {
+            if (t.isImportNamespaceSpecifier(s)) { locals.push(t.variableDeclarator(s.local, spaceOf(from))); continue; }
+            const name = t.isImportDefaultSpecifier(s) ? "default" : t.isIdentifier(s.imported) ? s.imported.name : s.imported.value;
+            locals.push(t.variableDeclarator(s.local, t.memberExpression(spaceOf(from), t.identifier(name))));
+          }
+          if (!stmt.node.specifiers.length) spaceOf(from);
+        }
+        function spaceOf(from) { if (!spaces.has(from)) spaces.set(from, path.scope.generateUidIdentifier("e")); return t.cloneNode(spaces.get(from)); }
+        const imports = [...spaces].map(([from, id]) => t.importDeclaration([t.importNamespaceSpecifier(id)], t.stringLiteral(from)));
+        path.node.body = [...imports, ...(locals.length ? [t.variableDeclaration("var", locals)] : []), ...keep];
+      },
+    },
+  };
+}
+
 /** The shipped client entry's source text: index.client.tsx bundled (ESM, externals kept), then block-scoping lowered. */
 export async function buildClientEntry() {
   const { build } = await import("esbuild");
@@ -36,10 +66,11 @@ export async function buildClientEntry() {
   const bundled = await build({
     entryPoints: [`${root}index.client.tsx`], absWorkingDir: root, bundle: true, format: "esm", jsx: "automatic", platform: "neutral",
     target: "es2020", mainFields: ["module", "main"], external: CLIENT_EXTERNALS, write: false, logLevel: "silent", legalComments: "none",
+    minifyIdentifiers: true,
   });
   const lowered = await babel.transformAsync(bundled.outputFiles[0].text, {
     babelrc: false, configFile: false, sourceType: "module", compact: false, comments: false,
-    plugins: [["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }]],
+    plugins: [readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }]],
   });
   if (!lowered?.code) throw new Error("scripts/build-client.mjs: Babel produced no output");
   return `// @ts-nocheck\n// Generated at pack time by scripts/build-client.mjs from index.client.tsx (invariant 299). Edit the source.\n${lowered.code}\n`;

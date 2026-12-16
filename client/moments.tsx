@@ -14,6 +14,8 @@ import { unreadAnswer } from "../shared/your-questions";
 import { View } from "react-native";
 import { useLive, type LiveStore } from "./live";
 import { timelineSupported } from "./created";
+import { PrsCard } from "./card-prs";
+import type { PrsBlock } from "../shared/cards";
 import { MOMENT_KIND, MOMENT_VERSION, momentCardSchema, momentLabel, momentView, type MomentCard, type MomentLive } from "../shared/moments";
 
 /** Where a moment card opens Follow-up: a shown card, a question to answer, or Your questions. */
@@ -26,6 +28,8 @@ export type MomentDeps = {
    * tab, at the target; the new view's reader at its row, today's view scrolled to it.
    */
   open(workspaceId: string, target: MomentTarget, compact: boolean): void;
+  /** The Pull requests page, at a PR (`item`) or whole: where a card of PRs opens its rows. */
+  openPrs(params: Record<string, string>): void;
 };
 
 /** Questions you ask in chat, live: off only once a Display read said so (unknown is on, invariant 7). */
@@ -52,6 +56,8 @@ function MomentCardView({ item, theme, layout, deps }: PluginTimelineItemProps<M
   const workspaceId = card.kind === "chat-question" ? null : card.workspaceId;
   const workspace = useLive(deps.store, () => workspaceId ? deps.store.get(workspaceId) ?? null : null);
   if ((card.kind === "card" && !cardsOn) || (card.kind === "chat-question" && !chatOn)) return null;
+  // A card of Follow-up objects draws in place, live (docs/assistant-cards.md), instead of a link to the workspace view.
+  if (card.kind === "card" && card.prs?.length) return <PrsCard title={card.title} blocks={card.prs as PrsBlock[]} theme={theme} compact={layout.compact} deps={{ openPrs: deps.openPrs }} {...(card.workspaceId ? {} : { card: card.id })} />;
   const request = card.kind === "chat-question" ? requests.find(r => r.id === card.requestId) ?? null : null;
   const live: MomentLive = card.kind === "chat-question" ? { request, newView } : { workspace: workspace as MomentLive["workspace"], newView };
   const view = momentView(card, live);

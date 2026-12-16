@@ -270,7 +270,8 @@ change.
    and band notes counted in lanes.
 3. **Load count and routing.** The turn count by source and the load line, then PR-event routing to owners: a
    coordinator-owned PR's check results and repair requests go to the coordinator that started it, with a one-line
-   roll-up for the main agent (question 1, decided A).
+   roll-up for the main agent (question 1, decided A). Load count: shipped as `the-main-agents-load-is-counted`
+   ([workspaces.md](workspaces.md#tasks-obligations)); routing: #876.
 
 Separately, and not in Follow-up: this repository's own hotspots (see question 2).
 

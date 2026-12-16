@@ -1,3 +1,4 @@
+import { LOAD } from "../shared/coordination";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
@@ -75,6 +76,21 @@ export class AgentSettingsStore {
       const copy: AgentSettingsFile = { ...structuredClone(file), enable_outside_runs: enabled };
       // On is the default: absent, like enable_wait.
       if (enabled) delete copy.enable_outside_runs;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
+  /** The load threshold (docs/coordination.md section 3): agent-started turns an hour. */
+  async agentMessagesPerHour(): Promise<number> { return (await this.load()).file.agent_messages_per_hour ?? LOAD.agentMessagesPerHour; }
+  /** null goes back to the default (the key leaves the file). */
+  setAgentMessagesPerHour(value: number | null): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file) };
+      if (value === null || value === LOAD.agentMessagesPerHour) delete copy.agent_messages_per_hour; else copy.agent_messages_per_hour = value;
       this.cached = { file: copy, invalid };
       this.persist.set(copy);
       return copy;

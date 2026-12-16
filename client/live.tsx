@@ -8,7 +8,7 @@ import type { PluginButtonIconProps, PluginClientContext, PluginSidebarItemProps
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { listRpc, workspacesFeed } from "../shared/contracts";
 import { openFeed, type Feed } from "./feeds";
-import { applyEntryPatch, isArchivedEntry, sameJson, listEntry, listEntrySchema, splitReadStamps, withReadStamps, type ArchivedListWorkspace, type EntryPatch, type ListEntry, type ListWorkspace, type ReadStamps } from "../shared/list";
+import { applyEntryPatch, isArchivedEntry, sameJson, listEntry, listEntrySchema, readStampsSchema, splitReadStamps, withReadStamps, type ArchivedListWorkspace, type EntryPatch, type ListEntry, type ListWorkspace, type ReadStamps } from "../shared/list";
 import type { Workspace } from "../shared/model";
 import { activeNeeds, needsYou } from "../shared/attention";
 import { useSidebarViewActive } from "./inbox";
@@ -29,6 +29,15 @@ import { settledRemovals, withPendingRemovals } from "../shared/optimistic-remov
 export { acceptWorkspace } from "./live-copies";
 import { z } from "zod";
 import { recallLastKnown, registerLastKnown } from "./last-known";
+
+/**
+ * The kept list (shared/last-known.ts): the worker's copy at a revision (a-feed-resumes-from-its-revision), or, from a
+ * client before it, the entries as drawn. Either draws the first frame; only the first resumes the feed.
+ */
+export const keptListSchema = z.union([z.array(listEntrySchema), z.object({ revision: z.number(), entries: z.array(listEntrySchema), stamps: readStampsSchema })]);
+export type KeptList = z.infer<typeof keptListSchema>;
+type KeptStamps = z.infer<typeof readStampsSchema>;
+const keptEntries = (kept: KeptList): ListEntry[] => Array.isArray(kept) ? kept : kept.entries;
 
 /** The backstop poll; agent changes `nudge` it sooner (1.4.0). Nothing while the app is hidden. */
 const POLL_MS = 15_000;
@@ -81,18 +90,44 @@ export function createLiveStore(client: PluginClientContext) {
     workspaces = new Map([...all.values()].filter((w): w is ListWorkspace => !isArchivedEntry(w)).map(w => [w.id, w]));
     archived = [...all.values()].filter(isArchivedEntry);
   };
-  // a-client-restart-never-blanks-follow-up (invariant 213): the last client's list draws the first frame. No revision,
-  // so the feed's first event (or the first read) replaces it whole; nothing is settled against it.
-  // On the phone the records arrive a moment later (invariant 873): drawn then, unless the worker answered first.
-  const recalled = recallLastKnown("workspaces", z.array(listEntrySchema), kept => { if (stopped || revision !== undefined || all.size) return; hold(new Map(kept.map(w => [w.id, w]))); emit(); });
-  if (recalled.value) hold(new Map(recalled.value.map(w => [w.id, w])));
-  const offKeep = registerLastKnown("workspaces", () => all.size ? [...all.values()] : null);
   /**
    * a-change-sends-only-what-changed (invariant 253): each entry as the worker last sent it (bare, before stamps and
    * before a newer whole read replaced it on screen) and the revision it arrived at. A patch applies to that copy only
    * when its `from`..`to` range includes that revision; otherwise the store reads the list whole once.
    */
   let bases = new Map<string, { entry: ListEntry; at: number }>();
+  /** The worker answered this store at least once (a kept list from the last client doesn't count). */
+  let heard = false;
+  /**
+   * a-feed-resumes-from-its-revision (invariant 888): the feed's input names the revision this store holds, kept
+   * current on the one object. Follow-up's own resubscribe (client/feeds.ts) and Paseo's replay after a websocket
+   * reconnect both send this object, so the worker answers with what changed since instead of the whole list
+   * (readout #8: a reconnect resent ~0.4-0.6 MB). A worker that restarted, or another host, has no such revision and
+   * answers whole (server/list-cache.ts `floor`), as before.
+   */
+  const feedInput: { since?: number; patch: true } = { patch: true };
+  const held = (next: number | undefined) => { revision = next; if (next === undefined) delete feedInput.since; else feedInput.since = next; };
+  // a-client-restart-never-blanks-follow-up (invariant 213): the last client's list draws the first frame.
+  // On the phone the records arrive a moment later (invariant 873): drawn then, unless the worker answered first.
+  // a-feed-resumes-from-its-revision: a kept list that names its revision is the worker's copy at that revision (bare
+  // entries and their read stamps), so the store holds it as if it had just read it, and the feed asks for what changed
+  // since. One that arrives late (the phone's device records, after the feed has subscribed) or names none (an older
+  // client kept it) only draws; the feed's first event replaces it whole, as before.
+  const recalled = recallLastKnown("workspaces", keptListSchema, kept => { if (stopped || heard || all.size) return; hold(new Map(keptEntries(kept).map(w => [w.id, w]))); emit(); });
+  if (recalled.value) {
+    const kept = recalled.value;
+    if (Array.isArray(kept)) hold(new Map(kept.map(w => [w.id, w])));
+    else {
+      stamps = new Map(Object.entries(kept.stamps) as [string, ReadStamps][]);
+      bases = new Map(kept.entries.map(w => [w.id, { entry: w, at: kept.revision }]));
+      hold(new Map(kept.entries.map(w => [w.id, withReadStamps(w, stamps.get(w.id))])));
+      held(kept.revision);
+    }
+  }
+  // Kept with its revision only while every held entry is the worker's copy at it (a stale patch is waiting on a resync).
+  const offKeep = registerLastKnown("workspaces", (): KeptList | null => !all.size ? null
+    : revision !== undefined && bases.size === all.size ? { revision, entries: [...bases.values()].map(b => b.entry), stamps: Object.fromEntries(stamps) as KeptStamps }
+    : [...all.values()]);
   let resyncing = false;
   const resync = () => {
     if (resyncing || stopped) return;
@@ -100,6 +135,7 @@ export function createLiveStore(client: PluginClientContext) {
     void client.rpc(listRpc, { patch: true }).then(r => { if (!stopped) apply(r); }).catch(() => undefined).finally(() => { resyncing = false; });
   };
   const apply = (result: { full?: boolean; workspaces: ListEntry[]; patches?: EntryPatch[]; removed?: string[]; revision?: number; since?: number; reads?: Record<string, ReadStamps> }) => {
+      heard = true;
       const diff = result.full === false;
       const reads = result.reads ?? {};
       const at = result.revision ?? 0;
@@ -131,7 +167,7 @@ export function createLiveStore(client: PluginClientContext) {
       // Stamps alone: the held entry with its new stamps (a new object only for those workspaces).
       const ids = new Set(sent.map(w => w.id));
       for (const id of Object.keys(reads)) { const held = next.get(id); if (held && !ids.has(id)) next.set(id, withReadStamps(held, stamps.get(id))); }
-      hold(next); revision = result.revision;
+      hold(next); held(result.revision);
       settle(sent);
       emit();
       if (stale) resync();
@@ -146,7 +182,7 @@ export function createLiveStore(client: PluginClientContext) {
     finally { if (!stopped && !pushed()) { if (timer) clearTimeout(timer); timer = whileVisible(POLL_MS, () => void poll()); } }
   };
   // The feed went down (the worker restarted): read now and poll until it is back.
-  feed = openFeed(client, workspacesFeed, { patch: true }, { event: event => { if (!stopped) apply(event); }, down: () => { if (timer) clearTimeout(timer); void poll(); }, up: () => { if (timer) clearTimeout(timer); timer = null; } });
+  feed = openFeed(client, workspacesFeed, feedInput, { event: event => { if (!stopped) apply(event); }, down: () => { if (timer) clearTimeout(timer); void poll(); }, up: () => { if (timer) clearTimeout(timer); timer = null; } });
   // The store keeps list forms only: a read's full workspace is projected (shared/list.ts listEntry) before it's held.
   // A read names the list revision it was answered at (a-delta-feed-heals-itself): one older than the list copy never
   // replaces it, whatever its updatedAt says (an alert moves none). An older worker names none: updatedAt decides.
@@ -172,7 +208,7 @@ export function createLiveStore(client: PluginClientContext) {
     get: (id: string) => { const w = workspaces.get(id); return w && view(w); },
     all: () => [...workspaces.values()].map(view),
     /** The worker answered at least once (a kept list from the last client doesn't count): kept-sidebar.ts swaps then. */
-    heard: () => revision !== undefined,
+    heard: () => heard,
     archived: () => archived,
     /** After an action: the feed pushes the change by itself; polling hosts read at once. */
     refresh: () => { if (pushed()) return; if (timer) clearTimeout(timer); void poll(); },

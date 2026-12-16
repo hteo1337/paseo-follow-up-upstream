@@ -125,6 +125,33 @@ The section:
    the feature registry's (`follow.set-feature`, invariant 242), or Auto-send's default for new workspaces.
 4. Nothing used yet: what will use tokens, from the switches that are on.
 
+### Several hosts
+
+With Follow-up on two hosts or more, the AI section sums every host (invariant 508,
+`the-usage-page-sums-every-host`, `shared/usage-fleet.ts`). Each host still records its own use (it's that machine's
+provider login), and its budget guards stay its own (invariant 203); only the page is merged, as Home's lists are
+(invariant 402).
+
+- The page reads each host's own use through that host's copy (`follow.usage-stats` with `scope: "host"`) and hands
+  them to the mounted copy's Activity read (`follow.plugin-activity`'s `hosts`), which merges them (`mergeUsageStats`).
+  So the headline, the AI tile, What it did, the When chart and every line count every host.
+- What is about this machine or this moment stays the mounted host's: the period's range and bars (another host's
+  tokens land in the bar their time falls in; hosts in other time zones see "today" by this host's clock), the meter,
+  the switches. The 5-hour share counts the hosts on the mounted host's meter account (Follow-up's cost over every
+  Claude call on those machines); another account's host isn't on that meter. Today's "N times an average day" sums
+  each host's day and average (`averageDay`); an older copy that can't say leaves the ratio out.
+- A heavy line's tip comes from the first host that has one (its settings are the same everywhere, invariant 481);
+  Auto-send's button covers every host's workspaces, and each workspace's switch writes to its own host's copy.
+- One quiet line under the number names each host's part ("Every host: dev-box 1.2M · laptop 340k"), and one line for
+  each host that isn't counted: offline, its read failed, or (an agent's read) not seen lately. A line's split by host
+  is in its tokens' hover and its spoken label; Auto-send's workspaces say which host they're on. GitHub and Machine
+  stay the mounted host's and their headings name it ("GitHub · dev-box").
+- Agents: the page also hands every other copy what it read (`follow.usage-seen`, kept in memory, sent when it changed
+  and at least every 10 minutes while open). `usage_stats` and `activity` on any host sum the other hosts as last
+  handed over for 30 minutes (`USAGE_SEEN_MS`), and `hosts` says, per host, whether it was counted and when it was
+  seen; a host not counted carries `note`, why in plain words (offline, not read in the last 30 minutes, or never read
+  since this host started: every host with Follow-up the app last named is listed). Workers never call each other. With one host nothing changes.
+
 ## GitHub
 
 What Follow-up spent of each GitHub account's limits, per path, from `follow.github-usage` (agents: `activity`'s

@@ -107,6 +107,10 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
   reason in the test: Merge and merge-when-ready, which re-check the stack and can ask again.
 - **The composer pill is always a popover**, Undo included (Paseo 0.16 draws a chevron on popover pills;
   `tests/pill-popover.test.ts`).
+- **The composer pill registers only for composers on screen** on Paseo 0.20+ (`pill-registers-only-agents-on-screen`):
+  one pill item (`addComposerPillItem`) draws nothing and reports each agent composer the host shows, and the pill is
+  registered only for those agents; older hosts register one per agent with something to show
+  (invariant 891, `client/visible-agents.ts`, `tests/pill-on-screen.test.ts`).
 
 ## Files
 
@@ -118,6 +122,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/layout-notice.tsx`, `client/priority-line.tsx`, `client/note-link.tsx` | Small pieces several surfaces draw: the search box's layout notice, a row's reason line, the icon link under a question. Each is its own module so no surface imports a hub for it (invariant 357). |
 | `client/catch-up.tsx` | Catch up ([needs-you.md](needs-you.md#catch-up)): Needs you one card at a time over the pure session in `shared/catch-up.ts`. Each card renders the shared components (QuestionBody, NeedsYouList, BriefCard, the permission block); More context asks through `follow.context-ask` and parks the workstream; answers arrive on Home's feed (`extras.context`). Phones: one card with the moves in thumb reach, swipe to skip or go back. Desktop: the queue rail in a `DisplaySplit` (`catch_up_rail_fraction`) and the keys. `CatchUpButton` is Home's way in. |
 | `client/slash-commands.tsx`, `client/float-over.ts`, `shared/agent-commands.ts` | The reply box's `/` list ([Slash commands](#slash-commands)): `useSlashCommands` (reads, cache, keys on the field) and `SlashCommandList`; the pure filter, query and key rules. |
+| `client/raise-over.tsx` | `Raisable` and `useRaiseWhile`: a section holding an overlay that draws past its edge (a PR's floating Comment button) rises over the sections after it while the overlay is out, so the overlay takes clicks everywhere it draws (overlay-takes-clicks-where-it-draws). |
 | `client/image-attach.tsx` | Pasted images ([Pasted images](#pasted-images)): `useImageAttachments`, `ImageField`, `ImageAttachmentsRow`, `useImagePaste`. The one component every agent-bound field uses. |
 | `client/more-context.tsx` | More context for every question surface ([needs-you.md](needs-you.md#more-context)): `MorePanel`, `MoveResult` and `ContextAnswer` (Catch up's), and `QuestionMoreContext`, the quiet link `QuestionBody` draws on an open question outside Catch up. Reads the asks from one store, Home's extras (`setContextSource`, set in `index.client.tsx`). |
 | `client/motion.tsx`, `client/settings-skeleton.tsx`, `client/page-skeleton.tsx` | The shared loading set ([Loading states](#loading-states), invariant 819): `Skeleton`, `SkeletonText`, `SkeletonRows`, `AfterDelay`, `skeletonColor`, `Spinner`; `SettingsSkeleton` (a settings card still being read) and `StatsSkeleton` (Activity and Usage still being read). |
@@ -163,6 +168,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/brief.tsx` | The brief card in agent timelines. |
 | `client/question-draft.ts`, `shared/question-draft.ts` | The one store of answers in progress (invariant 205): the pick, the words and the open note per question (or per brief-only decision), read by every surface that draws the question, kept in memory and this device's localStorage, cleared on Send. |
 | `client/pill.tsx` | The composer pill. |
+| `client/visible-agents.ts` | The agent composers on screen, from one pill item (Paseo 0.20+), so the pill registers only for those. |
 | `client/chat.tsx` | Compact rows for Follow-up's tool calls, batch cards and Done cards in chats (recognised by `shared/chat.ts`). |
 | `client/live.tsx`, `client/workspace-data.ts`, `shared/list.ts` | The shared workspace poll (diffed `follow.list`, list forms only) and the per-workspace full read (`follow.get`). Opening a workspace reads it once: the check it asks for (`follow.refresh`) reaches the view as a list change (one re-read) or as read stamps over the copy it holds (`newerReadStamps`), and new reviewer lists redraw that copy, never a read (invariant `opening-reads-the-workspace-once`, `tests/panel-open-reads.test.ts`). |
 | `client/visibility.ts` | Foreground detection; hidden means no polling. |
@@ -725,6 +731,17 @@ lands after a newer one. `follow.get` names the list revision it was read at: th
 older than its list copy, and `useWorkspace` reads again when the list copy changed at a later revision (`revisionOf`,
 `detailBehind`), never by `updatedAt`. A press on a row that is already gone reads every list whole (`resyncLists` in
 `client/live-copies.ts`) and says so in a toast.
+
+**A feed resumes from its revision** (invariant 888, `a-feed-resumes-from-its-revision`, `tests/feed-resume.test.ts`).
+The workspaces feed's input names the revision the live store holds (`since`), kept current on the one input object.
+Follow-up's own resubscribe (`openFeed`) and Paseo's replay after a websocket reconnect both send that object, so the
+worker answers with what changed since instead of the whole list; a worker that restarted (or another host) can't diff
+from that revision and answers whole, as before. The kept list (`last-known`, invariant 213) is the worker's copy at a
+revision: bare entries, their read stamps and the revision. A client that recalls it at once (the web's
+`localStorage`) holds it as if it had just read it and subscribes from that revision; the phone's device records arrive
+after the feed has subscribed, so there it only draws the first frame. A list over the keep caps isn't kept, so a large
+host resumes only on reconnects until the list is smaller.
+
 ## Paseo's lists at open
 
 The client never lists a Paseo directory whole when the app opens (invariant 881,
@@ -780,7 +797,7 @@ keep never saves over the document before it was read. Keys carry their version 
 sessionStorage keys are removed on start. Records older than three days are not drawn. A host is a single-user
 daemon, so records kept per host are kept per developer; a host change removes the other host's records.
 
-The sidebar view keeps what it drew, not its inputs: at 171 workspaces the tracked list is 2.3 MB of JSON, over every
+The sidebar view keeps what it drew, not its inputs: at about 170 workspaces the tracked list is 2.3 MB of JSON, over every
 cap, while the drawn rows are a few hundred bytes each. `client/kept-sidebar.ts` registers a `sidebar` record holding
 the last live model (`shared/kept-sidebar.ts`: its groups and counts, no Maps), tagged with the plugin version. At
 read time the record is checked against this copy's version and the fields a row draws and a tap reads; anything else
@@ -791,7 +808,7 @@ A kept row opens its workspace on a tap (it carries the key and ids); its row me
 once the live model draws.
 
 The first frame after Follow-up loads is one long task on a phone: Paseo decodes and compiles the bundle, the client
-starts, and the sidebar renders, with nothing painted in between (about 1.9 s at 4x CPU on 171 workspaces). It carries
+starts, and the sidebar renders, with nothing painted in between (about 1.9 s at 4x CPU on about 170 workspaces). It carries
 only what that frame shows (`shared/first-paint.ts`): on a touch layout the list's first commit draws
 `FIRST_DRAW_ROWS.touch` rows (a phone shows about five) and the rest come in its next batches below the fold, and work
 the frame never reads, such as the timezone report, runs `afterFirstPaint` (invariant 885, `a-phone-open-paints-first`). `tests/first-paint.test.ts`.
@@ -1067,6 +1084,13 @@ button. A click still opens the chat.
   `TURN_ROWS` rows; `fitTurn` cuts it further for narrow surfaces. `client/turn-view.tsx` `TurnView` draws only the
   rows, so the peek and the workspace view's Chat section share them; `useTurn` reads it (live when loaded, the saved
   transcript through `follow.agent-turn` when not) and `turnSource` writes "Saved chat · last active 3h ago".
+- **A note from another agent is its own turn** (invariant 892, `a-note-from-another-agent-is-its-own-turn`). A turn starts
+  at a message in either shape (`itemStep`, `shared/home.ts`): the developer's or a marked note (a user message with
+  Paseo's trailing `<paseo-message kind="agent-message" …/>`), or Paseo's live projection of a note, an `agent_message`
+  tool call. Either one is a "From <agent>" row and ends the reply before it, so the agent's replies on either side
+  are never joined; only streamed chunks of one reply are. The projected shape has one recogniser,
+  `isAgentNote` (`shared/message-sender.ts`), which the inbox classifier, the turn-timeline cursor, Home's tail and
+  linked-item extraction also ask. Guarded by `tests/agent-note-turns.test.ts`.
 - **Timeline already on screen.** `shared/peek.ts` `timelineOnScreen` is the one predicate: an agent marked by a
   surface (`useMarkTimelineOnScreen` in `client/on-screen.tsx`: Home's detail pane for its selected row, the
   workspace view for its selected agent) or the chat beside the caller. Such a line has no peek.

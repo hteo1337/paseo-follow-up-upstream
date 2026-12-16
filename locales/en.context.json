@@ -13,6 +13,10 @@
       "text": "Follow-up side panel",
       "context": "Title of the Follow-up panel docked beside a workspace's chat."
     },
+    "app.index.assistantPanel": {
+      "text": "Today",
+      "context": "Title of the panel beside the Assistant's chat: today's message and what's moving."
+    },
     "app.index.followUpOpenForThisWorkspace": {
       "text": "Follow-up: open for this workspace",
       "context": "Command Center action that opens this workspace's Follow-up tab."
@@ -989,6 +993,34 @@
       "text": "Couldn't read Follow-up: {{error}}",
       "context": "Error line in the pill's popover when Follow-up's data couldn't be read. {{error}} is the error's text."
     },
+    "app.usageHosts.every": {
+      "text": "Every host: {{parts}}",
+      "context": "Follow-up activity → AI, under the headline, with two hosts or more: each host's part of the summed tokens. {{parts}} is a list like \"dev-box 1.2M · laptop 340k\" (host names come from Paseo)."
+    },
+    "app.usageHosts.part": {
+      "text": "{{host}} {{tokens}}",
+      "context": "One host's part in the \"Every host\" line on Follow-up activity → AI. {{host}} is the host's name from Paseo, {{tokens}} a short token count like \"1.2M\"."
+    },
+    "app.usageHosts.offline": {
+      "text": "{{host}} is offline, so its use isn't counted.",
+      "context": "Follow-up activity → AI, with two hosts or more: a host that runs Follow-up but is offline in Paseo. {{host}} is its name."
+    },
+    "app.usageHosts.unread": {
+      "text": "Couldn't read {{host}}'s use, so it isn't counted.",
+      "context": "Follow-up activity → AI, with two hosts or more: reading that host's Follow-up failed. {{host}} is its name."
+    },
+    "app.usageHosts.unseen": {
+      "text": "{{host}} isn't counted: open Follow-up activity in the app to read it.",
+      "context": "Follow-up activity → AI, with two hosts or more: the app hasn't read that host's use lately. {{host}} is its name."
+    },
+    "app.usageHosts.onHost": {
+      "text": "on {{host}}",
+      "context": "Follow-up activity → AI → Auto-send repairs, with two hosts or more: which host a workspace is on, after its name. {{host}} is the host's name from Paseo."
+    },
+    "app.usageHosts.thisHost": {
+      "text": "{{title}} · {{host}}",
+      "context": "Follow-up activity, with two hosts or more: the GitHub and Machine section headings name the one host they are about (only AI sums every host). {{title}} is the heading (\"GitHub\", \"Machine\"), {{host}} the host's name."
+    },
     "app.dictation.dictate": {
       "text": "Dictate",
       "context": "Screen-reader label and tooltip on the mic button in a text box: starts dictating into that box."
@@ -1085,6 +1117,10 @@
       "text": "Saved on this device. It goes to your host when you're back online.",
       "context": "Dictation bar while the connection to the host is down: the recording is kept on this phone or computer and sent later by itself."
     },
+    "app.dictation.unsaved": {
+      "text": "Couldn't save on this device. Keep this page open until you're back online.",
+      "context": "Dictation bar while the connection to the host is down and this phone or computer couldn't store the recording either (no browser storage): closing the page would lose what isn't sent yet."
+    },
     "app.dictation.notConnected": {
       "text": "Follow-up isn't connected to its host.",
       "context": "Dictation error when no box can reach the host right now; the recording is kept and sent once it can."
@@ -1145,6 +1181,38 @@
       "text": "Your dictation finished after its box closed. It's saved in Settings → Dictation.",
       "context": "Toast when dictated words arrive after the box they were for closed."
     },
+    "cards.prs.openAll": {
+      "text": "Open all in Pull requests",
+      "context": "A card of pull requests in an agent's chat (an Assistant answer): the link that opens the Pull requests page."
+    },
+    "cards.prs.count": {
+      "text": "{{count}} pull requests",
+      "context": "A card of pull requests in an agent's chat: the line under the card's title. {{count}} is how many PRs it lists (2 or more)."
+    },
+    "cards.prs.countOne": {
+      "text": "1 pull request",
+      "context": "A card of pull requests in an agent's chat: the line under the card's title when it lists one PR."
+    },
+    "cards.prs.reading": {
+      "text": "Reading the pull requests",
+      "context": "A card of pull requests in an agent's chat: the spoken name of the small spinner beside the count until the Pull requests page's first read arrives."
+    },
+    "cards.prs.requesting": {
+      "text": "Requesting…",
+      "context": "A card of pull requests in an agent's chat: a row's button while its Add reviewers request is on its way."
+    },
+    "cards.prs.openOne": {
+      "text": "Open {{ref}} {{title}} in Pull requests, {{word}}",
+      "context": "A card of pull requests in an agent's chat: the accessible name of a row's title, which opens that one PR on the Pull requests page. {{ref}} is its number (#2241), {{title}} its title, {{word}} what the row says about it now (Merged, Asked Ana, Ben)."
+    },
+    "cards.prs.changed": {
+      "text": ", changed since shown",
+      "context": "A card of pull requests in an agent's chat: added to a row's accessible name when the PR changed since the agent showed the card (the row's thin edge says the same)."
+    },
+    "cards.prs.undo": {
+      "text": "Undo",
+      "context": "A card of pull requests in an agent's chat: the toast's button that takes back the reviewers just requested."
+    },
     "common.retry": {
       "text": "Retry",
       "context": "Button. Reads or sends again what just failed (a pull request that couldn't be read, its description)."
@@ -1192,6 +1260,66 @@
     "compass.endpoint.stop": {
       "text": "Stop using it",
       "context": "Button that removes the MCP endpoint setting; sources are then read the usual way."
+    },
+    "dispatch.host.label": {
+      "text": "Host",
+      "context": "Dispatch's Host row label (shown only when Follow-up runs on two hosts or more): the machine the new workspace and its agent start on."
+    },
+    "dispatch.host.chipLabel": {
+      "text": "Host: {{host}}",
+      "context": "Screen-reader label of a host chip in Dispatch's Host row. {{host}} is the host's name as Paseo labels it."
+    },
+    "dispatch.host.offline": {
+      "text": "{{host}} is offline",
+      "context": "A muted host chip's reason in Dispatch's Host row: the host can't take work now."
+    },
+    "dispatch.host.none": {
+      "text": "{{host}} has no Follow-up",
+      "context": "A muted host chip's reason in Dispatch's Host row: Follow-up isn't installed on that host."
+    },
+    "dispatch.host.older": {
+      "text": "{{host}} runs an older Follow-up",
+      "context": "A muted host chip's reason in Dispatch's Host row: that host's Follow-up predates several hosts."
+    },
+    "dispatch.host.offlineTag": {
+      "text": "offline",
+      "context": "Small muted tag after a host's name on its chip in Dispatch's Host row: the host is offline."
+    },
+    "dispatch.host.noneTag": {
+      "text": "no Follow-up",
+      "context": "Small muted tag after a host's name on its chip in Dispatch's Host row: Follow-up isn't installed there."
+    },
+    "dispatch.host.olderTag": {
+      "text": "older Follow-up",
+      "context": "Small muted tag after a host's name on its chip in Dispatch's Host row: that host's Follow-up is too old."
+    },
+    "dispatch.host.whyPicked": {
+      "text": "Your pick",
+      "context": "Beside Dispatch's Host chips after the developer picked a host in this dialog."
+    },
+    "dispatch.host.whyAsked": {
+      "text": "Where you started from",
+      "context": "Beside Dispatch's Host chips: the host was chosen because the dialog was opened for it (a retry, or a workspace on that host)."
+    },
+    "dispatch.host.whyLast": {
+      "text": "Where you started work last",
+      "context": "Beside Dispatch's Host chips: the host the developer last started work on."
+    },
+    "dispatch.host.whyMost": {
+      "text": "Most of your workspaces are here",
+      "context": "Beside Dispatch's Host chips: the host with most of the developer's tracked workspaces."
+    },
+    "dispatch.host.whyHere": {
+      "text": "This host",
+      "context": "Beside Dispatch's Host chips: the host whose Home opened Dispatch."
+    },
+    "dispatch.host.on": {
+      "text": "on {{host}}",
+      "context": "Inserted into Dispatch's summary line after the project (\"app on dev-box from main\"), and as a tag on a project only another host has."
+    },
+    "dispatch.host.moved": {
+      "text": "{{project}} is only on {{host}}",
+      "context": "Line under Dispatch's Host row after picking a project only another host has: the Host chip moved with it."
     },
     "dispatch.actions.readingThePlan": {
       "text": "Reading the plan",

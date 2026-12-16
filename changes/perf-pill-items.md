@@ -1,0 +1,1 @@
+- Opening Paseo is lighter on a busy host: the Follow-up pill now sets itself up only for the chats on screen.

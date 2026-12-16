@@ -20,7 +20,7 @@ import { taskSchedule } from "./task-trigger";
 import { agentFacts, lowerLead, nowOf, positionText, type NowWorkspace } from "./now";
 import { freshPriorities, priorityRow, type Priority, type PrioritySourceKind } from "./priorities";
 import { DEFAULT_SORT, sortItems, type SortMode } from "./sort";
-import { messageSender, notificationText, senderLabel, workItems } from "./message-sender";
+import { isAgentNote, messageSender, notificationText, senderLabel, workItems } from "./message-sender";
 import { ANSWER_TIER, type ContextRequest } from "./catch-up";
 import { answerLine, questionLine, questionsByWorkspace } from "./your-questions";
 import { chipsSig, rowChips, type RowChips } from "./row-chips";
@@ -975,6 +975,11 @@ function projectedAgentStep(it: TimelineItem): TailStep | null {
   const text = event === "message" ? m.text.trim() : notificationText(m.text);
   return text ? { kind: "message", from, text } : null;
 }
+/** Either shape of a message that starts a turn, as its step: a user message (any sender) or a projected agent note. */
+export function itemStep(it: TimelineItem): TailStep | null {
+  if (it.type === "user_message") return it.text ? userStep(it.text) : null;
+  return isAgentNote(it) ? projectedAgentStep(it) : null;
+}
 /**
  * The agent's last `n` steps for "Recent · last N steps": messages, one-line tool calls and errors. Reasoning,
  * todos and plugin rows (the brief card itself) are left out; the pane shows the brief above.
@@ -983,8 +988,7 @@ export function tailSteps(items: TimelineItem[], n = 6): TailStep[] {
   const out: TailStep[] = [];
   // Follow-up's hook feedback and the bookkeeping the agent did in answer to it are not the agent's work.
   for (const it of workItems(items)) {
-    if (it.type === "user_message" && it.text) { const step = userStep(it.text); if (step) out.push(step); }
-    else if (it.type === "tool_call" && (it.agentMessage || it.name === "agent_message")) { const step = projectedAgentStep(it); if (step) out.push(step); }
+    if (it.type === "user_message" || isAgentNote(it)) { const step = itemStep(it); if (step) out.push(step); }
     else if (it.type === "assistant_message" && it.text) {
       // Streaming arrives as several chunks of one message: join consecutive agent text.
       const last = out.at(-1);

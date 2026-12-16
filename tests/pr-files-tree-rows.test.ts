@@ -59,8 +59,9 @@ test("a file row says +N −N, or its change word when it has no line changes; n
 test("Files takes the pane's width; only the prose sections keep the reading width", () => {
   const src = readFileSync(new URL("../client/pr-detail.tsx", import.meta.url), "utf8");
   assert.equal((src.match(/maxWidth: 760/g) ?? []).length, 0, "the cap is the named READING_MAX");
-  assert.match(src, /anchors\?\.description\} collapsable=\{false\} style=\{\{ maxWidth: READING_MAX \}\}/);
-  assert.match(src, /anchors\?\.conversation\} collapsable=\{false\} style=\{\{ maxWidth: READING_MAX \}\}/);
+  // The prose sections are Raisables (overlay-takes-clicks-where-it-draws), at the reading width.
+  assert.match(src, /<Raisable viewRef=\{anchors\?\.description\} style=\{\{ maxWidth: READING_MAX \}\}/);
+  assert.match(src, /<Raisable viewRef=\{anchors\?\.conversation\} style=\{\{ maxWidth: READING_MAX \}\}/);
   assert.match(src, /<View ref=\{anchors\?\.files\} collapsable=\{false\}>/, "the Files section has no maxWidth");
   assert.match(src, /\{reading \? <View key="reading"[^\n]*\n    <\/View>\n    \{files\}/, "Files sits under the facts and reading row, so the facts column never narrows it");
 });

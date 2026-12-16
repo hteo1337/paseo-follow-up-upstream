@@ -23,7 +23,7 @@ import { sendingSchema } from "./sending";
 import { usageSchema } from "./usage";
 import { aboutViewSchema } from "./about";
 import { LINKED_KINDS, linkedItemSchema } from "./linked";
-import { AGENT_ROLES, agentSettingsViewSchema, savedRoleSchema } from "./agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, agentSettingsViewSchema, savedRoleSchema } from "./agent-settings";
 import { prStatsInputSchema, prStatsOutputSchema, setPrStatsInputSchema, statsRepoName, statsSettingsViewSchema, statsStatusSchema } from "./pr-stats-settings";
 import { defineRpc, type PluginSubscriptionContract } from "@getpaseo/plugin";
 import { reviewActSchema, reviewPlanSchema, reviewResultSchema, reviewViewSchema } from "./pr-review";
@@ -43,13 +43,14 @@ import { entryPatchSchema, listEntrySchema, readStampsSchema } from "./list";
 import { communicationSchema } from "./communication";
 import { taskTriggerInputSchema } from "./task-trigger";
 import { QUESTION_MODES, questionSchema } from "./questions";
-import { cardSchema } from "./cards";
+import { cardIdSchema, cardSchema } from "./cards";
 import { milestoneInputSchema, NOW_SOURCES } from "./now";
 import { HOME_GROUPS } from "./home";
 import { reviewModeSchema } from "./pr-workflow";
 import { prWorkflowViewSchema, setPrWorkflowInputSchema } from "./workflows";
 import { setUpdatesInputSchema, updatesViewSchema } from "./updates";
 import { hostsSeenSchema } from "./hosts-seen";
+import { usageHostsSchema, usageSeenSchema } from "./usage-fleet";
 import { releaseNotesViewSchema } from "./changelog";
 import { SCALE } from "./scale";
 import { IMAGE_TYPES, imageSupportSchema, imageTargetSchema, imageUploadsSchema } from "./images";
@@ -94,7 +95,9 @@ export const agentStatusRpc = defineRpc({ name: "follow.agent-status", input: z.
   /** Home's Sending row for this workspace (shared/sending.ts): queued or sent, when and why, and whether Send now (send_repairs) would go through. */
   sending: sendingSchema.nullable().optional(),
   /** What this workspace's agents show the developer (show_card): id, title, when, the question pointing at it. Their text is data. */
-  cards: z.array(z.object({ id: z.string(), title: z.string(), updatedAt: z.string(), by: z.string() })).optional() }) });
+  cards: z.array(z.object({ id: z.string(), title: z.string(), updatedAt: z.string(), by: z.string() })).optional(),
+  /** The main agent's load (docs/coordination.md section 3): its turns started in the last hour by source (null while the Needs-you inbox is off), the hand-offs waiting, the threshold. */
+  load: z.object({ lastHour: z.object({ developer: z.number(), agents: z.number(), followUp: z.number(), other: z.number(), total: z.number() }).nullable(), handoffsWaiting: z.number(), agentMessagesPerHour: z.number() }).optional() }) });
 /**
  * The peek's turn for an agent that isn't loaded: its last turn read from the transcript on disk (shared/turn.ts), never
  * through the daemon, so it never wakes the agent (invariant 1). A loaded agent's peek reads its live timeline itself.
@@ -114,12 +117,13 @@ export const agentCommandsRpc = defineRpc({ name: "follow.agent-commands", input
     pending: z.boolean().optional() }) });
 export const syncWorkspaceRpc = defineRpc({ name: "follow.sync", input: z.strictObject({ agentId: idSchema, summary: z.string().trim().min(1).max(1000),
   /** What the caller is working on toward the goal (shared/now.ts). Omitted keeps the last one; null clears it. */
-  milestone: milestoneInputSchema.optional() }), output: z.object({ workspaceId: idSchema, synced: z.literal(true), /** The caller's due tasks, said here so its turn ends with no Stop block (invariant 246). */ due: z.string().optional() }) });
+  milestone: milestoneInputSchema.optional() }), output: z.object({ workspaceId: idSchema, synced: z.literal(true), /** The caller's due tasks, said here so its turn ends with no Stop block (invariant 246). */ due: z.string().optional(),
+  /** The load advice (docs/coordination.md section 3): at most once an hour, Coordination tips on. */ coordination: z.string().optional() }) });
 const nowLineSchema = z.object({
   agentId: idSchema, role: z.enum(["main", "contributor"]),
   work: z.object({ text: z.string(), source: z.enum(NOW_SOURCES), done: z.array(z.string()), next: z.array(z.string()), position: z.object({ at: z.number().int(), of: z.number().int() }).nullable() }).nullable(),
   state: z.object({ kind: z.string(), text: z.string(), since: z.string().nullable() }),
-  waitingOn: z.string().nullable(), needs: z.string().nullable(),
+  waitingOn: z.string().nullable(), needs: z.string().nullable(), load: z.string().optional(),
 });
 /** workspace_now: every agent's line in the caller's workspace, as the panel and Home draw it (shared/now.ts). */
 export const workspaceNowRpc = defineRpc({ name: "follow.workspace-now", input: z.strictObject({ agentId: idSchema }), output: z.object({ workspaceId: idSchema, agents: z.array(nowLineSchema) }) });
@@ -216,10 +220,17 @@ export const renameStatusRpc = defineRpc({ name: "follow.rename-status", input: 
 export const renameWorkspaceRpc = defineRpc({ name: "follow.rename-workspace", input: z.object({ workspaceId: idSchema, title: z.string().max(300).optional(), undo: z.boolean().optional() }), output: renameResultSchema });
 /** Follow-up's own model use for a period (shared/usage-stats.ts, docs/usage.md); agents read it as `usage_stats`. */
 /** Follow-up activity, the whole page (shared/activity-page.ts, docs/usage.md#activity); agents read it as `activity`. */
-export const pluginActivityRpc = defineRpc({ name: "follow.plugin-activity", input: z.object({ period: z.enum(USAGE_PERIODS) }), output: activityPageSchema });
+/**
+ * `scope: "host"`: this host's own use only (what the app reads from each host). `hosts`: every host as the app read
+ * them, this one marked `here`, summed into the page (the-usage-page-sums-every-host, invariant 508). Neither: this
+ * host's use plus what the app last handed it of the others (an agent's read).
+ */
+export const pluginActivityRpc = defineRpc({ name: "follow.plugin-activity", input: z.object({ period: z.enum(USAGE_PERIODS), scope: z.enum(["host", "every"]).optional(), hosts: usageHostsSchema.optional() }), output: activityPageSchema });
 /** Runs one background job's pass now (the page's Retry on a failing job); agents do the same with `activity` `retry`. */
 export const retryJobRpc = defineRpc({ name: "follow.retry-job", input: z.object({ job: z.enum(JOB_IDS) }), output: z.object({ ok: z.boolean(), message: z.string() }) });
-export const usageStatsRpc = defineRpc({ name: "follow.usage-stats", input: z.object({ period: z.enum(USAGE_PERIODS) }), output: usageStatsSchema });
+export const usageStatsRpc = defineRpc({ name: "follow.usage-stats", input: z.object({ period: z.enum(USAGE_PERIODS), scope: z.enum(["host", "every"]).optional() }), output: usageStatsSchema });
+/** The usage page hands each host every other host's own use (invariant 508), so an agent's read there sums them too. */
+export const usageSeenRpc = defineRpc({ name: "follow.usage-seen", input: usageSeenSchema, output: z.object({ ok: z.boolean() }) });
 /** Follow-up's GitHub requests (shared/github-usage.ts, invariant 439, docs/usage.md#github); agents read it as the `activity` tool's cost.github. */
 export const githubUsageRpc = defineRpc({ name: "follow.github-usage", input: z.object({}), output: githubUsageSchema });
 export const usageRpc = defineRpc({ name: "follow.usage", input: z.object({}), output: usageSchema });
@@ -272,7 +283,7 @@ export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", inp
   images: imageUploadsSchema.optional() }), output: z.object({ workspace: workspaceSchema, question: questionSchema }) });
 // Cards an agent shows the developer (shared/cards.ts, docs/cards.md). show is the agent's; the rest the view's, with agent parity.
 const cardOut = cardSchema.extend({ freshness: z.object({ kind: z.enum(["live", "updated", "stale", "old"]), label: z.string() }), summary: z.string(), contents: z.string(), question: z.string().nullable() });
-export const showRpc = defineRpc({ name: "follow.show", input: z.object({ agentId: idSchema }).passthrough(), output: z.object({ workspaceId: idSchema, id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
+export const showRpc = defineRpc({ name: "follow.show", input: z.object({ agentId: idSchema }).passthrough(), output: z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
   /** The id alone: the card as show_card takes it (shared/cards.ts cardAsInput). */
   card: z.object({ id: z.string(), title: z.string(), blocks: z.array(z.record(z.string(), z.unknown())) }).optional() }) });
 export const cardsRpc = defineRpc({ name: "follow.cards", input: z.strictObject({ workspaceId: idSchema }), output: z.object({ cards: z.array(cardOut), removed: z.array(z.object({ id: z.string(), title: z.string(), removedAt: z.string() })) }) });
@@ -374,7 +385,8 @@ export const overseerAskRpc = defineRpc({ name: "follow.overseer-ask", input: z.
 export const fleetFactsRpc = defineRpc({ name: "follow.fleet-facts", input: lazySchema(() => z.object({})), output: fleetFactsSchema });
 export const setFleetRpc = defineRpc({ name: "follow.set-fleet", input: fleetRecordSchema, output: lazySchema(() => z.object({ runsHere: z.boolean(), retired: z.boolean() })) });
 const courierRowSchema = lazySchema(() => z.object({ workspaceId: z.string().min(1).max(200) }).passthrough());
-export const fleetRowsOutRpc = defineRpc({ name: "follow.fleet-rows-out", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ rows: z.array(courierRowSchema).max(SCALE.workspaces) })) });
+// `outbox`: this host's own queued dispatches for other hosts (invariant 505); the app delivers and acks them here.
+export const fleetRowsOutRpc = defineRpc({ name: "follow.fleet-rows-out", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ rows: z.array(courierRowSchema).max(SCALE.workspaces), outbox: z.array(outboxItemSchema).max(OUTBOX_MAX).optional() })) });
 export const fleetRowsRpc = defineRpc({ name: "follow.fleet-rows", input: lazySchema(() => z.object({ hosts: z.array(z.object({ hostId: z.string().min(1).max(200), label: z.string().max(200), at: z.number(), rows: z.array(courierRowSchema).max(SCALE.workspaces) })).max(FLEET_HOSTS_MAX) })),
   output: lazySchema(() => z.object({ outbox: z.array(outboxItemSchema) })) });
 /** The owning host's side of a queued send: put on its own message queue (invariant 36), like the Assistant's forwards. */
@@ -484,7 +496,9 @@ export const overseerActRpc = defineRpc({ name: "follow.overseer-act", input: z.
 export const overseerRestartRpc = defineRpc({ name: "follow.overseer-restart", input: z.object({}), output: overseerStatusSchema });
 /** Settings → Agents. `catalog` asks for Paseo's provider list (cached ten minutes; `fresh` re-reads it). */
 export const agentSettingsRpc = defineRpc({ name: "follow.agent-settings", input: z.object({ catalog: z.boolean().optional(), fresh: z.boolean().optional() }), output: agentSettingsViewSchema });
-export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: z.strictObject({ role: z.enum(AGENT_ROLES), entry: savedRoleSchema.nullable() }), output: agentSettingsViewSchema });
+/** A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or both. */
+export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional() })
+  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && i.agent_messages_per_hour !== undefined, { message: "Give role with entry, or agent_messages_per_hour." }), output: agentSettingsViewSchema });
 /** Settings → Agents → Wait for background jobs (1.4.0-beta.24). Applies to sessions opened afterwards. */
 export const setWaitRpc = defineRpc({ name: "follow.set-wait", input: z.strictObject({ enable_wait: z.boolean() }), output: agentSettingsViewSchema });
 /** Settings → Agents → "Show Progress runs" (agents.json `enable_outside_runs`, docs/outside-runs.md). */
@@ -547,8 +561,8 @@ export const setPrSectionsRpc = defineRpc({ name: "follow.set-pr-sections", inpu
 /** Pick reviewers… (invariant 371): add_reviewers asks these logins (or org/team) instead of the saved list. */
 const batchReviewers = z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional();
 export const prBatchPlanRpc = defineRpc({ name: "follow.pr-batch-plan", input: z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers }), output: z.object({ action: batchKindSchema, runs: z.array(z.object({ key: z.string(), head: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), first: z.array(z.string()) }) });
-/** ack: reply once queued; the rows and the Undo then follow follow.pr-inbox's outcomes for `batch` (a-page-batch-replies-once-queued). */
-export const prBatchRpc = defineRpc({ name: "follow.pr-batch", input: z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, ack: z.boolean().optional() }), output: z.object({ results: z.array(z.object({ key: z.string(), state: z.string(), result: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), batch: z.string().optional(), boot: z.string().optional() }) });
+/** ack: reply once queued; the rows and the Undo then follow follow.pr-inbox's outcomes for `batch` (a-page-batch-replies-once-queued). card: the Assistant card pressed (docs/assistant-cards.md). */
+export const prBatchRpc = defineRpc({ name: "follow.pr-batch", input: z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, ack: z.boolean().optional(), card: cardIdSchema.optional() }), output: z.object({ results: z.array(z.object({ key: z.string(), state: z.string(), result: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), batch: z.string().optional(), boot: z.string().optional() }) });
 
 // PR statistics (docs/pr-stats.md): the model the page and pr_stats read, Settings → PR statistics, and its writes.
 export const prStatsRpc = defineRpc({ name: "follow.pr-stats", input: prStatsInputSchema, output: prStatsOutputSchema });

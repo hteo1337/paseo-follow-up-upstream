@@ -127,6 +127,16 @@ export function markedMessages(text: string): { attrs: Map<string, string>; body
   return out.length ? out : null;
 }
 
+/**
+ * A note from another agent in Paseo's live projection (a-note-from-another-agent-is-its-own-turn): Paseo 0.15+ turns
+ * an agent's message into a completed `agent_message` tool call carrying its sender (`agentMessage`, a
+ * `paseo-agent-message:` call id). The one recogniser: the inbox classifier, the turn-timeline cursor, Home's tail and
+ * the Chat section all ask this. The other shape, a user message with Paseo's trailing marker, is `messageSender`'s.
+ */
+export function isAgentNote(item: unknown): boolean {
+  const i = item as { type?: unknown; name?: unknown; callId?: unknown; agentMessage?: unknown } | null;
+  return !!i && typeof i === "object" && i.type === "tool_call" && (i.name === "agent_message" || !!i.agentMessage || typeof i.callId === "string" && i.callId.startsWith("paseo-agent-message:"));
+}
 /** A marked prompt's sender: the first message decides who, and every body is kept (a batch Paseo joined). */
 function markedSender(messages: { attrs: Map<string, string>; body: string }[]): MessageSender {
   const first = messages[0].attrs;

@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as bridge from "../shared/agent-text.mjs";
-import { actionTools, callableTools, findActions, lookupTools, overseerTools, resolveAction, runTool, schemas, toolList, tools, type ToolTuple } from "../server/mcp.mjs";
+import { actionTools, callableTools, findActions, lookupTools, overseerList, overseerTools, resolveAction, runTool, schemas, toolList, tools, type ToolTuple } from "../server/mcp.mjs";
 import { attachableTools, availableTools } from "../server/native-tools";
 import { withSystemPrompt, type PromptDeps } from "../server/session-prompt";
 import { WAIT_TOOLS } from "../server/wait";
@@ -27,7 +27,7 @@ const ROLES = {
   recovery: [true, false, false, false, false],
   untracked: [false, false, true, true, true],
 } as const;
-const listed = (role: keyof typeof ROLES, overseer = false) => [...toolList(...ROLES[role]), ...(overseer ? overseerTools : [])];
+const listed = (role: keyof typeof ROLES, overseer = false) => { const l = toolList(...ROLES[role]); return [...l, ...(overseer ? overseerList(l) : [])]; };
 
 // Budgets in tokens, with room for a sentence or two. Raising one is a decision: say why in the PR.
 const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2500, nativeRoot: 6600 };

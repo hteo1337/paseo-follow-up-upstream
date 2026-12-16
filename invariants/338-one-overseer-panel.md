@@ -9,3 +9,8 @@
    Overseer that is off leaves the message and What's moving. Section headers are Home's small caps (`sectionHead`).
    2026-12-08, the Overseer day design: Home's brief pane, its Overseer pane and the sidebar row's chat said three
    things about one day in three places. Guarded by `tests/overseer-panel.test.ts`.
+   The same component is a fourth place: beside the Assistant's real chat (`client/assistant-side.tsx`, `chat={false}`:
+   no conversation, no reply box, no Open full; Paseo's timeline and composer are the conversation). The sidebar's
+   Assistant row, the day card and Open full open that chat with the panel beside it (a phone: the Explorer overlay)
+   where Paseo's layout API allows, else `view=overseer` as before. 2026-12-15, the next phase: the Assistant as one
+   interface, the real timeline with a side panel (docs/assistant-cards.md, Part 2).

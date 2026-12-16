@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { messageSender, workItems, type MessageSender } from "../shared/message-sender";
+import { isAgentNote, messageSender, workItems, type MessageSender } from "../shared/message-sender";
 
 /**
  * Who sent the message that started a turn (design §2.4). Paseo's hooks carry no origin yet, so
@@ -140,7 +140,7 @@ export function latestPrompt(items: unknown[]): { message: Message; sender: Mess
       if (sender.kind === "system" && sender.source === "harness") continue;
       return { message: { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null }, sender };
     }
-    if (item.type === "tool_call" && (item.name === "agent_message" || item.agentMessage || item.callId?.startsWith("paseo-agent-message:"))) return { message: null, sender: "agent" };
+    if (isAgentNote(item)) return { message: null, sender: "agent" };
     if (item.type === "tool_call" && item.name === "heartbeat" && item.callId?.startsWith("paseo-system:")) return { message: null, sender: "schedule" };
   }
   return null;
@@ -157,7 +157,7 @@ export function turnPrompt(items: unknown[]): { message: Message | null; from: "
     const item = items[i] as { type?: string; name?: string; callId?: string; text?: unknown; agentMessage?: { text?: unknown }; messageId?: string; clientMessageId?: string } | null;
     if (!item || typeof item !== "object") continue;
     if (item.type === "user_message" && typeof item.text === "string") return { message: { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null }, from: null };
-    if (item.type === "tool_call" && (item.name === "agent_message" || item.agentMessage || item.callId?.startsWith("paseo-agent-message:"))) return { message: null, from: "agent" };
+    if (isAgentNote(item)) return { message: null, from: "agent" };
     if (item.type === "tool_call" && item.name === "heartbeat" && item.callId?.startsWith("paseo-system:")) return { message: null, from: "schedule" };
     if (item.type === "assistant_message" || item.type === "tool_call") return { message: null, from: null };
   }

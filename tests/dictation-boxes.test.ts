@@ -176,6 +176,15 @@ test("the bar's words: live, saving, slow, failed", () => {
   assert.equal(engineBar({ phase: "recording", text: "a ".repeat(100), seconds: 5, pending: 0, saved: true, message: null }).words.startsWith("…"), true, "the newest words show");
   assert.equal(engineBar({ phase: "transcribing", text: "", seconds: 0, pending: 3, saved: true, message: null }).words, "Still transcribing, your recording is saved · 3 parts left");
   assert.equal(engineBar({ phase: "transcribing", text: "", seconds: 0, pending: 1, saved: false, message: null }).words, "Saving your recording…");
+  // Offline: "Saved on this device" only when it is; a part this device couldn't keep says to keep the page open.
+  const away = { phase: "transcribing", text: "", seconds: 0, pending: 2, saved: false, message: null, offline: true };
+  assert.equal(engineBar(away).words, "Saved on this device. It goes to your host when you're back online.");
+  assert.equal(engineBar({ ...away, unsaved: true }).words, "Couldn't save on this device. Keep this page open until you're back online.");
+  assert.equal(engineBar({ ...away, phase: "recording", unsaved: true }).words, "Couldn't save on this device. Keep this page open until you're back online.");
+  // It outranks every other note: a mic that ended on its own ("What you said is kept") or a warning while recording.
+  const lost = "Couldn't save on this device. Keep this page open until you're back online.";
+  assert.deepEqual(engineBar({ ...away, unsaved: true, ended: "The mic stopped. What you said is kept." }), { tone: "warning", clock: null, words: lost, actions: [] });
+  assert.equal(engineBar({ ...away, phase: "recording", unsaved: true, message: "The model is loading." }).words, lost);
   assert.deepEqual(engineBar({ phase: "failed", text: "", seconds: 0, pending: 0, saved: true, message: "x" }).actions, ["retry", "download", "dismiss"]);
 });
 

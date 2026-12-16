@@ -6,6 +6,7 @@ import { Component, type ReactNode } from "react";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { Theme } from "./kit";
 import { useHoverWithin } from "./hover-within";
+import { composerBox, toastPlace, type Box } from "./toast-place";
 
 /**
  * Follow-up's one toast system. Paseo's toast API (`useToast`) shows one message at a time, with no buttons and no
@@ -24,8 +25,7 @@ const isMac = () => /Mac|iPhone|iPad/.test((globalThis as { navigator?: { platfo
 const undoKeyHint = () => Platform.OS === "web" ? (isMac() ? " (⌘Z)" : " (Ctrl+Z)") : "";
 let nextHost = 1;
 
-// The host toast's tokens (Paseo 0.15 app-toast): radius 2xl, padding 8/12, gap 8, top 12 below the safe area.
-const TOP = 12;
+// The host toast's tokens (Paseo 0.15 app-toast): radius 2xl, padding 8/12, gap 8, top 12 below the safe area (toastPlace).
 const GAP = 8;
 
 /** Web: where Paseo's own toast ends, so Follow-up's stack sits below it rather than on top of it. */
@@ -36,11 +36,60 @@ let hostTop = 0;
  * it, in thumb reach, never over the screen's heading (a toast at the top covered "WEB-17 Saved search filters").
  */
 export const TOAST_ANCHOR = "follow-up-toast-anchor";
+type AnchorEl = { getBoundingClientRect(): { top: number; height: number }; parentElement: AnchorEl | null };
 function anchorTop(): number {
-  const doc = (globalThis as { document?: { getElementById(id: string): { getBoundingClientRect(): { top: number; height: number } } | null } }).document;
+  const doc = (globalThis as { document?: { getElementById(id: string): AnchorEl | null; querySelectorAll(sel: string): ArrayLike<AnchorEl> } }).document;
   if (Platform.OS !== "web" || !doc) return 0;
   const box = doc.getElementById(TOAST_ANCHOR)?.getBoundingClientRect();
-  return box && box.height > 0 ? box.top : 0;
+  if (box && box.height > 0) return box.top;
+  return composerTop(doc);
+}
+/**
+ * No Follow-up dock on screen (a toast from a card in Paseo's chat, docs/assistant-cards.md): the host's composer is
+ * the dock (`composerBox`, client/toast-place.ts), lifted over Paseo's scroll-to-bottom button; 0 when there is none.
+ */
+function composerTop(doc: { querySelectorAll(sel: string): ArrayLike<AnchorEl> }): number {
+  const box = composerNear(doc, true);
+  return box ? box.top : 0;
+}
+/**
+ * `guess`: also step over any button centred above the composer (phones, a Paseo without the scroll button's test
+ * id). Never on desktop: the chat's own turn footer ("Worked for 0s") sits there and lifted the toast onto the card.
+ */
+function composerNear(doc: { querySelectorAll(sel: string): ArrayLike<AnchorEl> }, guess: boolean): Box | null {
+  const g = globalThis as { innerHeight?: number; innerWidth?: number };
+  const box = composerBox(doc as never, g.innerHeight ?? 0, g.innerWidth ?? 0);
+  return box ? { ...box, top: above(doc, box.top, guess) } : null;
+}
+/** Desktop, a card's toast (`near`): the composer's box, or null (no composer: the toast keeps the top). */
+function desktopComposer(): Box | null {
+  const doc = (globalThis as { document?: { querySelectorAll(sel: string): ArrayLike<AnchorEl> } }).document;
+  return Platform.OS === "web" && doc ? composerNear(doc, false) : null;
+}
+/**
+ * Paseo floats a round "scroll to the newest message" button centred just above its composer while the chat isn't at
+ * the bottom; the toast goes above it, never on it. Paseo's own test id finds it (`scroll-to-bottom-button`, 48 px,
+ * Paseo 0.21); else any button centred in the window in the 160 px band over the composer (never its label: the
+ * host's words follow its language).
+ */
+type BoxEl = { getBoundingClientRect(): { top: number; bottom: number; left: number; right: number; height: number }; checkVisibility?(o: object): boolean };
+/** Shown, not just laid out: Paseo keeps its scroll button in the page at opacity 0 while the chat is at its end. */
+const shown = (el: BoxEl) => el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+function above(doc: { querySelectorAll(sel: string): ArrayLike<AnchorEl> }, top: number, guess = true): number {
+  const width = (globalThis as { innerWidth?: number }).innerWidth ?? 0;
+  if (!width) return top;
+  let out = top;
+  for (const el of Array.from(doc.querySelectorAll('[data-testid="scroll-to-bottom-button"]')) as unknown as BoxEl[]) {
+    const b = el.getBoundingClientRect();
+    if (b.height > 0 && b.bottom <= top + 1 && shown(el)) out = Math.min(out, b.top);
+  }
+  if (out < top || !guess) return out;
+  for (const el of Array.from(doc.querySelectorAll("[role=button],button")) as unknown as BoxEl[]) {
+    const b = el.getBoundingClientRect();
+    const mid = (b.left + b.right) / 2;
+    if (b.height > 0 && b.height <= 72 && b.bottom <= top && b.top >= top - 160 && Math.abs(mid - width / 2) < width / 6 && shown(el)) out = Math.min(out, b.top);
+  }
+  return out;
 }
 function hostToastBottom(): number {
   type Box = { top: number; bottom: number; height: number };
@@ -122,14 +171,17 @@ function ToastStack({ theme, compact }: { theme: Theme; compact: boolean }) {
   const list = useSyncExternalStore(subscribe, shownToasts, shownToasts);
   const [hostBottom, setHostBottom] = useState(0);
   const [dock, setDock] = useState(0);
+  const [composer, setComposer] = useState<Box | null>(null);
+  const near = list.some(t => t.near);
   // Only while Follow-up shows a toast: watch for Paseo's own above it, and on phones the dock below it (cheap DOM
   // reads a quarter second).
   useEffect(() => {
     if (!list.length || Platform.OS !== "web") { setHostBottom(0); setDock(0); return; }
-    const tick = () => { setHostBottom(b => { const next = hostToastBottom(); return next === b ? b : next; }); if (compact) setDock(d => { const next = anchorTop(); return next === d ? d : next; }); };
+    const tick = () => { setHostBottom(b => { const next = hostToastBottom(); return next === b ? b : next; }); if (compact) setDock(d => { const next = anchorTop(); return next === d ? d : next; });
+      else if (near) setComposer(b => { const next = desktopComposer(); return next?.top === b?.top && next?.left === b?.left && next?.right === b?.right ? b : next; }); };
     tick(); const timer = setInterval(tick, 250);
     return () => clearInterval(timer);
-  }, [list.length, compact]);
+  }, [list.length, compact, near]);
   if (!list.length) return null;
   // Phones on the web: at the bottom, above the screen's dock when it marks one (TOAST_ANCHOR), in thumb reach and
   // clear of the heading. The window's height is read here, as the dock's top is.
@@ -141,12 +193,16 @@ function ToastStack({ theme, compact }: { theme: Theme; compact: boolean }) {
       {list.map(item => <ToastView key={item.id} item={item} theme={theme} compact={compact} />)}
     </View>;
   }
-  // Alone, it takes Paseo's toast place: below the app header (measured once a host toast has shown), not over it.
-  const top = hostBottom ? hostBottom + GAP : hostTop || (Platform.OS === "web" ? (compact ? 72 : 44) : TOP);
-  const position = Platform.OS === "web"
-    ? { position: "fixed", top: `max(${top}px, calc(env(safe-area-inset-top) + ${top}px))` } as unknown as object
-    : { position: "absolute" as const, top: top + (compact ? 44 : 0) };
-  return <View pointerEvents="box-none" style={[{ left: 16, right: 16, zIndex: 1000, alignItems: "center", gap: GAP }, position]}>
+  // Alone, it takes Paseo's toast place: below the app header (measured once a host toast has shown), not over it. A
+  // card's toast on desktop sits above the composer instead, over the chat column (toastPlace).
+  const g = globalThis as { innerHeight?: number; innerWidth?: number };
+  const place = toastPlace({ web: Platform.OS === "web", compact, near, composer, height: g.innerHeight ?? 0, width: g.innerWidth ?? 0, hostBottom, hostTop });
+  const position = "bottom" in place
+    ? { position: "fixed", bottom: `${place.bottom}px` } as unknown as object
+    : Platform.OS === "web"
+      ? { position: "fixed", top: `max(${place.top}px, calc(env(safe-area-inset-top) + ${place.top}px))` } as unknown as object
+      : { position: "absolute" as const, top: place.top + (compact ? 44 : 0) };
+  return <View pointerEvents="box-none" style={[{ left: place.left, right: place.right, zIndex: 1000, alignItems: "center", gap: GAP }, position]}>
     {list.map(item => <ToastView key={item.id} item={item} theme={theme} compact={compact} />)}
   </View>;
 }
@@ -176,8 +232,8 @@ function ToastView({ item, theme, compact }: { item: ToastItem; theme: Theme; co
       <Text style={{ flexShrink: 1, color: c.foreground, fontSize: 14, lineHeight: 20 }} numberOfLines={opens ? 2 : undefined}>{item.message}</Text>
       {item.actions.map(a => <Pressable key={a.label} accessibilityRole="button" accessibilityLabel={`${a.label}${(a.kind === "undo" || a.label === "Undo") ? undoKeyHint() : ""}: ${item.message}`} hitSlop={8}
         onPress={() => { dismissToast(item.id); a.onPress(); }}
-        // Desktop matches the host toast's height (no 24 px floor); phones keep 36 px and use hitSlop instead of padding.
-        style={(s: { pressed: boolean; hovered?: boolean }) => ({ minHeight: compact ? 36 : 20, paddingHorizontal: compact ? 4 : 8, borderRadius: 8, justifyContent: "center", backgroundColor: s.pressed || s.hovered ? c.surface2 : "transparent" })}>
+        // Desktop matches the host toast's height (no 24 px floor); phones get a real 44 px target (the web ignores hitSlop).
+        style={(s: { pressed: boolean; hovered?: boolean }) => ({ minHeight: compact ? 44 : 20, minWidth: compact ? 44 : undefined, alignItems: "center", paddingHorizontal: compact ? 4 : 8, borderRadius: 8, justifyContent: "center", backgroundColor: s.pressed || s.hovered ? c.surface2 : "transparent" })}>
         <Text style={{ color: c.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600" }}>{a.label}</Text>
       </Pressable>)}
       {item.sticky && <Pressable accessibilityRole="button" accessibilityLabel={tr("app.toasts.dismiss")} hitSlop={compact ? 10 : 6} onPress={() => dismissToast(item.id)}

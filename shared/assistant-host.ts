@@ -3,6 +3,7 @@ import { english, type Tr } from "./i18n";
 import { z } from "zod";
 import { lazySchema } from "./lazy-schema";
 import type { WorkstreamRow } from "./overseer";
+import { dispatchInputSchema } from "./dispatch";
 
 /**
  * one-assistant-on-one-host (AGENTS.md invariant 478). With two hosts or more running Follow-up, there is one Assistant,
@@ -171,6 +172,12 @@ export function withHostRows(own: readonly WorkstreamRow[], others: readonly Hos
 export const outboxItemSchema = lazySchema(() => z.object({
   id: z.string(), hostId: z.string(), hostLabel: z.string(), agentId: z.string(), text: z.string(), at: z.number(),
   by: z.enum(["developer"]).optional(),
+  /**
+   * dispatch-starts-on-the-chosen-host (invariant 505): a dispatch for another host (`dispatch` / `start_workspace`
+   * with `host`), started there through that host's own `follow.dispatch` when the app delivers it. `agentId` is "" and
+   * `text` names the work. Pasted images never queue (they stay on the host they were pasted on).
+   */
+  dispatch: dispatchInputSchema.omit({ images: true }).optional(),
 }));
 export type OutboxItem = z.infer<typeof outboxItemSchema>;
 /** Due items go out; expired ones are dropped and reported back to the Assistant. */

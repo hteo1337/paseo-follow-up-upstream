@@ -67,8 +67,10 @@ export type EngineView = {
   ended: string | null;
   /** An upload to the host failed; the parts are kept on this device and go when it answers. */
   offline: boolean;
+  /** Some of those parts this device couldn't keep either: keep the page open until the host answers. */
+  unsaved: boolean;
 };
-const IDLE: EngineView = { phase: "idle", owner: null, id: null, text: "", seconds: 0, level: 0, pending: 0, saved: true, message: null, ended: null, offline: false };
+const IDLE: EngineView = { phase: "idle", owner: null, id: null, text: "", seconds: 0, level: 0, pending: 0, saved: true, message: null, ended: null, offline: false, unsaved: false };
 
 export type EngineDeps = {
   openMic?: OpenMic;
@@ -199,7 +201,7 @@ export class EngineSession {
     if (phase === "idle") this.owner = null;
     this.view = {
       phase, owner: this.owner, id: phase === "idle" ? null : k.id, text: k.text, seconds: k.seconds, level: k.level,
-      pending: k.pending, saved: k.saved, message: engineWords(k.message), ended: engineWords(k.ended), offline: k.offline,
+      pending: k.pending, saved: k.saved, message: engineWords(k.message), ended: engineWords(k.ended), offline: k.offline, unsaved: k.unsaved,
     };
     if (this.kit.busy && k.id) this.startPolling(k.id); else this.stopPolling();
     for (const listener of this.listeners) listener();

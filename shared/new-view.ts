@@ -199,10 +199,11 @@ export function actionBar(plan: Pick<DispatchPlan, "actions" | "where" | "blocke
  * project yet it is the key and "which project?" only: the agent, like From and the branch, fills in once a project is
  * picked (as on desktop), so the line never ends in an unlabelled name.
  */
-export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" | "agent"> & { agentPick?: DispatchPlan["agentPick"] } | null): string {
+/** `onHost`: "on dev-box" with Dispatch's Host row (invariant 505), after the project; null with one host. */
+export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" | "agent"> & { agentPick?: DispatchPlan["agentPick"] } | null, onHost: string | null = null): string {
   if (!plan) return "";
   const what = plan.source.key ?? plan.source.title;
-  const where = plan.where.projectName ? `${plan.where.projectName}${plan.base ? ` from ${plan.base.name}` : ""}` : "which project?";
+  const where = plan.where.projectName ? `${plan.where.projectName}${onHost ? ` ${onHost}` : ""}${plan.base ? ` from ${plan.base.name}` : ""}` : "which project?";
   // The agent and its mode: what starts, and with which permissions, is on screen before the click.
   const mode = plan.agentPick?.picked?.mode;
   return [what, where, plan.agent && plan.where.projectName ? `${plan.agent}${mode ? ` ${mode}` : ""}` : ""].filter(Boolean).join(" · ");

@@ -91,7 +91,9 @@ export type TipAction =
   | { kind: "autosend"; on: boolean; workspaceIds: string[]; label: string; done: string };
 export type Tip = { text: string; action: TipAction | null };
 /** A workspace's part of a line (Auto-send): its repairs, their tokens and its own switch. */
-export type WorkspaceShare = { id: string; title: string; calls: number; tokens: number; unknown: number; enable_auto_sends: boolean | null };
+export type WorkspaceShare = { id: string; title: string; calls: number; tokens: number; unknown: number; enable_auto_sends: boolean | null;
+  /** With several hosts (the-usage-page-sums-every-host, invariant 508): the host it's on, whose copy its switch writes to. */
+  hostId?: string; host?: string };
 
 export type FeatureLine = {
   feature: Feature; title: string; does: string;
@@ -112,7 +114,23 @@ export type FeatureLine = {
   /** Off: no tip; the row keeps its history and says when its last call was ("Off · no background work since 14:02"). */
   offSince: string | null;
   workspaces: WorkspaceShare[];
+  /** With several hosts (invariant 508): each host's part of the line, named only when asked (the tokens' hover). */
+  hosts?: HostPart[];
 };
+/** One host's part of a line or of the whole page (invariant 508). */
+export type HostPart = { hostId: string; label: string; tokens: number; calls: number };
+/**
+ * Every host Follow-up's usage page covers (invariant 508): counted, or why not (offline, unread, older copy, not yet
+ * seen by this host). `seenAt`: when the app last handed this host that host's numbers (an agent's read); null when live.
+ */
+export const usageHostSchema = z.object({
+  hostId: z.string(), label: z.string(), here: z.boolean(),
+  counted: z.boolean(), reason: z.enum(["offline", "unread", "unseen"]).nullable(),
+  tokens: z.number(), calls: z.number(), costUsd: z.number().nullable(), seenAt: z.string().nullable(),
+  /** For an agent: why this host isn't counted, in plain words ("laptop isn't counted: not read in the last 30 min…"). */
+  note: z.string().nullable().optional(),
+});
+export type UsageHost = z.infer<typeof usageHostSchema>;
 export type Bucket = { from: string; tokens: number; top: Feature | null };
 export type LimitShare = { account: string; windowPct: number; ourPct: number; resetsAt: string | null; ourCostUsd: number; machineCostUsd: number; uncosted: number };
 
@@ -140,6 +158,10 @@ export const usageStatsSchema = z.object({
   /** Today only: today's tokens over the average full day before it; null until 3 full days are recorded. */
   vsAverage: z.number().nullable(),
   autoTurnsPerHour: z.number(),
+  /** Today only: the average full day before today (vsAverage's divisor), so several hosts' ratios can be summed. */
+  averageDay: z.number().nullable().optional(),
+  /** Two hosts or more (the-usage-page-sums-every-host, invariant 508): every host, counted or why not. Absent with one. */
+  hosts: z.array(usageHostSchema).optional(),
 });
 export type UsageStats = z.infer<typeof usageStatsSchema>;
 
@@ -178,6 +200,12 @@ const roleChange = (ctx: TipContext, role: AgentRole, change: SavedRole, label: 
 };
 const everyWords = (minutes: number) => minutes === 60 ? "hour" : minutes % 60 ? `${minutes} minutes` : `${minutes / 60} hours`;
 
+/** Auto-send's tip button for these workspaces: one wording, so a tip summed over several hosts (invariant 508) reads the same. */
+export function autosendAction(on: boolean, workspaceIds: string[]): TipAction {
+  const k = workspaceIds.length === 1 ? "1 workspace" : `${workspaceIds.length} workspaces`;
+  return on ? { kind: "autosend", on, workspaceIds, label: `Turn back on in ${workspaceIds.length}`, done: `Auto-send is on in ${k}` }
+    : { kind: "autosend", on, workspaceIds, label: `Turn off in ${workspaceIds.length === 1 ? "1 workspace" : `all ${workspaceIds.length} workspaces`}`, done: `Auto-send is off in ${k}` };
+}
 function tipFor(f: Feature, ctx: TipContext, line: { models: string[]; workspaces: WorkspaceShare[] }, autoTurnsPerHour: number): Tip | null {
   switch (f) {
     case "autosend": {
@@ -185,13 +213,11 @@ function tipFor(f: Feature, ctx: TipContext, line: { models: string[]; workspace
       const model = line.models[0] && line.models[0] !== "another model" ? ` (${line.models[0]} here)` : "";
       const ran = line.workspaces.filter(w => w.enable_auto_sends !== null);
       if (ran.length && !ran.some(w => w.enable_auto_sends)) {
-        const off = ran.map(w => w.id), k = off.length === 1 ? "1 workspace" : `${off.length} workspaces`;
         return { text: `Auto-send is off in every workspace that sent repairs, so repairs there wait for your Send. ${ctx.enable_auto_sends_default ? "Workspaces Follow-up starts tracking still get it on." : "New workspaces start with it off."}`,
-          action: { kind: "autosend", on: true, workspaceIds: off, label: `Turn back on in ${off.length}`, done: `Auto-send is on in ${k}` } };
+          action: autosendAction(true, ran.map(w => w.id)) };
       }
-      const n = on.length === 1 ? "1 workspace" : `${on.length} workspaces`;
       return { text: `Each repair is a full turn of that workspace's main agent, with its whole context, on its own model${model}. Auto-send only sends for problems that appear after it's on (what was already broken waits for your Send in Needs you), and at most ${autoTurnsPerHour} repairs start an hour, across every workspace.`,
-        action: on.length ? { kind: "autosend", on: false, workspaceIds: on, label: `Turn off in ${on.length === 1 ? "1 workspace" : `all ${on.length} workspaces`}`, done: `Auto-send is off in ${n}` } : null };
+        action: on.length ? autosendAction(false, on) : null };
     }
     case "overseer": return line.models[0] === "Opus" || line.models[0] === "Fable"
       ? { text: `Runs on ${line.models[0]}, the largest model, and reads every workspace each turn. Sonnet answers most questions for about a fifth of the tokens.`,
@@ -361,20 +387,20 @@ export function usageStats(records: readonly UsageRecord[], opts: {
   return { period, from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), tokens, calls: inRange.length, costUsd: costs.length ? costs.reduce((a, b) => a + b, 0) : null, uncosted: inRange.length - costs.length,
     unknown: inRange.filter(r => !reported(r)).length, byItself: inRange.filter(ranByItself).length,
     held: { ceiling: heldRows.filter(r => r.reason === "ceiling").length, usage: heldRows.filter(r => r.reason === "usage").length, paced: heldRows.filter(r => r.reason === "paced").length },
-    limit, meter: opts.window, features, buckets, bucketMs: range.bucketMs, busiest, idle, first, recordedSince, now: new Date(now).toISOString(), vsAverage: dayRatio(records, now, period, firstMs), autoTurnsPerHour };
+    limit, meter: opts.window, features, buckets, bucketMs: range.bucketMs, busiest, idle, first, recordedSince, now: new Date(now).toISOString(), ...dayRatio(records, now, period, firstMs), autoTurnsPerHour };
 }
 
 /** Today against the average full day before it, over up to 6 days; nothing until MIN_FULL_DAYS full days exist. */
-function dayRatio(records: readonly UsageRecord[], now: number, period: UsagePeriod, firstMs: number | null): number | null {
-  if (period !== "today" || firstMs === null) return null;
+function dayRatio(records: readonly UsageRecord[], now: number, period: UsagePeriod, firstMs: number | null): { vsAverage: number | null; averageDay: number | null } {
+  if (period !== "today" || firstMs === null) return { vsAverage: null, averageDay: null };
   const today = dayStart(now);
   const full = Math.min(6, Math.floor((today - firstMs) / DAY));
-  if (full < MIN_FULL_DAYS) return null;
+  if (full < MIN_FULL_DAYS) return { vsAverage: null, averageDay: null };
   const from = today - full * DAY;
   const counted = records.filter(r => !isHeld(r));
   const before = counted.filter(r => { const t = Date.parse(r.at); return t >= from && t < today; }).reduce((a, r) => a + tok(r), 0) / full;
   const now_ = counted.filter(r => Date.parse(r.at) >= today && Date.parse(r.at) <= now).reduce((a, r) => a + tok(r), 0);
-  return before > 0 ? now_ / before : null;
+  return { vsAverage: before > 0 ? now_ / before : null, averageDay: before };
 }
 
 export function tokenWords(n: number): string {
