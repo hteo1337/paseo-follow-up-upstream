@@ -8821,10 +8821,11 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
   // ---- more-context's seed: More context's ask, on a question card (the panel, Home's pane). ----
   if (only.includes("more-context")) {
     const lone = pick("ny-lone");
-    // At 2560 Home's pane drops the first click on More context (reported); a second click opens it, so press again.
+    // At 2560 Home's pane dropped the first click on More context (the pane remounted when it measured; FU#893): a
+    // second click opened it, so press again. DB_ONE_CLICK=1 presses once, to check the fix.
     const ask = async page => {
       const f = vis(page.getByLabel("What do you want to know?"));
-      for (let i = 0; i < 2 && !await f.isVisible(); i++) { await vis(page.getByRole("button", { name: "More context on Q1" })).click(); await f.waitFor({ timeout: 3000 }).catch(() => undefined); }
+      for (let i = 0; i < (process.env.DB_ONE_CLICK ? 1 : 2) && !await f.isVisible(); i++) { await vis(page.getByRole("button", { name: "More context on Q1" })).click(); await f.waitFor({ timeout: 3000 }).catch(() => undefined); }
       return f;
     };
     // Home on a phone doesn't open the sheet in this harness (moreContextShots), so the phone frame is the panel narrowed.
@@ -8898,7 +8899,7 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
     }));
     const homeAsk = async (page, size) => {
       await openHome(page); if (size.width !== 1440) await page.setViewportSize(size);
-      const f = vis(page.getByPlaceholder(/ask the Assistant|Search or ask|^Search/i)); await f.waitFor({ timeout: 30_000 });
+      const f = vis(page.getByRole("textbox", { name: /ask the Assistant|Search or ask|^Search/i })); await f.waitFor({ timeout: 30_000 });
       return f;
     };
     // A phone's Home ask at rest and with the caret: its words have room, its buttons are 44.
