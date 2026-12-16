@@ -49,8 +49,11 @@ token code of your own.
    `shouldRepeat`). Follow-up's main-agent text was ~1.3k tokens per turn before that change.
 4. **Know when the host won't serve them** and fall back to a stdio server for that launch only:
    no `request.tools` (Paseo 0.14), `daemon.mcp.enabled === false` or `injectIntoAgents === false` in
-   `config.json`, or the provider's `agents.providers.<id>.paseoTools.enabled === false` / `disabledTools`
-   (`nativeToolsAvailable`).
+   `config.json`, or a `disabledTools` entry that names one of yours (`nativeToolsAvailable`). **Respect an explicit
+   off**: when the developer set the host's Enable tools off (`daemon.tools.enabled === false`) or this provider's Paseo
+   tools off (`agents.providers.<id>.paseoTools.enabled === false`), offer nothing at all, no native tools and no stdio
+   bridge, and tell the agent and the developer why (`toolDelivery` returns `"off"`, `FOLLOW_UP_TOOLS=off`; Follow-up
+   invariant `an-explicit-off-is-respected`). Unset or default settings keep the fallback.
 5. **Never register globally.** A user-scope MCP entry (`~/.claude.json`, `~/.codex/config.toml`) starts the
    process in every session on the machine. Check every home Paseo launches with: the defaults,
    `CLAUDE_CONFIG_DIR`/`CODEX_HOME` in `agents.providers.<id>.env`, and zerosub's

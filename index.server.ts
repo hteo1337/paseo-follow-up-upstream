@@ -112,7 +112,7 @@ import { Deployments } from "./server/deployments";
 import { AgentHooks } from "./server/agent-hooks";
 import { CodexHooks } from "./server/codex-hooks";
 import { withSessionMcp } from "./server/session-mcp";
-import { nativeTools, nativeToolsAvailable, type Invoke, type Live } from "./server/native-tools";
+import { nativeTools, nativeToolsAvailable, toolDelivery, type Invoke, type Live } from "./server/native-tools";
 import { compact, teach } from "./server/mcp.mjs";
 import { listsTasks } from "./shared/task-dup";
 import { Wait, waitStatus, type WaitPaseoConfig } from "./server/wait";
@@ -1020,7 +1020,11 @@ export default function contribute(server: PluginServerContext) {
     // any provider that takes MCP servers. FOLLOW_UP_TOOL_PROVIDERS narrows it for the isolated harness only.
     const providers = process.env.FOLLOW_UP_TOOL_PROVIDERS ? process.env.FOLLOW_UP_TOOL_PROVIDERS.split(",") : null;
     if (request.purpose !== "interactive" || (providers && !providers.includes(request.provider)) || request.labels["plugin-tools/enabled"] === "false") return request;
-    if (process.env.FOLLOW_UP_FORCE_STDIO !== "1" && nativeToolsAvailable(request, await paseoConfig())) {
+    const delivery = toolDelivery(request, await paseoConfig());
+    // an-explicit-off-is-respected: the developer turned Paseo's tools off for this host or provider, so Follow-up offers
+    // none (no native tools, no stdio bridge); the agent's line and Settings say why (FOLLOW_UP_TOOLS=off).
+    if (delivery === "off") return { ...request, env: { ...request.env, FOLLOW_UP_TOOLS: "off", FOLLOW_UP_PROVIDER: baseProvider(request.provider) } };
+    if (process.env.FOLLOW_UP_FORCE_STDIO !== "1" && delivery === "native") {
       toolTransport = "native (Paseo's agent MCP)";
       const flags = { recovery, brief: !!brief && !recovery, root: root && !recovery, overseer: overseer && !recovery, off: agentText.featuresOff(await inboxSettings()) };
       const env = { ...request.env, FOLLOW_UP_TOOLS: "native", FOLLOW_UP_PROVIDER: baseProvider(request.provider), ...(flags.root ? { FOLLOW_UP_ROOT: "1" } : {}), ...(flags.overseer ? { FOLLOW_UP_OVERSEER: "1" } : {}) };
@@ -3592,10 +3596,12 @@ export default function contribute(server: PluginServerContext) {
     const stdio = !!opened.mcpServers?.["follow-up"] && !input.request.mcpServers?.["follow-up"];
     if (!background && opened.purpose === "interactive") {
       const config = await paseoConfig();
-      seenCapabilities.record(opened.provider, input.request, ours, config, stdio);
+      // An explicit off (an-explicit-off-is-respected): Follow-up offered no tools, so the session has none of them.
+      const off = opened.env.FOLLOW_UP_TOOLS === "off";
+      seenCapabilities.record(opened.provider, input.request, ours, config, { off, stdio });
       // None of Follow-up's tools: a card in this agent's chat, the first time (tools-off-shows-where-you-look).
       const caps = openCapabilities(input.request);
-      if (caps && blockedTools(caps, ours, stdio) === "all") {
+      if (caps && (off || blockedTools(caps, ours, stdio) === "all")) {
         const why = toolsOffWhy(opened.provider, caps, config);
         void toolsOffCards.offer(opened.agentId, { provider: opened.provider, label: providerLabel(opened.provider), why, key: toolsOffKey(opened.provider, why) });
       }

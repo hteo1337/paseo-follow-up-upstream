@@ -30,16 +30,19 @@ export class SessionCapabilities {
   /**
    * One session opened: what Paseo said, against the tools Follow-up attached to it (`ours`). A session Follow-up gave
    * no tools says nothing about blocked tools, so the provider's earlier answer for those stays. `config`: Paseo's
-   * config as the session opened (null when unread), for why it got no tools (tools-blocked-says-why). `stdio`: it
-   * attached its stdio bridge instead of tools (blockedTools). A session Follow-up offered tools to is the provider's
-   * newest: it keeps that session and time even when nothing else changed.
+   * config as the session opened (null when unread), for why it got no tools (tools-blocked-says-why). `off`: an explicit
+   * off, so Follow-up offered none. `stdio`: it attached its stdio bridge instead of tools (blockedTools). A session
+   * Follow-up offered tools to (or none, on purpose) is the provider's newest: it keeps that session and time even when
+   * nothing else changed.
    */
-  record(provider: string, request: { capabilities?: unknown }, ours: readonly string[], config: unknown = null, stdio = false): void {
+  record(provider: string, request: { capabilities?: unknown }, ours: readonly string[], config: unknown = null, how: { off?: boolean; stdio?: boolean } = {}): void {
     const caps = openCapabilities(request);
     if (!caps) return;
     const before = this.seen[provider];
-    const observed = ours.length > 0 || stdio;
-    const blocked = observed ? blockedTools(caps, ours, stdio) : before?.blockedTools ?? [];
+    const { off = false, stdio = false } = how;
+    // `off`: Follow-up offered this session no tools on purpose (an-explicit-off-is-respected), which says as much as tools.
+    const observed = off || stdio || ours.length > 0;
+    const blocked = off ? "all" : observed ? blockedTools(caps, ours, stdio) : before?.blockedTools ?? [];
     const toolsWhy = blocked !== "all" ? undefined : observed ? toolsOffWhy(provider, caps, config) : before?.toolsWhy;
     const agentId = !toolsWhy ? undefined : observed ? str((request as { agentId?: unknown }).agentId) : before?.agentId;
     const next: SeenCapabilities = { appendSystemPrompt: caps.appendSystemPrompt, blockedTools: blocked, ...(toolsWhy ? { toolsWhy } : {}), ...(agentId ? { agentId } : {}), at: this.now() };

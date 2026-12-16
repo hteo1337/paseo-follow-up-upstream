@@ -125,10 +125,10 @@ test("two long provider ids that share a beginning get their own keys, each with
 test("a session given only the stdio bridge, on a provider that takes no MCP servers, counts as none of the tools", async t => {
   const dir = await tempDir(t, "tools-off-stdio-");
   const seen = trackPersistence(dir, new SessionCapabilities(join(dir, "provider-capabilities.json")));
-  seen.record("pi", { agentId: "agent-pi", capabilities: caps({ tools: false, mcpServers: false }) } as never, [], {}, true);
+  seen.record("pi", { agentId: "agent-pi", capabilities: caps({ tools: false, mcpServers: false }) } as never, [], {}, { stdio: true });
   assert.deepEqual(seen.toolsOff(label).map(r => [r.provider, r.agentId]), [["pi", "agent-pi"]]);
   // The bridge reaches a session that takes MCP servers: not blocked.
-  seen.record("codex", { agentId: "agent-codex", capabilities: caps({ tools: false, mcpServers: true }) } as never, [], {}, true);
+  seen.record("codex", { agentId: "agent-codex", capabilities: caps({ tools: false, mcpServers: true }) } as never, [], {}, { stdio: true });
   assert.deepEqual(seen.toolsOff(label).map(r => r.provider), ["pi"]);
   // No attachment at all says nothing.
   seen.record("acme", { agentId: "agent-acme", capabilities: caps({ tools: false, mcpServers: false }) } as never, [], {});

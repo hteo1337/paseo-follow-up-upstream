@@ -27,7 +27,7 @@ export const WAIT_LABEL = "follow-up-wait/enabled";
 export const STANDALONE_WAIT_ID = "paseo-wait";
 
 export type WaitPaseoConfig = {
-  daemon?: { mcp?: { enabled?: boolean; injectIntoAgents?: boolean } };
+  daemon?: { tools?: { enabled?: boolean }; mcp?: { enabled?: boolean; injectIntoAgents?: boolean } };
   agents?: { providers?: Record<string, { paseoTools?: { enabled?: boolean; disabledTools?: string[] } }> };
   plugins?: Record<string, { enabled?: boolean } | undefined>;
 };
@@ -40,6 +40,8 @@ export function standaloneWaitInstalled(config: WaitPaseoConfig | null): boolean
 
 /** Whether this host serves plugin tools to this provider's agents at all (request.tools is checked per session). */
 function hostServesTools(config: WaitPaseoConfig | null, provider = "claude"): boolean {
+  // The host's Enable tools explicitly off (an-explicit-off-is-respected).
+  if (config?.daemon?.tools?.enabled === false) return false;
   if (config?.daemon?.mcp?.enabled === false || config?.daemon?.mcp?.injectIntoAgents === false) return false;
   const policy = config?.agents?.providers?.[provider]?.paseoTools;
   if (policy?.enabled === false) return false;

@@ -1,0 +1,1 @@
+- Behavior change: if you turned Paseo's tools off for a host (Enable tools) or a provider, Follow-up no longer slips its own tools in through its bridge; those agents get none, and Follow-up says which switch turns them on.

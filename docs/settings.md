@@ -217,6 +217,12 @@ why, with the fix, in the same words (`shared/provider-support.ts` `toolsOffWhy`
 | The provider takes no MCP servers | the session's `mcpServers` is false | Pi: update to 0.99 or later, or install pi-mcp-adapter; others: use a provider that takes them |
 | Paseo's agent tools server isn't running | nothing else explains it | Restart Paseo's daemon |
 
+Follow-up respects the two explicit switches: with the host's Enable tools set off (`daemon.tools.enabled: false`) or
+the provider's Paseo tools set off (`paseoTools.enabled: false`), it offers that agent none of its tools, not even
+through its own stdio bridge (`server/native-tools.ts` `toolDelivery`, invariant `an-explicit-off-is-respected`), and
+the agent's line, Settings and the notices say which switch and where to turn it on. A setting left unset or at its
+default keeps the tools, the stdio bridge included.
+
 Several can hold at once; each is listed in that order. When nothing Follow-up can read says which (the config can't
 be read, or an older host doesn't say whether the session takes MCP), the note lists every reason it couldn't rule out,
 numbered in the order to check them. Paseo picks a session's tools when it opens, so every fix ends with starting a

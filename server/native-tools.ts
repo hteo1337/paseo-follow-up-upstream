@@ -52,10 +52,11 @@ export function attachableTools(flags: SessionFlags): ToolTuple[] {
   return withOverseer(all, flags.overseer, flags.root, off);
 }
 
-type PaseoConfig = { daemon?: { mcp?: { enabled?: boolean; injectIntoAgents?: boolean } }; agents?: { providers?: Record<string, { paseoTools?: { enabled?: boolean; disabledTools?: string[] } }> } };
+type PaseoConfig = { daemon?: { tools?: { enabled?: boolean }; mcp?: { enabled?: boolean; injectIntoAgents?: boolean } }; agents?: { providers?: Record<string, { paseoTools?: { enabled?: boolean; disabledTools?: string[] } }> } };
 /** Whether this host serves plugin tools to this agent: request.tools exists (Paseo 0.15+), the daemon injects its MCP, and the provider's Paseo tools aren't off. */
 export function nativeToolsAvailable(request: Pick<PluginSessionOpenRequest, "provider"> & { tools?: unknown }, config: PaseoConfig | null): boolean {
   if (!Array.isArray(request.tools)) return false;
+  if (config?.daemon?.tools?.enabled === false) return false;
   if (config?.daemon?.mcp?.enabled === false || config?.daemon?.mcp?.injectIntoAgents === false) return false;
   const policy = config?.agents?.providers?.[request.provider]?.paseoTools;
   if (policy?.enabled === false) return false;
@@ -92,4 +93,21 @@ export function nativeTools(flags: SessionFlags, live: (agentId: string) => Prom
       } catch (error) { return { isError: true, text: (error as Error).message }; }
     },
   }));
+}
+
+/**
+ * An explicit off is respected (an-explicit-off-is-respected): the host's Enable tools set off (`daemon.tools.enabled:
+ * false`, what Paseo's Settings → host → Agent tools writes) or this provider's Paseo tools set off
+ * (`agents.providers.<id>.paseoTools.enabled: false`, by exact id) means the developer chose no tools for these agents,
+ * so Follow-up offers none: no native tools and no stdio bridge. Unset or default settings, and the legacy
+ * `daemon.mcp.*` keys, keep the delivery below. The agent's line and Settings say why (toolsOffWhy, invariant 911).
+ */
+export function explicitToolsOff(provider: string, config: PaseoConfig | null): boolean {
+  return config?.daemon?.tools?.enabled === false || config?.agents?.providers?.[provider]?.paseoTools?.enabled === false;
+}
+export type ToolDelivery = "native" | "stdio" | "off";
+/** How Follow-up's tools reach this session: natively through Paseo's agent MCP, the stdio bridge, or not at all. */
+export function toolDelivery(request: Pick<PluginSessionOpenRequest, "provider"> & { tools?: unknown }, config: PaseoConfig | null): ToolDelivery {
+  if (explicitToolsOff(request.provider, config)) return "off";
+  return nativeToolsAvailable(request, config) ? "native" : "stdio";
 }
