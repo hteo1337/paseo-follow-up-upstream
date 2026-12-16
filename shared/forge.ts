@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The one place that knows what a repository and a PR key look like, and where they live (invariant 334,
@@ -28,7 +29,7 @@ export const isRepo = (repo: string) => repo.length <= REPO_MAX && REPO.test(rep
 /** Whether a string is a GitHub `owner/name`. */
 export const isGithubRepo = (repo: string) => repo.length <= REPO_MAX && GITHUB_REPO.test(repo) && noDotSegments(repo);
 /** A repository of either forge. */
-export const repoSchema = z.string().max(REPO_MAX).regex(REPO, "Use owner/repo, or host/group/project for GitLab.").refine(noDotSegments, "Use owner/repo, or host/group/project for GitLab.");
+export const repoSchema = lazySchema(() => z.string().max(REPO_MAX).regex(REPO, "Use owner/repo, or host/group/project for GitLab.").refine(noDotSegments, "Use owner/repo, or host/group/project for GitLab."));
 /** A GitHub repository, for the features only GitHub has. */
 export const githubRepoSchema = (message = "Use owner/repo.") => z.string().max(REPO_MAX).regex(GITHUB_REPO, message).refine(noDotSegments, message);
 /** A PR key of either forge. */

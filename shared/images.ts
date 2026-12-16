@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Pasted images (every-agent-field-takes-images, docs/client.md#pasted-images). Every field that sends words to an agent
@@ -21,28 +22,28 @@ export function base64Bytes(data: string): number {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 /** An image the client or a tool hands the server: its bytes as base64. Capped from the base64 length. */
-export const imageUploadSchema = z.strictObject({
+export const imageUploadSchema = lazySchema(() => z.strictObject({
   name: z.string().trim().max(200).default("image"),
   mimeType: z.enum(IMAGE_TYPES),
   data: z.string().min(4).max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4).regex(BASE64, "Not base64 image data."),
 }).superRefine((v, ctx) => {
   const bytes = base64Bytes(v.data);
   if (bytes > MAX_IMAGE_BYTES) ctx.addIssue({ code: "custom", message: tooBig(v.name, bytes) });
-});
+}));
 export type ImageUpload = z.infer<typeof imageUploadSchema>;
 /** One message's images: the count and total size capped. */
-export const imageUploadsSchema = z.array(imageUploadSchema).max(MAX_IMAGES, `${MAX_IMAGES} images is the most one message takes.`).superRefine((list, ctx) => {
+export const imageUploadsSchema = lazySchema(() => z.array(imageUploadSchema).max(MAX_IMAGES, `${MAX_IMAGES} images is the most one message takes.`).superRefine((list, ctx) => {
   const total = list.reduce((n, i) => n + base64Bytes(i.data), 0);
   if (total > MAX_MESSAGE_IMAGE_BYTES) ctx.addIssue({ code: "custom", message: `These images add up to ${mb(total)}; the most one message takes is ${mb(MAX_MESSAGE_IMAGE_BYTES)}.` });
-});
+}));
 
 /** A stored image (server/image-store.ts): what queue.json and dispatch.json keep, never the bytes. */
-export const imageRefSchema = z.object({
+export const imageRefSchema = lazySchema(() => z.object({
   id: z.string().regex(/^[\w-]{8,80}$/),
   mimeType: z.enum(IMAGE_TYPES),
   bytes: z.number().int().min(0).max(MAX_IMAGE_BYTES),
   name: z.string().max(200),
-});
+}));
 export type ImageRef = z.infer<typeof imageRefSchema>;
 
 /** "1 image", "2 images": the count a summary line shows. */
@@ -110,15 +111,15 @@ export function imageSize(b: Uint8Array): { width: number; height: number } | nu
  * What can take an image (server/image-support.ts decides; follow.image-support asks). `reason` is the field's line:
  * "<Provider> can't take images; remove them to send."
  */
-export const imageSupportSchema = z.object({ ok: z.boolean(), provider: z.string().nullable(), reason: z.string().nullable() });
+export const imageSupportSchema = lazySchema(() => z.object({ ok: z.boolean(), provider: z.string().nullable(), reason: z.string().nullable() }));
 export type ImageSupport = z.infer<typeof imageSupportSchema>;
-export const imageTargetSchema = z.discriminatedUnion("kind", [
+export const imageTargetSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("agent"), agentId: z.string().min(1).max(200) }),
   z.strictObject({ kind: z.literal("workspace"), workspaceId: z.string().min(1).max(200) }),
   z.strictObject({ kind: z.literal("overseer") }),
   /** New: the provider the chosen action or agent picker starts (claude, codex, or a plugin provider's id). */
   z.strictObject({ kind: z.literal("provider"), provider: z.string().min(1).max(200) }),
-]);
+]));
 export type ImageTarget = z.infer<typeof imageTargetSchema>;
 export const imageTargetKey = (t: ImageTarget) => t.kind === "agent" ? `agent:${t.agentId}` : t.kind === "workspace" ? `workspace:${t.workspaceId}` : t.kind === "provider" ? `provider:${t.provider}` : "overseer";
 export const cantTakeImages = (provider: string) => `${provider} can't take images; remove them to send.`;

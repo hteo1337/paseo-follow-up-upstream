@@ -4,6 +4,7 @@ import type { ListObligation as Obligation, ListWorkspace as Workspace, ListPr a
 import { deployed } from "./follow-up";
 import { dueLabel } from "./task-due";
 import { pendingAt } from "./task-due";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * A task's trigger: what sends it to its agent as a message. now, merge and deploy join the next message and follow
@@ -15,11 +16,11 @@ export const TRIGGER_EVENTS = ["now", "merge", "deploy", "at"] as const;
 /** An at trigger is at least a minute out and at most this far: anything later is a re-check day. */
 export const AT_MIN_MS = 60_000;
 export const AT_MAX_DAYS = 30;
-const triggerFields = { event: z.enum(TRIGGER_EVENTS), delayDays: z.number().int().min(0).max(3650).default(0), at: z.string().max(40).optional() };
-export const taskTriggerSchema = z.object({ ...triggerFields, queuedAt: z.string().max(40).optional(), sentAt: z.string().max(40).optional(), notSent: z.string().max(200).optional() });
+const triggerFields = { event: lazySchema(() => z.enum(TRIGGER_EVENTS)), delayDays: lazySchema(() => z.number().int().min(0).max(3650).default(0)), at: lazySchema(() => z.string().max(40).optional()) };
+export const taskTriggerSchema = lazySchema(() => z.object({ ...triggerFields, queuedAt: z.string().max(40).optional(), sentAt: z.string().max(40).optional(), notSent: z.string().max(200).optional() }));
 export type TaskTrigger = z.infer<typeof taskTriggerSchema>;
 /** What a caller passes: `at` as an ISO time with its offset, or `inMinutes` from now; never sentAt or notSent. */
-export const taskTriggerInputSchema = z.object({ ...triggerFields, inMinutes: z.number().int().min(1).max(AT_MAX_DAYS * 1440).optional() });
+export const taskTriggerInputSchema = lazySchema(() => z.object({ ...triggerFields, inMinutes: z.number().int().min(1).max(AT_MAX_DAYS * 1440).optional() }));
 export type TaskTriggerInput = z.infer<typeof taskTriggerInputSchema>;
 const OFFSET = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 /**

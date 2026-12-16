@@ -6,6 +6,7 @@ import { batchView } from "./status";
 import { sendDecision, SETTLE_MS } from "./send-decision";
 import { clockLabel } from "./task-trigger";
 import { MEMORY_CONSTRAINED, MEMORY_PRESSURE_CONSTRAINED, RESOURCES_STALE_MS, type Resources } from "./resources";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Home's "Sending" group (Q51, 2026-11-13; it replaces "Follow-up is fixing"): a message that is out with the agent,
@@ -96,9 +97,9 @@ export function autoSendHold(r: Resources | null | undefined, now: number): stri
 }
 
 /** What agents read about a Sending row (workspace_status, inbox_list, workstreams): the same answer Home shows. */
-export const sendingSchema = z.object({
+export const sendingSchema = lazySchema(() => z.object({
   batchId: z.string(), state: z.enum(["queued", "sent"]), count: z.number(), what: z.string(), why: z.string(), when: z.string().nullable(), canSendNow: z.boolean(), line: z.string(), since: z.string().nullable().optional(),
-});
+}));
 
 /**
  * What the developer's Send did, in one sentence (invariant 317): delivery can be deferred or unconfirmed without an

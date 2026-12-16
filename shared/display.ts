@@ -5,6 +5,7 @@ import { ACTIVE_WINDOWS, activeWindows, homeViewSchema, parseHomeView, type Acti
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "./search-key";
 import { FILES_VIEWS } from "./file-tree";
 import { viewChoicesSchema } from "./view-choices";
+import { lazySchema } from "./lazy-schema";
 
 /** Home's right pane as a share of Home's width: the default and the range set_display and the divider accept. */
 /**
@@ -100,7 +101,7 @@ export const displayPreferences = defineSettings({
   // Fields only ever gain defaults, so documents saved by older versions keep parsing unchanged.
   // 2.9: the Follow-up sidebar row's switch is `enable_follow_up_sidebar_row` (unset: on). `showSidebar` is its 2.8 name,
   // read once (`followUpRowOn`, `followUpRowMigration`) and still accepted by set_display for a release.
-  schema: z.object({ enable_header_button: z.boolean().default(true), enable_follow_up_sidebar_row: z.boolean().optional(), showSidebar: z.boolean().optional(), enable_composer_pill: z.boolean().default(true),
+  schema: lazySchema(() => z.object({ enable_header_button: z.boolean().default(true), enable_follow_up_sidebar_row: z.boolean().optional(), showSidebar: z.boolean().optional(), enable_composer_pill: z.boolean().default(true),
     // Needs-you inbox (beta). Off means nothing flags and no pill or header item shows.
     enable_inbox: z.boolean().default(true),
     // 1.2.0-beta.1 removed "Show the sidebar item at zero" (enable_inbox_header_when_empty): the one Follow-up
@@ -204,7 +205,7 @@ export const displayPreferences = defineSettings({
     language: z.string().min(1).max(35).optional(),
     // 2.9 (invariant 801): an agent's use_sidebar_view, when and who. Open clients on Paseo 0.21+ switch Follow-up's
     // sidebar view on once each (`sidebarRequestDue`, shared/sidebar-setup.ts); set_display refuses it.
-    sidebar_view_request: z.object({ at: z.string().max(40), by: z.string().max(120) }).optional() }),
+    sidebar_view_request: z.object({ at: z.string().max(40), by: z.string().max(120) }).optional() })),
 });
 
 /**
@@ -215,8 +216,18 @@ export const displayPreferences = defineSettings({
 export const newViewOn = (values: { enable_workspace_view_beta?: unknown } | null | undefined): boolean =>
   values?.enable_workspace_view_beta === true;
 
-/** Every Display key, set or not: what set_display accepts. */
-export const DISPLAY_KEYS = Object.keys(displayPreferences.schema.shape);
+/** Every Display key, set or not: what set_display accepts. The schema's keys, written out so importing builds no
+ * schema (invariant 894; a test checks they match). */
+export const DISPLAY_KEYS: readonly string[] = [
+  "enable_header_button", "enable_follow_up_sidebar_row", "showSidebar", "enable_composer_pill", "enable_inbox",
+  "enable_inbox_pr_closed", "enable_brief_nudge", "enable_overseer", "enable_ranker", "enable_trust_bypass",
+  "home_sort", "sidebar_sort", "home_active", "sidebar_active", "notices_seen", "home_view", "home_detail_fraction",
+  "catch_up_rail_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
+  "enable_catch_up_sidebar_row", "enable_dispatch", "enable_compass", "enable_prs", "enable_prs_sidebar_row",
+  "prs_files_view", "view_choices", "open_workspace_on", "header_button_opens", "enable_dock_beside_chat",
+  "enable_cards", "enable_chat_questions", "enable_summaries", "enable_chat_cards", "enable_workspace_view_beta",
+  "language", "sidebar_view_request",
+];
 
 export const displayRpc = settingsRpc(displayPreferences.id);
 

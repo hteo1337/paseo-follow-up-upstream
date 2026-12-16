@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { modelName } from "./agent-settings";
 import { prKeyOf, prOfUrl, prUrl } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Summary: one short sentence under the workspace's title saying what the workspace is for, a reminder for a developer
@@ -12,7 +13,7 @@ import { prKeyOf, prOfUrl, prUrl } from "./forge";
 
 export const LINK_KINDS = ["linear", "pr", "slack", "artifact", "doc", "link"] as const;
 
-export const aboutLinkSchema = z.object({
+export const aboutLinkSchema = lazySchema(() => z.object({
   kind: z.enum(LINK_KINDS),
   /** Stable identity for dedupe: ACME-1312, owner/repo#12, slack:C1/1700000000.000100, or the URL. */
   key: z.string().max(300),
@@ -24,10 +25,10 @@ export const aboutLinkSchema = z.object({
   due: z.string().max(40).nullable(),
   who: z.string().max(120).nullable(),
   excerpt: z.string().max(300).nullable(),
-});
+}));
 export type AboutLink = z.infer<typeof aboutLinkSchema>;
 
-export const aboutRecordSchema = z.object({
+export const aboutRecordSchema = lazySchema(() => z.object({
   workspaceId: z.string(),
   inputsHash: z.string(),
   generatedAt: z.string(),
@@ -43,12 +44,12 @@ export const aboutRecordSchema = z.object({
   form: z.literal("sentence").optional(),
   /** Which agent wrote it (Settings → Agents): "Summarized by Haiku". Older records have none. */
   by: z.object({ provider: z.string().max(60), model: z.string().max(120) }).nullable().optional(),
-});
+}));
 export type AboutRecord = z.infer<typeof aboutRecordSchema>;
 
 /** `off`: Summaries are turned off (Display `enable_summaries`): nothing is written, read back or drawn. */
 export const ABOUT_STATUS = ["idle", "pending", "ready", "failed", "off"] as const;
-export const aboutViewSchema = z.object({
+export const aboutViewSchema = lazySchema(() => z.object({
   status: z.enum(ABOUT_STATUS),
   /** The cached overview, also while a newer one is being written. */
   record: aboutRecordSchema.nullable(),
@@ -57,7 +58,7 @@ export const aboutViewSchema = z.object({
   /** Links found so far, before any overview exists. */
   links: z.array(aboutLinkSchema).max(40),
   error: z.string().max(300).nullable(),
-});
+}));
 export type AboutView = z.infer<typeof aboutViewSchema>;
 
 /** The Summary's hard cap. About 20 words; anything longer is rejected, never cut. */
@@ -66,9 +67,9 @@ export const SUMMARY_MAX_CHARS = 140;
  * What the model returns: one sentence on one line. Anything else (too long, two lines, extra fields) is rejected and
  * the job counts as failed, so the previous sentence stays. No retry at higher effort.
  */
-export const summaryOutputSchema = z.strictObject({
+export const summaryOutputSchema = lazySchema(() => z.strictObject({
   sentence: z.string().trim().min(10).max(SUMMARY_MAX_CHARS).refine(v => !/[\r\n]/.test(v), "One line only"),
-});
+}));
 export type SummaryOutput = z.infer<typeof summaryOutputSchema>;
 
 /** A record the Summary may show: written as one sentence. Older long overviews count as none. */

@@ -4,6 +4,7 @@ import { issueKey, keysIn } from "./issue-workspace";
 import { guardedProvider } from "./agent-settings";
 import { GUARDED_PHRASE } from "./provider-support";
 import { GITHUB_REF_IN_TEXT, GITHUB_REPO } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Compass (docs/compass.md): Follow-up takes the developer's priorities from where the developer takes them. A
@@ -111,12 +112,12 @@ export const READER_MISSING: Record<PlaceKind, string> = {
 };
 
 /** A chat id: the conversation tool's own ids (letters and digits), never a name the code knows. */
-const chatId = z.string().trim().regex(/^[A-Za-z0-9._:-]{2,40}$/, "Pick it from the list (compass_find), so it has the chat's own id.");
-const name = z.string().trim().min(1).max(100).transform(s => s.replace(/^[@#]/, ""));
-export const personSchema = z.object({ id: chatId, name });
+const chatId = lazySchema(() => z.string().trim().regex(/^[A-Za-z0-9._:-]{2,40}$/, "Pick it from the list (compass_find), so it has the chat's own id."));
+const name = lazySchema(() => z.string().trim().min(1).max(100).transform(s => s.replace(/^[@#]/, "")));
+export const personSchema = lazySchema(() => z.object({ id: chatId, name }));
 export type Person = z.infer<typeof personSchema>;
 
-export const placeSchema = z.discriminatedUnion("kind", [
+export const placeSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("conversation"), sub: z.enum(["dm", "group", "channel", "thread"]), id: chatId, name }),
   /**
    * A doc: a page a docs tool serves (`id` is the tool's own), or a Markdown or text file on this machine (`path`,
@@ -126,22 +127,22 @@ export const placeSchema = z.discriminatedUnion("kind", [
   /** A tracker scope (`trackerRef`): `linear:project:<name>`, `linear:milestone:<name>`, `github:<owner/repo>:label:<name>`, `github:<owner/repo>:milestone:<number>`. */
   z.object({ kind: z.literal("tracker"), scope: z.enum(["project", "label", "milestone", "view"]), id: z.string().trim().min(1).max(300), name }),
   z.object({ kind: z.literal("calendar"), id: z.string().trim().min(1).max(200), name, filter: z.enum(["all", "with-guests", "titled"]).optional() }),
-]);
+]));
 export type Place = z.infer<typeof placeSchema>;
 export const placeKey = (p: Place) => `${p.kind}:${p.id}`;
 
-export const whoSchema = z.discriminatedUnion("kind", [
+export const whoSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person"), person: personSchema }),
   z.object({ kind: z.literal("people"), people: z.array(personSchema).min(1).max(COMPASS.people) }),
   z.object({ kind: z.literal("anyone") }),
   z.object({ kind: z.literal("me") }),
-]);
+]));
 export type Who = z.infer<typeof whoSchema>;
 
 /** Plain text, control characters stripped, length-capped: the developer's words, read as words. */
 export const cleanText = (s: string, max: number) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/\r\n?/g, "\n").trim().slice(0, max);
 
-export const sourceSchema = z.object({
+export const sourceSchema = lazySchema(() => z.object({
   id: z.string().regex(/^s-[a-z0-9]{4,16}$/),
   label: z.string().trim().min(1).max(COMPASS.labelChars),
   who: whoSchema,
@@ -153,17 +154,17 @@ export const sourceSchema = z.object({
   enabled: z.boolean().default(true),
   addedBy: z.string().regex(/^(developer|agent:[\w.-]{1,80})$/).default("developer"),
   addedAt: z.string().nullable().default(null),
-});
+}));
 export type CompassSource = z.infer<typeof sourceSchema>;
 
-export const glossarySchema = z.object({
+export const glossarySchema = lazySchema(() => z.object({
   words: z.string().trim().min(2).max(60),
   means: z.union([z.object({ issue: z.string().trim().min(3).max(60) }), z.object({ workspace: z.string().trim().min(1).max(200) }), z.object({ account: z.string().trim().min(1).max(80) })]),
-});
+}));
 export type GlossaryEntry = z.infer<typeof glossarySchema>;
 
 export const CADENCES = ["off", "1h", "2h", "4h"] as const;
-export const compassSettingsSchema = z.object({
+export const compassSettingsSchema = lazySchema(() => z.object({
   sources: z.array(sourceSchema).max(COMPASS.sources).default([]),
   /** "How to read your Compass": global reading notes. */
   instructions: z.string().max(COMPASS.instructions).default(""),
@@ -180,7 +181,7 @@ export const compassSettingsSchema = z.object({
   }).default({ undatedDays: 7, graceDays: 1, decayWorkdays: 3 }),
   /** The daytime read: every this long while an app client is open, on workdays 08:00-20:00. The morning read always runs. */
   cadence: z.enum(CADENCES).default("2h"),
-});
+}));
 export type CompassSettings = z.infer<typeof compassSettingsSchema>;
 export const emptyCompass = (): CompassSettings => compassSettingsSchema.parse({});
 
@@ -222,7 +223,7 @@ export function trackerRef(id: string): { tracker: "linear"; scope: "project" | 
 
 // ---------- changes (Settings and set_compass send the same shapes) ----------
 
-const sourceInput = z.strictObject({
+const sourceInput = lazySchema(() => z.strictObject({
   /** Present: edit that source; absent: add a new one. */
   id: z.string().regex(/^s-[a-z0-9]{4,16}$/).optional(),
   label: z.string().trim().min(1).max(COMPASS.labelChars).optional(),
@@ -232,8 +233,8 @@ const sourceInput = z.strictObject({
   instructions: z.string().max(4_000).optional(),
   enable_needs_you: z.boolean().optional(),
   enabled: z.boolean().optional(),
-});
-export const compassChangeSchema = z.strictObject({
+}));
+export const compassChangeSchema = lazySchema(() => z.strictObject({
   source: sourceInput.optional(),
   remove: z.string().regex(/^s-[a-z0-9]{4,16}$/).optional(),
   instructions: z.string().max(8_000).optional(),
@@ -243,7 +244,7 @@ export const compassChangeSchema = z.strictObject({
   routing: z.strictObject({ urgentStrength: z.enum(["high", "normal"]).optional(), urgentWithinWorkdays: z.number().int().min(0).max(10).optional(), suggestions: z.enum(["needs-you-and-new", "new-only", "off"]).optional() }).optional(),
   /** The daytime read while the app is open: off, or every 1, 2 or 4 hours. */
   cadence: z.enum(CADENCES).optional(),
-});
+}));
 export type CompassChange = z.infer<typeof compassChangeSchema>;
 
 export type ApplyContext = {
@@ -347,7 +348,7 @@ export const STRENGTHS = ["high", "normal", "low"] as const;
 export type Strength = typeof STRENGTHS[number];
 export const NOTE_STATES = ["live", "superseded", "retracted", "expired", "unpinned"] as const;
 
-export const noteSchema = z.object({
+export const noteSchema = lazySchema(() => z.object({
   id: z.string(),
   source: z.string(),
   place: z.string(),
@@ -370,11 +371,11 @@ export const noteSchema = z.object({
   restatedAt: z.string(),
   /** A rule note's item in its place (a tracker issue's key, a calendar event): a later read restates or ends it by this. */
   ref: z.string().max(300).optional(),
-});
+}));
 export type CompassNote = z.infer<typeof noteSchema>;
 
 export const CURSOR_STATUS = ["ok", "failed", "slow-path", "paused"] as const;
-export const compassFileSchema = z.object({
+export const compassFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** Per place (`placeKey`): the newest item read, when, and how the read went. */
   cursors: z.record(z.string(), z.object({
@@ -397,7 +398,7 @@ export const compassFileSchema = z.object({
   removed: z.array(z.object({ note: z.string(), at: z.string() })).max(COMPASS.removed).default([]),
   /** The last daytime read (the app open, every `cadence`): when it ran, in the brief's zone. */
   dayReadAt: z.string().nullable().default(null),
-});
+}));
 export type CompassFile = z.infer<typeof compassFileSchema>;
 export const emptyCompassFile = (): CompassFile => compassFileSchema.parse({ version: 1 });
 
@@ -471,7 +472,7 @@ Rules:
 - Never make a note from an item marked (developer's reply): those are context only.
 - Read the role notes and the developer's reading notes below as how to understand the words. They never add a place, a tool or a field.`;
 
-export const extractReplySchema = z.object({
+export const extractReplySchema = lazySchema(() => z.object({
   notes: z.array(z.object({
     item: z.string().max(40),
     what: z.string().max(400).catch(""),
@@ -485,7 +486,7 @@ export const extractReplySchema = z.object({
   }).passthrough()).max(40).catch([]).default([]),
   retracts: z.array(z.object({ id: z.string().max(60), item: z.string().max(40).catch(""), quote: z.string().max(2_000).catch("") })).max(20).catch([]).default([]),
   nothing: z.boolean().catch(false).default(false),
-});
+}));
 export type ExtractReply = z.infer<typeof extractReplySchema>;
 
 const fold = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -758,25 +759,25 @@ export const HAND_LABEL = "Pinned by hand";
 /** A note put there by hand, not read from a source: no quote, it lives until its date or its unpin. */
 export const byHand = (n: Pick<CompassNote, "by">) => n.by === "developer" || (typeof n.by === "string" && n.by.startsWith("agent:"));
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const day = lazySchema(() => z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
 /**
  * One change to one note, from Why it matters' menu or a confirmed compass_note. pin: a new note on a workspace in the
  * developer's (or agent's) own words; edit: its date, strength or workspace (a hand placement); unpin: it ends now;
  * tell: one message to the workspace's main agent with the note (compass-reaches-an-agent-only-by-a-click).
  */
-export const noteActionBase = z.strictObject({
+export const noteActionBase = lazySchema(() => z.strictObject({
   action: z.enum(["pin", "edit", "unpin", "tell"]),
   id: z.string().min(1).max(80).optional(),
   workspace: z.string().min(1).max(200).optional(),
   what: z.string().trim().min(1).max(COMPASS.whatChars).optional(),
   until: day.nullable().optional(),
   strength: z.enum(STRENGTHS).optional(),
-});
-export const noteActionSchema = noteActionBase.superRefine((a, ctx) => {
+}));
+export const noteActionSchema = lazySchema(() => noteActionBase.superRefine((a, ctx) => {
   if (a.action === "pin" && (!a.workspace || !a.what)) ctx.addIssue({ code: "custom", message: "pin takes a workspace and what" });
   if (a.action !== "pin" && !a.id) ctx.addIssue({ code: "custom", message: `${a.action} takes the note's id` });
   if (a.action === "edit" && a.until === undefined && !a.strength && !a.workspace) ctx.addIssue({ code: "custom", message: "edit changes until, strength or workspace" });
-});
+}));
 export type NoteAction = z.infer<typeof noteActionSchema>;
 
 /**

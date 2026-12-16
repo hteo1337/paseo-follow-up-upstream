@@ -4,6 +4,7 @@ import { z } from "zod";
 import { toolResult } from "./tool-result";
 import { mcpIdentity } from "./tool-name";
 import { prOfUrl, prRef, refOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /** Follow-up's own messages and tool calls, recognised in agent chats so they render as compact rows. */
 export const FOLLOW_TOOLS = ["workspace_status", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "declare_done", "ask_question", "record_answer", "withdraw_question", "set_spec", "note_question", "show_card", "context_reply"] as const;
@@ -39,7 +40,7 @@ export function followShellCall(command: string): { tool: FollowTool; input: Rec
   return { tool: match[1] as FollowTool, input };
 }
 
-export const batchCardSchema = z.object({ kind: z.enum(["batch", "recovery"]), tasks: z.array(z.string()), text: z.string() });
+export const batchCardSchema = lazySchema(() => z.object({ kind: z.enum(["batch", "recovery"]), tasks: z.array(z.string()), text: z.string() }));
 export type BatchCard = z.infer<typeof batchCardSchema>;
 
 /** A repair batch or recovery brief that Follow-up sent as a user message. */
@@ -56,14 +57,14 @@ export function parseBatchPrompt(text: string): BatchCard | null {
 /** The icon a Follow-up tool's row draws, where it isn't the PR one: Your questions' own for the developer's question. */
 export const FOLLOW_TOOL_ICON: Partial<Record<FollowTool, string>> = { ask_question: "MessageCircleQuestion", note_question: "MessageSquareReply" };
 
-export const toolRowSchema = z.object({
+export const toolRowSchema = lazySchema(() => z.object({
   tool: z.enum(FOLLOW_TOOLS),
   state: z.enum(["running", "done", "failed", "canceled"]),
   line: z.string(),
   tone: z.enum(["muted", "warning", "danger", "success"]),
   more: z.string().nullable(),
   done: z.object({ summary: z.string(), /** PRs whose deploy Follow-up could not confirm. */ unconfirmed: z.array(z.string()).optional() }).nullable(),
-});
+}));
 export type ToolRow = z.infer<typeof toolRowSchema>;
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -232,9 +233,9 @@ export function followTimelineItem(item: TimelineToolCall, ledger: MomentLedger)
   return row;
 }
 
-export const answerCardSchema = z.object({ id: z.string(), title: z.string(), choice: z.string(), label: z.string().nullable(), words: z.string().nullable(), text: z.string(),
+export const answerCardSchema = lazySchema(() => z.object({ id: z.string(), title: z.string(), choice: z.string(), label: z.string().nullable(), words: z.string().nullable(), text: z.string(),
   /** 1.4.0: a multi-decision answer, one entry per decision with its question; `choice: null` was skipped. */
-  answers: z.array(z.object({ id: z.string(), question: z.string(), choice: z.string().nullable(), label: z.string().nullable(), words: z.string().nullable().optional() })).optional() });
+  answers: z.array(z.object({ id: z.string(), question: z.string(), choice: z.string().nullable(), label: z.string().nullable(), words: z.string().nullable().optional() })).optional() }));
 export type AnswerCard = z.infer<typeof answerCardSchema>;
 /**
  * Whose answer a chat answer card shows: "Your answer", or "<agent>'s answer" when another agent answered for the

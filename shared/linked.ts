@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { classifyUrl, keysFromBranch } from "./about";
 import { githubIssueOfUrl, githubIssueUrl, prKeyOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Linked items (1.4.0-beta.28): the verified things a workspace's work is about (Linear issues, Slack threads, Claude
@@ -28,7 +29,7 @@ export const RETRY_MS = [3_600_000, 6 * 3_600_000, 24 * 3_600_000] as const;
 export const TEAMS_TTL_MS = 24 * 3_600_000;
 
 const short = (n: number) => z.string().max(n);
-export const linkedItemSchema = z.object({
+export const linkedItemSchema = lazySchema(() => z.object({
   key: short(300),
   kind: z.enum(LINKED_KINDS),
   url: short(2000).nullable(),
@@ -41,22 +42,22 @@ export const linkedItemSchema = z.object({
   firstSeen: z.string(),
   lastSeen: z.string(),
   checkedAt: z.string().nullable().default(null),
-});
+}));
 export type LinkedItem = z.infer<typeof linkedItemSchema>;
 /** `item`: what was removed, so Undo brings it back as it was. */
-const exclusionSchema = z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null) });
+const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null) }));
 /**
  * `strong`: seen in a tool receipt, the developer's words, the goal or a PR. A key only an agent's prose mentions is
  * weak and waits for a second sighting (`seen` ≥ 2) before Linear is asked.
  */
-const candidateSchema = z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true) });
-export const workspaceLinksSchema = z.object({
+const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true) }));
+export const workspaceLinksSchema = lazySchema(() => z.object({
   items: z.array(linkedItemSchema).default([]),
   excluded: z.array(exclusionSchema).default([]),
   candidates: z.array(candidateSchema).default([]),
-});
+}));
 export type WorkspaceLinks = z.infer<typeof workspaceLinksSchema>;
-export const linkedFileSchema = z.object({
+export const linkedFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   workspaces: z.record(z.string(), workspaceLinksSchema).default({}),
   /** Keys Linear said don't exist, with when: never checked again (oldest dropped past the cap). */
@@ -65,7 +66,7 @@ export const linkedFileSchema = z.object({
   teams: z.object({ keys: z.array(z.string()), at: z.string() }).nullable().default(null),
   daily: z.object({ date: z.string(), count: z.number().int() }).nullable().default(null),
   migrations: z.array(z.string()).default([]),
-});
+}));
 export type LinkedFile = z.infer<typeof linkedFileSchema>;
 export const emptyLinkedFile = (): LinkedFile => ({ version: 1, workspaces: {}, rejected: {}, teams: null, daily: null, migrations: [] });
 export const emptyWorkspaceLinks = (): WorkspaceLinks => ({ items: [], excluded: [], candidates: [] });

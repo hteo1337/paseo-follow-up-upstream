@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 function slackMessage(value: string) {
   try {
@@ -11,14 +12,14 @@ function slackMessage(value: string) {
   } catch { return null; }
 }
 
-const messageUrl = z.string().max(2000).refine(value => !!slackMessage(value), "Use an HTTPS Slack message permalink.");
-export const communicationSchema = z.object({
+const messageUrl = lazySchema(() => z.string().max(2000).refine(value => !!slackMessage(value), "Use an HTTPS Slack message permalink."));
+export const communicationSchema = lazySchema(() => z.object({
   threadUrl: messageUrl,
   recipient: z.string().trim().min(1).max(200),
   purpose: z.enum(["progress", "verified"]).default("progress"),
   authorization: z.string().trim().max(2000).default(""),
   replyUrl: messageUrl.nullable().default(null),
-});
+}));
 export type Communication = z.infer<typeof communicationSchema>;
 
 export function communicationKey(c: Communication): string {

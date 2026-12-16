@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { answerMessage, answerSchema, QUESTION_MODE_RULES, QUESTION_MODES, type Question, type QuestionMode } from "./questions";
 import { progressAnswerText } from "./progress-run.mjs";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * An outside run (docs/outside-runs.md): another plugin keeps a list of steps for a workspace, with a current step, a
@@ -9,12 +10,12 @@ import { progressAnswerText } from "./progress-run.mjs";
  * Progress's files. The worker stores the reduced latest run on the workspace (`outsideRun`), never the other plugin's
  * log, and every surface reads it from there.
  */
-const text = z.string().trim().min(1);
+const text = lazySchema(() => z.string().trim().min(1));
 // List bounds of a run another plugin keeps: fixed by what Follow-up shows (fitOutsideRun trims to them).
 const OUTSIDE_OPTIONS_MAX = 26; const OUTSIDE_STUCK_MAX = 50; export const OUTSIDE_ASKS_MAX = 26; const OUTSIDE_OUTPUTS_MAX = 20;
 /** What the developer did in the owner's own UI (Progress's answers.json): queued, held there, or sent to the agent. */
 export const ANSWERED_THERE = ["queued", "held", "sent"] as const;
-export const outsideAskSchema = z.object({
+export const outsideAskSchema = lazySchema(() => z.object({
   /** The owner's own id ("Q1"). On Follow-up's surfaces it reads "<plugin> Q1" (outsideAskId). */
   id: z.string().regex(/^Q\d{1,6}$/),
   title: text.max(120), question: text.max(4000),
@@ -25,8 +26,8 @@ export const outsideAskSchema = z.object({
   askedBy: z.string().nullable(), askedAt: z.string(),
   /** Answered in the owner's own UI and not yet recorded: out of Needs you and every count, never answered twice. */
   answeredThere: z.object({ state: z.enum(ANSWERED_THERE) }).nullable().default(null),
-});
-export const outsideRunSchema = z.object({
+}));
+export const outsideRunSchema = lazySchema(() => z.object({
   plugin: z.enum(["Progress"]), title: text.max(200), now: z.string().max(200).nullable().default(null),
   done: z.number().int().min(0), total: z.number().int().min(0),
   stuck: z.array(z.object({ id: text.max(80), text: text.max(1000), ticket: z.string().max(200).nullable().default(null), since: z.string() })).max(OUTSIDE_STUCK_MAX).default([]),
@@ -41,7 +42,7 @@ export const outsideRunSchema = z.object({
    */
   ownerOn: z.boolean().optional(),
   startedAt: z.string(), updatedAt: z.string(),
-});
+}));
 export type OutsideRun = z.infer<typeof outsideRunSchema>;
 export type OutsideAsk = z.infer<typeof outsideAskSchema>;
 /** The run's list bounds (the schema's): a reader trims to them, never fails on a big run. */
@@ -79,7 +80,7 @@ export function fitOutsideRun(r: OutsideRun): OutsideRun {
  * the owner's file no longer shows the ask open. `comeback`: the delivery (messageId) whose "Progress still shows it
  * open" item already came back, so it comes back once per delivery, never in a loop.
  */
-export const outsideAnswerSchema = z.object({ questionId: z.string().max(80), askedAt: z.string(), answer: answerSchema, comeback: z.string().nullable().default(null) });
+export const outsideAnswerSchema = lazySchema(() => z.object({ questionId: z.string().max(80), askedAt: z.string(), answer: answerSchema, comeback: z.string().nullable().default(null) }));
 export type OutsideAnswer = z.infer<typeof outsideAnswerSchema>;
 
 /** "Progress Q1": an outside ask's id on Follow-up's surfaces and in its tools, never a bare "Q1" (two Q1s). */

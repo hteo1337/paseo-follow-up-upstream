@@ -6,6 +6,7 @@ import {
   prWorkflowSettingSchema, REVIEW_COMMENTS_LABELS, REVIEW_MODE_LABELS, reviewCommentsSchema, reviewFixSchema, reviewModeSchema, reviewRules, workflowName,
   type MergeMethod, type PrWorkflowSetting, type ReviewComments, type ReviewFix, type ReviewRules,
 } from "./pr-workflow";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Workflows: how a repository ships its PRs, as one named bundle (`pr-workflow.json` version 2). A workflow holds every
@@ -22,41 +23,41 @@ import {
 export const WORKFLOW_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const workflowSettings = {
   /** The shipping tool: "auto" picks Graphite where it's set up, else GitHub. */
-  ship: prWorkflowSettingSchema.default("auto"),
+  ship: lazySchema(() => prWorkflowSettingSchema.default("auto")),
   /** null: the repository's own default on GitHub. A method a repository doesn't allow falls back to that default. */
-  mergeMethod: mergeMethodSchema.nullable().default(null),
-  review: reviewModeSchema.default("team"),
-  reviewComments: reviewCommentsSchema.default("reply"),
-  reviewFix: reviewFixSchema.default(BUILTIN_REVIEW_FIX),
+  mergeMethod: lazySchema(() => mergeMethodSchema.nullable().default(null)),
+  review: lazySchema(() => reviewModeSchema.default("team")),
+  reviewComments: lazySchema(() => reviewCommentsSchema.default("reply")),
+  reviewFix: lazySchema(() => reviewFixSchema.default(BUILTIN_REVIEW_FIX)),
 };
-export const workflowSchema = z.object({ id: z.string().regex(WORKFLOW_ID), name: z.string().trim().min(1).max(40), ...workflowSettings });
+export const workflowSchema = lazySchema(() => z.object({ id: z.string().regex(WORKFLOW_ID), name: z.string().trim().min(1).max(40), ...workflowSettings }));
 export type Workflow = z.infer<typeof workflowSchema>;
 export type WorkflowSettings = Omit<Workflow, "id" | "name">;
 /** Which workflow new repositories get: those under the developer's GitHub logins (`own`), and every other. */
-export const workflowRuleSchema = z.object({ own: z.string(), other: z.string() });
+export const workflowRuleSchema = lazySchema(() => z.object({ own: z.string(), other: z.string() }));
 export type WorkflowRule = z.infer<typeof workflowRuleSchema>;
-export const repoEntrySchema = z.object({
+export const repoEntrySchema = lazySchema(() => z.object({
   /** Picked for this repository; absent: the rule's. */
   workflow: z.string().optional(),
   deploy: deployConfigSchema.optional(),
-});
+}));
 /** `plugin-data/follow-up/pr-workflow.json`, version 2. Version 1 (fields per repository) is moved on read (`parseConfig`). */
-export const prWorkflowConfigSchema = z.object({
+export const prWorkflowConfigSchema = lazySchema(() => z.object({
   version: z.literal(2),
   workflows: z.array(workflowSchema).min(1),
   rule: workflowRuleSchema,
   repos: z.record(z.string(), repoEntrySchema).default({}),
   /** The one-time review-fix seed ran (see server/pr-workflow.ts). */
   migratedAt: z.string().optional(),
-});
+}));
 export type PrWorkflowConfig = z.infer<typeof prWorkflowConfigSchema>;
 
 /** Version 1: one default plus fields per repository. Read only to move it (`fromV1`). */
-const v1RepoSchema = z.object({
+const v1RepoSchema = lazySchema(() => z.object({
   workflow: prWorkflowSettingSchema.optional(), mergeMethod: mergeMethodSchema.optional(), reviewFix: reviewFixSchema.optional(),
   reviewComments: reviewCommentsSchema.optional(), review: reviewModeSchema.optional(), deploy: deployConfigSchema.optional(),
-});
-export const v1ConfigSchema = z.object({
+}));
+export const v1ConfigSchema = lazySchema(() => z.object({
   version: z.literal(1).default(1),
   default: prWorkflowSettingSchema.default("auto"),
   reviewFix: reviewFixSchema.default(BUILTIN_REVIEW_FIX),
@@ -65,7 +66,7 @@ export const v1ConfigSchema = z.object({
   review: z.enum(["team", "own", "none"]).default("team"),
   repos: z.record(z.string(), v1RepoSchema).default({}),
   migratedAt: z.string().optional(),
-});
+}));
 export type V1Config = z.infer<typeof v1ConfigSchema>;
 
 export const TEAM_REVIEW = "team-review";
@@ -257,12 +258,12 @@ export function changeRepo(config: PrWorkflowConfig, repo: string, patch: { [K i
 
 // ---- What Settings and pr_workflow read.
 
-export const workflowViewSchema = workflowSchema.extend({
+export const workflowViewSchema = lazySchema(() => workflowSchema.extend({
   /** Known repositories on it (picked or by the rule). */
   repos: z.number().int(),
-});
+}));
 export type WorkflowView = z.infer<typeof workflowViewSchema>;
-export const repoWorkflowViewSchema = z.object({
+export const repoWorkflowViewSchema = lazySchema(() => z.object({
   repo: z.string(),
   /** The repository's workflow id, and why: picked for it, or the rule's for your own repositories or the rest. */
   workflow: z.string(),
@@ -281,9 +282,9 @@ export const repoWorkflowViewSchema = z.object({
   /** Whether the developer's GitHub access can merge here (WRITE or above), from the newest PR Follow-up read in this
    * repository; false: its maintainers merge (`whoMerges`), so nothing here asks for a merge or reviewers. Null until read. */
   canMerge: z.boolean().nullable().default(null),
-});
+}));
 export type RepoWorkflowView = z.infer<typeof repoWorkflowViewSchema>;
-export const prWorkflowViewSchema = z.object({
+export const prWorkflowViewSchema = lazySchema(() => z.object({
   gt: z.object({ installed: z.boolean(), signedIn: z.boolean() }),
   workflows: z.array(workflowViewSchema),
   rule: workflowRuleSchema,
@@ -294,20 +295,20 @@ export const prWorkflowViewSchema = z.object({
   reviewFix: reviewFixSchema,
   reviewComments: reviewCommentsSchema.default("reply"),
   repos: z.array(repoWorkflowViewSchema),
-});
+}));
 export type PrWorkflowView = z.infer<typeof prWorkflowViewSchema>;
 
-const workflowRef = z.string().trim().min(1).max(40);
+const workflowRef = lazySchema(() => z.string().trim().min(1).max(40));
 const patchFields = {
-  name: z.string().trim().min(1).max(40).optional(),
-  ship: prWorkflowSettingSchema.optional(),
+  name: lazySchema(() => z.string().trim().min(1).max(40).optional()),
+  ship: lazySchema(() => prWorkflowSettingSchema.optional()),
   /** null: the repository's own default on GitHub. */
-  mergeMethod: mergeMethodSchema.nullable().optional(),
-  review: reviewModeSchema.optional(),
-  reviewComments: reviewCommentsSchema.optional(),
-  reviewFix: reviewFixSchema.optional(),
+  mergeMethod: lazySchema(() => mergeMethodSchema.nullable().optional()),
+  review: lazySchema(() => reviewModeSchema.optional()),
+  reviewComments: lazySchema(() => reviewCommentsSchema.optional()),
+  reviewFix: lazySchema(() => reviewFixSchema.optional()),
 };
-export const setPrWorkflowInputSchema = z.strictObject({
+export const setPrWorkflowInputSchema = lazySchema(() => z.strictObject({
   /** A repository to change: with `workflow` its pick (null: back to the rule); with a field, a move to a workflow with that change. */
   repo: repoSchema.optional(),
   /** With repo: the workflow (id or name) it uses; null puts it back on the rule. */
@@ -330,7 +331,7 @@ export const setPrWorkflowInputSchema = z.strictObject({
   default: prWorkflowSettingSchema.optional(),
   /** The repository's deploy check; null removes it. */
   deploy: deployConfigSchema.nullable().optional(),
-});
+}));
 export type SetPrWorkflowInput = z.infer<typeof setPrWorkflowInputSchema>;
 
 /** Applies one set_pr_workflow (or a Settings control) to the config. */

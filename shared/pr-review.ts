@@ -11,6 +11,7 @@ import { z } from "zod";
 import { imageAt, markdownText } from "./markdown";
 import { bodyMarkdown, REPLY_MAX } from "./pr-inbox";
 import { changeNoun, forgeOf, gitlabUpload, refOf, parsePrKey } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /** The three verdicts a review is sent with (GitHub's COMMENT, APPROVE, REQUEST_CHANGES). */
 export const REVIEW_EVENTS = ["comment", "approve", "request_changes"] as const;
@@ -28,11 +29,11 @@ export const QUOTE_MAX = 4000;
 export const REVIEW_COMMENTS_MAX = 50;
 export const SUMMARY_MAX = REPLY_MAX;
 
-export const quoteSchema = z.object({ exact: z.string().min(1).max(QUOTE_MAX), prefix: z.string().max(QUOTE_CONTEXT * 2).default(""), suffix: z.string().max(QUOTE_CONTEXT * 2).default("") });
+export const quoteSchema = lazySchema(() => z.object({ exact: z.string().min(1).max(QUOTE_MAX), prefix: z.string().max(QUOTE_CONTEXT * 2).default(""), suffix: z.string().max(QUOTE_CONTEXT * 2).default("") }));
 export type Quote = z.infer<typeof quoteSchema>;
 /** A box on an image, as fractions of its width and height from the top left (design §3, part 2). */
-const fraction = z.number().min(0).max(1);
-export const boxSchema = z.object({ x: fraction, y: fraction, w: fraction, h: fraction });
+const fraction = lazySchema(() => z.number().min(0).max(1));
+export const boxSchema = lazySchema(() => z.object({ x: fraction, y: fraction, w: fraction, h: fraction }));
 export type Box = z.infer<typeof boxSchema>;
 /** Images one description can be commented on (the pane loads at most 12; the rest stay link chips). */
 export const REVIEW_IMAGES_MAX = 50;
@@ -40,40 +41,40 @@ export const REVIEW_IMAGES_MAX = 50;
  * A comment on a description image: its place (1-based, in description order), its alt words and its source as the
  * body writes it (never the signed bodyHTML URL, which expires), and a box, or none for the whole image.
  */
-export const imageRefSchema = z.object({ index: z.number().int().min(1).max(REVIEW_IMAGES_MAX), alt: z.string().max(300), src: z.string().min(1).max(2000), box: boxSchema.optional() });
+export const imageRefSchema = lazySchema(() => z.object({ index: z.number().int().min(1).max(REVIEW_IMAGES_MAX), alt: z.string().max(300), src: z.string().min(1).max(2000), box: boxSchema.optional() }));
 export type ImageRef = z.infer<typeof imageRefSchema>;
 /** One pending comment: on quoted text (`quote`) or on an image (`image`), never both. */
-export const reviewCommentSchema = z.object({
+export const reviewCommentSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(64), quote: quoteSchema.optional(), image: imageRefSchema.optional(), body: z.string().min(1).max(REPLY_MAX), at: z.number(),
   /** "developer", or "agent:<id>" for an agent's (planned and confirmed) comment. */
   by: z.string().max(200),
   /** The agent's title, for the card's "Added by …". */
   byName: z.string().max(200).optional(),
-});
+}));
 export type ReviewComment = z.infer<typeof reviewCommentSchema>;
 /** One PR's unsent review: the summary, the comments, and the head the developer saw when they started it. */
-export const reviewDraftSchema = z.object({ summary: z.string().max(SUMMARY_MAX).default(""), head: z.string().max(200).default(""), comments: z.array(reviewCommentSchema).max(REVIEW_COMMENTS_MAX).default([]), at: z.number().default(0) });
+export const reviewDraftSchema = lazySchema(() => z.object({ summary: z.string().max(SUMMARY_MAX).default(""), head: z.string().max(200).default(""), comments: z.array(reviewCommentSchema).max(REVIEW_COMMENTS_MAX).default([]), at: z.number().default(0) }));
 export type ReviewDraft = z.infer<typeof reviewDraftSchema>;
 /** pr-review-drafts.json: PR key → its unsent review. */
-export const reviewDraftsFileSchema = z.record(z.string(), reviewDraftSchema);
+export const reviewDraftsFileSchema = lazySchema(() => z.record(z.string(), reviewDraftSchema));
 export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
 
 /** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. */
-export const pendingReviewSchema = z.object({ id: z.string(), comments: z.number(), body: z.string() });
+export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string() }));
 export type PendingReview = z.infer<typeof pendingReviewSchema>;
 
 /** The pane's and pr_detail's view of one PR's review (`follow.pr-review`). */
-export const reviewViewSchema = z.object({
+export const reviewViewSchema = lazySchema(() => z.object({
   key: z.string(), summary: z.string(), head: z.string(),
   comments: z.array(reviewCommentSchema.extend({ found: z.boolean() })),
   /** Comments the developer started on github.com (their pending review there), sent along on Submit. */
   onGithub: z.number(),
-});
+}));
 export type ReviewView = z.infer<typeof reviewViewSchema>;
 
 export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard"] as const;
 /** One change to a PR's review: the pane's buttons and pr_review send the same. */
-export const reviewActSchema = z.object({
+export const reviewActSchema = lazySchema(() => z.object({
   key: z.string().min(1).max(300), op: z.enum(REVIEW_OPS),
   /** add: the quoted text (with its context); an agent gives `exact` only, which must be in the description. */
   quote: quoteSchema.optional(),
@@ -85,19 +86,19 @@ export const reviewActSchema = z.object({
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
   /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it. */
   head: z.string().max(200).optional(),
-});
+}));
 export type ReviewAct = z.infer<typeof reviewActSchema>;
 /** What a review change would do (the dry run of pr_review). For submit, `body` is exactly what GitHub gets. */
-export const reviewPlanSchema = z.object({
+export const reviewPlanSchema = lazySchema(() => z.object({
   key: z.string(), op: z.enum(REVIEW_OPS), refused: z.string().nullable(),
   /** Where an added or edited comment lands: the quote as the description has it, or that it isn't there. */
   where: z.string().optional(),
   event: z.enum(REVIEW_EVENTS).optional(), body: z.string().optional(), comments: z.number(), onGithub: z.number(),
   /** The head the review is pinned to. */ head: z.string().optional(),
-});
+}));
 export type ReviewPlan = z.infer<typeof reviewPlanSchema>;
 /** `warning`: what didn't go though the rest did (GitLab: the comments published, the approval refused). */
-export const reviewResultSchema = z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional() });
+export const reviewResultSchema = lazySchema(() => z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional() }));
 export type ReviewResult = z.infer<typeof reviewResultSchema>;
 
 // ---------- quotes ----------

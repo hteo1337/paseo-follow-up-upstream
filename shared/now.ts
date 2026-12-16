@@ -8,6 +8,7 @@ import type { InboxRow } from "./inbox";
 import { answeredThereText, askAgent, outsideAskId, runOpen, runWork, type OutsideAnswer, type OutsideRun } from "./outside-run";
 import { mainClosed } from "./main-closed";
 import { prRef as keyRef, refOf, changeNoun } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * What each agent is working on now, in one line Tom reads at a glance (phase 2, step 1): the work it is on toward the
@@ -34,15 +35,15 @@ import { prRef as keyRef, refOf, changeNoun } from "./forge";
 
 export const MILESTONE_TEXT_MAX = 80;
 export const MILESTONE_LIST_MAX = 8;
-const milestoneText = z.string().trim().min(1).max(MILESTONE_TEXT_MAX);
+const milestoneText = lazySchema(() => z.string().trim().min(1).max(MILESTONE_TEXT_MAX));
 /** sync_workspace's optional field. Omitted keeps the last one; null clears it. */
-export const milestoneInputSchema = z.strictObject({
+export const milestoneInputSchema = lazySchema(() => z.strictObject({
   now: milestoneText,
   done: z.array(milestoneText).max(MILESTONE_LIST_MAX).optional(),
   next: z.array(milestoneText).max(MILESTONE_LIST_MAX).optional(),
-}).nullable();
+}).nullable());
 /** Stored per agent on the workspace record (`milestones`), cleared at Done and when the agent leaves. */
-export const storedMilestoneSchema = z.object({ now: milestoneText, done: z.array(milestoneText).max(MILESTONE_LIST_MAX), next: z.array(milestoneText).max(MILESTONE_LIST_MAX), at: z.string() });
+export const storedMilestoneSchema = lazySchema(() => z.object({ now: milestoneText, done: z.array(milestoneText).max(MILESTONE_LIST_MAX), next: z.array(milestoneText).max(MILESTONE_LIST_MAX), at: z.string() }));
 export type StoredMilestone = z.infer<typeof storedMilestoneSchema>;
 
 /** The order the work line's sources are tried in. Changing it changes what every surface says; it is an invariant. */

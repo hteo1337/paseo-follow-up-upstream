@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * the-hosts-card-updates-every-host-to-one-version (invariant 493): the summary the Hosts card hands every host's copy
@@ -9,7 +10,7 @@ import { z } from "zod";
 export const HOSTS_CARD_MAX = 32;
 
 /** What the app hands every copy, for `updates_status`'s `hosts` (and an offline host's last-seen version). */
-export const hostsSeenSchema = z.object({
+export const hostsSeenSchema = lazySchema(() => z.object({
   at: z.number(),
   target: z.string().max(64).nullable(),
   hosts: z.array(z.object({
@@ -25,7 +26,7 @@ export const hostsSeenSchema = z.object({
     state: z.string().max(400),
     behind: z.boolean(),
   })).max(HOSTS_CARD_MAX),
-});
+}));
 export type HostsSeen = z.infer<typeof hostsSeenSchema>;
 
 /** The summary without its times: what decides whether a copy needs it again (an idle page sends nothing). */

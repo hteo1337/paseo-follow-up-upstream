@@ -15,5 +15,8 @@
   ],
   "requirements": {
     "paseo": ">=0.15.0"
+  },
+  "serverHeap": {
+    "maxSemiSpaceMb": 8
   }
 }

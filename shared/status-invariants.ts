@@ -54,6 +54,7 @@ import { spinAngle, spinStart } from "./spin";
 import { questionText } from "./questions";
 import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS } from "./question-layout";
 import { refOf, prRef, refsIn } from "./forge";
+import { lazySchema } from "./lazy-schema";
 export { reopenViolations } from "./reopen";
 
 /** Invariants 313 and 314: two invented projects, app and web, one row labelled billing. */
@@ -75,7 +76,7 @@ export type Invariant = { id: string; why: string; check(w: Workspace, now: numb
 const inFlight = (w: Workspace) => w.batches.some(b => ["sending", "sent"].includes(b.state));
 const lines = (w: Workspace, now: number) => [liveLine(w, now).text, agentCard(w, now)?.line ?? "", batchView(w, now)?.line ?? "", ...liveNeedItems(w, now).flatMap(i => [i.title, "blocker" in i ? i.blocker ?? "" : ""])];
 
-const keptList = z.array(listEntrySchema);
+const keptList = lazySchema(() => z.array(listEntrySchema));
 /** a-change-sends-only-what-changed checks a sample of the entry: this many items of each list. */
 export const CHANGE_SAMPLE = 3;
 

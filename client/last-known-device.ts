@@ -3,6 +3,7 @@ import * as plugin from "@getpaseo/plugin";
 import * as sdk from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { expectDeviceRecords, loadDeviceRecords, setDeviceSaver } from "./last-known";
+import { lazySchema } from "../shared/lazy-schema";
 
 /**
  * a-phone-open-draws-the-last-sidebar (invariant 873): where the phone keeps the last-known records. Paseo's phone app
@@ -11,7 +12,7 @@ import { expectDeviceRecords, loadDeviceRecords, setDeviceSaver } from "./last-k
  * only a mounted surface can read or save (`useSettings`). Mounted by the sidebar view and every surface that mounts
  * ViewSync. On web and desktop (localStorage) and on 0.15 (no device settings) it does nothing.
  */
-export const KEPT_SCHEMA = z.object({ records: z.record(z.string(), z.string()).default({}) });
+export const KEPT_SCHEMA = lazySchema(() => z.object({ records: z.record(z.string(), z.string()).default({}) }));
 type Values = z.output<typeof KEPT_SCHEMA>;
 type State = { status: string; values?: Values; revision?: string; save?(values: Values, revision: string): Promise<boolean>; reload?(): Promise<void> };
 

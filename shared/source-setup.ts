@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GITHUB_SOURCE, PASEO_SOURCE, parseEvents, parseMail, type BriefSource, type RecipeId } from "./brief-sources";
 import { toolResult } from "./tool-result";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Setup by conversation (docs/morning-brief.md#setup-by-conversation): the developer clicks Set up (Settings →
@@ -119,7 +120,7 @@ export function testLine(o: TestOutcome): string {
 // ---------- step 5: connect (invariant 340) ----------
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
-export const connectInputSchema = z.strictObject({
+export const connectInputSchema = lazySchema(() => z.strictObject({
   /** The server's name in Claude Code. */
   name: z.string().trim().min(1).max(63),
   /** A remote server's address (http or sse). */
@@ -130,7 +131,7 @@ export const connectInputSchema = z.strictObject({
   transport: z.enum(["http", "sse", "stdio"]).optional(),
   /** user (default): every project; local: only Follow-up's reads; project: a repository's .mcp.json. */
   scope: z.enum(["user", "local", "project"]).optional(),
-});
+}));
 export type ConnectInput = z.infer<typeof connectInputSchema>;
 export type ConnectPlan = { ok: true; name: string; argv: string[]; command: string; scope: string } | { ok: false; error: string };
 
@@ -227,12 +228,12 @@ export const INVITE_DETAIL = "Asks to you, raised issues and your meetings, in t
 
 // ---------- the cards in the chat ----------
 
-const foundSchema = z.object({ server: z.string(), label: z.string(), kind: z.string().nullable().optional(), via: z.string(), state: z.string(), tone: z.enum(["ok", "warn", "off"]), on: z.boolean().optional(), tested: z.string().nullable().optional() });
-const scanOut = z.object({ explain: z.array(z.object({ kind: z.string(), gives: z.string() })).optional(), found: z.array(foundSchema), github: z.string().nullable().optional() });
-const testOut = z.object({ server: z.string(), label: z.string(), ok: z.boolean(), line: z.string(), count: z.number().nullable().optional(), noun: z.string().optional(), detail: z.string().nullable().optional() });
-const connectDry = z.object({ dryRun: z.literal(true), planId: z.string(), change: z.record(z.string(), z.unknown()), before: z.object({ command: z.string(), scope: z.string(), name: z.string() }).nullable().optional() });
-const connectDone = z.object({ applied: z.literal(true), name: z.string(), command: z.string(), at: z.string(), line: z.string().nullable().optional() });
-const signInOut = z.object({ server: z.string(), label: z.string(), url: z.string(), paste: z.boolean(), connector: z.boolean(), done: z.boolean().optional(), line: z.string().nullable().optional() });
+const foundSchema = lazySchema(() => z.object({ server: z.string(), label: z.string(), kind: z.string().nullable().optional(), via: z.string(), state: z.string(), tone: z.enum(["ok", "warn", "off"]), on: z.boolean().optional(), tested: z.string().nullable().optional() }));
+const scanOut = lazySchema(() => z.object({ explain: z.array(z.object({ kind: z.string(), gives: z.string() })).optional(), found: z.array(foundSchema), github: z.string().nullable().optional() }));
+const testOut = lazySchema(() => z.object({ server: z.string(), label: z.string(), ok: z.boolean(), line: z.string(), count: z.number().nullable().optional(), noun: z.string().optional(), detail: z.string().nullable().optional() }));
+const connectDry = lazySchema(() => z.object({ dryRun: z.literal(true), planId: z.string(), change: z.record(z.string(), z.unknown()), before: z.object({ command: z.string(), scope: z.string(), name: z.string() }).nullable().optional() }));
+const connectDone = lazySchema(() => z.object({ applied: z.literal(true), name: z.string(), command: z.string(), at: z.string(), line: z.string().nullable().optional() }));
+const signInOut = lazySchema(() => z.object({ server: z.string(), label: z.string(), url: z.string(), paste: z.boolean(), connector: z.boolean(), done: z.boolean().optional(), line: z.string().nullable().optional() }));
 
 export type SetupCard =
   | { kind: "found"; explain: { kind: string; gives: string }[] | null; found: z.infer<typeof foundSchema>[]; github: string | null }
@@ -242,7 +243,7 @@ export type SetupCard =
   | { kind: "sign-in"; server: string; label: string; url: string; paste: boolean; connector: boolean; done: boolean; line: string | null }
   /** Turn on: set_compass's dry run with only `inputs.on`, drawn as switches and Build today's message. */
   | { kind: "ready"; planId: string; rows: { id: string; label: string; on: boolean }[] };
-const readyDry = z.object({ dryRun: z.literal(true), planId: z.string(), change: z.strictObject({ inputs: z.strictObject({ on: z.record(z.string(), z.boolean()) }) }) });
+const readyDry = lazySchema(() => z.object({ dryRun: z.literal(true), planId: z.string(), change: z.strictObject({ inputs: z.strictObject({ on: z.record(z.string(), z.boolean()) }) }) }));
 
 /**
  * A setup tool call as its card: only a completed call whose result is the card's shape (running, failed or an

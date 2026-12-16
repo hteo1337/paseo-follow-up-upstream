@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Every list that grows with use is drawn and sent in pages (invariant pr-scale-lists-batch-not-throw, "every list
@@ -57,8 +58,8 @@ export const pageSpoken = (p: Pick<PageInfo, "from" | "to" | "total">): string =
 
 /** offset/limit as a paged read takes them (agent tools, follow.activity), bounded by PAGE.maxLimit. */
 export const pageInput = {
-  offset: z.number().int().nonnegative().max(1_000_000).optional(),
-  limit: z.number().int().positive().max(PAGE.maxLimit).optional(),
+  offset: lazySchema(() => z.number().int().nonnegative().max(1_000_000).optional()),
+  limit: lazySchema(() => z.number().int().positive().max(PAGE.maxLimit).optional()),
 };
 export function window<T>(items: readonly T[], offset = 0, limit: number = PAGE.size): { items: T[]; offset: number; total: number; more: number } {
   const lim = Math.min(Math.max(1, limit), PAGE.maxLimit);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 import { prKeySchema } from "./forge";
 
 /**
@@ -27,23 +28,23 @@ export const isVideo = (mime: string) => mime.startsWith("video/");
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const optText = (max: number) => z.string().trim().max(max).optional();
-export const cardIdSchema = z.string().trim().regex(/^[A-Za-z0-9][\w.-]{0,39}$/, "id: letters, digits, - _ . (up to 40)");
-const blockId = { id: cardIdSchema.optional() };
+export const cardIdSchema = lazySchema(() => z.string().trim().regex(/^[A-Za-z0-9][\w.-]{0,39}$/, "id: letters, digits, - _ . (up to 40)"));
+const blockId = { id: lazySchema(() => cardIdSchema.optional()) };
 
 /** A link the developer may open: https/http only (javascript:, data:, file: are refused). */
-export const safeUrl = z.string().trim().max(2000).refine(v => { try { return ["https:", "http:"].includes(new URL(v).protocol); } catch { return false; } }, "a link must be an http(s) URL");
+export const safeUrl = lazySchema(() => z.string().trim().max(2000).refine(v => { try { return ["https:", "http:"].includes(new URL(v).protocol); } catch { return false; } }, "a link must be an http(s) URL"));
 /** A workspace-relative path; never absolute, never leaving the workspace (checked again after resolving symlinks). */
-export const relPath = z.string().trim().min(1).max(1000).refine(p => !p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p) && !p.split(/[\\/]/).includes(".."), "paths are relative to the workspace and stay inside it");
+export const relPath = lazySchema(() => z.string().trim().min(1).max(1000).refine(p => !p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p) && !p.split(/[\\/]/).includes(".."), "paths are relative to the workspace and stay inside it"));
 
-const cellObject = z.strictObject({ value: z.union([z.string().max(CARD_LIMITS.cell), z.number()]).optional(), state: z.enum(ITEM_STATES).optional(), tone: z.enum(TONES).optional() })
-  .refine(c => c.value !== undefined || c.state !== undefined, "a cell object needs a value or a state");
-export const cellSchema = z.union([z.string().max(CARD_LIMITS.cell), z.number(), z.null(), cellObject]);
+const cellObject = lazySchema(() => z.strictObject({ value: z.union([z.string().max(CARD_LIMITS.cell), z.number()]).optional(), state: z.enum(ITEM_STATES).optional(), tone: z.enum(TONES).optional() })
+  .refine(c => c.value !== undefined || c.state !== undefined, "a cell object needs a value or a state"));
+export const cellSchema = lazySchema(() => z.union([z.string().max(CARD_LIMITS.cell), z.number(), z.null(), cellObject]));
 export type Cell = z.infer<typeof cellSchema>;
 
-const mediaItemInput = z.strictObject({ src: relPath, label: optText(80), caption: optText(200), before: relPath.optional() });
-const fileItemInput = z.strictObject({ path: relPath.optional(), url: safeUrl.optional(), label: optText(120), note: optText(200) })
-  .refine(f => !!f.path !== !!f.url, "a files item has a path or a url, not both");
-const listItem = z.strictObject({ text: text(300), detail: optText(500), state: z.enum(ITEM_STATES).optional(), tag: optText(30), refs: z.array(z.string().trim().min(1).max(500)).max(6).optional(), at: optText(40) });
+const mediaItemInput = lazySchema(() => z.strictObject({ src: relPath, label: optText(80), caption: optText(200), before: relPath.optional() }));
+const fileItemInput = lazySchema(() => z.strictObject({ path: relPath.optional(), url: safeUrl.optional(), label: optText(120), note: optText(200) })
+  .refine(f => !!f.path !== !!f.url, "a files item has a path or a url, not both"));
+const listItem = lazySchema(() => z.strictObject({ text: text(300), detail: optText(500), state: z.enum(ITEM_STATES).optional(), tag: optText(30), refs: z.array(z.string().trim().min(1).max(500)).max(6).optional(), at: optText(40) }));
 
 /**
  * The recommended option column of a table: its header as written ("B", case-insensitive) or its number counted after
@@ -73,18 +74,18 @@ export type PrsAction = typeof PRS_ACTIONS[number];
  * A block of pull requests by reference (invariant 504, a-card-draws-follow-up-objects-live): the PR keys, the rows'
  * action, one action for all of them, and `more`, keys drawn as one quiet line by what they are waiting on now.
  */
-export const prsBlockInput = z.strictObject({
+export const prsBlockInput = lazySchema(() => z.strictObject({
   type: z.literal("prs"), ...blockId,
   keys: z.array(prKeySchema()).min(1).max(CARD_LIMITS.prs),
   more: z.array(prKeySchema()).max(CARD_LIMITS.prs).optional(),
   action: z.enum(PRS_ACTIONS).optional(),
   all: z.enum(PRS_ACTIONS).optional(),
 }).refine(b => new Set(b.keys).size === b.keys.length, "a PR is listed once")
-  .refine(b => !b.all || b.keys.length > 1, "all needs two or more PRs");
+  .refine(b => !b.all || b.keys.length > 1, "all needs two or more PRs"));
 export type PrsBlock = z.infer<typeof prsBlockInput>;
 
 /** Blocks as the agent writes them. */
-export const blockInputSchema = z.discriminatedUnion("type", [
+export const blockInputSchema = lazySchema(() => z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("text"), ...blockId, md: text(CARD_LIMITS.text) }),
   z.strictObject({ type: z.literal("media"), ...blockId, items: z.array(mediaItemInput).min(1).max(CARD_LIMITS.media), layout: z.enum(["pairs", "grid", "single"]).optional() }),
   z.strictObject({ type: z.literal("table"), ...blockId, columns: z.array(z.string().trim().max(60)).min(1).max(CARD_LIMITS.columns), rows: z.array(z.array(cellSchema).max(CARD_LIMITS.columns)).max(CARD_LIMITS.rows), highlight: z.number().int().min(0).optional(), recommend: z.union([z.number().int().min(1), z.string().trim().min(1).max(60)]).optional() })
@@ -98,39 +99,39 @@ export const blockInputSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("files"), ...blockId, items: z.array(fileItemInput).min(1).max(CARD_LIMITS.files) }),
   prsBlockInput,
   z.strictObject({ type: z.literal("code"), ...blockId, text: z.string().max(CARD_LIMITS.codeChars).refine(t => t.split("\n").length <= CARD_LIMITS.codeLines, `code is at most ${CARD_LIMITS.codeLines} lines`), ref: optText(300), lang: optText(20), diff: z.boolean().optional(), mark: z.array(z.number().int().min(1)).max(CARD_LIMITS.codeLines).optional() }),
-]);
+]));
 export type BlockInput = z.infer<typeof blockInputSchema>;
 
-export const showInputSchema = z.strictObject({
+export const showInputSchema = lazySchema(() => z.strictObject({
   id: cardIdSchema,
   title: text(CARD_LIMITS.title).optional(),
   blocks: z.array(blockInputSchema).max(CARD_LIMITS.blocks).optional(),
   remove: z.boolean().optional(),
-}).refine(i => !(i.remove && (i.title || i.blocks)), "remove takes only the id");
+}).refine(i => !(i.remove && (i.title || i.blocks)), "remove takes only the id"));
 export type ShowInput = z.infer<typeof showInputSchema>;
 
 /** A copied media file: its content hash names it in Follow-up's data folder. */
 /** `path`: the workspace-relative path it was shown from, so the card reads back as show_card takes it (cardAsInput). */
-export const mediaRefSchema = z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/), mime: z.enum(MEDIA_TYPES), bytes: z.number().int().nonnegative(), name: z.string().max(200), path: z.string().max(1000).optional() });
+export const mediaRefSchema = lazySchema(() => z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/), mime: z.enum(MEDIA_TYPES), bytes: z.number().int().nonnegative(), name: z.string().max(200), path: z.string().max(1000).optional() }));
 export type MediaRef = z.infer<typeof mediaRefSchema>;
 /** A media source that couldn't be copied: the card still shows, with the reason in place of the image. */
-export const mediaGapSchema = z.object({ missing: z.string().max(300), name: z.string().max(200), path: z.string().max(1000).optional() });
-export const mediaSourceSchema = z.union([mediaRefSchema, mediaGapSchema]);
+export const mediaGapSchema = lazySchema(() => z.object({ missing: z.string().max(300), name: z.string().max(200), path: z.string().max(1000).optional() }));
+export const mediaSourceSchema = lazySchema(() => z.union([mediaRefSchema, mediaGapSchema]));
 export type MediaSource = z.infer<typeof mediaSourceSchema>;
-const mediaItemStored = z.object({ src: mediaSourceSchema, before: mediaSourceSchema.optional(), label: z.string().optional(), caption: z.string().optional() });
-const fileItemStored = z.object({ path: z.string().optional(), url: z.string().optional(), label: z.string().optional(), note: z.string().optional(), bytes: z.number().optional(), gone: z.boolean().optional(), media: mediaRefSchema.optional() });
+const mediaItemStored = lazySchema(() => z.object({ src: mediaSourceSchema, before: mediaSourceSchema.optional(), label: z.string().optional(), caption: z.string().optional() }));
+const fileItemStored = lazySchema(() => z.object({ path: z.string().optional(), url: z.string().optional(), label: z.string().optional(), note: z.string().optional(), bytes: z.number().optional(), gone: z.boolean().optional(), media: mediaRefSchema.optional() }));
 
 /** Blocks as stored and served: media and file paths resolved to copies (or a reason), every block with an id. */
-export const blockSchema = z.union([
+export const blockSchema = lazySchema(() => z.union([
   z.object({ type: z.literal("media"), id: z.string(), items: z.array(mediaItemStored), layout: z.enum(["pairs", "grid", "single"]).optional() }),
   z.object({ type: z.literal("files"), id: z.string(), items: z.array(fileItemStored) }),
   z.object({ type: z.enum(["text", "table", "facts", "list", "chart", "code", "prs"]), id: z.string() }).passthrough(),
-]);
+]));
 export type Block = Exclude<BlockInput, { type: "media" } | { type: "files" }> & { id: string }
   | { type: "media"; id: string; items: { src: MediaSource; before?: MediaSource; label?: string; caption?: string }[]; layout?: "pairs" | "grid" | "single" }
   | { type: "files"; id: string; items: { path?: string; url?: string; label?: string; note?: string; bytes?: number; gone?: boolean; media?: MediaRef }[] };
 
-export const cardSchema = z.object({
+export const cardSchema = lazySchema(() => z.object({
   id: z.string(), title: z.string(), blocks: z.array(blockSchema),
   /** The agent that wrote it last, and its title then (a contributor's card says who wrote it). */
   by: z.string(), byTitle: z.string().nullable().default(null),
@@ -139,11 +140,11 @@ export const cardSchema = z.object({
   changed: z.record(z.string(), z.array(z.number().int())).default({}),
   /** The developer's (or an agent's) Keep: never folds as old. */
   keep: z.boolean().default(false),
-});
+}));
 export type Card = Omit<z.infer<typeof cardSchema>, "blocks"> & { blocks: Block[] };
-export const workspaceCardsSchema = z.object({ cards: z.array(cardSchema).default([]), removed: z.array(cardSchema.extend({ removedAt: z.string() })).default([]) });
+export const workspaceCardsSchema = lazySchema(() => z.object({ cards: z.array(cardSchema).default([]), removed: z.array(cardSchema.extend({ removedAt: z.string() })).default([]) }));
 export type WorkspaceCards = { cards: Card[]; removed: (Card & { removedAt: string })[] };
-export const cardsFileSchema = z.object({ version: z.literal(1).default(1), workspaces: z.record(z.string(), workspaceCardsSchema).default({}), migrations: z.array(z.string()).default([]) });
+export const cardsFileSchema = lazySchema(() => z.object({ version: z.literal(1).default(1), workspaces: z.record(z.string(), workspaceCardsSchema).default({}), migrations: z.array(z.string()).default([]) }));
 export type CardsFile = { version: 1; workspaces: Record<string, WorkspaceCards>; migrations: string[] };
 export const emptyCardsFile = (): CardsFile => ({ version: 1, workspaces: {}, migrations: [] });
 

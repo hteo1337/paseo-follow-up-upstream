@@ -7,6 +7,7 @@ import { agentMergesKey } from "./pr-workflow";
 import { reviewersAsk } from "./reviewers";
 import { ANSWER_PREFIX, OTHER_LABEL, answerLabel, answerTitle, isOther, type Question } from "./questions";
 import { numberOfKey, prRef, refsIn } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The brief: "what you need to do", appended as one card at the end of an agent's timeline when it needs
@@ -21,8 +22,8 @@ export const BRIEF_SOURCES = ["permission", "paused", "error", "agent", "followu
 export type BriefSource = typeof BRIEF_SOURCES[number];
 export const BRIEF_STATES = ["open", "answered", "signed", "superseded"] as const;
 
-export const briefOptionSchema = z.object({ letter: z.string(), label: z.string(), consequence: z.string().nullable().default(null) });
-export const briefDecisionSchema = z.object({
+export const briefOptionSchema = lazySchema(() => z.object({ letter: z.string(), label: z.string(), consequence: z.string().nullable().default(null) }));
+export const briefDecisionSchema = lazySchema(() => z.object({
   /** The Follow-up question id (Q1…) when it was stored as one, else a local D1… */
   id: z.string(),
   question: z.string(),
@@ -31,11 +32,11 @@ export const briefDecisionSchema = z.object({
   /** A letter, or "other" (Something else) with the developer's own answer in `words`. */
   chosen: z.string().nullable().default(null),
   words: z.string().nullable().default(null),
-});
-export const briefFactSchema = z.object({ icon: z.string(), label: z.string(), tone: z.enum(["ok", "warn", "bad", "muted"]).default("muted") });
-export const briefLinkSchema = z.object({ label: z.string(), url: z.string().nullable().default(null), path: z.string().nullable().default(null), pr: z.string().nullable().default(null) });
+}));
+export const briefFactSchema = lazySchema(() => z.object({ icon: z.string(), label: z.string(), tone: z.enum(["ok", "warn", "bad", "muted"]).default("muted") }));
+export const briefLinkSchema = lazySchema(() => z.object({ label: z.string(), url: z.string().nullable().default(null), path: z.string().nullable().default(null), pr: z.string().nullable().default(null) }));
 export const MOVES = ["merge", "open_pr", "sign_off_next", "retry", "copy_error", "open_subagent", "add_reviewers", "done"] as const;
-export const briefMoveSchema = z.object({ kind: z.enum(MOVES), label: z.string(), prKey: z.string().nullable().default(null), url: z.string().nullable().default(null), agentId: z.string().nullable().default(null) });
+export const briefMoveSchema = lazySchema(() => z.object({ kind: z.enum(MOVES), label: z.string(), prKey: z.string().nullable().default(null), url: z.string().nullable().default(null), agentId: z.string().nullable().default(null) }));
 
 /** Provenance-only lines earlier versions saved: they said nothing the card didn't, so they read back as none. */
 const SOURCE_ONLY = new Set(["Stated by the agent.", "Stated by the agent. PR, CI and review state from Follow-up.", "From the failed turn.",
@@ -50,7 +51,7 @@ function sourceLineOf(v: unknown): string | null {
 }
 
 /** Stored on the inbox entry (additive; the store's `version` stays 1) and appended as the timeline row's data. */
-export const briefSchema = z.object({
+export const briefSchema = lazySchema(() => z.object({
   /** Timeline row id, "brief:<turnId>". Re-appending the same id replaces the row in place. */
   id: z.string(),
   turnId: z.string().nullable().default(null),
@@ -106,7 +107,7 @@ export const briefSchema = z.object({
    */
   /** The answer's delivery while the message queue has it (shared/queue.ts deliveryOf); null once sent. */
   delivery: z.object({ state: z.enum(["queued", "sending", "retrying", "failed", "cancelled"]), error: z.string().nullable().default(null), nextAt: z.string().optional() }).nullable().optional(),
-});
+}));
 export type Brief = z.infer<typeof briefSchema>;
 /**
  * A brief with every list it draws from, whatever shape it arrived in (one-row-never-blanks-the-view, invariant 266).

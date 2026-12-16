@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { autosendAction, HEAVY_MIN_TOKENS, HEAVY_SHARE, usageStatsSchema, type Bucket, type FeatureLine, type HostPart, type UsageHost, type UsageStats, type WorkspaceShare } from "./usage-stats";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * the-usage-page-sums-every-host (AGENTS.md invariant 508). Each host records its own model use (it's that machine's
@@ -18,16 +19,16 @@ export const USAGE_HOSTS_MAX = 32;
 export const USAGE_SEEN_MS = 30 * 60_000;
 
 /** One host as the app hands it over: its own numbers, or why there are none. The receiving host's entry has `here`. */
-export const usageHostInputSchema = z.object({
+export const usageHostInputSchema = lazySchema(() => z.object({
   hostId: z.string(), label: z.string(), here: z.boolean(),
   reason: z.enum(["offline", "unread"]).nullable(),
   stats: usageStatsSchema.nullable(),
-});
+}));
 export type UsageHostInput = z.infer<typeof usageHostInputSchema>;
-export const usageHostsSchema = z.array(usageHostInputSchema).max(USAGE_HOSTS_MAX);
+export const usageHostsSchema = lazySchema(() => z.array(usageHostInputSchema).max(USAGE_HOSTS_MAX));
 
 /** The app's hand-over to one copy (`follow.usage-seen`): every host for one period, this one marked `here`. */
-export const usageSeenSchema = z.object({ period: usageStatsSchema.shape.period, at: z.string(), hosts: usageHostsSchema });
+export const usageSeenSchema = lazySchema(() => z.object({ period: usageStatsSchema.shape.period, at: z.string(), hosts: usageHostsSchema }));
 export type UsageSeen = z.infer<typeof usageSeenSchema>;
 
 /**

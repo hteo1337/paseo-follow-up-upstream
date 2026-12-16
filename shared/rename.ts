@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Rename title with AI (docs/ai-roles.md#rename-title-with-ai): a short workspace name from what Follow-up already stored.
@@ -138,16 +139,16 @@ export function renamePrompt(i: RenameInputs, rejected?: { name: string; reason:
   ];
   return lines.filter(l => typeof l === "string").join("\n");
 }
-export const renameReplySchema = z.object({ name: z.string() });
+export const renameReplySchema = lazySchema(() => z.object({ name: z.string() }));
 
 /** One applied rename. `from: null`: the workspace had no title of its own (Paseo's default name), and Undo clears it. */
-export const renameEntrySchema = z.object({ workspaceId: z.string().max(200), from: z.string().max(300).nullable(), to: z.string().max(300), at: z.string(), by: z.string().max(200) });
+export const renameEntrySchema = lazySchema(() => z.object({ workspaceId: z.string().max(200), from: z.string().max(300).nullable(), to: z.string().max(300), at: z.string(), by: z.string().max(200) }));
 export type RenameEntry = z.infer<typeof renameEntrySchema>;
-export const renameFileSchema = z.object({
+export const renameFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   daily: z.object({ date: z.string(), count: z.number().int().nonnegative() }).nullable().default(null),
   entries: z.array(renameEntrySchema).max(500).default([]),
-});
+}));
 export type RenameFile = z.infer<typeof renameFileSchema>;
 export const EMPTY_RENAME_FILE: RenameFile = { version: 1, daily: null, entries: [] };
 
@@ -167,7 +168,7 @@ export function undoRefusal(entry: RenameEntry | null, currentTitle: string | nu
   return null;
 }
 
-export const renameStatusSchema = z.object({
+export const renameStatusSchema = lazySchema(() => z.object({
   workspaceId: z.string(),
   /** The name shown now (its own title, or Paseo's default name). */
   current: z.string().max(300),
@@ -181,7 +182,7 @@ export const renameStatusSchema = z.object({
   limits: z.object({ words: z.number().int(), chars: z.number().int() }).optional(),
   /** The newest undoable rename: the dialog's "Undo last rename" link. */
   last: z.object({ from: z.string().max(300), to: z.string().max(300), at: z.string() }).nullable(),
-});
+}));
 export type RenameStatus = z.infer<typeof renameStatusSchema>;
-export const renameResultSchema = z.object({ workspaceId: z.string(), title: z.string().max(300), previous: z.string().max(300), undone: z.boolean() });
+export const renameResultSchema = lazySchema(() => z.object({ workspaceId: z.string(), title: z.string().max(300), previous: z.string().max(300), undone: z.boolean() }));
 export type RenameResult = z.infer<typeof renameResultSchema>;

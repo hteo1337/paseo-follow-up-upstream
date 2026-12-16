@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PERIODS as STATS_PERIODS } from "./pr-stats";
 import { isSortKey } from "./pr-stats-page";
 import { PERIODS as USAGE_PERIODS } from "./usage-stats";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The view choices the developer makes on Follow-up's pages (invariant 500, `view-choices-are-kept`): the Pull requests
@@ -30,7 +31,7 @@ export const VIEW_CHOICE_KEYS = Object.keys(VIEW_CHOICES) as ViewChoiceKey[];
 export type ViewChoices = Partial<Record<ViewChoiceKey, string>>;
 
 /** The Display field's schema: lenient strings, read through `viewChoice`. */
-export const viewChoicesSchema = z.object(Object.fromEntries(VIEW_CHOICE_KEYS.map(k => [k, z.string().max(200).optional()])) as Record<ViewChoiceKey, z.ZodOptional<z.ZodString>>);
+export const viewChoicesSchema = lazySchema(() => z.object(Object.fromEntries(VIEW_CHOICE_KEYS.map(k => [k, z.string().max(200).optional()])) as Record<ViewChoiceKey, z.ZodOptional<z.ZodString>>));
 
 /** One saved choice, or undefined when none is saved or the saved one isn't valid any more. */
 export function viewChoice(values: { view_choices?: unknown } | null | undefined, key: ViewChoiceKey): string | undefined {

@@ -4,6 +4,7 @@ import { imageRefSchema, imageUploadsSchema, MAX_IMAGES } from "./images";
 import { classifyLink, linearKey, teamOf } from "./linked";
 import type { LinearIssue, LinearList } from "./linear-issues";
 import { forgeOf, githubRepoOf, parsePrKey, prRef, bareRef } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * New (internally "dispatch"): start a workspace from a Linear issue, a link or a sentence (docs/dispatch.md).
@@ -56,15 +57,15 @@ export type BuiltinId = typeof BUILTIN_IDS[number];
 /** "issue": anything that isn't a pull request (a Linear issue, a GitHub issue, a link, typed text). */
 export const APPLIES = ["issue", "pr"] as const;
 
-const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use lower-case letters, digits and dashes.");
-export const actionAgentSchema = z.strictObject({
+const slug = lazySchema(() => z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use lower-case letters, digits and dashes."));
+export const actionAgentSchema = lazySchema(() => z.strictObject({
   provider: z.string().trim().min(1).max(60).optional(),
   model: z.string().trim().min(1).max(120).optional(),
   mode: z.string().trim().min(1).max(60).optional(),
   thinking: z.string().trim().min(1).max(60).optional(),
-});
+}));
 export type ActionAgent = z.infer<typeof actionAgentSchema>;
-export const dispatchActionSchema = z.strictObject({
+export const dispatchActionSchema = lazySchema(() => z.strictObject({
   id: slug,
   name: z.string().trim().min(1).max(24),
   icon: z.enum(ACTION_ICONS),
@@ -80,11 +81,15 @@ export const dispatchActionSchema = z.strictObject({
   builtin: z.enum(BUILTIN_IDS).optional(),
   /** Who last wrote it: "developer" or "agent:<id>"; absent for an untouched built-in. */
   by: z.string().max(220).optional(),
-});
+}));
 export type DispatchAction = z.infer<typeof dispatchActionSchema>;
 
-const builtin = (a: Omit<DispatchAction, "builtin" | "by" | "agent" | "hidden" | "appliesTo" | "branch"> & Partial<Pick<DispatchAction, "hidden" | "appliesTo" | "branch">>): DispatchAction =>
-  dispatchActionSchema.parse({ agent: null, hidden: false, appliesTo: ["issue"], branch: "source-or-title", ...a, builtin: a.id });
+/** What `dispatchActionSchema.parse` returns for a built-in, keys in the schema's order, written out so importing builds
+ * no schema (invariant 894; a test parses each one and checks it is unchanged). */
+const builtin = (a: Omit<DispatchAction, "builtin" | "by" | "agent" | "hidden" | "appliesTo" | "branch"> & Partial<Pick<DispatchAction, "hidden" | "appliesTo" | "branch">>): DispatchAction => ({
+  id: a.id, name: a.name, icon: a.icon, description: a.description, instructions: a.instructions, agent: null, workspace: a.workspace,
+  branch: a.branch ?? "source-or-title", follow: a.follow, appliesTo: a.appliesTo ?? ["issue"], hidden: a.hidden ?? false, builtin: a.id as DispatchAction["builtin"],
+});
 
 /** The built-in set, in order. The first visible one is ↵, the second ⌥↵. Nothing here names a team, repo or person. */
 export const BUILTIN_ACTIONS: readonly DispatchAction[] = [
@@ -254,7 +259,7 @@ export function textHash(text: string): string {
 export const SOURCE_KINDS = ["linear", "issue", "pr", "link", "text"] as const;
 export type SourceKind = typeof SOURCE_KINDS[number];
 /** What a dispatch starts from. `team` is a Linear team key; `repo` is owner/name when the source names it. */
-export const dispatchSourceSchema = z.object({
+export const dispatchSourceSchema = lazySchema(() => z.object({
   kind: z.enum(SOURCE_KINDS),
   key: z.string().max(300).nullable(),
   title: z.string().max(500),
@@ -268,7 +273,7 @@ export const dispatchSourceSchema = z.object({
   state: z.string().max(100).nullable(),
   /** False when the source couldn't be read (Linear down): the agent gets the key and link and reads it itself. */
   read: z.boolean(),
-});
+}));
 export type DispatchSource = z.infer<typeof dispatchSourceSchema>;
 export const KIND_WORD: Record<SourceKind, string> = { linear: "Linear issue", issue: "GitHub issue", pr: "pull request", link: "link", text: "your words" };
 
@@ -526,7 +531,7 @@ export const baseReason = (saved: boolean, detected: boolean) => saved ? "Saved 
 
 export const DISPATCH_STATES = ["queued", "creating", "starting", "created", "failed", "undone", "cancelled"] as const;
 /** One dispatch, from the click to the agent's first message (dispatch.json). Home's row and the dialog read it. */
-export const dispatchRecordSchema = z.object({
+export const dispatchRecordSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
   at: z.string().max(40),
   /** "developer" or "agent:<id>". */
@@ -562,10 +567,10 @@ export const dispatchRecordSchema = z.object({
   attempts: z.number().int().min(0),
   nextTryAt: z.string().max(40).nullable(),
   undoUntil: z.string().max(40).nullable(),
-});
+}));
 export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;
 
-export const dispatchFileSchema = z.object({
+export const dispatchFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** null: the built-ins, untouched. */
   actions: z.array(dispatchActionSchema).max(ACTIONS_MAX).nullable(),
@@ -576,7 +581,7 @@ export const dispatchFileSchema = z.object({
   noTeam: z.enum(["last", "ask"]),
   lastProjectId: z.string().max(200).nullable(),
   records: z.record(z.string().max(80), dispatchRecordSchema),
-});
+}));
 export type DispatchFile = z.infer<typeof dispatchFileSchema>;
 export const emptyDispatchFile = (): DispatchFile => ({ version: 1, actions: null, rules: {}, bases: {}, noTeam: "last", lastProjectId: null, records: {} });
 
@@ -631,7 +636,7 @@ export type CompassPick = { key: string; title: string; url: string | null; reas
 // ---------- RPC inputs (shared/contracts.ts, the agent tools) ----------
 
 /** One dispatch's inputs: a source and what the developer changed in the dialog (everything else is resolved). */
-export const dispatchInputSchema = z.strictObject({
+export const dispatchInputSchema = lazySchema(() => z.strictObject({
   source: z.string().max(20_000),
   actionId: z.string().trim().min(1).max(40).optional(),
   projectId: z.string().trim().min(1).max(200).optional(),
@@ -644,17 +649,17 @@ export const dispatchInputSchema = z.strictObject({
   agent: actionAgentSchema.optional(),
   /** Pasted images (shared/images.ts): they go with the new agent's first message. */
   images: imageUploadsSchema.optional(),
-});
-export const actionChangeSchema = z.discriminatedUnion("op", [
+}));
+export const actionChangeSchema = lazySchema(() => z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("upsert"), action: dispatchActionSchema.omit({ by: true, builtin: true }) }),
   z.strictObject({ op: z.literal("move"), id: z.string().min(1).max(40), to: z.number().int().min(0).max(100) }),
   z.strictObject({ op: z.literal("hide"), id: z.string().min(1).max(40), hidden: z.boolean() }),
   z.strictObject({ op: z.literal("reset"), id: z.string().min(1).max(40) }),
   z.strictObject({ op: z.literal("delete"), id: z.string().min(1).max(40) }),
   z.strictObject({ op: z.literal("reset-all") }),
-]);
-export const settingsChangeSchema = z.strictObject({
+]));
+export const settingsChangeSchema = lazySchema(() => z.strictObject({
   rules: z.record(z.string().trim().min(1).max(30), z.string().max(200).nullable()).optional(),
   bases: z.record(z.string().min(1).max(200), z.string().max(200).nullable()).optional(),
   noTeam: z.enum(["last", "ask"]).optional(),
-});
+}));

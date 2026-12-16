@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { isLazySchema } from "../shared/lazy-schema.ts";
 
 // fleet-schemas-build-on-first-use (invariant 870, shared/lazy-schema.ts). 2026-12-15: #802 (one Assistant
 // across hosts) added the fleet's zod objects to modules the worker imports at start, and they were built inside
@@ -26,11 +27,11 @@ test("fleet-schemas-build-on-first-use: importing what the worker imports builds
 
 test("fleet-schemas-build-on-first-use: every fleet contract's input and output, and every fleet module's schema, is lazy", async () => {
   const contracts = await import("../shared/contracts.ts");
-  const fleet = Object.entries(contracts).filter(([name]) => /^(fleet\w*|setFleet|assistantHost)Rpc$/.test(name)) as [string, { input: { def?: { type?: string } }; output: { def?: { type?: string } } }][];
+  const fleet = Object.entries(contracts).filter(([name]) => /^(fleet\w*|setFleet|assistantHost)Rpc$/.test(name)) as [string, { input: unknown; output: unknown }][];
   assert.ok(fleet.length >= 7, `found the fleet contracts (${fleet.map(([n]) => n).join(", ")})`);
   for (const [name, c] of fleet) {
-    assert.equal(c.input.def?.type, "lazy", `${name}.input is built on first use (lazySchema)`);
-    assert.equal(c.output.def?.type, "lazy", `${name}.output is built on first use (lazySchema)`);
+    assert.ok(isLazySchema(c.input), `${name}.input is built on first use (lazySchema)`);
+    assert.ok(isLazySchema(c.output), `${name}.output is built on first use (lazySchema)`);
   }
   for (const file of ["shared/assistant-host.ts", "server/fleet.ts"]) {
     const eager = readFileSync(file, "utf8").split("\n").filter(l => /^(export )?const \w+ = z\./.test(l));

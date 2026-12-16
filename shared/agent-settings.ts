@@ -3,6 +3,7 @@ import { z } from "zod";
 import { waitStatusSchema } from "./wait";
 import { NEW_NAME, NEW_WORK } from "./new-name";
 import { NAME_CHARS, NAME_WORDS } from "./rename";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Which agent each of Follow-up's special roles uses (Settings → Agents), kept in `agents.json` next to state.json.
@@ -41,9 +42,9 @@ export const hasSame = (role: AgentRole) => role === "recovery" || role === "dis
 /** What a role's "same" copies, in the picker's words. */
 export const SAME_LABEL: Partial<Record<AgentRole, string>> = { recovery: "Same as main agent", dispatch: "Same as the Assistant" };
 
-const name = z.string().trim().min(1).max(120).regex(/^[\w.:@/[\]-]+$/);
+const name = lazySchema(() => z.string().trim().min(1).max(120).regex(/^[\w.:@/[\]-]+$/));
 /** What the developer saved for one role. `model: null` means the provider's default; `same` is recovery and dispatch only. */
-export const savedRoleSchema = z.object({
+export const savedRoleSchema = lazySchema(() => z.object({
   provider: name.optional(),
   model: name.nullable().optional(),
   thinking: name.nullable().optional(),
@@ -55,7 +56,7 @@ export const savedRoleSchema = z.object({
   /** Summaries only: Rename title with AI's longest name, in words (issue keys not counted) and characters. */
   renameWords: z.number().int().min(NAME_WORDS.min).max(NAME_WORDS.max).optional(),
   renameChars: z.number().int().min(NAME_CHARS.min).max(NAME_CHARS.max).optional(),
-});
+}));
 export type SavedRole = z.infer<typeof savedRoleSchema>;
 /** `enable_wait`: Wait for background jobs (shared/wait.ts); absent means on. */
 /** `enable_outside_runs`: Show Progress runs (docs/outside-runs.md); absent means on. */
@@ -63,7 +64,7 @@ export type SavedRole = z.infer<typeof savedRoleSchema>;
 /** `agent_messages_per_hour`: the load threshold (docs/coordination.md section 3); absent means LOAD.agentMessagesPerHour. */
 export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_coordination_tips?: boolean; agent_messages_per_hour?: number };
 /** The load threshold's bounds: whole turns an hour. */
-export const agentMessagesPerHourSchema = z.number().int().min(1).max(200);
+export const agentMessagesPerHourSchema = lazySchema(() => z.number().int().min(1).max(200));
 export const EMPTY_AGENT_SETTINGS: AgentSettingsFile = { version: 1, roles: {} };
 
 /** A role as used: every field filled in. `model: null` is the provider's default (for the Overseer: the newest Opus). */
@@ -197,19 +198,19 @@ const ABSENT = /not installed|turned off|disabled|not found|doesn't have/i;
  */
 export const providerSettling = (p: { available: boolean; reason: string | null }) => !p.available && (p.reason === "Still loading" || (!!p.reason && !ABSENT.test(p.reason)));
 
-export const roleConfigSchema = z.object({
+export const roleConfigSchema = lazySchema(() => z.object({
   role: z.enum(AGENT_ROLES), provider: z.string(), model: z.string().nullable(), thinking: z.string().nullable(), mode: z.string().nullable(), same: z.boolean(),
   dailyCap: z.number().nullable(), maxPromptChars: z.number().nullable(), cadenceMinutes: z.number().nullable(),
   // Optional so an older worker's reply still parses.
   renameWords: z.number().nullable().default(null), renameChars: z.number().nullable().default(null), isDefault: z.boolean(),
-});
-const catalogModelSchema = z.object({ id: z.string(), label: z.string(), isDefault: z.boolean(), description: z.string().optional(), thinking: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })) });
-export const catalogSchema = z.object({
+}));
+const catalogModelSchema = lazySchema(() => z.object({ id: z.string(), label: z.string(), isDefault: z.boolean(), description: z.string().optional(), thinking: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })) }));
+export const catalogSchema = lazySchema(() => z.object({
   providers: z.array(z.object({ id: z.string(), label: z.string(), available: z.boolean(), reason: z.string().nullable(), models: z.array(catalogModelSchema), modes: z.array(z.object({ id: z.string(), label: z.string() })), defaultMode: z.string().nullable(), acp: z.boolean().optional(), base: z.string().optional(), blockedTools: z.union([z.array(z.string()), z.literal("all")]).optional() })),
   error: z.string().nullable(), fetchedAt: z.string().nullable(),
-});
+}));
 /** Settings → Agents: every role as used, which saved entries were invalid, and (when asked) the live catalog. */
-export const agentSettingsViewSchema = z.object({
+export const agentSettingsViewSchema = lazySchema(() => z.object({
   roles: z.array(roleConfigSchema.extend({ summary: z.string() })),
   invalid: z.array(z.enum(AGENT_ROLES)),
   catalog: catalogSchema.nullable(),
@@ -228,7 +229,7 @@ export const agentSettingsViewSchema = z.object({
   outsideRuns: z.object({ plugin: z.string().default("Progress"), enabled: z.boolean(), seen: z.boolean(), unknownFormat: z.string().nullable(), answersUnknown: z.boolean(), ownerQuestionMode: z.enum(["stop", "work-around", "keep-building"]) }).optional(),
   /** Agent-started turns an hour from which the main agent's load speaks (docs/coordination.md section 3); set_agent_setting `agent_messages_per_hour`. */
   agentMessagesPerHour: z.number().optional(),
-});
+}));
 export type AgentSettingsView = z.infer<typeof agentSettingsViewSchema>;
 
 /** Display labels for a role from the catalog, when it has them ("Opus 5.5" instead of "claude-opus-5-5"). */

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BUCKET_LABEL, countWords, githubUsageSchema, leftWords, type GithubUsageView } from "./github-usage";
 import { clockWords, PERIODS, pctWords, tokenWords, usageStatsSchema, type UsagePeriod, type UsageStats } from "./usage-stats";
 import { resourceLevels } from "./resources";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Follow-up activity (docs/usage.md#activity): what Follow-up is doing behind the scenes, on one page. It answers, in
@@ -46,7 +47,7 @@ export const JOB_HOLDS = ["memory", "github", "off"] as const;
 export type JobHold = typeof JOB_HOLDS[number];
 export const HOLD_LABEL: Record<JobHold, string> = { memory: "waits: Paseo memory", github: "waits: GitHub limit", off: "off" };
 
-export const jobRunSchema = z.object({
+export const jobRunSchema = lazySchema(() => z.object({
   id: z.enum(JOB_IDS),
   lastStartedAt: z.number().nullable(), lastOkAt: z.number().nullable(), lastFailedAt: z.number().nullable(),
   /** The last failure, in a few words (server/job-runs.ts failureWords): never data. */
@@ -55,14 +56,14 @@ export const jobRunSchema = z.object({
   heldBy: z.enum(JOB_HOLDS).nullable(),
   /** Runs per hour (`h`: the hour's start), the last 8 days: the counts line for the period. */
   hours: z.array(z.object({ h: z.number(), runs: z.number().int(), failures: z.number().int() })).default([]),
-});
+}));
 export type JobRun = z.infer<typeof jobRunSchema>;
 
 /** One governor level change: background work was held from `from` to `to` (null: still held). */
-export const levelSpanSchema = z.object({ level: z.enum(resourceLevels), from: z.number(), to: z.number().nullable() });
+export const levelSpanSchema = lazySchema(() => z.object({ level: z.enum(resourceLevels), from: z.number(), to: z.number().nullable() }));
 export type LevelSpan = z.infer<typeof levelSpanSchema>;
 
-export const machineSchema = z.object({
+export const machineSchema = lazySchema(() => z.object({
   /** Follow-up's own process: resident memory and CPU over the last minute as a share of one core. */
   rssMb: z.number().nullable(), cpuPct: z.number().nullable(),
   /** Paseo's cgroup memory (share of memory.high) and the host's CPU, from the governor: not Follow-up's. */
@@ -70,14 +71,14 @@ export const machineSchema = z.object({
   level: z.enum(resourceLevels),
   /** Background work held today (ms), and the spans behind it. */
   heldTodayMs: z.number(), spans: z.array(levelSpanSchema),
-});
+}));
 export type Machine = z.infer<typeof machineSchema>;
 
 const TONES = ["ok", "hold", "failing", "starting"] as const;
 export type Tone = typeof TONES[number];
-const tileSchema = z.object({ title: z.string(), line: z.string(), sub: z.string(), tone: z.enum(TONES) });
+const tileSchema = lazySchema(() => z.object({ title: z.string(), line: z.string(), sub: z.string(), tone: z.enum(TONES) }));
 export const ATTENTION_ACTIONS = ["retry", "sources", "settings", "turn-off", "github"] as const;
-export const activityPageSchema = z.object({
+export const activityPageSchema = lazySchema(() => z.object({
   period: z.enum(PERIODS), now: z.number(),
   headline: z.object({ tone: z.enum(TONES), title: z.string(), line: z.string() }),
   tiles: z.object({ now: tileSchema, ai: tileSchema, github: tileSchema, machine: tileSchema }),
@@ -94,7 +95,7 @@ export const activityPageSchema = z.object({
   when: z.object({ bucketMs: z.number(), buckets: z.array(z.object({ from: z.number(), tokens: z.number(), requests: z.number() })), busiest: z.string().nullable() }),
   cost: z.object({ ai: usageStatsSchema, github: githubUsageSchema.nullable(), machine: machineSchema }),
   workspaces: z.number().int(),
-});
+}));
 export type ActivityPage = z.infer<typeof activityPageSchema>;
 export type Attention = ActivityPage["attention"][number];
 export type JobRow = ActivityPage["jobs"][number];

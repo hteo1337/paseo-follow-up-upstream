@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, type Weekday } from "./workweek";
+import { lazySchema } from "./lazy-schema";
 
 export { WEEKDAYS, defaultWorkdays, type Weekday };
 
@@ -27,7 +28,7 @@ export type SinceMode = typeof SINCE_MODES[number];
  * `since`: "read" is the last read before this viewing session, falling back to the last workday's sweep; "workday" is
  * always the last workday's sweep. Both are stored points (a-change-is-against-what-you-last-saw), never a rolling 24 h.
  */
-export const briefSettingsSchema = z.object({
+export const briefSettingsSchema = lazySchema(() => z.object({
   states: z.array(z.enum(QUEUE_STATE_TYPES)).min(1).default([...QUEUE_STATE_TYPES]),
   sweepAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("07:00"),
   timeZone: z.string().min(1).max(64).nullable().default(null),
@@ -36,9 +37,10 @@ export const briefSettingsSchema = z.object({
   /** The brief's windows: chat DMs and mentions over the last N hours; meetings from the start of today for N days. */
   chatHours: z.union([z.literal(24), z.literal(48), z.literal(72)]).default(48),
   calendarDays: z.union([z.literal(1), z.literal(2)]).default(1),
-});
+}));
 export type BriefSettings = z.infer<typeof briefSettingsSchema>;
-export const BRIEF_SETTINGS_DEFAULT: BriefSettings = briefSettingsSchema.parse({});
+/** `briefSettingsSchema.parse({})`, written out so importing builds no schema (invariant 894; a test checks they match). */
+export const BRIEF_SETTINGS_DEFAULT: BriefSettings = { states: ["triage", "backlog", "unstarted", "started"], sweepAt: "07:00", timeZone: null, workdays: null, since: "read", chatHours: 48, calendarDays: 1 };
 
 /** Where "today", "07:00" and "a workday" are. Built once per question by the worker (`clockFor`). */
 export type Clock = { timeZone: string; workdays: readonly Weekday[] };
@@ -65,7 +67,7 @@ export const isWorkday = (now: number, clock: Clock) => clock.workdays.includes(
 // ---------- the snapshot ----------
 
 /** One issue as the snapshot keeps it: what the brief and the ranker read, nothing else. */
-export const queueIssueSchema = z.object({
+export const queueIssueSchema = lazySchema(() => z.object({
   key: z.string().min(1).max(30),
   title: z.string().max(500),
   /** 0 No priority, 1 Urgent … 4 Low (Linear's numbers). */
@@ -85,7 +87,7 @@ export const queueIssueSchema = z.object({
   createdAt: z.string().max(40).nullable().default(null),
   creator: z.string().max(200).nullable().default(null),
   creatorId: z.string().max(100).nullable().default(null),
-});
+}));
 export type QueueIssue = z.infer<typeof queueIssueSchema>;
 
 export function toQueueIssue(i: LinearIssue): QueueIssue {
@@ -94,15 +96,15 @@ export function toQueueIssue(i: LinearIssue): QueueIssue {
 }
 
 /** One sweep: when, whether it read every page (`complete`), and the issues by key. */
-export const sweepSchema = z.object({
+export const sweepSchema = lazySchema(() => z.object({
   at: z.string(),
   complete: z.boolean(),
   pages: z.number().int().min(0),
   issues: z.record(z.string(), queueIssueSchema),
-});
+}));
 export type Sweep = z.infer<typeof sweepSchema>;
 
-const factsSchema = z.object({ priority: z.number().int().min(0).max(4), due: z.string().nullable(), state: z.string().nullable() });
+const factsSchema = lazySchema(() => z.object({ priority: z.number().int().min(0).max(4), due: z.string().nullable(), state: z.string().nullable() }));
 export type Facts = z.infer<typeof factsSchema>;
 /** Why an issue left the queue, from one get_issue after the sweep missed it. */
 export const LEFT_CAUSES = ["done", "canceled", "reassigned", "moved", "gone", "unknown"] as const;
@@ -111,7 +113,7 @@ export const LEFT_CAUSES = ["done", "canceled", "reassigned", "moved", "gone", "
  * One issue's change between two complete sweeps: its facts before (null: it is new) and after (null: it left). The
  * log keeps these for LOG_DAYS so "since Friday" can be answered on a Monday.
  */
-export const logEntrySchema = z.object({
+export const logEntrySchema = lazySchema(() => z.object({
   at: z.string(),
   key: z.string().min(1).max(30),
   title: z.string().max(500),
@@ -120,7 +122,7 @@ export const logEntrySchema = z.object({
   after: factsSchema.nullable(),
   /** For an issue that left: why, and who has it now when it was reassigned. */
   left: z.object({ cause: z.enum(LEFT_CAUSES), state: z.string().max(100).nullable(), to: z.string().max(200).nullable() }).nullable().default(null),
-});
+}));
 export type LogEntry = z.infer<typeof logEntrySchema>;
 
 export const SWEEP_TRIGGERS = ["morning", "open", "manual", "agent", "ranker"] as const;
@@ -128,7 +130,7 @@ export type SweepTrigger = typeof SWEEP_TRIGGERS[number];
 
 /** Dismissed raises kept: one per raised issue, pruned with the log, so this only bounds a corrupt file. */
 export const QUEUE_DISMISSED_MAX = 500;
-export const queueFileSchema = z.object({
+export const queueFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** The last two complete sweeps, newest first; or, before any sweep was complete, the newest partial one alone. */
   sweeps: z.array(sweepSchema).max(2),
@@ -152,7 +154,7 @@ export const queueFileSchema = z.object({
    * a later raise of the same issue comes back. Pruned with the log.
    */
   dismissed: z.array(z.object({ key: z.string().min(1).max(30), at: z.string() })).max(QUEUE_DISMISSED_MAX).default([]),
-});
+}));
 export type QueueFile = z.infer<typeof queueFileSchema>;
 export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, dismissed: [] });
 

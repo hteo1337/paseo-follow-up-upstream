@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Send to Paseo on the pull request (invariant 260, `send-to-paseo-setup-says-what-is-true`): the optional companion
@@ -39,7 +40,7 @@ export const SEND_TO_PASEO_PITCH = "On any pull request in Chrome, see which wor
  */
 export const SEND_STATES = ["absent", "installing", "off", "unpaired", "working", "unknown", "checking"] as const;
 
-export const sendToPaseoViewSchema = z.object({
+export const sendToPaseoViewSchema = lazySchema(() => z.object({
   state: z.enum(SEND_STATES),
   /** Why it is off, or what the last install said when it failed. */
   detail: z.string().max(300).nullable(),
@@ -48,7 +49,7 @@ export const sendToPaseoViewSchema = z.object({
   /** Whether this Paseo can install a plugin for Follow-up (the one-click Install); else the command. */
   canInstall: z.boolean(),
   checkedAt: z.string(),
-});
+}));
 export type SendToPaseoView = z.infer<typeof sendToPaseoViewSchema>;
 
 export type PluginRow = { id: string; enabled?: boolean; status?: string; error?: string | null };

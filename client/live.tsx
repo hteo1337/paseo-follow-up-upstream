@@ -29,12 +29,13 @@ import { settledRemovals, withPendingRemovals } from "../shared/optimistic-remov
 export { acceptWorkspace } from "./live-copies";
 import { z } from "zod";
 import { recallLastKnown, registerLastKnown } from "./last-known";
+import { lazySchema } from "../shared/lazy-schema";
 
 /**
  * The kept list (shared/last-known.ts): the worker's copy at a revision (a-feed-resumes-from-its-revision), or, from a
  * client before it, the entries as drawn. Either draws the first frame; only the first resumes the feed.
  */
-export const keptListSchema = z.union([z.array(listEntrySchema), z.object({ revision: z.number(), entries: z.array(listEntrySchema), stamps: readStampsSchema })]);
+export const keptListSchema = lazySchema(() => z.union([z.array(listEntrySchema), z.object({ revision: z.number(), entries: z.array(listEntrySchema), stamps: readStampsSchema })]));
 export type KeptList = z.infer<typeof keptListSchema>;
 type KeptStamps = z.infer<typeof readStampsSchema>;
 const keptEntries = (kept: KeptList): ListEntry[] => Array.isArray(kept) ? kept : kept.entries;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * What another plugin needs the developer for (`follow.attention-set`, invariant 262
@@ -23,13 +24,13 @@ export const ALERT_ITEMS_MAX = 20;
 export const ALERT_SOURCES_MAX = 32;
 const ACTION_INPUT_BYTES = 4096;
 
-export const pluginIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+export const pluginIdSchema = lazySchema(() => z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/));
 const words = (max: number) => z.string().trim().min(1).max(max);
 
-const actionSchema = z.strictObject({
+const actionSchema = lazySchema(() => z.strictObject({
   label: words(40), plugin: pluginIdSchema, rpc: z.string().trim().min(1).max(120),
   input: z.unknown().optional(),
-}).refine(a => a.input === undefined || jsonBytes(a.input) <= ACTION_INPUT_BYTES, `action.input must be JSON of at most ${ACTION_INPUT_BYTES} bytes`);
+}).refine(a => a.input === undefined || jsonBytes(a.input) <= ACTION_INPUT_BYTES, `action.input must be JSON of at most ${ACTION_INPUT_BYTES} bytes`));
 
 const jsonBytes = (value: unknown): number => {
   try {
@@ -42,7 +43,7 @@ const jsonBytes = (value: unknown): number => {
   } catch { return Infinity; }
 };
 
-export const alertItemSchema = z.strictObject({
+export const alertItemSchema = lazySchema(() => z.strictObject({
   key: words(120),
   workspaceId: z.string().min(1).max(200).optional(),
   agentId: z.string().min(1).max(200).optional(),
@@ -50,20 +51,20 @@ export const alertItemSchema = z.strictObject({
   detail: z.string().trim().max(240).optional(),
   severity: z.enum(["warning", "critical"]),
   action: actionSchema.optional(),
-});
+}));
 
 /** The contract (~/attention-contract.md): fixed; adopters code against it. */
-export const attentionSetInput = z.strictObject({
+export const attentionSetInput = lazySchema(() => z.strictObject({
   source: pluginIdSchema,
   ttlMs: z.number().int().min(ALERT_TTL.min).max(ALERT_TTL.max).optional(),
   items: z.array(alertItemSchema).max(ALERT_ITEMS_MAX),
 }).refine(i => new Set(i.items.map(x => x.key)).size === i.items.length, "Each item's key must be unique within the set.")
-  .refine(i => i.items.every(x => !x.action || x.action.plugin === i.source), "An item's action must call the plugin that sends it (action.plugin equals source).");
+  .refine(i => i.items.every(x => !x.action || x.action.plugin === i.source), "An item's action must call the plugin that sends it (action.plugin equals source)."));
 export type AttentionSetInput = z.infer<typeof attentionSetInput>;
-export const attentionSetOutput = z.object({ accepted: z.number().int(), expiresAt: z.string() });
+export const attentionSetOutput = lazySchema(() => z.object({ accepted: z.number().int(), expiresAt: z.string() }));
 
 /** One item as Follow-up keeps it. `since` is when it first came (a resend keeps it); `failed`, the button's last failure. */
-export const alertSchema = z.object({
+export const alertSchema = lazySchema(() => z.object({
   source: pluginIdSchema, key: z.string().max(120),
   workspaceId: z.string().max(200).nullable(), agentId: z.string().max(200).nullable(),
   title: z.string().max(120), detail: z.string().max(240).nullable(),
@@ -71,7 +72,7 @@ export const alertSchema = z.object({
   action: z.object({ label: z.string().max(40), plugin: pluginIdSchema, rpc: z.string().max(120), input: z.unknown().optional() }).nullable(),
   since: z.string(), expiresAt: z.string(),
   failed: z.object({ at: z.string(), text: z.string().max(300) }).nullable().default(null),
-});
+}));
 export type Alert = z.infer<typeof alertSchema>;
 
 /** An alert's id across sources: `<source>/<key>`. */

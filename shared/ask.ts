@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ReadTool } from "./brief-sources";
 import { argProblem } from "./tool-args";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Ask for unknown sources (docs/morning-brief.md#ask): a server mcpproxy has that no recipe fits can still feed the
@@ -35,21 +36,21 @@ export type AskCall = { tool: string; args: Record<string, unknown> };
 export type AskItem = { title: string; why: string; url: string | null; due: string | null };
 
 /** The planner's reply: the reads it proposes. More than ASK.calls are dropped after validation. */
-export const askPlanReplySchema = z.object({
+export const askPlanReplySchema = lazySchema(() => z.object({
   calls: z.array(z.object({ tool: z.string().min(1).max(160), args: z.record(z.string(), z.unknown()).default({}) })).max(10),
-});
+}));
 /** The summary's reply: items, at most ASK.items kept. */
-export const askItemsReplySchema = z.object({
+export const askItemsReplySchema = lazySchema(() => z.object({
   items: z.array(z.object({
     title: z.string().min(1).max(200),
     why: z.string().max(300).default(""),
     url: z.string().max(600).nullable().optional(),
     due: z.string().max(60).nullable().optional(),
   })).max(20),
-});
+}));
 
-export const askItemSchema = z.object({ title: z.string(), why: z.string(), url: z.string().nullable(), due: z.string().nullable() });
-export const askCallSchema = z.object({ tool: z.string(), args: z.record(z.string(), z.unknown()) });
+export const askItemSchema = lazySchema(() => z.object({ title: z.string(), why: z.string(), url: z.string().nullable(), due: z.string().nullable() }));
+export const askCallSchema = lazySchema(() => z.object({ tool: z.string(), args: z.record(z.string(), z.unknown()) }));
 
 
 /**

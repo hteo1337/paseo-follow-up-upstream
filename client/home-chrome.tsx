@@ -200,11 +200,13 @@ export function QueryField({ theme, value, onChange, placeholder, icon, dense, i
       : !!value && <Pressable accessibilityRole="button" accessibilityLabel={`Clear ${fullPlaceholder(placeholder).toLowerCase()}`} hitSlop={dense ? 14 : 8} onPress={() => { onChange(""); inputRef.current?.focus(); }}>
       <Icon name="X" size={dense ? 16 : 13} color={c.foregroundMuted} />
     </Pressable>}
-    {slashHint && typeof slashHint !== "string" && !value && !focused && !dense && Platform.OS === "web" && <View accessibilityElementsHidden importantForAccessibility="no"
+    {/* field-controls-hold-still (invariant 902): focus hides the chip but keeps its room, so the mic and Add image
+        before it never move; a blur at the start of a press on them (pointerdown) used to slide them out from under it. */}
+    {slashHint && typeof slashHint !== "string" && !value && !dense && Platform.OS === "web" && <View accessibilityElementsHidden importantForAccessibility="no" style={focused ? { opacity: 0 } : undefined}
       ref={node => { (node as unknown as { setAttribute?: (key: string, value: string) => void } | null)?.setAttribute?.("title", slashTitle ?? ""); }}>{slashHint}</View>}
-    {typeof slashHint === "string" && !value && !focused && !dense && Platform.OS === "web" && <Text accessibilityElementsHidden importantForAccessibility="no"
+    {typeof slashHint === "string" && !value && !dense && Platform.OS === "web" && <Text accessibilityElementsHidden importantForAccessibility="no"
       // React Native Web drops title props on Text; keep the existing chip's DOM title current directly.
-      ref={node => { (node as unknown as { setAttribute?: (key: string, value: string) => void } | null)?.setAttribute?.("title", slashTitle ?? ""); }} style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 4, borderRadius: 3, borderWidth: 1, borderColor: c.border, fontVariant: ["tabular-nums"] }}>{slashHint}</Text>}
+      ref={node => { (node as unknown as { setAttribute?: (key: string, value: string) => void } | null)?.setAttribute?.("title", slashTitle ?? ""); }} style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 4, borderRadius: 3, borderWidth: 1, borderColor: c.border, fontVariant: ["tabular-nums"], opacity: focused ? 0 : 1 }}>{slashHint}</Text>}
   </View>;
   if (!short) return field;
   return <Pressable testID="follow-up-field-target" accessible={false} onPress={() => inputRef.current?.focus()} style={{ flex: 1, minWidth: 0, paddingVertical: (44 - box!) / 2 }}>{field}</Pressable>;

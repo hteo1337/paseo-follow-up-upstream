@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Follow-up's GitHub requests (invariant 439, docs/usage.md#github): how many each read path made per bucket, what
@@ -36,13 +37,13 @@ export type GithubPriority = typeof PRIORITIES[number];
 export type Outcome = "ok" | "not-modified" | "failed" | "held";
 
 /** One minute's counts for one (path, bucket, account): `units` is what the bucket was charged (GraphQL points, REST calls). */
-export const minuteRowSchema = z.object({ m: z.number().int(), path: z.enum(GITHUB_PATHS), bucket: z.enum(GITHUB_BUCKETS), account: z.string().max(80), calls: z.number().int(), units: z.number(), failed: z.number().int(), notModified: z.number().int(), held: z.number().int() });
+export const minuteRowSchema = lazySchema(() => z.object({ m: z.number().int(), path: z.enum(GITHUB_PATHS), bucket: z.enum(GITHUB_BUCKETS), account: z.string().max(80), calls: z.number().int(), units: z.number(), failed: z.number().int(), notModified: z.number().int(), held: z.number().int() }));
 export type MinuteRow = z.infer<typeof minuteRowSchema>;
 /** One minute's count of an agent gh command (`gh pr view`). */
-export const commandRowSchema = z.object({ m: z.number().int(), command: z.string().max(40), count: z.number().int() });
+export const commandRowSchema = lazySchema(() => z.object({ m: z.number().int(), command: z.string().max(40), count: z.number().int() }));
 export type CommandRow = z.infer<typeof commandRowSchema>;
 /** A bucket as GitHub last reported it in a response's headers. */
-export const budgetSchema = z.object({ account: z.string().max(80), bucket: z.enum(GITHUB_BUCKETS), limit: z.number(), remaining: z.number(), resetAt: z.number(), at: z.number() });
+export const budgetSchema = lazySchema(() => z.object({ account: z.string().max(80), bucket: z.enum(GITHUB_BUCKETS), limit: z.number(), remaining: z.number(), resetAt: z.number(), at: z.number() }));
 export type GithubBudget = z.infer<typeof budgetSchema>;
 /**
  * Why a bucket's requests wait, from when and until when: GitHub said it is spent (`spent`) or to slow down
@@ -50,10 +51,10 @@ export type GithubBudget = z.infer<typeof budgetSchema>;
  */
 export const HOLD_REASONS = ["spent", "secondary", "reserve", "critical"] as const;
 export type HoldReason = typeof HOLD_REASONS[number];
-export const holdSchema = z.object({ account: z.string().max(80), bucket: z.enum(GITHUB_BUCKETS), since: z.number(), until: z.number(), reason: z.enum(HOLD_REASONS) });
+export const holdSchema = lazySchema(() => z.object({ account: z.string().max(80), bucket: z.enum(GITHUB_BUCKETS), since: z.number(), until: z.number(), reason: z.enum(HOLD_REASONS) }));
 export type GithubHold = z.infer<typeof holdSchema>;
 /** When a path last got an answer and last failed (epoch ms), per bucket. */
-export const pathTimesSchema = z.object({ path: z.enum(GITHUB_PATHS), bucket: z.enum(GITHUB_BUCKETS), lastOkAt: z.number().nullable(), lastFailedAt: z.number().nullable() });
+export const pathTimesSchema = lazySchema(() => z.object({ path: z.enum(GITHUB_PATHS), bucket: z.enum(GITHUB_BUCKETS), lastOkAt: z.number().nullable(), lastFailedAt: z.number().nullable() }));
 export type PathTimes = z.infer<typeof pathTimesSchema>;
 export const HOLD_WORDS: Record<HoldReason, string> = {
   spent: "GitHub's limit is used up",
@@ -80,7 +81,7 @@ export function tierOf(b: Pick<GithubBudget, "limit" | "remaining" | "resetAt"> 
 /** Whether a request of this priority waits for the reset in this tier. */
 export const holds = (tier: Tier, priority: GithubPriority): boolean => tier === "critical" ? priority !== "click" : tier === "reserve" ? priority === "background" : false;
 
-export const githubUsageSchema = z.object({
+export const githubUsageSchema = lazySchema(() => z.object({
   /** Each account's buckets as GitHub last reported them. */
   accounts: z.array(z.object({ account: z.string(), buckets: z.array(z.object({ bucket: z.enum(GITHUB_BUCKETS), limit: z.number(), remaining: z.number(), resetAt: z.number(), tier: z.enum(["normal", "low", "reserve", "critical"]),
     /** What holds this bucket's requests now, or null when they go. */
@@ -96,7 +97,7 @@ export const githubUsageSchema = z.object({
   /** The last 24 hours per bucket, one entry per hour that saw a request (`h`: the hour's start, epoch ms), oldest first. */
   hours: z.array(z.object({ bucket: z.enum(GITHUB_BUCKETS), h: z.number(), calls: z.number().int(), units: z.number(), failed: z.number().int() })),
   since: z.number().nullable(),
-});
+}));
 export type GithubUsageView = z.infer<typeof githubUsageSchema>;
 
 const pct = (share: number) => `${Math.round(share * 100)}%`;

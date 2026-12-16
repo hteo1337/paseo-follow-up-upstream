@@ -2,6 +2,7 @@ import { realPrError } from "./pr-error";
 import { z } from "zod";
 import type { ListPr as Pr } from "./list";
 import { parsePrKey, refOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Who "Add reviewers" asks, per repository, set by the developer in Settings → Pull requests → Reviewer lists or remembered from the
@@ -20,18 +21,18 @@ export const MAX_REVIEWERS = 15;
 /** The default list's name in Settings → Pull requests → Reviewer lists: whole words, as the Repositories fold under it says them (P3-21). */
 export const DEFAULT_LIST = "Default for every repository";
 
-export const reviewerLoginSchema = z.string().trim().max(255).refine(v => USER_LOGIN.test(v) || TEAM_SLUG.test(v) || GITLAB_USER.test(v), "A reviewer is a GitHub login, an org/team slug or a GitLab username.");
-export const reviewerEntrySchema = z.object({ login: reviewerLoginSchema, name: z.string().trim().max(80).nullish().transform(v => v || null) });
+export const reviewerLoginSchema = lazySchema(() => z.string().trim().max(255).refine(v => USER_LOGIN.test(v) || TEAM_SLUG.test(v) || GITLAB_USER.test(v), "A reviewer is a GitHub login, an org/team slug or a GitLab username."));
+export const reviewerEntrySchema = lazySchema(() => z.object({ login: reviewerLoginSchema, name: z.string().trim().max(80).nullish().transform(v => v || null) }));
 export type ReviewerEntry = z.infer<typeof reviewerEntrySchema>;
-export const reviewerListSchema = z.array(reviewerEntrySchema).max(MAX_REVIEWERS);
-export const reviewerConfigSchema = z.object({
+export const reviewerListSchema = lazySchema(() => z.array(reviewerEntrySchema).max(MAX_REVIEWERS));
+export const reviewerConfigSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** Keyed by lower-case owner/repo. An empty list is the same as none: the default applies. */
   repos: z.record(z.string(), reviewerListSchema),
   defaults: reviewerListSchema,
   /** Set once the one-time seed from earlier reviewer requests has run, so it never runs again. */
   migratedAt: z.string().nullable(),
-});
+}));
 export type ReviewerConfig = z.infer<typeof reviewerConfigSchema>;
 export const emptyReviewerConfig = (): ReviewerConfig => ({ version: 1, repos: {}, defaults: [], migratedAt: null });
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ROLE_COST, ROLE_INFO, type AgentRole, type SavedRole } from "./agent-settings";
 import type { FeatureId } from "./features.mjs";
 import { AUTO_TURNS_PER_HOUR, MODEL_CEILING, type UsageRow } from "./usage-record";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Follow-up's own model use (docs/usage.md): the page's model and its words, from the usage
@@ -123,18 +124,18 @@ export type HostPart = { hostId: string; label: string; tokens: number; calls: n
  * Every host Follow-up's usage page covers (invariant 508): counted, or why not (offline, unread, older copy, not yet
  * seen by this host). `seenAt`: when the app last handed this host that host's numbers (an agent's read); null when live.
  */
-export const usageHostSchema = z.object({
+export const usageHostSchema = lazySchema(() => z.object({
   hostId: z.string(), label: z.string(), here: z.boolean(),
   counted: z.boolean(), reason: z.enum(["offline", "unread", "unseen"]).nullable(),
   tokens: z.number(), calls: z.number(), costUsd: z.number().nullable(), seenAt: z.string().nullable(),
   /** For an agent: why this host isn't counted, in plain words ("laptop isn't counted: not read in the last 30 min…"). */
   note: z.string().nullable().optional(),
-});
+}));
 export type UsageHost = z.infer<typeof usageHostSchema>;
 export type Bucket = { from: string; tokens: number; top: Feature | null };
 export type LimitShare = { account: string; windowPct: number; ourPct: number; resetsAt: string | null; ourCostUsd: number; machineCostUsd: number; uncosted: number };
 
-export const usageStatsSchema = z.object({
+export const usageStatsSchema = lazySchema(() => z.object({
   period: z.enum(PERIODS),
   from: z.string(), to: z.string(),
   tokens: z.number(), calls: z.number(), costUsd: z.number().nullable(),
@@ -162,7 +163,7 @@ export const usageStatsSchema = z.object({
   averageDay: z.number().nullable().optional(),
   /** Two hosts or more (the-usage-page-sums-every-host, invariant 508): every host, counted or why not. Absent with one. */
   hosts: z.array(usageHostSchema).optional(),
-});
+}));
 export type UsageStats = z.infer<typeof usageStatsSchema>;
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
@@ -289,7 +290,7 @@ export function limitShare(records: readonly UsageRecord[], now: number, window:
 }
 
 /** Home's meter line: Follow-up's tokens in the current 5-hour window and, with Smart Session's window cost, its part. */
-export const ownWindowSchema = z.object({ tokens: z.number(), calls: z.number(), ourPct: z.number().nullable(), windowPct: z.number().nullable() });
+export const ownWindowSchema = lazySchema(() => z.object({ tokens: z.number(), calls: z.number(), ourPct: z.number().nullable(), windowPct: z.number().nullable() }));
 export type OwnWindow = z.infer<typeof ownWindowSchema>;
 export function ownWindow(records: readonly UsageRecord[], now: number, window: MeterWindow | null, machineWindowCostUsd: number | null): OwnWindow {
   const w = periodRange("window", now, window?.resetsAt ?? null);

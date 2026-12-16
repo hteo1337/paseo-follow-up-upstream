@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Alert } from "./alerts";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Agent actions that install, update, download or start code from outside Follow-up wait for the developer
@@ -50,7 +51,7 @@ export function outsideCode(rpc: string, input: unknown): OutsideCode | null {
 export const APPROVAL_TTL_MS = 24 * 3_600_000;
 export const APPROVALS_MAX = 10;
 
-export const approvalSchema = z.object({
+export const approvalSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
   /** The agent tool and the RPC it runs, with the input it checked at the dry run. */
   tool: z.string().max(80),
@@ -64,11 +65,11 @@ export const approvalSchema = z.object({
   expiresAt: z.string(),
   /** The last Approve's failure, shown on the row; the request stays so the developer can try again or decline. */
   failed: z.string().max(300).nullable().default(null),
-});
+}));
 export type Approval = z.infer<typeof approvalSchema>;
 
-export const approvalActInput = z.strictObject({ id: z.string().min(1).max(80), decision: z.enum(["approve", "decline"]) });
-export const approvalActOutput = z.object({ ok: z.boolean(), gone: z.boolean().optional(), text: z.string() });
+export const approvalActInput = lazySchema(() => z.strictObject({ id: z.string().min(1).max(80), decision: z.enum(["approve", "decline"]) }));
+export const approvalActOutput = lazySchema(() => z.object({ ok: z.boolean(), gone: z.boolean().optional(), text: z.string() }));
 
 const KEY_PREFIX = "approval/";
 /** Follow-up's own source id on the Needs-you rows it shares with other plugins' asks. */

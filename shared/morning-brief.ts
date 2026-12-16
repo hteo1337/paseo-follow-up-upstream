@@ -4,6 +4,7 @@ import { ASK, askCallSchema, askItemSchema } from "./ask";
 import { COMPASS, compassChangeSchema, compassSettingsSchema, emptyCompass, type CompassSettings, type CompassSource, type Place } from "./compass";
 import { sourcesChangeSchema } from "./brief-sources";
 import { mcpEndpointSchema } from "./http-mcp";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Settings → Compass (docs/morning-brief.md#settings, docs/compass.md): the brief's own settings (sweep time, since,
@@ -22,13 +23,13 @@ export type PlanMode = typeof PLAN_MODES[number];
 export const PLAN_CHANNELS_MAX = 5;
 
 /** A chat person or channel: its id when known (from a picker or the import), else its name (searched by name). */
-export const chatRefSchema = z.object({
+export const chatRefSchema = lazySchema(() => z.object({
   id: z.string().trim().regex(/^[A-Z0-9]{6,20}$/).nullable().default(null),
   name: z.string().trim().min(1).max(100),
-});
+}));
 export type ChatRef = z.infer<typeof chatRefSchema>;
 
-export const planSettingsSchema = z.object({
+export const planSettingsSchema = lazySchema(() => z.object({
   /** "auto" (Find it for me, before Compass) reads as "compass". */
   mode: z.preprocess(v => v === "auto" ? "compass" : v, z.enum(PLAN_MODES)).default("compass"),
   /** The pasted link (canonical: no share key), and when it was pasted. */
@@ -45,21 +46,21 @@ export const planSettingsSchema = z.object({
   unmoved: z.array(z.string().max(100)).max(PLAN_CHANNELS_MAX + 1).default([]),
   /** With a pasted link: a plan Compass finds after the paste replaces it. */
   replaceWhenNewer: z.boolean().default(false),
-});
+}));
 export type PlanSettings = z.infer<typeof planSettingsSchema>;
 
 /** A plan link Compass found: which source shared it, where and when, and when Follow-up found it. */
-export const foundPlanSchema = z.object({
+export const foundPlanSchema = lazySchema(() => z.object({
   url: z.string().max(300),
   postedAt: z.string().max(40).nullable(),
   where: z.string().max(100).nullable(),
   foundAt: z.string(),
   /** The Compass source whose message linked it (null: found by Find it for me, before Compass). */
   source: z.string().max(40).nullable().default(null),
-});
+}));
 export type FoundPlan = z.infer<typeof foundPlanSchema>;
 
-export const morningBriefFileSchema = z.object({
+export const morningBriefFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   queue: briefSettingsSchema,
   plan: planSettingsSchema,
@@ -85,7 +86,7 @@ export const morningBriefFileSchema = z.object({
   }).default({ on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }),
   /** Compass (shared/compass.ts): the sources that set the developer's priorities, their reading notes, the glossary. */
   compass: compassSettingsSchema.default(emptyCompass),
-});
+}));
 export type MorningBriefFile = z.infer<typeof morningBriefFileSchema>;
 export const emptyMorningBrief = (): MorningBriefFile => ({
   version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }, compass: emptyCompass(),
@@ -129,7 +130,7 @@ export function recordFound(file: Pick<MorningBriefFile, "found" | "previous">, 
 
 // ---------- changes (the Settings screen and the agent tools send the same shapes) ----------
 
-export const queueChangeSchema = z.strictObject({
+export const queueChangeSchema = lazySchema(() => z.strictObject({
   states: z.array(z.enum(QUEUE_STATE_TYPES)).min(1).max(4).optional(),
   sweepAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour.").optional(),
   timeZone: z.string().min(1).max(64).refine(isZone, "Use an IANA time zone, like Europe/Paris.").nullable().optional(),
@@ -137,7 +138,7 @@ export const queueChangeSchema = z.strictObject({
   since: z.enum(SINCE_MODES).optional(),
   chatHours: briefSettingsSchema.shape.chatHours.removeDefault().optional(),
   calendarDays: briefSettingsSchema.shape.calendarDays.removeDefault().optional(),
-});
+}));
 export type QueueChange = z.infer<typeof queueChangeSchema>;
 export function applyQueueChange(s: BriefSettings, c: QueueChange): BriefSettings {
   const next = { ...s };
@@ -151,8 +152,8 @@ export function applyQueueChange(s: BriefSettings, c: QueueChange): BriefSetting
   return next;
 }
 
-const refInput = z.strictObject({ id: z.string().trim().regex(/^[A-Z0-9]{6,20}$/).nullable().optional(), name: z.string().trim().min(1).max(100) });
-export const planChangeSchema = z.strictObject({
+const refInput = lazySchema(() => z.strictObject({ id: z.string().trim().regex(/^[A-Z0-9]{6,20}$/).nullable().optional(), name: z.string().trim().min(1).max(100) }));
+export const planChangeSchema = lazySchema(() => z.strictObject({
   mode: z.enum(PLAN_MODES).optional(),
   link: z.string().trim().max(2000).nullable().optional(),
   person: refInput.nullable().optional(),
@@ -160,7 +161,7 @@ export const planChangeSchema = z.strictObject({
   replaceWhenNewer: z.boolean().optional(),
   /** Read the plan's sources now (Compass's Read now, for the sources that post the plan). */
   find: z.boolean().optional(),
-});
+}));
 /** Who posts the plan is a Compass source now; a change naming a person or channels is refused with this line. */
 export const PLAN_WHO_MOVED = "Who posts the plan is a Compass source now: give a source the role \"Posts the plan\" (set_compass, or Settings → Compass).";
 export type PlanChange = z.infer<typeof planChangeSchema>;
@@ -171,11 +172,11 @@ export type PlanChange = z.infer<typeof planChangeSchema>;
  * mcpproxy inputs: on/off, Retry, check, an Ask preview) and `queue` (the Linear queue's states and the chat and
  * calendar windows). The brief's own fields (sweep time, since, zone, workdays) stay with `set_brief_settings`.
  */
-export const compassSetSchema = compassChangeSchema.extend({
+export const compassSetSchema = lazySchema(() => compassChangeSchema.extend({
   plan: planChangeSchema.optional(),
   inputs: sourcesChangeSchema.optional(),
   queue: queueChangeSchema.pick({ states: true, chatHours: true, calendarDays: true }).optional(),
-});
+}));
 
 /** The plan settings after a change, or why the change is refused. A pasted link must be a claude.ai artifact. */
 export function applyPlanChange(p: PlanSettings, c: PlanChange, now: number): { ok: true; plan: PlanSettings } | { ok: false; error: string } {
@@ -321,7 +322,7 @@ export type BriefSettingsView = {
   plan: PlanView;
 };
 
-export const briefPlanInputSchema = z.strictObject({ link: z.string().trim().min(1).max(2000).optional() });
+export const briefPlanInputSchema = lazySchema(() => z.strictObject({ link: z.string().trim().min(1).max(2000).optional() }));
 /** `brief_plan` with a link: that link's title, read first (the dry run of `set_brief_plan`). */
 export type PlanPreview = { url: string; title: string | null; items: number } | { url: string | null; error: string };
 

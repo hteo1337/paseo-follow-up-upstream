@@ -1,0 +1,1 @@
+- On a desktop, clicking the mic in Home's "Search, or ask the Assistant" box starts a recording again; the mic no longer slides away from the pointer mid-click.

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { compareVersions, parseVersion } from "./version";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Release notes: CHANGELOG.md parsing and the What's-new selection. Pure, so parsing, "since last seen" and the
@@ -263,18 +264,18 @@ export function deviceSeenFrom({ status, local, stored, hostSeen }: { status: "n
 export const INSTALL_KINDS = ["npm", "git", "directory", "registry", "unknown"] as const;
 export type InstallKind = typeof INSTALL_KINDS[number];
 
-export const releaseNoteSchema = z.object({ version: z.string(), date: z.string().nullable(), items: z.array(z.string()),
+export const releaseNoteSchema = lazySchema(() => z.object({ version: z.string(), date: z.string().nullable(), items: z.array(z.string()),
   blocks: z.array(z.union([
     z.object({ kind: z.enum(["heading", "text", "bullet", "rule"]), text: z.string(),
       runs: z.array(z.object({ text: z.string(), bold: z.literal(true).optional(), url: z.string().optional() })).optional() }),
     z.object({ kind: z.literal("image"), text: z.string(), url: z.string(), aspect: z.number().nullable(), width: z.number().nullable() }),
   ])).optional(),
   /** The version's full list, by area (`FullEntry`): what "See all N changes" opens. */
-  full: z.array(z.object({ area: z.string(), text: z.string() })).optional() });
+  full: z.array(z.object({ area: z.string(), text: z.string() })).optional() }));
 /** `follow.release-notes`: this host's version record and every shipped note. Read once per app session; never polled. */
 /** The display name when the manifest can't be read; the manifest's `name` (paseo-plugin.json) is the source. */
 export const PLUGIN_NAME = "Follow-up";
-export const releaseNotesViewSchema = z.object({
+export const releaseNotesViewSchema = lazySchema(() => z.object({
   version: z.string(),
   /** The plugin's display name from its manifest, for the notes' titles ("Follow-up release notes"). */
   name: z.string().default(PLUGIN_NAME),
@@ -291,7 +292,7 @@ export const releaseNotesViewSchema = z.object({
   notes: z.array(releaseNoteSchema),
   /** The GitHub release pages (`releasesUrl` of package.json's repository), where the full changelogs live; null if none. */
   releases: z.string().nullable().default(null),
-});
+}));
 export type ReleaseNotesView = z.infer<typeof releaseNotesViewSchema>;
 
 /**

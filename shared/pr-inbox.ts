@@ -16,6 +16,7 @@ import { waitingOnWords } from "./pr-ownership";
 import { reviewerConfig, reviewerConfigSchema, type ReviewerConfig } from "./reviewers";
 import { NO_PRESET, lastAskedSchema, presetWords, reviewerPreset, type LastAsked, type ReviewerPreset } from "./reviewer-preset";
 import { filterItems } from "./search";
+import { lazySchema } from "./lazy-schema";
 
 /** The page's name before any read, and in Settings (the feature's own name; the settings index reads static labels). */
 export const PRS_NAME = "Pull requests";
@@ -25,7 +26,7 @@ export type Reviewer = { login: string; name?: string; team?: boolean; bot?: boo
 export type ChecksState = "passed" | "failed" | "running" | "none";
 export type Mergeable = "clean" | "conflicts" | "behind" | "blocked";
 
-export const inboxPrSchema = z.object({
+export const inboxPrSchema = lazySchema(() => z.object({
   repo: z.string(), number: z.number().int(), title: z.string(), url: z.string(),
   author: z.object({ login: z.string(), name: z.string() }),
   state: z.enum(["OPEN", "MERGED"]),
@@ -83,7 +84,7 @@ export const inboxPrSchema = z.object({
   optionalChecks: z.object({ failed: z.array(z.string().max(200)), added: z.array(z.string().max(200)) }).optional(),
   labels: z.array(z.string()).optional(),
   assignees: z.array(z.string()).optional(),
-});
+}));
 export type InboxPr = z.infer<typeof inboxPrSchema>;
 
 export const SECTION_IDS = ["review", "returned", "ready", "noreviewers", "waiting", "author", "drafts", "merging"] as const;
@@ -123,16 +124,16 @@ export type SortKey = typeof SORT_KEYS[number];
 export const SORTS: Record<SortKey, string> = { updated: "Updated", waiting: "Waiting longest", title: "Title", changes: "Changes" };
 
 /** The per-host section settings (`pr-sections.json`): custom sections, and each section's sort, fold and hide. */
-export const customSectionSchema = z.object({ id: z.string().regex(/^[a-z0-9-]{1,24}$/), name: z.string().trim().min(1).max(40), filter: z.string().trim().min(1).max(200) });
-export const sectionPrefSchema = z.object({ sort: z.enum(SORT_KEYS).optional(), folded: z.boolean().optional(), hidden: z.boolean().optional() });
-export const prSectionsSchema = z.object({ custom: z.array(customSectionSchema).max(CUSTOM_MAX), prefs: z.record(z.string(), sectionPrefSchema) });
+export const customSectionSchema = lazySchema(() => z.object({ id: z.string().regex(/^[a-z0-9-]{1,24}$/), name: z.string().trim().min(1).max(40), filter: z.string().trim().min(1).max(200) }));
+export const sectionPrefSchema = lazySchema(() => z.object({ sort: z.enum(SORT_KEYS).optional(), folded: z.boolean().optional(), hidden: z.boolean().optional() }));
+export const prSectionsSchema = lazySchema(() => z.object({ custom: z.array(customSectionSchema).max(CUSTOM_MAX), prefs: z.record(z.string(), sectionPrefSchema) }));
 export type PrSections = z.infer<typeof prSectionsSchema>;
 export type CustomSection = z.infer<typeof customSectionSchema>;
 export type SectionPref = z.infer<typeof sectionPrefSchema>;
 export const EMPTY_SECTIONS: PrSections = { custom: [], prefs: {} };
 
 /** What the page reads (`follow.pr-inbox`): every account's PRs, the developer's logins, read marks, sections and outcomes. */
-export const prInboxViewSchema = z.object({
+export const prInboxViewSchema = lazySchema(() => z.object({
   prs: z.array(inboxPrSchema), logins: z.array(z.string()), seen: z.record(z.string(), z.number()),
   sections: prSectionsSchema, customKeys: z.record(z.string(), z.array(z.string())),
   /** A custom section whose filter GitHub refused: its id → GitHub's words (invariant 375; never an empty card). */
@@ -161,7 +162,7 @@ export const prInboxViewSchema = z.object({
    */
   reviewers: reviewerConfigSchema.optional(),
   lastAsked: lastAskedSchema.optional(),
-});
+}));
 export type PrInboxView = z.infer<typeof prInboxViewSchema>;
 /** Whether the page is offered for a read: only a host with nothing to list says no (unknown is listable). */
 export const pageOffered = (v: Pick<PrInboxView, "listable"> | null | undefined) => v?.listable !== false;
@@ -172,16 +173,16 @@ export const pageOffered = (v: Pick<PrInboxView, "listable"> | null | undefined)
  */
 export const readFailedEmpty = (v: Pick<PrInboxView, "error" | "prs"> | null | undefined) => !!v && !!realPrError(v.error) && v.prs.length === 0;
 /** One comment on a review thread. `author` is the login, `name` the display name when GitHub gives one. */
-export const threadCommentSchema = z.object({ id: z.string(), author: z.string(), name: z.string().optional(), body: z.string(), at: z.number(), url: z.string() });
+export const threadCommentSchema = lazySchema(() => z.object({ id: z.string(), author: z.string(), name: z.string().optional(), body: z.string(), at: z.number(), url: z.string() }));
 /**
  * One review thread as the pane draws it and an agent reads it (pr_detail). `line` is null for a thread on a file or
  * on lines the PR no longer has (`outdated`). `more` counts comments past the ones read (THREAD_COMMENTS).
  */
-export const reviewThreadSchema = z.object({
+export const reviewThreadSchema = lazySchema(() => z.object({
   id: z.string(), path: z.string(), line: z.number().nullable(), resolved: z.boolean(), outdated: z.boolean(),
   canReply: z.boolean(), canResolve: z.boolean(), canUnresolve: z.boolean(),
   comments: z.array(threadCommentSchema), more: z.number(),
-});
+}));
 export type ReviewThread = z.infer<typeof reviewThreadSchema>;
 export type ThreadComment = z.infer<typeof threadCommentSchema>;
 /**
@@ -190,30 +191,30 @@ export type ThreadComment = z.infer<typeof threadCommentSchema>;
  */
 export const FILE_CHANGES = ["added", "modified", "removed", "renamed", "copied", "changed"] as const;
 /** One changed file as the pane lists it and an agent reads it (pr_detail): its path, what changed and its +/−. */
-export const prFileSchema = z.object({ path: z.string(), change: z.enum(FILE_CHANGES), additions: z.number(), deletions: z.number() });
+export const prFileSchema = lazySchema(() => z.object({ path: z.string(), change: z.enum(FILE_CHANGES), additions: z.number(), deletions: z.number() }));
 export type PrFile = z.infer<typeof prFileSchema>;
 /** One check run or status on the PR's head, as the pane's View all lists it (invariant 376). */
 export const CHECK_STATES = ["failed", "running", "passed", "skipped"] as const;
-export const prCheckSchema = z.object({ name: z.string(), state: z.enum(CHECK_STATES), url: z.string().nullable() });
+export const prCheckSchema = lazySchema(() => z.object({ name: z.string(), state: z.enum(CHECK_STATES), url: z.string().nullable() }));
 export type PrCheck = z.infer<typeof prCheckSchema>;
 /**
  * An issue the PR is about (invariant 376): a GitHub issue it closes, a Linear key in its branch, or an issue its
  * workspace has linked (shared/linked.ts `prIssueLinks`). `url` null: nothing says where it lives, so it isn't a link.
  */
-export const prIssueSchema = z.object({ kind: z.enum(["issue", "linear"]), key: z.string(), title: z.string().nullable(), url: z.string().nullable(), status: z.string().nullable(), tone: z.enum(["done", "active", "todo", "cancelled"]).nullable() });
+export const prIssueSchema = lazySchema(() => z.object({ kind: z.enum(["issue", "linear"]), key: z.string(), title: z.string().nullable(), url: z.string().nullable(), status: z.string().nullable(), tone: z.enum(["done", "active", "todo", "cancelled"]).nullable() }));
 export type PrIssue = z.infer<typeof prIssueSchema>;
-export const prPersonSchema = z.object({ login: z.string(), name: z.string().optional() });
+export const prPersonSchema = lazySchema(() => z.object({ login: z.string(), name: z.string().optional() }));
 /**
  * A review someone sent on the PR, with words (a bare approval says nothing to read): the pane's Conversation shows its
  * body, and Follow-up draws its own sections back (boxes on images, quotes that jump to their place; invariant 386).
  */
 export const REVIEW_STATES = ["approved", "changes_requested", "commented", "dismissed"] as const;
-export const submittedReviewSchema = z.object({ id: z.string(), author: z.string(), name: z.string().optional(), state: z.enum(REVIEW_STATES), body: z.string(), at: z.number(), url: z.string() });
+export const submittedReviewSchema = lazySchema(() => z.object({ id: z.string(), author: z.string(), name: z.string().optional(), state: z.enum(REVIEW_STATES), body: z.string(), at: z.number(), url: z.string() }));
 export type SubmittedReview = z.infer<typeof submittedReviewSchema>;
 /** Sent reviews the pane's read carries (the newest), and the longest body kept of each. */
 export const REVIEWS_PAGE = 20;
 export const REVIEW_BODY_MAX = 20_000;
-export const prDetailSchema = z.object({
+export const prDetailSchema = lazySchema(() => z.object({
   key: z.string(), body: z.string(), images: z.record(z.string(), z.string()),
   // Invariant 376 (`pr-facts-ride-the-pane-read`): assignees, the issues it closes and every check on its head ride the
   // pane's one request; `linked` adds the branch's Linear keys and the workspace's linked issues from linked.json.
@@ -236,7 +237,7 @@ export const prDetailSchema = z.object({
   // Invariant 807: the logins that row was built with, so the pane drawn before the list (no list logins yet) builds
   // the row the list will (your review, your PR), and nothing in the pane's head changes when the list lands.
   logins: z.array(z.string()).optional(),
-});
+}));
 export type PrDetail = z.infer<typeof prDetailSchema>;
 /** The pane's line over a kept read while GitHub's limit holds (invariant 438). */
 export function limitLine(until: number, at: (ms: number) => string = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })): string { return `GitHub limit reached, updates again at ${at(until)}`; }
@@ -246,11 +247,11 @@ export const THREAD_COMMENTS = 30;
 /** Changed files per read (GitHub's REST files page is the same 100, so one page of patches covers one page of files). */
 export const FILES_PAGE = 100;
 /** One file's patch, read when it opens (`follow.pr-patch`). `patch` is null when GitHub gives none (binary, too large). */
-export const prPatchSchema = z.object({ key: z.string(), path: z.string(), patch: z.string().nullable(), why: z.string().nullable(),
+export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: z.string(), patch: z.string().nullable(), why: z.string().nullable(),
   // Invariant 434: the worker's highlighting, one entry per drawn line (`patchLines`): its runs (`k6_1f4`, the kinds
   // in shared/highlight.ts) and its changed range (`start,length`, else ""). Absent: an older worker, or a language
   // Follow-up doesn't read; the client draws the line plain.
-  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional() });
+  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional() }));
 export type PrPatch = z.infer<typeof prPatchSchema>;
 /** Lines of a patch the pane draws; the rest is a line saying how many, with the file on GitHub. */
 export const PATCH_LINES = 400;
@@ -259,10 +260,10 @@ export const REPLY_MAX = 10_000;
 export const THREAD_ACTIONS = ["reply", "resolve", "unresolve"] as const;
 export type ThreadAction = typeof THREAD_ACTIONS[number];
 /** What a thread action would do (`follow.pr-thread-plan`, pr_reply's and pr_resolve's dry run). */
-export const threadPlanSchema = z.object({
+export const threadPlanSchema = lazySchema(() => z.object({
   key: z.string(), thread: z.string(), where: z.string(), action: z.enum(THREAD_ACTIONS), resolved: z.boolean(),
   last: z.object({ author: z.string(), text: z.string() }).nullable(), body: z.string().optional(), refused: z.string().nullable(),
-});
+}));
 export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 
 /** What an action on a row is doing or did (drawn on the row; rows keep their place: keepInPlace). */

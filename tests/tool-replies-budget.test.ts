@@ -9,6 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as contracts from "../shared/contracts";
 import { workspaceSchema, type State, type Workspace } from "../shared/model";
+import { unwrapLazySchema } from "../shared/lazy-schema";
 import { TOOL_BUDGET } from "../shared/paged";
 import { agentView } from "../shared/history";
 import { actionTools, compact, lookupTools, overseerTools, tools } from "../server/mcp.mjs";
@@ -26,8 +27,9 @@ type Contract = { name: string; output: unknown };
 const RPCS = new Map<string, Contract>((Object.values(contracts) as unknown[]).filter((x): x is Contract => !!x && typeof x === "object" && typeof (x as Contract).name === "string" && "output" in (x as object)).map(c => [c.name, c]));
 
 /** The schemas of a workspace's growing lists: a contract whose output reaches one of them embeds workspace data. */
-const LISTS = new Set<unknown>((["prs", "obligations", "questions", "batches", "prActions"] as const).flatMap(k => { const s = workspaceSchema.shape[k] as any; return [s, s.element, s.unwrap?.(), s.unwrap?.().element]; }).filter(Boolean));
+const LISTS = new Set<unknown>((["prs", "obligations", "questions", "batches", "prActions"] as const).flatMap(k => { const s = workspaceSchema.shape[k] as any; return [s, s.element, s.unwrap?.(), s.unwrap?.().element].map(unwrapLazySchema); }).filter(Boolean));
 function embedsWorkspace(schema: any, seen = new Set<unknown>()): boolean {
+  schema = unwrapLazySchema(schema); // a lazySchema stand-in and the schema it built are the same schema (invariant 894)
   if (!schema || typeof schema !== "object" || seen.has(schema)) return false;
   seen.add(schema);
   if (LISTS.has(schema)) return true;

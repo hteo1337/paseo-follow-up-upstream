@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prKeyOf } from "./forge";
 import { MAX_REVIEWERS, RECENT_MAX, askedFrom, reviewerLabel, repoKey, resolveReviewers, sameLogin, withoutAuthor, type ReviewerConfig, type ReviewerEntry } from "./reviewers";
 import type { InboxPr } from "./pr-inbox";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Whom one click on Add reviewers asks on the Pull requests page (invariant 395, `add-reviewers-is-one-click-everywhere`).
@@ -17,7 +18,7 @@ import type { InboxPr } from "./pr-inbox";
 export type PresetFrom = "repo" | "default" | "recent";
 export type ReviewerPreset = { reviewers: ReviewerEntry[]; from: PresetFrom; /** The PR they were asked on (recent). */ key?: string };
 /** Follow-up's record of the last request per repository (lower-case owner/name): who, when (ms) and on which PR. */
-export const lastAskedSchema = z.record(z.string(), z.object({ logins: z.array(z.string()).max(MAX_REVIEWERS), at: z.number(), key: z.string().optional() }));
+export const lastAskedSchema = lazySchema(() => z.record(z.string(), z.object({ logins: z.array(z.string()).max(MAX_REVIEWERS), at: z.number(), key: z.string().optional() })));
 export type LastAsked = z.infer<typeof lastAskedSchema>;
 
 export { RECENT_MAX };

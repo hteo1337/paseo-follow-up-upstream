@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { forgeOf, gitlabParts } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * People's pictures (invariant 393, `every-person-draws-one-face`, docs/prs.md#faces). Every place that draws a
@@ -34,7 +35,7 @@ export function parseAvatarKey(key: string): { host: string; login: string } | n
   return HOST.test(host) && LOGIN.test(login) ? { host, login } : null;
 }
 
-export const avatarKeySchema = z.string().max(400).refine(k => parseAvatarKey(k) !== null, "Not an avatar key (host/login).");
+export const avatarKeySchema = lazySchema(() => z.string().max(400).refine(k => parseAvatarKey(k) !== null, "Not an avatar key (host/login)."));
 
 /**
  * The client's one loader: every face on screen asks it for its key, and it reads what isn't known yet in batches of

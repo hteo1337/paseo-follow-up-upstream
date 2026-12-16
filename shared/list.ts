@@ -2,6 +2,7 @@ import { z } from "zod";
 import { batchSchema, deploymentSchema, obligationSchema, prObjectSchema, snapshotSchema, workspaceSchema, type Workspace } from "./model";
 import { isOpen, questionSchema } from "./questions";
 import { boundHistory } from "./history";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * What follow.list and the workspaces feed carry: each followed workspace as the list views draw it (Home, the pill,
@@ -32,29 +33,29 @@ const WORKSPACE_DETAIL = { inventory: true, excludedStacks: true, nextMessage: t
  * Optional in the list type, so a list view that reads one must handle a merged PR without it.
  */
 const OPEN_ONLY = { head: true, draft: true, graphiteMergeStatus: true, conflict: true, reviewDecision: true, changesRequested: true, mine: true, reviewers: true, mergeWhenReady: true, threads: true, failedChecks: true, otherFailedChecks: true, checksPending: true, checksRunning: true, mergeStateStatus: true, inMergeQueue: true } as const;
-export const listSnapshotSchema = snapshotSchema.omit(SNAPSHOT_DETAIL).partial(OPEN_ONLY).extend({
+export const listSnapshotSchema = lazySchema(() => snapshotSchema.omit(SNAPSHOT_DETAIL).partial(OPEN_ONLY).extend({
   // Read stamps travel apart from the entry (splitReadStamps, read-stamps-never-count): optional on the wire, filled
   // back in by the client store before any reader sees the entry.
   observedAt: snapshotSchema.shape.observedAt.optional(),
   deployment: deploymentSchema.omit(DEPLOYMENT_DETAIL).extend({ observedAt: deploymentSchema.shape.observedAt.optional() }).nullable().optional(),
   // Defaulted in the stored schema; a merged PR's list form leaves them out, so parsing mustn't put them back.
   graphiteMergeStatus: z.string().nullable().optional(), mergeWhenReady: z.enum(["on", "off", "unknown"]).optional(),
-});
-export const listPrSchema = prObjectSchema.omit(PR_DETAIL).extend({ snapshot: listSnapshotSchema.nullable() });
-export const listBatchSchema = batchSchema.omit(BATCH_DETAIL).extend({});
+}));
+export const listPrSchema = lazySchema(() => prObjectSchema.omit(PR_DETAIL).extend({ snapshot: listSnapshotSchema.nullable() }));
+export const listBatchSchema = lazySchema(() => batchSchema.omit(BATCH_DETAIL).extend({}));
 // An open question keeps its background and links: Needs you shows it inline (client/questions.tsx QuestionBody).
-export const listQuestionSchema = questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional() });
-export const listWorkspaceSchema = workspaceSchema.omit(WORKSPACE_DETAIL).extend({
+export const listQuestionSchema = lazySchema(() => questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional() }));
+export const listWorkspaceSchema = lazySchema(() => workspaceSchema.omit(WORKSPACE_DETAIL).extend({
   // A task's evidence goes out only while it's blocked: the list line reads "Blocked · waits for Q1" from it (shared/task-status.ts blockedLine).
   prs: z.array(listPrSchema), obligations: z.array(obligationSchema.omit(OBLIGATION_DETAIL).extend({ evidence: obligationSchema.shape.evidence.optional() })), batches: z.array(listBatchSchema),
   questions: z.array(listQuestionSchema).default([]),
-});
+}));
 /** An archived workspace, only for search ("Archived" at the bottom of results): its name and its PRs' numbers, titles and stacks. */
-export const archivedListWorkspaceSchema = z.object({
+export const archivedListWorkspaceSchema = lazySchema(() => z.object({
   id: workspaceSchema.shape.id, title: workspaceSchema.shape.title, updatedAt: z.string(), archived: z.literal(true), enable_tracking: z.boolean(),
   prs: z.array(z.object({ key: z.string(), number: z.number(), stack: z.string(), snapshot: z.object({ title: z.string() }).nullable() })),
-});
-export const listEntrySchema = z.union([listWorkspaceSchema, archivedListWorkspaceSchema]);
+}));
+export const listEntrySchema = lazySchema(() => z.union([listWorkspaceSchema, archivedListWorkspaceSchema]));
 
 export type ListWorkspace = z.infer<typeof listWorkspaceSchema>;
 export type ArchivedListWorkspace = z.infer<typeof archivedListWorkspaceSchema>;
@@ -100,7 +101,7 @@ export type ListQuestion = ListWorkspace["questions"][number];
  * sends has none, and the stamps ride beside it (`reads`), stamps-only at most once per READS_PUSH_MS. The client
  * store puts them back (withReadStamps), so readers (deployState's freshness, Home's "GitHub" source line) keep them.
  */
-export const readStampsSchema = z.record(z.string(), z.record(z.string(), z.union([z.tuple([z.string()]), z.tuple([z.string(), z.string()])])));
+export const readStampsSchema = lazySchema(() => z.record(z.string(), z.record(z.string(), z.union([z.tuple([z.string()]), z.tuple([z.string(), z.string()])]))));
 export type ReadStamps = Record<string, [observed: string, deployment?: string]>;
 /** How often a feed sends stamps that changed while nothing else did: inside DEPLOY_FRESH_MS (2 min) with a tick to spare. */
 export const READS_PUSH_MS = 60_000;
@@ -189,12 +190,12 @@ export function provisionalWorkspace(entry: ListWorkspace): Workspace {
  * applies it only when the revision it holds that entry at is in the range, and otherwise reads the list whole once
  * (client/live.tsx). The result is exactly the entry a whole push would carry (tests/feed-patches.test.ts).
  */
-const itemsPatchSchema = z.object({ set: z.array(z.record(z.string(), z.unknown())).optional(), drop: z.array(z.string()).optional(), order: z.array(z.string()).optional() });
-export const entryPatchSchema = z.object({
+const itemsPatchSchema = lazySchema(() => z.object({ set: z.array(z.record(z.string(), z.unknown())).optional(), drop: z.array(z.string()).optional(), order: z.array(z.string()).optional() }));
+export const entryPatchSchema = lazySchema(() => z.object({
   id: z.string(), from: z.number(), to: z.number(),
   set: z.record(z.string(), z.unknown()).optional(), unset: z.array(z.string()).optional(),
   items: z.record(z.string(), itemsPatchSchema).optional(),
-});
+}));
 export type EntryPatch = z.infer<typeof entryPatchSchema>;
 type Body = Omit<EntryPatch, "id" | "from" | "to">;
 

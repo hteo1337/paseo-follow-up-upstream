@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HOME_GROUPS, type HomeModel, type Workstream } from "./home";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * a-phone-open-draws-the-last-sidebar (invariant 873): what the sidebar view drew, kept for the next open. Not its
@@ -19,10 +20,10 @@ export type KeptSidebar = { version: string; model: Omit<HomeModel, "byKey" | "p
  * a version the shape is the one this code wrote, so the check guards damage: every row needs the fields a row draws
  * and a tap reads (`key`, `title`, `group`, ids), the rest passes through as written.
  */
-const rowSchema = z.object({
+const rowSchema = lazySchema(() => z.object({
   key: z.string().min(1), agentId: z.string().nullable(), workspaceId: z.string().nullable(), title: z.string(),
   group: z.enum(HOME_GROUPS), icon: z.string(), tone: z.string(), line: z.string().optional(), badges: z.array(z.unknown()),
-}).passthrough();
+}).passthrough());
 export const keptSidebarSchema = (version: string) => z.object({
   version: z.literal(version),
   model: z.object({

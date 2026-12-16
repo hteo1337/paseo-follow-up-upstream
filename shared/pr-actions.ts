@@ -3,15 +3,16 @@ import { z } from "zod";
 import { idSchema, textSchema } from "./model";
 import type { ListPr as Pr, ListSnapshot as Snapshot, ListWorkspace as Workspace } from "./list";
 import { findPr, forgeOf, githubRepoSchema, prRef, sameRepo } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
-export const prActionKind = z.enum(["merge", "enable_mwr", "disable_mwr"]);
-export const actionPrSchema = z.object({ key: idSchema, repo: z.string(), number: z.number(), title: z.string(), head: z.string(), parent: idSchema.nullable(), base: z.string(), trunk: z.string(), blockers: z.array(z.string()) });
+export const prActionKind = lazySchema(() => z.enum(["merge", "enable_mwr", "disable_mwr"]));
+export const actionPrSchema = lazySchema(() => z.object({ key: idSchema, repo: z.string(), number: z.number(), title: z.string(), head: z.string(), parent: idSchema.nullable(), base: z.string(), trunk: z.string(), blockers: z.array(z.string()) }));
 /** `via` and `method` (GitHub mode; GitLab passes a method only when the repository has one saved): who merges, and with which merge method, so the confirmation can say so. */
-export const actionPlanSchema = z.object({ id: idSchema, workspaceId: idSchema, target: idSchema, kind: prActionKind, expiresAt: z.string(), prs: z.array(actionPrSchema), blockers: z.array(z.string()), via: z.enum(["graphite", "github", "gitlab"]).optional(), method: z.enum(["squash", "merge", "rebase"]).optional(), mergeQueue: z.boolean().optional() });
+export const actionPlanSchema = lazySchema(() => z.object({ id: idSchema, workspaceId: idSchema, target: idSchema, kind: prActionKind, expiresAt: z.string(), prs: z.array(actionPrSchema), blockers: z.array(z.string()), via: z.enum(["graphite", "github", "gitlab"]).optional(), method: z.enum(["squash", "merge", "rebase"]).optional(), mergeQueue: z.boolean().optional() }));
 export type ActionPlan = z.infer<typeof actionPlanSchema>;
 export type PrActionKind = z.infer<typeof prActionKind>;
 
-export const browserPrSchema = z.object({ repo: githubRepoSchema(), number: z.number().int().positive(), head: z.string().min(1), state: z.enum(["OPEN", "MERGED", "CLOSED"]), mergeWhenReady: z.boolean(), merging: z.boolean() });
+export const browserPrSchema = lazySchema(() => z.object({ repo: githubRepoSchema(), number: z.number().int().positive(), head: z.string().min(1), state: z.enum(["OPEN", "MERGED", "CLOSED"]), mergeWhenReady: z.boolean(), merging: z.boolean() }));
 export type BrowserPr = z.infer<typeof browserPrSchema>;
 /**
  * The most PRs one browser exchange command (and its result) carries: a DoS bound on the untrusted browser side, which
@@ -34,19 +35,19 @@ export function prRefs(refs: readonly string[], shown = 8): string {
   const head = refs.slice(0, shown).join(", ");
   return refs.length > shown ? `${head} +${refs.length - shown} more` : head;
 }
-export const browserCommandSchema = z.object({ id: idSchema, nonce: idSchema, expiresAt: z.string(), op: z.enum(["read", "enable_mwr", "disable_mwr"]), repo: githubRepoSchema(), prs: z.array(z.object({ number: z.number().int().positive(), head: z.string(), trunk: z.string() })).min(1).max(BROWSER_BATCH) });
+export const browserCommandSchema = lazySchema(() => z.object({ id: idSchema, nonce: idSchema, expiresAt: z.string(), op: z.enum(["read", "enable_mwr", "disable_mwr"]), repo: githubRepoSchema(), prs: z.array(z.object({ number: z.number().int().positive(), head: z.string(), trunk: z.string() })).min(1).max(BROWSER_BATCH) }));
 export type BrowserCommand = z.infer<typeof browserCommandSchema>;
-export const browserResultSchema = z.object({ id: idSchema, nonce: idSchema, outcome: z.enum(["completed", "failed", "uncertain"]), prs: z.array(browserPrSchema).max(BROWSER_BATCH).default([]), applied: z.array(z.number().int().positive()).max(BROWSER_BATCH).default([]), error: z.string().max(500).default("") });
+export const browserResultSchema = lazySchema(() => z.object({ id: idSchema, nonce: idSchema, outcome: z.enum(["completed", "failed", "uncertain"]), prs: z.array(browserPrSchema).max(BROWSER_BATCH).default([]), applied: z.array(z.number().int().positive()).max(BROWSER_BATCH).default([]), error: z.string().max(500).default("") }));
 export type BrowserResult = z.infer<typeof browserResultSchema>;
-export const browserExchangeSchema = z.object({ clientId: idSchema, ready: z.boolean(), acceptJobs: z.boolean().default(true), results: z.array(browserResultSchema).max(10).default([]), repositories: z.array(browserPrSchema.shape.repo).max(100).default([]) });
-export const browserStatusSchema = z.object({ ready: z.boolean(), reason: z.string().nullable() });
+export const browserExchangeSchema = lazySchema(() => z.object({ clientId: idSchema, ready: z.boolean(), acceptJobs: z.boolean().default(true), results: z.array(browserResultSchema).max(10).default([]), repositories: z.array(browserPrSchema.shape.repo).max(100).default([]) }));
+export const browserStatusSchema = lazySchema(() => z.object({ ready: z.boolean(), reason: z.string().nullable() }));
 /**
  * `merge`, on a submitted merge only: how far it got. "merged" (GitHub merged every PR), "queued" (the merge queue took
  * the bottom PR), "requested" (Graphite took the request; its result comes later). Absent: nothing claims a merge.
  */
-export const mergeStageSchema = z.enum(["merged", "queued", "requested"]);
+export const mergeStageSchema = lazySchema(() => z.enum(["merged", "queued", "requested"]));
 export type MergeStage = z.infer<typeof mergeStageSchema>;
-export const actionResultSchema = z.object({ state: z.enum(["submitted", "failed", "uncertain"]), result: textSchema, merge: mergeStageSchema.optional() });
+export const actionResultSchema = lazySchema(() => z.object({ state: z.enum(["submitted", "failed", "uncertain"]), result: textSchema, merge: mergeStageSchema.optional() }));
 
 /**
  * For every PR at once: the lowest unmerged PR under it (its downstack, the PRs one click would merge with it) that

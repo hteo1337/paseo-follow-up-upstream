@@ -14,9 +14,10 @@ import { notedHost, recallLastKnown, registerLastKnown } from "./last-known";
 import { countedAlerts } from "../shared/source-setup";
 import { workspaceBusy } from "../shared/agent-load";
 import { useText } from "./i18n";
+import { lazySchema } from "../shared/lazy-schema";
 
 /** What a kept Paseo row must have to draw; the rest is the row as it was kept (shared/home.ts PaseoWorkspaceLite). */
-const keptLite = z.array(z.object({ id: z.string(), name: z.string() }).passthrough());
+const keptLite = lazySchema(() => z.array(z.object({ id: z.string(), name: z.string() }).passthrough()));
 
 type Descriptor = { id: string; projectId?: string | null; name?: string | null; title?: string | null; projectDisplayName?: string | null; projectCustomName?: string | null; activityAt?: string | null; archivingAt?: string | null;
   workspaceKind?: ArchiveFacts["kind"]; status?: string | null; diffStat?: { additions: number; deletions: number } | null;

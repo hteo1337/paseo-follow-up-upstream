@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ROLE_INFO, guardedProvider as isGuarded, needsGuard, providerName, providerSettling as unsettled, type AgentRole } from "./agent-settings";
 import { GITHUB_ADDS, GITHUB_CLI_URL, GITHUB_LOGIN_COMMAND } from "./github-setup";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Getting started (1.4.0-beta.10). A first-run setup that takes a fresh install from "what is this?" to a configured
@@ -27,7 +28,7 @@ export type OnboardingStep = typeof ONBOARDING_STEPS[number];
 export const LEGACY_STEPS = ["setup", "checks", "defaults", "shipping", "reviewers", "updates", "helpers", "tour"] as const;
 const readStep = (v: unknown) => typeof v === "string" && (LEGACY_STEPS as readonly string[]).includes(v) ? "connect" : v;
 /** A step as saved or asked for: an older step name means the one step. */
-export const stepSchema = z.preprocess(readStep, z.enum(ONBOARDING_STEPS));
+export const stepSchema = lazySchema(() => z.preprocess(readStep, z.enum(ONBOARDING_STEPS)));
 export const isStep = (v: unknown): v is OnboardingStep => typeof v === "string" && (ONBOARDING_STEPS as readonly string[]).includes(v);
 
 /**
@@ -45,7 +46,7 @@ export type InstallKind = typeof INSTALL_KINDS[number];
 export const ONBOARDING_STATUSES = ["new", "active", "done", "skipped", "idle"] as const;
 export type OnboardingStatus = typeof ONBOARDING_STATUSES[number];
 
-export const onboardingFileSchema = z.object({
+export const onboardingFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   install: z.enum(INSTALL_KINDS),
   status: z.enum(ONBOARDING_STATUSES),
@@ -74,11 +75,11 @@ export const onboardingFileSchema = z.object({
   reopenedFrom: z.enum(["done", "skipped"]).nullable().default(null),
   /** The one-time repair ran (or wasn't needed): never again on this host. */
   repaired: z.boolean().default(false),
-});
+}));
 export type OnboardingFile = z.infer<typeof onboardingFileSchema>;
 
 /** What the client sees. `show` is the flow in place of Home; `offer` is the existing-install line. */
-export const onboardingViewSchema = z.object({
+export const onboardingViewSchema = lazySchema(() => z.object({
   install: z.enum(INSTALL_KINDS),
   status: z.enum(ONBOARDING_STATUSES),
   step: stepSchema,
@@ -90,7 +91,7 @@ export const onboardingViewSchema = z.object({
   closed: z.boolean().default(false),
   /** A finished or skipped setup reopened by Set up again: Close puts it back as it was, with no Finish setup line. */
   reopened: z.boolean().default(false),
-});
+}));
 export type OnboardingView = z.infer<typeof onboardingViewSchema>;
 
 /** Files that only exist once Follow-up has run on this host. Any one of them means an existing install. */
@@ -184,16 +185,16 @@ export function repairReopened(file: OnboardingFile): OnboardingFile | null {
 
 export const CHECK_STATES = ["ok", "warn", "fail", "pending", "off"] as const;
 export type CheckState = typeof CHECK_STATES[number];
-export const checkSchema = z.object({
+export const checkSchema = lazySchema(() => z.object({
   id: z.string(),
   label: z.string(),
   state: z.enum(CHECK_STATES),
   detail: z.string(),
   /** How to fix it: a sentence, an optional command to copy, an optional Settings category to open. */
   fix: z.object({ text: z.string(), command: z.string().nullable(), settings: z.string().nullable(), url: z.string().nullable().optional() }).nullable(),
-});
+}));
 export type Check = z.infer<typeof checkSchema>;
-export const checksSchema = z.object({ checks: z.array(checkSchema), checkedAt: z.string() });
+export const checksSchema = lazySchema(() => z.object({ checks: z.array(checkSchema), checkedAt: z.string() }));
 export type Checks = z.infer<typeof checksSchema>;
 const fix = (text: string, command: string | null = null, settings: string | null = null, url: string | null = null) => ({ text, command, settings, ...(url ? { url } : {}) });
 

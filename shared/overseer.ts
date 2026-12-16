@@ -11,6 +11,7 @@ import type { ListWorkspace as Workspace } from "./list";
 import type { Priority } from "./priorities";
 import { githubRefsIn, prRef } from "./forge";
 import { keysFromBranch, linearKeyMatches, linearKeysIn } from "./about";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The Overseer (1.4.0-beta.0): one long-lived agent the developer talks to about the work and the other agents.
@@ -33,7 +34,7 @@ export const FORWARD_PREFIX = "From the developer via the Assistant:";
 export const FORWARD_PREFIXES = [FORWARD_PREFIX, "From the developer via Overseer:", "From Tom via Overseer:"] as const;
 export const isForwarded = (text: string) => FORWARD_PREFIXES.some(p => text.trimStart().startsWith(p));
 
-export const overseerStateSchema = z.object({
+export const overseerStateSchema = lazySchema(() => z.object({
   version: z.literal(1),
   agentId: z.string().nullable(),
   workspaceId: z.string().nullable(),
@@ -47,7 +48,7 @@ export const overseerStateSchema = z.object({
    * Opus); a different key offers a restart. Older states have none and count as the default.
    */
   agent: z.object({ key: z.string(), provider: z.string(), model: z.string(), thinking: z.string().nullable(), mode: z.string().nullable() }).nullable().optional(),
-});
+}));
 export type OverseerState = z.infer<typeof overseerStateSchema>;
 export const EMPTY_OVERSEER: OverseerState = { version: 1, agentId: null, workspaceId: null, startedAt: null, generation: 0, error: null };
 

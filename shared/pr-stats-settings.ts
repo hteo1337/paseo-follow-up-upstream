@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PERIODS } from "./pr-stats";
 import { GITHUB_REPO, githubRepoSchema } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * PR statistics' settings (`stats.json`, docs/pr-stats.md): which repositories are on, per repository its window,
@@ -13,22 +14,22 @@ export const STATS_TEAM_MAX = 200;
 export const STATS_IGNORE_MAX = 100;
 /** A week's days in a working-hours schedule. */
 export const SCHEDULE_DAYS_MAX = 7;
-export const statsRepoName = z.string().trim().pipe(githubRepoSchema());
-const login = z.string().trim().min(1).max(100).regex(/^[\w.[\]-]+$/, "A GitHub login");
+export const statsRepoName = lazySchema(() => z.string().trim().pipe(githubRepoSchema()));
+const login = lazySchema(() => z.string().trim().min(1).max(100).regex(/^[\w.[\]-]+$/, "A GitHub login"));
 /** An ignore pattern: a login, `*` matching anything (`renovate*`). */
-const pattern = z.string().trim().min(1).max(100).regex(/^[\w.[\]*-]+$/, "A login, with * as a wildcard");
-export const statsTeamSchema = z.discriminatedUnion("kind", [
+const pattern = lazySchema(() => z.string().trim().min(1).max(100).regex(/^[\w.[\]*-]+$/, "A login, with * as a wildcard"));
+export const statsTeamSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("everyone") }),
   z.object({ kind: z.literal("people"), logins: z.array(login).min(1).max(STATS_TEAM_MAX) }),
   /** A GitHub team, `org/slug`; read once a day. A token that can't read it shows everyone, and says so. */
   z.object({ kind: z.literal("github"), team: z.string().trim().regex(GITHUB_REPO, "Use org/team-slug.") }),
-]);
+]));
 export type StatsTeam = z.infer<typeof statsTeamSchema>;
-const scheduleSchema = z.object({ days: z.array(z.number().int().min(0).max(6)).min(1).max(SCHEDULE_DAYS_MAX), from: z.number().int().min(0).max(1439), to: z.number().int().min(1).max(1440) }).refine(s => s.to > s.from, "Hours end after they start.");
-const at = z.number().int().nonnegative();
+const scheduleSchema = lazySchema(() => z.object({ days: z.array(z.number().int().min(0).max(6)).min(1).max(SCHEDULE_DAYS_MAX), from: z.number().int().min(0).max(1439), to: z.number().int().min(1).max(1440) }).refine(s => s.to > s.from, "Hours end after they start."));
+const at = lazySchema(() => z.number().int().nonnegative());
 
 /** What the last sync left, kept here so Settings and `pr_stats_settings` never load a repository's records. */
-export const statsStatusSchema = z.object({
+export const statsStatusSchema = lazySchema(() => z.object({
   records: z.number().int().nonnegative(),
   coveredTo: at.nullable(), backfillDone: z.boolean(),
   lastSyncAt: at.nullable(), lastCost: z.number().nonnegative(),
@@ -37,10 +38,10 @@ export const statsStatusSchema = z.object({
   cappedTo: at.nullable(),
   /** The GitHub team filter's members as last read, or why they couldn't be. */
   teamMembers: z.object({ team: z.string(), logins: z.array(login).max(STATS_TEAM_MAX).nullable(), error: z.string().nullable(), at }).nullable().optional(),
-}).strict();
+}).strict());
 export type StatsStatus = z.infer<typeof statsStatusSchema>;
 
-export const statsRepoSettingsSchema = z.object({
+export const statsRepoSettingsSchema = lazySchema(() => z.object({
   /** On: synced and shown. Off with data kept: "Paused · data up to <date>". Deleting removes the entry. */
   enable_stats: z.boolean(),
   windowDays: z.union([z.literal(30), z.literal(90), z.literal(180)]).default(90),
@@ -50,10 +51,10 @@ export const statsRepoSettingsSchema = z.object({
   /** The estimate shown when it was turned on: PRs changed in the window and the points reading them costs. */
   estimate: z.object({ prs: z.number().int().nonnegative(), points: z.number().int().nonnegative(), at }).nullable().default(null),
   status: statsStatusSchema.nullable().default(null),
-}).strict();
+}).strict());
 export type StatsRepoSettings = z.infer<typeof statsRepoSettingsSchema>;
 
-export const statsSettingsSchema = z.object({
+export const statsSettingsSchema = lazySchema(() => z.object({
   repos: z.record(statsRepoName, statsRepoSettingsSchema).default({}),
   /** The share of GitHub's hourly limit stats may spend in any rolling hour (D3: 5 %). */
   slice: z.number().min(0.01).max(0.1).default(0.05),
@@ -67,12 +68,12 @@ export const statsSettingsSchema = z.object({
   weekStart: z.union([z.literal(0), z.literal(1)]).nullable().default(null),
   /** D5: stacked PRs start their clocks when their parent was reached. */
   enable_stack_aware: z.boolean().default(true),
-}).strict();
+}).strict());
 export type StatsSettings = z.infer<typeof statsSettingsSchema>;
 export const emptyStatsSettings = (): StatsSettings => statsSettingsSchema.parse({});
 
 /** `set_pr_stats` and Settings' writes. Per repository: `enable` (true needs a confirmed plan's estimate shown first), `delete` with `enable: false`, `windowDays`, `team`, `ignore`; host-wide: `slice`, `clock`, `hours`, `timeZone`, `weekStart`, `enable_stack_aware`. */
-export const setPrStatsInputSchema = z.object({
+export const setPrStatsInputSchema = lazySchema(() => z.object({
   repo: statsRepoName.optional(),
   enable: z.boolean().optional(),
   delete: z.boolean().optional(),
@@ -86,11 +87,11 @@ export const setPrStatsInputSchema = z.object({
   timeZone: z.string().min(1).max(64).nullable().optional(),
   weekStart: z.union([z.literal(0), z.literal(1)]).nullable().optional(),
   enable_stack_aware: z.boolean().optional(),
-}).strict();
+}).strict());
 export type SetPrStatsInput = z.infer<typeof setPrStatsInputSchema>;
 
 /** The opt-in sheet's numbers: PRs changed in the window (`search(issueCount)`, 1 point) and what reading them costs. */
-export const statsEstimateSchema = z.object({
+export const statsEstimateSchema = lazySchema(() => z.object({
   repo: z.string(),
   prs: z.number().int().nonnegative().nullable(),
   /** ~1 point per page of 25, plus review follow-ups. */
@@ -107,16 +108,16 @@ export const statsEstimateSchema = z.object({
   wait: z.object({ reason: z.enum(["governor", "budget", "slice", "busy"]), until: z.number().nullable() }).nullable().default(null),
   /** The account can't read the repository (not found or no access): the only answer that refuses Turn on. */
   unreadable: z.boolean().default(false),
-});
+}));
 export type StatsEstimate = z.infer<typeof statsEstimateSchema>;
 
-export const statsRepoRowSchema = z.object({
+export const statsRepoRowSchema = lazySchema(() => z.object({
   repo: z.string(),
   /** off: never on (or deleted); on; paused: off with data kept. */
   state: z.enum(["off", "on", "paused"]),
   settings: statsRepoSettingsSchema.nullable(),
-});
-export const statsSettingsViewSchema = z.object({
+}));
+export const statsSettingsViewSchema = lazySchema(() => z.object({
   settings: statsSettingsSchema,
   /** Every repository Follow-up knows (tracked PRs, project remotes, settings) and every one with stats. */
   repos: z.array(statsRepoRowSchema),
@@ -126,10 +127,10 @@ export const statsSettingsViewSchema = z.object({
   hours: scheduleSchema,
   weekStart: z.union([z.literal(0), z.literal(1)]),
   estimate: statsEstimateSchema.nullable(),
-});
+}));
 export type StatsSettingsView = z.infer<typeof statsSettingsViewSchema>;
 
-export const prStatsInputSchema = z.object({
+export const prStatsInputSchema = lazySchema(() => z.object({
   repo: statsRepoName.optional(),
   period: z.enum(PERIODS as [string, ...string[]]).optional(),
   /** One person's drill-down. */
@@ -137,10 +138,10 @@ export const prStatsInputSchema = z.object({
   clock: z.enum(["calendar", "working"]).optional(),
   /** One incremental sync now, still through the gate. */
   fresh: z.boolean().optional(),
-}).strict();
-const summary = z.object({ n: z.number().int(), median: z.number().nullable(), p75: z.number().nullable() });
-const person = z.object({ login: z.string(), opened: z.number().int(), openedStacks: z.number().int(), merged: z.number().int(), wait: summary, reviews: z.number().int(), reviewStacks: z.number().int(), turnaround: summary });
-export const prStatsOutputSchema = z.object({
+}).strict());
+const summary = lazySchema(() => z.object({ n: z.number().int(), median: z.number().nullable(), p75: z.number().nullable() }));
+const person = lazySchema(() => z.object({ login: z.string(), opened: z.number().int(), openedStacks: z.number().int(), merged: z.number().int(), wait: summary, reviews: z.number().int(), reviewStacks: z.number().int(), turnaround: summary }));
+export const prStatsOutputSchema = lazySchema(() => z.object({
   repo: z.string().nullable(),
   /** Repositories with stats (on or paused), for the repo picker. */
   repos: z.array(z.object({ repo: z.string(), state: z.enum(["on", "paused"]) })),
@@ -167,7 +168,7 @@ export const prStatsOutputSchema = z.object({
   teamNotice: z.string().nullable(),
   /** No repository on, or none named: what to do. */
   empty: z.string().nullable(),
-});
+}));
 export type PrStatsOutput = z.infer<typeof prStatsOutputSchema>;
 
 // ── Words (Settings, the opt-in sheet, pr_stats_settings) ──────────────────────────────────────────────────────────

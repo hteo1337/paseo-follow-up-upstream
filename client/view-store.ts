@@ -4,6 +4,7 @@ import * as sdk from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { useKeptDevice } from "./last-known-device";
 import { isViewKey, localViewStorage, setDeviceBackend, setViewStatus, subscribeView, viewChanged, viewSnapshot, type KeyValue } from "../shared/settings-nav";
+import { lazySchema } from "../shared/lazy-schema";
 
 /**
  * The device settings document `follow-up-view` (Paseo 0.16, `scope: "device"`): view state only, keyed by the same
@@ -12,7 +13,7 @@ import { isViewKey, localViewStorage, setDeviceBackend, setViewStatus, subscribe
  * survives reopening the app. On 0.15, `defineSettings({ scope: "device" })` throws and nothing here runs: view state
  * stays in localStorage or memory, as before.
  */
-export const VIEW_SCHEMA = z.object({ migrated: z.boolean().default(false), entries: z.record(z.string(), z.string()).default({}) });
+export const VIEW_SCHEMA = lazySchema(() => z.object({ migrated: z.boolean().default(false), entries: z.record(z.string(), z.string()).default({}) }));
 export type ViewValues = z.output<typeof VIEW_SCHEMA>;
 
 type Define = (definition: { id: string; scope: "device"; version: number; schema: typeof VIEW_SCHEMA }) => unknown;

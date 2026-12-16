@@ -13,6 +13,7 @@ import type { SinceLine } from "./brief-since";
 import type { Workstream } from "./home";
 import type { NobodyNeed } from "./nobody";
 import type { BriefRead, Evidence } from "./source-display";
+import { lazySchema } from "./lazy-schema";
 
 /** Where a line goes when tapped: a Home row, an issue (Dispatch, Start…), or a link. */
 export type MessageOpen = { kind: "row"; key: string } | { kind: "issue"; key: string; url: string | null } | { kind: "url"; url: string };
@@ -268,7 +269,7 @@ export type AskCandidate = { id: string; where: string; who: string | null; text
 export const ASK_CANDIDATES_MAX = 40;
 /** The model's reply holds at most this many asks (more than the message shows, ACTIONS_MAX); never grows with a workspace. */
 export const ASK_REPLY_MAX = 20;
-export const askReplySchema = z.object({ asks: z.array(z.object({ id: z.string().max(20), title: z.string().max(200), quote: z.string().max(600) })).max(ASK_REPLY_MAX) });
+export const askReplySchema = lazySchema(() => z.object({ asks: z.array(z.object({ id: z.string().max(20), title: z.string().max(200), quote: z.string().max(600) })).max(ASK_REPLY_MAX) }));
 export type AskReply = z.infer<typeof askReplySchema>;
 export const ASK_SYSTEM = "You pick, from messages the developer received, the ones that ask the developer to do something. Reply with the JSON object only: no prose, no code fence. Quote only words that are in the message, exactly.";
 
@@ -329,7 +330,7 @@ export function cardLine(m: Pick<DailyMessage, "since" | "tasks" | "actions" | "
 /** The chat card Follow-up appends to the Overseer's chat once a day (timeline kind `daily-message`). */
 export const DAY_CARD_KIND = "daily-message";
 export const DAY_CARD_VERSION = 1;
-export const dayCardSchema = z.object({ day: z.string(), title: z.string(), line: z.string() });
+export const dayCardSchema = lazySchema(() => z.object({ day: z.string(), title: z.string(), line: z.string() }));
 export type DayCard = z.infer<typeof dayCardSchema>;
 export const dayCard = (m: DailyMessage, timeZone: string): DayCard => ({ day: m.day, title: m.title, line: cardLine(m, timeZone) });
 

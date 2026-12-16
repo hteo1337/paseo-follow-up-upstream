@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { filterKeeps, filterOn } from "./filters";
 import { GROUP_TITLE, HOME_GROUPS, groupLines, homeCounts, type HomeCounts, type HomeGroup, type HomeGroupId, type HomeModel, type PaseoWorkspaceLite, type Workstream } from "./home";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * How Home's list and the sidebar view arrange their rows: one model for both, saved in Settings → Display
@@ -73,7 +74,7 @@ const DETAIL_SHORT: Record<ShowItem, string> = { branch: "Branch", project: "Pro
 export const detailsValue = (on: readonly ShowItem[]): string =>
   on.length === SHOW_ITEMS.length ? "All" : on.length ? on.map(k => DETAIL_SHORT[k]).join(", ") : "None";
 
-export const homeViewSchema = z.object({
+export const homeViewSchema = lazySchema(() => z.object({
   grouping: z.enum(GROUPINGS).default("status"),
   title: z.enum(TITLE_SOURCES).default("title"),
   show: z.object(Object.fromEntries(SHOW_ITEMS.map(k => [k, z.boolean().default(DEFAULT_SHOW[k])])) as Record<ShowItem, z.ZodDefault<z.ZodBoolean>>).default(DEFAULT_SHOW),
@@ -85,9 +86,10 @@ export const homeViewSchema = z.object({
   labels: z.array(z.string().min(1).max(100)).max(100).default([]),
   /** Background workspaces (ones an agent or plugin started in the background) are hidden unless on, as in Paseo. */
   show_background: z.boolean().default(false),
-});
+}));
 export type HomeView = z.infer<typeof homeViewSchema>;
-export const DEFAULT_HOME_VIEW: HomeView = homeViewSchema.parse({});
+/** `homeViewSchema.parse({})`, written out so importing builds no schema (invariant 894; a test checks they match). */
+export const DEFAULT_HOME_VIEW: HomeView = { grouping: "status", title: "title", show: { branch: false, project: false, pr: true, labels: true, time: true }, hosts: [], projects: [], labels: [], show_background: false };
 export const parseHomeView = (v: unknown): HomeView => { const r = homeViewSchema.safeParse(v ?? {}); return r.success ? r.data : DEFAULT_HOME_VIEW; };
 /**
  * A filter is narrowing the list (the options button's dot, the line above the list, search's "past your filters").

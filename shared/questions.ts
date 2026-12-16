@@ -6,6 +6,7 @@ import { REF_SOURCE } from "./forge";
 import { z } from "zod";
 import { deliveryReceiptSchema, deliveryStatus } from "./queue";
 import { defineSettings } from "@getpaseo/plugin";
+import { lazySchema } from "./lazy-schema";
 
 export const QUESTION_MODES = ["stop", "work-around", "keep-building"] as const;
 export type QuestionMode = (typeof QUESTION_MODES)[number];
@@ -16,7 +17,7 @@ export const questionPreferences = defineSettings({
   id: "questions",
   scope: "host",
   version: 1,
-  schema: z.object({ mode: z.enum(QUESTION_MODES).default(DEFAULT_QUESTION_MODE) }),
+  schema: lazySchema(() => z.object({ mode: z.enum(QUESTION_MODES).default(DEFAULT_QUESTION_MODE) })),
 });
 
 const HOLD = "Build no option before the answer, not even your recommendation. Keep working on everything the question doesn't affect. If nothing else is left, end your turn and say in chat which question you're waiting on.";
@@ -47,13 +48,13 @@ export function questionState(q: Pick<Question, "mode" | "big" | "recommend">): 
   return q.mode === "keep-building" && !q.big && q.recommend ? "building" : "waiting";
 }
 
-const text = z.string().trim().min(1);
-const httpUrl = z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link");
-export const questionOptionSchema = z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional() });
+const text = lazySchema(() => z.string().trim().min(1));
+const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
+export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
-export const questionLinkSchema = z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
-  .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id");
-export const answerSchema = z.object({
+export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
+  .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
+export const answerSchema = lazySchema(() => z.object({
   choice: z.string().trim().max(200),
   words: z.string().trim().max(2000).optional(),
   at: z.string(),
@@ -77,7 +78,7 @@ export const answerSchema = z.object({
     /** Paseo 0.17.2+: what Paseo did with the send (shared/queue.ts deliveryReceipt). Absent on older hosts. */
     receipt: deliveryReceiptSchema.nullable().optional(),
   }),
-});
+}));
 /**
  * a-question-title-reads-as-a-title: a question's title starts with a capital wherever it is shown ("fail with
  * card_declined retry" read as a fragment on every card, 2026-11-29 polish audit P2-5). Applied when a question is
@@ -85,7 +86,7 @@ export const answerSchema = z.object({
  */
 export const questionTitle = (title: string) => { const t = title.trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
 
-export const questionSchema = z.object({
+export const questionSchema = lazySchema(() => z.object({
   /** Follow-up's own are "Q<n>"; "Progress Q1" is an outside run's ask drawn as a question (shared/outside-run.ts), never stored here. */
   id: z.string().regex(/^(?:Progress )?Q\d+$/),
   title: text.max(120).overwrite(questionTitle),
@@ -120,7 +121,7 @@ export const questionSchema = z.object({
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
    */
   outside: z.object({ plugin: z.enum(["Progress"]), ownId: z.string(), answeredThere: z.object({ state: z.enum(["queued", "held", "sent"]) }).nullable(), comeback: z.boolean() }).optional(),
-});
+}));
 export type Question = z.infer<typeof questionSchema>;
 export type Answer = z.infer<typeof answerSchema>;
 

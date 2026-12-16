@@ -3,6 +3,7 @@ import { finishedTask } from "./finished";
 import { obligationSchema, prObjectSchema, idSchema, textSchema, type Obligation, type State, type Workspace } from "./model";
 import { workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
 import { specSchema } from "./spec";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * A workspace's Follow-up state as it leaves one host and arrives on another (`follow.workspace-export`,
@@ -21,10 +22,10 @@ import { specSchema } from "./spec";
  * dropped from where it is optional; the main agent must be in the map, or the import refuses.
  */
 export const WORKSPACE_BUNDLE_VERSION = 1;
-const MODE = z.enum(["move", "copy"]);
+const MODE = lazySchema(() => z.enum(["move", "copy"]));
 export type TransferMode = z.infer<typeof MODE>;
-const exportedPrSchema = prObjectSchema.omit({ snapshot: true, error: true });
-export const workspaceBundleSchema = z.object({
+const exportedPrSchema = lazySchema(() => prObjectSchema.omit({ snapshot: true, error: true }));
+export const workspaceBundleSchema = lazySchema(() => z.object({
   version: z.literal(WORKSPACE_BUNDLE_VERSION),
   mode: MODE,
   workspace: z.object({
@@ -37,7 +38,7 @@ export const workspaceBundleSchema = z.object({
   prs: z.array(exportedPrSchema),
   spec: specSchema.nullable(),
   links: workspaceLinksSchema.pick({ items: true, excluded: true }),
-});
+}));
 export type WorkspaceBundle = z.infer<typeof workspaceBundleSchema>;
 /** A bundle from another host: a version this Follow-up doesn't read is refused in words, never half-applied. */
 export function parseBundle(raw: unknown): WorkspaceBundle {

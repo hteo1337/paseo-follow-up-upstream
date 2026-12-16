@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The usage record (invariant 203, follow-up-model-use-is-bounded): one row per model call Follow-up causes, in
@@ -11,8 +12,8 @@ export type UsageTrigger = typeof USAGE_TRIGGERS[number];
 /** Work nobody asked for this moment: held by the hourly ceiling. A click (open, developer) or an agent's call never is. */
 export const isBackground = (t: UsageTrigger) => t === "background" || t === "schedule";
 
-const tokens = z.number().int().nonnegative().nullable();
-export const usageRowSchema = z.object({
+const tokens = lazySchema(() => z.number().int().nonnegative().nullable());
+export const usageRowSchema = lazySchema(() => z.object({
   v: z.literal(1),
   /** When the call started (ISO). */
   at: z.string(),
@@ -43,7 +44,7 @@ export const usageRowSchema = z.object({
   validationReason: z.string().max(80).optional(),
   /** Tool calls the job guard refused, "Tool.action" names only. */
   refused: z.array(z.string().max(80)).max(20).optional(),
-});
+}));
 export type UsageRow = z.infer<typeof usageRowSchema>;
 
 /**

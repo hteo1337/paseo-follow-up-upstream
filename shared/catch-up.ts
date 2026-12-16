@@ -8,6 +8,7 @@ import type { InboxRow } from "./inbox";
 import { workspaceNeeds, type NeedItem } from "./attention";
 import type { ListWorkspace as Workspace } from "./list";
 import { repairBriefPrs } from "./brief";
+import { lazySchema } from "./lazy-schema";
 
 export type CardKind = "permission" | "question" | "item" | "brief" | "finished" | "answer";
 /**
@@ -387,8 +388,8 @@ export const CONTEXT_ASKS = [
 export const CONTEXT_ANSWER_MAX = 4000;
 export const CONTEXT_VIA = ["more", "field", "slash", "tool", "chat"] as const;
 export type ContextVia = typeof CONTEXT_VIA[number];
-const iso = z.string().max(40);
-export const contextRequestSchema = z.object({
+const iso = lazySchema(() => z.string().max(40));
+export const contextRequestSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
   workspaceId: z.string().nullable(),
   /** The card's agent (the one that asked); the request's own recipient is `askedOf`. */
@@ -428,11 +429,11 @@ export const contextRequestSchema = z.object({
   done: z.object({ at: iso, by: z.string().max(120) }).nullable().default(null),
   /** Make a task: the obligation it became, owned by the agent that answered. */
   task: z.object({ id: z.string().max(80), at: iso, by: z.string().max(120) }).nullable().default(null),
-});
+}));
 export type ContextRequest = z.infer<typeof contextRequestSchema>;
 /** `context.json`. v1 (no `version`) had card-bound asks only; it is migrated on load (`migrateContext`). */
 export const CONTEXT_VERSION = 2 as const;
-export const contextFileSchema = z.object({ version: z.literal(CONTEXT_VERSION).optional(), requests: z.array(contextRequestSchema) });
+export const contextFileSchema = lazySchema(() => z.object({ version: z.literal(CONTEXT_VERSION).optional(), requests: z.array(contextRequestSchema) }));
 export type ContextFile = z.infer<typeof contextFileSchema>;
 
 /** Questions are kept this long (Your questions' history), and at most this many per workspace (Q172 E=a). */

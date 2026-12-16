@@ -3,6 +3,7 @@ import { hostsSeenSchema } from "./hosts-seen";
 import { z } from "zod";
 import { compareVersions, type Channel } from "./version";
 import { INSTALL_KINDS, releaseNoteSchema as noteSchema, type InstallKind } from "./changelog";
+import { lazySchema } from "./lazy-schema";
 export type { InstallKind } from "./changelog";
 
 /**
@@ -20,7 +21,7 @@ export const MODE_HINT: Record<UpdateMode, string> = {
   off: "No checks on its own. You can still check and install from here.",
 };
 export const MODE_SHORT: Record<UpdateMode, string> = { auto: "installs automatically", notify: "tells you", off: "updates off" };
-export const updatePhaseSchema = z.discriminatedUnion("kind", [
+export const updatePhaseSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("current") }),
   z.object({ kind: z.literal("checking") }),
   z.object({ kind: z.literal("available"), version: z.string(), publishedAt: z.string().nullable() }),
@@ -34,13 +35,13 @@ export const updatePhaseSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("install-failed"), version: z.string(), reason: z.string(), at: z.number() }),
   /** The version's provenance didn't check out: never installed automatically. */
   z.object({ kind: z.literal("untrusted"), version: z.string(), reason: z.string() }),
-]);
+]));
 export type UpdatePhase = z.infer<typeof updatePhaseSchema>;
 
-export const historyEntrySchema = z.object({ at: z.number(), from: z.string(), to: z.string(), result: z.enum(["updated", "rolled-back", "failed", "skipped"]), reason: z.string().nullable() });
+export const historyEntrySchema = lazySchema(() => z.object({ at: z.number(), from: z.string(), to: z.string(), result: z.enum(["updated", "rolled-back", "failed", "skipped"]), reason: z.string().nullable() }));
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 
-export const updatesViewSchema = z.object({
+export const updatesViewSchema = lazySchema(() => z.object({
   version: z.string(),
   installKind: z.enum(INSTALL_KINDS),
   mode: z.enum(UPDATE_MODES),
@@ -65,10 +66,10 @@ export const updatesViewSchema = z.object({
   move: moveViewSchema.nullable().optional(),
   /** What the app last saw of every host's Follow-up (invariant 493); absent or null with one host. */
   hosts: hostsSeenSchema.nullable().optional(),
-});
+}));
 export type UpdatesView = z.infer<typeof updatesViewSchema>;
 
-export const setUpdatesInputSchema = z.strictObject({ mode: z.enum(UPDATE_MODES).optional(), channel: z.enum(["stable", "beta"]).optional(), enable_whats_new: z.boolean().optional() });
+export const setUpdatesInputSchema = lazySchema(() => z.strictObject({ mode: z.enum(UPDATE_MODES).optional(), channel: z.enum(["stable", "beta"]).optional(), enable_whats_new: z.boolean().optional() }));
 export type UpdatesChange = z.infer<typeof setUpdatesInputSchema>;
 /** Settings → General's What's new switch: its label and the hint for each state. */
 export const WHATS_NEW_LABEL = "Show What's new after updates";

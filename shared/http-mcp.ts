@@ -1,15 +1,16 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The MCP endpoint setting (server/http-mcp.ts): one Streamable HTTP MCP endpoint Follow-up reads its sources from,
  * tried before every other host. `keyFile` is a path to a file holding the key, never the key itself; `header` is
  * the header the key goes in (`Authorization` sends `Bearer <key>`, any other header the key as it is).
  */
-export const mcpEndpointSchema = z.strictObject({
+export const mcpEndpointSchema = lazySchema(() => z.strictObject({
   url: z.string().trim().min(1).max(500),
   keyFile: z.string().trim().min(1).max(500),
   header: z.string().trim().min(1).max(64).default("Authorization"),
-});
+}));
 export type McpEndpoint = z.infer<typeof mcpEndpointSchema>;
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);

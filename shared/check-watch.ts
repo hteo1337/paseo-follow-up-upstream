@@ -2,6 +2,7 @@ import { realPrError } from "./pr-error";
 import { z } from "zod";
 import { SCALE } from "./scale";
 import { numberOfKey, parsePrRef as forgePrRef, repoOfKey, fullRefOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Wait for checks (docs/wait-for-checks.md): an agent asks Follow-up to tell it when a PR's checks finish, ends its
@@ -34,7 +35,7 @@ export const WATCH_CANCELLED_SETTLE_MS = 3 * 60_000;
 /** At most this many open watches per agent: a watch per PR of the biggest stack fits (pr-scale-lists-batch-not-throw); this only stops a runaway loop. */
 export const WATCHES_PER_AGENT = SCALE.perWorkspace;
 
-export const checkWatchSchema = z.object({
+export const checkWatchSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(200),
   agentId: z.string().min(1).max(200),
   workspaceId: z.string().min(1).max(200),
@@ -47,9 +48,9 @@ export const checkWatchSchema = z.object({
   answering: z.boolean().default(false),
   /** A head on which checks were seen running: they finished on that head, so "all passed" needs no settle wait. */
   runningHead: z.string().nullable().default(null),
-});
+}));
 export type CheckWatch = z.infer<typeof checkWatchSchema>;
-export const checkWatchFileSchema = z.object({ version: z.literal(1), watches: z.array(checkWatchSchema).default([]) });
+export const checkWatchFileSchema = lazySchema(() => z.object({ version: z.literal(1), watches: z.array(checkWatchSchema).default([]) }));
 
 export type WatchedPr = {
   key: string; repo: string; number: number; error: string | null;
