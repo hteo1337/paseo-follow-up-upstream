@@ -8803,7 +8803,9 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
       if (await fold.count() && await fold.first().getAttribute("aria-expanded") === "false") await fold.first().click();
       return vis(v.getByLabel(/^Reply to /));
     };
-    await run("reply-box", sized(async (page, size) => await reply(await tab(page, size)), [{ ...PANEL, open: async page => await reply(await panel(page)) },
+    // No panel frame: the side panel beside its own agent's chat draws Chat without a reply box (the chat's composer is
+    // right there), so there is nothing to dictate into.
+    await run("reply-box", sized(async (page, size) => await reply(await tab(page, size)), [
       { ...DB_KEYBOARD, open: async page => await reply(await tab(page, PHONE)) }]));
   }
 
@@ -8819,7 +8821,12 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
   // ---- more-context's seed: More context's ask, on a question card (the panel, Home's pane). ----
   if (only.includes("more-context")) {
     const lone = pick("ny-lone");
-    const ask = async page => { await vis(page.getByRole("button", { name: "More context on Q1" })).click(); return vis(page.getByLabel("What do you want to know?")); };
+    // At 2560 Home's pane drops the first click on More context (reported); a second click opens it, so press again.
+    const ask = async page => {
+      const f = vis(page.getByLabel("What do you want to know?"));
+      for (let i = 0; i < 2 && !await f.isVisible(); i++) { await vis(page.getByRole("button", { name: "More context on Q1" })).click(); await f.waitFor({ timeout: 3000 }).catch(() => undefined); }
+      return f;
+    };
     // Home on a phone doesn't open the sheet in this harness (moreContextShots), so the phone frame is the panel narrowed.
     const home = async (page, size) => {
       if (size.width < 768) { await openChat(page, lone.title, lone.prompt); await page.getByRole("button", { name: "Follow-up", exact: true }).last().click(); await page.setViewportSize(size); await vis(page.getByText("Missing keys")).waitFor(); return ask(page); }
