@@ -1,4 +1,5 @@
 import { textNow } from "./client/i18n";
+import { afterFirstPaint } from "./shared/first-paint";
 import { setOpenActivity } from "./client/activity-link";
 import { featureOnNow, followFeature } from "./client/features";
 import { LEGACY_SETTINGS_SCREEN } from "./shared/legacy";
@@ -33,8 +34,8 @@ import { setOpenUsage } from "./client/agents";
 import { StatsPage, type StatsParams, type StatsRepoLink } from "./client/pr-stats";
 import { MODE } from "./shared/catch-up";
 import { FollowPanel } from "./client/panel";
-import { createPaseoWorkspaces, useHomeModel } from "./client/home-data";
-import { waitingFor } from "./shared/home";
+import { createPaseoWorkspaces, useHomeModel, HostWorkspaces, type PaseoWorkspaces } from "./client/home-data";
+import { waitingFor, waitingForPr } from "./shared/home";
 import { createHomeExtras } from "./client/home-view";
 import { setContextSource } from "./client/more-context";
 import { contributeChat } from "./client/chat";
@@ -73,6 +74,7 @@ import { openReportSheet, ReportSheetHost, setReportFallback } from "./client/re
 import { openRename, RenameHost } from "./client/rename";
 import { setReportError } from "./client/toast-store";
 import { contextAskRpc } from "./shared/contracts";
+import { detectHostRecorder } from "./client/dictation-engine";
 import { runAction } from "./client/toast-store";
 import { KeyboardRoom } from "./client/keyboard";
 import { ToastHost } from "./client/toasts";
@@ -92,7 +94,7 @@ const VIEW = "follow-up-view";
 /** A card an agent shows, larger: its own screen, `{ workspaceId, card }`. */
 const CARD_SCREEN = "follow-up-card";
 /** Tells the kept records whose host this client is (invariant 213), from the host a mounted surface was given. */
-function KeptHost({ id }: { id?: string }): null { noteLastKnownHost(id); return null; }
+function KeptHost({ id, paseo }: { id?: string; paseo?: PaseoWorkspaces }) { noteLastKnownHost(id); return <HostWorkspaces paseo={paseo} hostId={id} />; }
 /** The page going away (a reload, the tab closing) keeps what the stores hold, as a client stop does. */
 const onPageHide = (keep: () => void): (() => void) => {
   const w = globalThis as { addEventListener?: (t: string, l: () => void) => void; removeEventListener?: (t: string, l: () => void) => void };
@@ -111,6 +113,8 @@ export default function contribute(host: PluginClientContext) {
   const endPresence = announceWorkspaceState();
   // text-follows-paseo-sizes (invariant 479): every Component registered below draws at Paseo's Interface size.
   const scaled = withTypeScale(host);
+  // The phone app's own recorder, when Paseo gives plugins one (proposed in getpaseo/paseo#13375): boxes get a mic there.
+  detectHostRecorder(scaled);
   const visibility = withButtonVisibility(scaled);
   const client = visibility.client;
   const openPanel = (workspaceId: string) => client.openPanel(VIEW, { workspaceId, location: "workspace" });
@@ -125,7 +129,8 @@ export default function contribute(host: PluginClientContext) {
     client.rpc(clientTimeZoneRpc, { timeZone }).then(r => { if (!r.ok) throw new Error("rejected"); })
       .catch(() => { if (attempt < 4) setTimeout(() => reportTimeZone(attempt + 1), [5_000, 30_000, 120_000, 600_000][attempt]); });
   };
-  reportTimeZone();
+  // Not in the first frame's task (a-phone-open-paints-first): the report reads nothing the first frame draws.
+  const offTimeZone = afterFirstPaint(() => reportTimeZone());
   // A part of the workspace view a boundary left out is reported to the daemon (invariant 266, server/client-drops.ts).
   setDropSender(drop => client.rpc(clientDropRpc, drop));
   const openOverview = () => client.openScreen({ screenId: OVERVIEW });
@@ -153,7 +158,7 @@ export default function contribute(host: PluginClientContext) {
   setReportFallback(() => client.openScreen({ screenId: OVERVIEW }));
   setReportError((message, at) => openReportSheet({ kind: "bug", error: message, at }));
   // Every navigable surface registers the host's browser for loopback links (client/open-link.ts).
-  const reportHost = (props: PluginSurfaceProps | PluginWorkspacePanelProps) => <><KeptHost id={props.host?.id} /><LinkBrowser navigation={props.navigation} serverId={props.host?.id} /><ReportSheetHost theme={props.theme} layout={props.layout} openAgent={props.navigation ? agentId => props.navigation!.openAgent({ agentId }) : undefined} /><RenameHost theme={props.theme} compact={props.layout.compact} /></>;
+  const reportHost = (props: PluginSurfaceProps | PluginWorkspacePanelProps) => <><KeptHost id={props.host?.id} paseo={paseoWorkspaces} /><LinkBrowser navigation={props.navigation} serverId={props.host?.id} /><ReportSheetHost theme={props.theme} layout={props.layout} openAgent={props.navigation ? agentId => props.navigation!.openAgent({ agentId }) : undefined} /><RenameHost theme={props.theme} compact={props.layout.compact} /></>;
   const Settings = (props: PluginSurfaceProps & { category?: SettingsCategory }) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowSettings {...props} openUsage={() => openUsage()} openSetup={openSetup} openReport={() => openReportSheet()} openSettings={category => openSettings(category)} settingsCopy={settingsCopy.key} />{reportHost(props)}</KeyboardRoom>;
   // Paseo 0.16: one settings screen per category (its own tabs); 0.15: one screen with Follow-up's tabs (client/settings-screens.ts).
   const settings = createSettings(client, Settings);
@@ -164,7 +169,7 @@ export default function contribute(host: PluginClientContext) {
   bindDismissInbox(inbox);
   // answering-is-optimistic: rows read against the workspaces with the developer's answers overlaid.
   const offSettle = inbox.settleWith(id => store.get(id), listener => store.subscribe(listener));
-  const HeaderIcon = headerIcon(store);
+  const HeaderIcon = headerIcon(store, () => paseoWorkspaces);
   const headers = new Map<string, PluginButtonRegistration>();
   // Paseo 0.19's layout handle (absent before): lets a second press close the side panel or go back from the tab.
   const layoutOf = (workspaceId: string): HeaderLayout | null => {
@@ -196,7 +201,7 @@ export default function contribute(host: PluginClientContext) {
   const sources = { inbox, live: store, paseo: paseoWorkspaces, extras };
   // settings-name-their-host (invariant 453): with two hosts or more, each settings screen names its host and links
   // to the others' settings, which each host's own copy opens (client/settings-host.tsx).
-  const settingsCopy = registerSettingsCopy({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: notedHost, open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc });
+  const settingsCopy = registerSettingsCopy({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: notedHost, open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
   const offActivity = extras.onActivity(() => { inbox.nudge(); store.nudge(); });
   // "Sign off & next" from a pill or ⌘K: the screen relays it to the host's navigation.
   const openNext = (from: string | null) => client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), ...(from ? { from } : {}) } });
@@ -231,7 +236,8 @@ export default function contribute(host: PluginClientContext) {
       deps={{ onHome: () => openPrs({ view: "list" }), openSettings: () => openSettingAt(PRS_SETTINGS.stats, openSettings, openFold), openStats }} /> : undefined;
     return <PrsPage theme={props.theme} compact={compact} params={{ item: params.item, view, repo: params.repo, from: params.from, n: params.n, via: params.via }} stats={stats}
       deps={{ openPr: key => openPrs({ item: key }), openSettings: () => openSettingAt(view === "stats" ? PRS_SETTINGS.stats : PRS_SETTINGS.list, openSettings, openFold), onView: v => { setView(v); if (v === "stats") openStats(); else openPrs({ view: "list" }); }, openWorkspace: openPanel,
-        waitingFor: id => { const w = waitingFor(home, id); return w ? { word: w.word, line: w.line, open: () => openItem(w.key) } : null; } }} />;
+        waitingFor: id => { const w = waitingFor(home, id); return w ? { word: w.word, line: w.line, open: () => openItem(w.key) } : null; },
+        waitingForPr: key => waitingForPr(home, key) }} />;
   };
   const Prs = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><PrsScreen {...props} />{reportHost(props)}</KeyboardRoom>;
   const Overview = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowHome {...props} deps={homeDeps} />{reportHost(props)}</KeyboardRoom>;
@@ -379,7 +385,7 @@ export default function contribute(host: PluginClientContext) {
     // Its fleet entry (one-list-covers-every-host): its stores and its own host's actions, so the mounted view's one list
     // acts on this host's rows through this copy.
     removers.push(registerSidebarSection({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: notedHost, Body: sidebar.Body,
-      contract: FLEET_CONTRACT, fleet: { sources, rpc: client.rpc.bind(client) as typeof client.rpc, paseo: client.paseo, openView: openPanel, dockSide },
+      contract: FLEET_CONTRACT, fleet: { sources, rpc: client.rpc.bind(client) as typeof client.rpc, paseo: client.paseo, client, openView: openPanel, dockSide },
       // The newest copy on the page draws the whole view (version handoff).
       version: OWN_VERSION, View: sidebar }));
   }
@@ -391,7 +397,7 @@ export default function contribute(host: PluginClientContext) {
 
   return async () => {
     // First, while every store still holds its values (invariant 213): the next client draws them on its first frame.
-    keepLastKnown(); offPageHide(); offHidden(); endLastKnown(); endPresence();
+    keepLastKnown(); offPageHide(); offHidden(); offTimeZone(); endLastKnown(); endPresence();
     setReportFallback(null); setReportError(null); setNewFallback(null);
     stopped = true;
     offActivity(); visibility.dispose(); removeDisplay(); removeCatchUpRow(); offSettle(); store.stop(); inbox.stop();

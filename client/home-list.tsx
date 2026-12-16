@@ -7,6 +7,7 @@ import { Pressable, Text } from "./text";
 import { scaleSize, useTypeScale } from "./type-scale";
 import { OVERSEER_TITLE } from "../shared/overseer";
 import { Icon, FlatList } from "@getpaseo/plugin/client/ui";
+import { firstDrawRows } from "../shared/first-paint";
 import {type Badge, type HomeGroupId, type HomeModel, type Workstream, blocksOn, boxesWithin, hiddenChips, lineBasis, LINE_SHOWS, lineFloor, lineFloorCss, markFloorCss, titleMaxCss, titleRoom, lineWidth, rowReserve, titleFloor, prChipSpoken, prLabelText, holdsCss, metaChips, railChips, railHolds, railKeeps, runningMark, type RailChip, IMPORTANT_STAR} from "../shared/home";
 import { ASK_KEY, excerpt, FIELD_LABEL, type OmniboxItem, type Range, type RowHit, type SearchHit, sameHit } from "../shared/search";
 import { AskRow } from "./home-chrome";
@@ -283,7 +284,7 @@ export function HomeList({ model, theme, dense = false, touch, selectedKey, onSe
     if (at >= 0) listRef.current?.scrollToIndex({ index: at, viewPosition: 0.5, animated: false });
   }, [activeResult, results, data]);
   const list = <FlatList ref={listRef} data={data} keyExtractor={e => e.key} renderItem={render} extraData={`${selectedKey}:${activeResult}:${asking}:${menuKey}`} {...here.listProps}
-    initialNumToRender={30} maxToRenderPerBatch={30} windowSize={9} removeClippedSubviews={false}
+    initialNumToRender={firstDrawRows(touch)} maxToRenderPerBatch={30} windowSize={9} removeClippedSubviews={false}
     ListHeaderComponent={header ? <>{header}</> : null} ListFooterComponent={footer ? <>{footer}</> : <View style={{ height: 32 }} />}
     style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: endRoom }} keyboardShouldPersistTaps="handled" />;
   const overlay = openMenu ? <RowMenu key={`${openMenu.s.key}:${openMenu.anchor?.x ?? "sheet"}:${openMenu.anchor?.y ?? ""}`} menu={openMenu} theme={theme} onClose={() => setOpenMenu(null)} onPick={item => menu.pick(openMenu.s, item)} /> : null;

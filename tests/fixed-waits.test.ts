@@ -18,6 +18,7 @@ const KEPT: Record<string, { count: number; why: string }> = {
   "brief.test.ts": { count: 2, why: "a permission answered inside a 40 ms fake read (the race under test), and a stamp 1 ms past the last" },
   "catch-up-dictation.test.ts": { count: 2, why: "flushes the native stand-in's renders inside act; nothing async is awaited past them" },
   "chat-keeps.test.ts": { count: 1, why: "zero-delay turns to flush renders (counted only for the loop)" },
+  "dictation-kit-session.test.ts": { count: 4, why: "a straight copy of paseo-dictation's session tests (client/dictation-kit/README.md): its fake mic and clock run on real time, and edits would break the next sync" },
   "disclosure-beside-itself.test.ts": { count: 1, why: "flushes the native stand-in's renders inside act" },
   "discovery-noop.test.ts": { count: 1, why: "mtime resolution: the check is that the file is not rewritten" },
   "dismiss-everywhere.test.ts": { count: 2, why: "flushes the native stand-in's renders inside act" },

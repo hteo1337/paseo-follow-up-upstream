@@ -69,6 +69,8 @@ export function useRowMenu(host: RowMenuHost) {
       const wsSnooze = wsOnly && w!.snooze && workspaceSnoozed(w!, needs, Date.now()) ? w!.snooze : null;
       const workspaceLater = wsOnly ? { snoozedUntil: wsSnooze ? wakeLabel({ until: wsSnooze.until, at: wsSnooze.at }, Date.now()) || null : null } : null;
       const listed = s.workspaceId ? paseo.get(s.workspaceId) : undefined;
+      // Archive facts of a row Paseo's state drew alone: one read, when its menu opens (paseo-lists-come-from-the-host).
+      if (listed && s.workspaceId) (paseo as { details?: (id: string) => void }).details?.(s.workspaceId);
       return rowMenu({ t: textNow(), summaries: displayValues()?.enable_summaries !== false, s, workspaceLater, flagged: !!row?.needs, snoozedUntil: row?.needs && row.snooze ? wakeLabel(row.snooze, Date.now()) || null : null, w, needs, branch: listed?.branch ?? null, canAsk: !!prefillAsk && overseerOn,
         archive: deps().archiveWorkspace ? listed?.archive ?? null : null, settings: !!deps().host.openSettings, filters: deps().host.sources.extras.view(), ...(deps().setPinned && listed && "pinnedAt" in listed ? { pinnedAt: listed.pinnedAt ?? null } : {}) });
     };

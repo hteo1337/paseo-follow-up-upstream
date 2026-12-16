@@ -41,12 +41,16 @@ export type TurnEndFacts = {
   reported?: boolean;
   /** When the turn started (ms); 0 when the hook never saw it. */
   startedAt?: number;
+  /** pr-events-go-to-the-pr-owner: the main agent's roll-up (scopes.json) and the key it last heard. */
+  rollup?: { line: string; prs: Record<string, string> } | null;
+  /** Each PR's state the agent last heard, by the roll-up or by its own watch. */
+  rollupSaid?: Record<string, string> | null;
 };
 export type OwnedLine = { workspaceId: string; id: string; updatedAt: string | null; line: string };
 export type OwnerLineReceipt = Record<string, { updatedAt: string | null; count: number; at: string }>;
 export type OwnerReceipt = { lines?: OwnerLineReceipt; due?: NudgeReceipt };
 export type OwnerDecision = { lines: string[]; due: string[]; receipt: { lines: OwnerLineReceipt; due: NudgeReceipt } | null };
-export type TurnEndDecision = { sync: boolean; nudge: boolean; due: string[]; receipt: NudgeReceipt | null; stillOpen: readonly string[]; owner?: OwnerDecision; any: boolean };
+export type TurnEndDecision = { sync: boolean; nudge: boolean; due: string[]; receipt: NudgeReceipt | null; stillOpen: readonly string[]; owner?: OwnerDecision; rollup?: string | null; any: boolean };
 export function isAgentReport(tool: unknown, input: unknown): boolean;
 export function pickOwnerLines(tasks: readonly OwnedLine[], receipt: OwnerLineReceipt, startedAt: number, now: number): { lines: string[]; receipt: OwnerLineReceipt };
 export function ownerBlock(owner: OwnerDecision, native: boolean): string;

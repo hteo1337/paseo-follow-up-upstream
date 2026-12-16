@@ -84,7 +84,9 @@ test("stores are filled only by the worker's and Paseo's answers, never by what 
     const end = stores.startLastKnownClient(); const off = stores.registerKeptSidebar();
     const live = stores.createLiveStore(client) as unknown as { stop(): void; subscribe(l: () => void): () => void };
     const inbox = stores.createInboxStore(client) as unknown as { stop(): void; subscribe(l: () => void): () => void };
-    const paseo = stores.createPaseoWorkspaces(client) as unknown as { stop(): Promise<void>; subscribe(l: () => void): () => void };
+    const paseo = stores.createPaseoWorkspaces(client) as unknown as { stop(): Promise<void>; subscribe(l: () => void): () => void; adopt(state: unknown): () => void };
+    // A mounted surface hands Paseo's client state over (paseo-lists-come-from-the-host): Paseo's answer for the list.
+    void gate.then(() => paseo.adopt({ subscribe: () => () => undefined, getSnapshot: () => ({ workspaces: [{ id: "w1", title: "Lantern repair", name: "Lantern repair" }] }) }));
     const sources = { live, inbox, paseo, extras: {} };
     return { host, sources, stop: async () => { stores.keepLastKnown(); live.stop(); inbox.stop(); await paseo.stop(); off(); end(); } };
   };

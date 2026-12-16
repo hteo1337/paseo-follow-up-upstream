@@ -105,13 +105,15 @@ export function engineRecording(raw: unknown): EngineRecording | null {
 
 /** What the engine bar under a box says and offers, from the session's view (pure, so it's tested without a host). */
 export type EngineBarView = { tone: "live" | "muted" | "warning" | "danger"; clock: string | null; words: string; actions: ("cancel" | "done" | "retry" | "download" | "dismiss")[] };
-export function engineBar(v: { phase: string; text: string; seconds: number; pending: number; saved: boolean; message: string | null }, t: Tr = english): EngineBarView {
+export function engineBar(v: { phase: string; text: string; seconds: number; pending: number; saved: boolean; message: string | null; ended?: string | null; offline?: boolean }, t: Tr = english): EngineBarView {
   if (v.phase === "starting" || v.phase === "recording") {
-    const words = v.message ?? (v.text ? tail(v.text) : v.phase === "starting" ? t("app.dictation.startingMic") : t("app.dictation.listening"));
+    const words = v.message ?? (v.offline ? t("app.dictation.offline") : v.text ? tail(v.text) : v.phase === "starting" ? t("app.dictation.startingMic") : t("app.dictation.listening"));
     return { tone: "live", clock: clock(v.seconds), words, actions: ["cancel", "done"] };
   }
   if (v.phase === "transcribing") {
-    const words = !v.saved ? t("app.dictation.saving") : v.pending > 1 ? t("app.dictation.stillTranscribingParts", { parts: v.pending }) : t("app.dictation.stillTranscribing");
+    // Why the mic stopped on its own comes first (it already says what was said is kept); then a dropped connection.
+    if (v.ended) return { tone: "warning", clock: null, words: v.ended, actions: [] };
+    const words = v.offline ? t("app.dictation.offline") : !v.saved ? t("app.dictation.saving") : v.pending > 1 ? t("app.dictation.stillTranscribingParts", { parts: v.pending }) : t("app.dictation.stillTranscribing");
     return { tone: "muted", clock: null, words, actions: [] };
   }
   if (v.phase === "failed") return { tone: "warning", clock: null, words: t("app.dictation.failed"), actions: ["retry", "download", "dismiss"] };

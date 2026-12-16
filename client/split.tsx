@@ -44,6 +44,14 @@ const STEP = 0.02;
 const BIG_STEP = 0.1;
 const HIT = 11;
 
+/**
+ * a-split-draws-its-share-from-the-first-frame (invariant 874.2): before the split has measured itself (`total` is 0
+ * until its first onLayout) the side pane is its share as a percentage of the split, not paneBounds(0)'s 0 px. A
+ * 0 px first frame then jumped to the measured width and pushed the main side over: the Pull requests page's deep
+ * link shifted by 0.145 (cold) and 0.70 (warm) at its first paint (#874).
+ */
+export const firstWidth = (fraction: number): `${number}%` => `${Math.round(fraction * 1000) / 10}%`;
+
 export function ResizableSplit({ theme, main, side, fraction, defaultFraction, minSide, minMain, range, onCommit, label, testID, sideTestID, mainTestID }: SplitProps) {
   const tr = useText();
   const c = theme.colors;
@@ -147,7 +155,7 @@ export function ResizableSplit({ theme, main, side, fraction, defaultFraction, m
   // after the main pane so they sit on top of it.
   return <View testID={testID} onLayout={(e: LayoutChangeEvent) => setTotal(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: "row", minWidth: 0 }}>
     <View testID={mainTestID} style={{ flex: 1, minWidth: 0, minHeight: 0 }}>{main}</View>
-    <View testID={sideTestID ?? (testID ? `${testID}-side` : undefined)} style={{ width, minWidth: 0, ...(rest ? { borderLeftWidth: 1, borderLeftColor: c.border } : null) }}>
+    <View testID={sideTestID ?? (testID ? `${testID}-side` : undefined)} style={{ width: total ? width : firstWidth(chosen), minWidth: 0, ...(rest ? { borderLeftWidth: 1, borderLeftColor: c.border } : null) }}>
       {side}
       {/* A 2px line straddles the edge (-1..+1); the hit area is centred on it, so the line sits in its middle. */}
       {!rest && <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: lineWidth === 2 ? -1 : 0, width: lineWidth, backgroundColor: lineColor, zIndex: 3 }} />}

@@ -32,6 +32,7 @@ import { withAlpha } from "./theme";
 import { useLineHover } from "./line-hover";
 import type { InboxStore } from "./inbox-store";
 import { useSendBatch } from "./send-control";
+import { gestureNow } from "./gesture-clock";
 
 /** A row whose pick is waiting out its Undo window (or the moment after it went). */
 export type HeldChip = { what: string; state: "holding" | "sent" | "failed"; undo: () => void; retry?: () => void;
@@ -193,11 +194,11 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
     if (!showing) return;
     const prev = shown.current; shown.current = sig;
     if (prev === null || prev === sig) return;
-    freshAt.current = Date.now(); setFresh(true);
+    freshAt.current = gestureNow(); setFresh(true);
     const t = setTimeout(() => { if (!inside.current) setFresh(false); }, FRESH_CHIPS_MS);
     return () => clearTimeout(t);
   }, [showing, sig]);
-  const pointer = { onMouseEnter: () => { inside.current = true; }, onMouseLeave: () => { inside.current = false; if (Date.now() - freshAt.current >= FRESH_CHIPS_MS) setFresh(false); } };
+  const pointer = { onMouseEnter: () => { inside.current = true; }, onMouseLeave: () => { inside.current = false; if (gestureNow() - freshAt.current >= FRESH_CHIPS_MS) setFresh(false); } };
   const top = chipLineTop(layout, above, base);
   if (h) {
     // The row holds its place and says what is about to go; Undo sits where the chips were.

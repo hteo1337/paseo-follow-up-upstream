@@ -1,3 +1,4 @@
+import { useSettingsSync, type SettingsSyncCopy } from "./settings-sync";
 import * as sdk from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
@@ -38,7 +39,7 @@ export type SidebarSection = {
   Body: ComponentType<{ hostId: string | null; view: SidebarViewProps }>;
   /** The fleet contract; absent on copies before it (2.8.0-beta.0), which then draw as plain rows. */
   contract?: number;
-  fleet?: Pick<FleetCopy, "sources" | "rpc" | "paseo" | "openView" | "dockSide">;
+  fleet?: Pick<FleetCopy, "sources" | "rpc" | "paseo" | "openView" | "dockSide" | "client">;
   /** This copy's package version and its whole sidebar view: the newest copy on the page draws the view. */
   version?: string;
   View?: ComponentType<SidebarViewProps>;
@@ -205,6 +206,9 @@ export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, ch
   const assistantCopies = useMemo<AssistantCopy[]>(() => copies.filter(c => c.hostId).map(c => ({ hostId: c.hostId, label: c.label, online: c.online, key: c.key, rpc: c.rpc,
     subscribe: (l: () => void) => { const a = c.sources.live.subscribe(l), b = c.sources.inbox.subscribe(l); return () => { a(); b(); }; } })), [copyKey, hostKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useAssistantFleet(hosts, assistantCopies);
+  // your-settings-are-the-same-on-every-host (invariant 481): the merged Home keeps every host's settings the same too.
+  const syncCopies = useMemo<SettingsSyncCopy[]>(() => copies.filter(c => c.hostId).map(c => ({ hostId: c.hostId, label: c.label, online: c.online, rpc: c.rpc, ...(c.client ? { client: c.client } : {}) })), [copyKey, hostKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useSettingsSync(syncCopies);
   const assistantLabel = useAssistantHostLabel();
   const chosenHost = assistantLabel ? assistantChoice()?.hostId ?? null : null;
   const chosen = chosenHost ? copies.find(c => c.hostId === chosenHost) ?? null : null;

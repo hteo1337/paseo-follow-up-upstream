@@ -7,5 +7,6 @@
    registered on the page placed on its host (`followUpHosts`, `shared/settings-hosts.ts`, over
    `assignHostSections`), this copy always on the host its screen was given; a host without a copy gets no link. With
    one host nothing is drawn. 2026-12-14, the developer: a teammate with Follow-up on a laptop and a VM couldn't tell
-   whose settings were on screen ("each host had separate plugin configs"). Settings sync is not this rule. Guarded by
+   whose settings were on screen ("each host had separate plugin configs"). Once two copies or more keep settings the
+   same (invariant 481) the line says so instead, and only a host on an older Follow-up keeps its link. Guarded by
    `tests/settings-name-their-host.test.ts` and `scripts/check-multi-host.mjs` (step 7).

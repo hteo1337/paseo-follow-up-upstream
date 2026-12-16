@@ -1,6 +1,6 @@
 # Coordination: helping the main agent split work well (design, not built)
 
-Status: research and design, 2026-12-15. Nothing here is built yet. Code names in this doc that don't exist yet are
+Status: research and design, 2026-12-15. Step 1 shipped in #853; step 3's PR routing is built (docs/workspaces.md, PR routing); the rest is not built yet. Code names in this doc that don't exist yet are
 written without backticks.
 
 The idea: when a main agent records its tasks in Follow-up, Follow-up tells it how to run them, sized to the work. A

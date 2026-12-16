@@ -6,6 +6,7 @@ import { FEATURE_CATEGORIES, FEATURE_IDS, type FeatureCategory, type FeatureId }
 import { workspaceBundleSchema } from "./workspace-transfer";
 import { lazySchema } from "./lazy-schema";
 import { FLEET_HOSTS_MAX, fleetFactsSchema, fleetRecordSchema, OUTBOX_MAX, outboxItemSchema } from "./assistant-host";
+import { SYNC_DIFFER_MAX, SYNC_HOSTS_MAX, syncViewSchema, syncWriteSchema } from "./settings-sync";
 import { queueViewSchema } from "./queue";
 import { QUESTION_REF } from "./outside-run";
 import type { Turn } from "./turn";
@@ -48,6 +49,7 @@ import { HOME_GROUPS } from "./home";
 import { reviewModeSchema } from "./pr-workflow";
 import { prWorkflowViewSchema, setPrWorkflowInputSchema } from "./workflows";
 import { setUpdatesInputSchema, updatesViewSchema } from "./updates";
+import { hostsSeenSchema } from "./hosts-seen";
 import { releaseNotesViewSchema } from "./changelog";
 import { SCALE } from "./scale";
 import { IMAGE_TYPES, imageSupportSchema, imageTargetSchema, imageUploadsSchema } from "./images";
@@ -397,6 +399,31 @@ export const assistantHostViewSchema = lazySchema(() => z.object({
   line: z.string().nullable(),
 }));
 export const assistantHostRpc = defineRpc({ name: "follow.assistant-host", input: lazySchema(() => z.object({})), output: assistantHostViewSchema });
+// your-settings-are-the-same-on-every-host (invariant 481, shared/settings-sync.ts): the app reads each copy's synced
+// fields with their stamps, writes each field's newest value to the copies that differ, and hands each copy what it saw
+// (the hosts, what still differs) for settings_hosts. use_host_settings is the first-meeting card's choice.
+const syncSummaryInput = lazySchema(() => z.object({
+  at: z.number(),
+  hosts: z.array(z.object({ id: z.string().max(200), label: z.string().max(200), online: z.boolean(), synced: z.boolean(), here: z.boolean() })).max(SYNC_HOSTS_MAX),
+  differ: z.array(z.object({ key: z.string().max(300), setting: z.string().max(300), values: z.array(z.object({ host: z.string().max(200), hostId: z.string().max(200), value: z.string().max(200) })).max(SYNC_HOSTS_MAX) })).max(SYNC_DIFFER_MAX),
+}));
+export const settingsSyncRpc = defineRpc({ name: "follow.settings-sync", input: lazySchema(() => z.object({})), output: syncViewSchema });
+export const settingsSyncApplyRpc = defineRpc({ name: "follow.settings-sync-apply", input: lazySchema(() => z.object({ fields: z.record(z.string().max(300), syncWriteSchema), summary: syncSummaryInput.optional(), doneChoice: z.number().optional() })), output: lazySchema(() => z.object({ written: z.array(z.string()) })) });
+export const settingsHostsViewSchema = lazySchema(() => z.object({
+  /** False with one host (or before the app has seen two): settings are this host's alone. */
+  multiHost: z.boolean(),
+  hosts: z.array(z.object({ label: z.string(), here: z.boolean(), online: z.boolean(), synced: z.boolean() })),
+  /** Settings set differently on two hosts from before they kept them the same: they wait for use_host_settings or the card. */
+  differ: z.array(z.object({ setting: z.string(), values: z.array(z.object({ host: z.string(), value: z.string() })) })),
+  /** A choice waiting for the app to carry it out (the next time it sees every host). */
+  pending: z.object({ host: z.string(), at: z.string() }).nullable(),
+  /** As of when the app last saw every host. */
+  asOf: z.string().nullable(),
+  line: z.string(),
+}));
+export const settingsHostsRpc = defineRpc({ name: "follow.settings-hosts", input: lazySchema(() => z.object({})), output: settingsHostsViewSchema });
+export const settingsUseHostRpc = defineRpc({ name: "follow.settings-use-host", input: lazySchema(() => z.strictObject({ host: z.string().trim().min(1).max(200) })), output: settingsHostsViewSchema });
+
 /** Whether a field's recipient takes pasted images (server/image-support.ts), asked once per target when the first image is added. */
 /**
  * An image Paseo attached to a message, for its thumbnail in agent text (client/text-image.tsx): only a Paseo attachment
@@ -542,6 +569,8 @@ export const updatesRpc = defineRpc({ name: "follow.updates", input: z.strictObj
 export const setUpdatesRpc = defineRpc({ name: "follow.set-updates", input: setUpdatesInputSchema, output: updatesViewSchema });
 /** Install now. Without `anyway` it still waits for a quiet moment; `anyway` installs even with agents mid-turn. */
 export const installUpdateRpc = defineRpc({ name: "follow.install-update", input: z.strictObject({ version: z.string().max(64), anyway: z.boolean().optional() }), output: updatesViewSchema });
+/** The Hosts card hands each host what it saw of every host (invariant 493): updates_status's `hosts`, "when last seen". */
+export const hostsSeenRpc = defineRpc({ name: "follow.hosts-seen", input: hostsSeenSchema, output: z.object({ ok: z.boolean() }) });
 /** Hides a Home update notice on every device (until the next version, for "available"). */
 /** The developer's IANA timezone, from their Follow-up client: an agent tool's "tonight"/"tomorrow" resolve in it. */
 /**
@@ -744,7 +773,9 @@ export const prStatsFeed = subscription("follow.pr-stats-feed", z.object({ repo:
   repo: z.string(), state: z.enum(["on", "paused", "off"]), lastSyncAt: z.number().nullable(), records: z.number().int(), coveredTo: z.number().nullable(),
   waiting: statsStatusSchema.shape.waiting, error: statsStatusSchema.shape.error,
 }));
-export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed] as const;
+/** Each copy's synced settings with their stamps (invariant 481), pushed when one moves: the app catches up without polling. */
+export const settingsFeed = subscription("follow.settings-feed", z.object({}), syncViewSchema);
+export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed] as const;
 /**
  * Moving a workspace's Follow-up state to another host (shared/workspace-transfer.ts). Another plugin that moves or
  * copies workspaces (Transfer) calls these on each host's worker: export on the source, import on the destination after

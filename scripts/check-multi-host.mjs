@@ -14,11 +14,19 @@
 // --settings: only step 7 (settings-name-their-host, invariant 453): Follow-up's settings on each host's route, the
 //   "Settings for host-a" line and its link to the other host's settings (both, landing on the same tab), none with one
 //   host; then shots of that screen at 390x844, 1024x768, 1440, 1920 and 2560, light and dark (7r-<size>-<scheme>).
+//   With both hosts, step 9 too (your-settings-are-the-same-on-every-host, invariant 481): each host starts with its
+//   own default reviewers, so the first-meeting card shows on Settings and Home; See what differs; then Use host-b's,
+//   read back from both hosts' reviewers.json, and the one top line (9r-<meeting|home|same>-<size>-<scheme>).
 // --assistant: one-assistant-on-one-host (invariant 478). Both hosts start an Assistant before the page opens (A's
 //   first, so A's is the one that stays); the app chooses A, tells both, and B's steps aside. Then: Home on B's route
 //   with the Assistant panel ("on host-a"), Settings on B (what runs on host-a, the one-time line), and after the
 //   courier's minute what A holds from B (follow.assistant-host); then those two screens at 1440, 2560 and the phone,
 //   light and dark (8r-<screen>-<size>-<scheme>).
+// --hosts-card: the-hosts-card-updates-every-host-to-one-version (invariant 493). Host B's updates view is a demo
+//   (FOLLOW_UP_UPDATES_DEMO, updates-demo.json: it runs 2.8.0, an update is ready), so Settings → General on host A
+//   shows the Hosts card with B behind and Update; then B waiting for its agents; then B stopped (its version when last
+//   seen); then what updates_status tells an agent on A; then the card at 1440, 2560 and the phone, light and dark
+//   (10r-<size>-<scheme>). Nothing is installed.
 // Shots: <out>/<mode>-<step>.png at 1440x1000, light. Prints one JSON summary (also <out>/<mode>-summary.json): per
 // surface, which seeded workspace titles it lists, by host, and any error text or console errors seen.
 // It reports what the app shows; it asserts only that the harness itself came up.
@@ -139,9 +147,15 @@ try {
     // The page is served by A; B accepts it as a browser origin.
     await fs.writeFile(join(home, "config.json"), JSON.stringify(harnessConfig({ port, webUi: name === "a", providers: { [PROVIDER]: acme }, cors: pageOrigins(ports.a) })));
     // --assistant: the Assistant runs on the fictional ACP agent (FOLLOW_UP_OVERSEER_PROVIDER, harness only).
-    const env = harnessEnv(dir, { home, set: { PASEO_DAEMON_URL: url, PASEO_RELAY_ENABLED: "false", ...(name === "a" ? { PASEO_WEB_UI_ENABLED: "true" } : {}), ...(argv.includes("--assistant") ? { FOLLOW_UP_OVERSEER_PROVIDER: `${PROVIDER}/acme-1` } : {}) } });
+    const env = harnessEnv(dir, { home, set: { PASEO_DAEMON_URL: url, PASEO_RELAY_ENABLED: "false", ...(name === "a" ? { PASEO_WEB_UI_ENABLED: "true" } : {}), ...(argv.includes("--assistant") ? { FOLLOW_UP_OVERSEER_PROVIDER: `${PROVIDER}/acme-1` } : {}), ...(argv.includes("--hosts-card") && name === "b" ? { FOLLOW_UP_UPDATES_DEMO: "1" } : {}) } });
     const cli = async (...args) => JSON.parse((await exec("paseo", ["--home", home, "--json", ...args], { env, timeout: 600_000, maxBuffer: 8 << 20 })).stdout);
     const h = hosts[name] = { name, dir, home, port, url, env, cli, logFile: join(dir, "daemon.log"), followUp: withFollowUp.includes(name) };
+    // --settings: the two hosts were set up differently before they met (invariant 481): each has its own default
+    // reviewers on disk before its worker first starts, so neither value carries a stamp and the app asks once.
+    if (argv.includes("--settings") && withFollowUp.length === 2) {
+      const data = join(home, "plugin-data", "follow-up"); await fs.mkdir(data, { recursive: true });
+      await fs.writeFile(join(data, "reviewers.json"), JSON.stringify({ version: 1, repos: {}, defaults: [{ login: name === "a" ? "alice" : "bob", name: null }], migratedAt: new Date(Date.now() - 86_400_000).toISOString() }));
+    }
     await startDaemon(h);
     if (h.followUp) await cli("plugin", "install", plugin);
     await connect(h);
@@ -305,8 +319,12 @@ try {
     return { hostBar: shown ? (await bar.innerText()).replace(/\s+/g, " ").trim() : null };
   };
   const goSettings = async (serverId, screen) => { await page.goto(settingsUrl(serverId, screen)); await closeSheets(); await settle(6000); return { ...(await hostBar()), onHost: Object.values(hosts).find(h => page.url().includes(h.serverId))?.name ?? null }; };
+  // Invariant 481: hosts that keep settings the same show one line and no link (only a host on an older Follow-up keeps
+  // its link), so a missing link is the expected state there, recorded rather than failed.
   const followLink = async to => {
-    await page.getByTestId(`follow-up-settings-host-${to.serverId}`).filter({ visible: true }).first().click({ timeout: 10_000 }); await settle(5000);
+    const link = page.getByTestId(`follow-up-settings-host-${to.serverId}`).filter({ visible: true }).first();
+    if (!(await link.isVisible().catch(() => false))) return { ...(await hostBar()), link: "none: settings are kept the same on every host (invariant 481)" };
+    await link.click({ timeout: 10_000 }); await settle(5000);
     return { ...(await hostBar()), onHost: Object.values(hosts).find(h => page.url().includes(h.serverId))?.name ?? null, screen: page.url().split("/").pop() };
   };
   const settingsSteps = async () => {
@@ -392,12 +410,82 @@ try {
     }
     await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
   };
+  // 10. the-hosts-card-updates-every-host-to-one-version (invariant 493): every host's version on Settings → General.
+  const bDemo = async view => fs.writeFile(join(hosts.b.home, "plugin-data", "follow-up", "updates-demo.json"), JSON.stringify(view));
+  const hostsCard = async () => {
+    const card = page.getByTestId("follow-up-hosts-card").filter({ visible: true }).first();
+    const shown = await card.isVisible().catch(() => false);
+    return { hostsCard: shown ? (await card.innerText()).replace(/\s+/g, " ").trim().slice(0, 600) : null, updateAll: await page.getByTestId("follow-up-hosts-update-all").filter({ visible: true }).count() };
+  };
+  const hostsCardSteps = async () => {
+    await bDemo({ version: "2.8.0", installKind: "npm", mode: "notify", phase: { kind: "available", version: "2.8.1", publishedAt: null } });
+    await step("10a-card-ready", "Settings → General on host A: the Hosts card, host-b behind with Update", async () => { const r = await goSettings(hosts.a.serverId, "projects"); await settle(3000); return { ...r, ...(await hostsCard()) }; });
+    for (const [size, viewport] of [["1440", { width: 1440, height: 1000 }], ["2560", { width: 2560, height: 1440 }], ["phone", { width: 390, height: 844 }]]) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme });
+      await step(`10r-${size}-${scheme}`, `The Hosts card at ${size}, ${scheme}`, async () => { await goSettings(hosts.a.serverId, "projects"); await settle(2000); return hostsCard(); });
+    }
+    await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
+    await bDemo({ version: "2.8.0", installKind: "npm", mode: "notify", phase: { kind: "waiting", version: "2.8.1", busy: "2 agents are mid-turn", idleAt: null, capAt: "+86400000", capped: false } });
+    await step("10b-card-waiting", "Host B waits for its agents: Update now", async () => { await goSettings(hosts.b.serverId, "projects"); await settle(3000); return hostsCard(); });
+    await step("10c-agent-view", "updates_status's hosts on host A (follow.updates)", async () => ({ hostsOnA: (await call(hosts.a, "follow.updates", {}).catch(e => ({ error: String(e.message) })))?.hosts ?? null }));
+    await stopDaemon(hosts.b);
+    await step("10d-card-b-offline", "Host B stopped: its version when last seen", async () => { await goSettings(hosts.a.serverId, "projects"); await settle(4000); return hostsCard(); });
+    for (const scheme of ["light", "dark"]) { await page.emulateMedia({ colorScheme: scheme }); await step(`10r-offline-${scheme}`, `B offline, ${scheme}`, async () => { await goSettings(hosts.a.serverId, "projects"); await settle(2000); return hostsCard(); }); }
+    await page.emulateMedia({ colorScheme: "light" });
+  };
+  // 9. your-settings-are-the-same-on-every-host (invariant 481): the first-meeting card where the hosts already
+  // differ (Settings and Home), what differs, the developer's pick carried to both hosts, then the one top line.
+  const meeting = async () => {
+    const card = page.getByTestId("follow-up-settings-meeting").filter({ visible: true }).first();
+    const shown = await card.isVisible().catch(() => false);
+    return { meetingCard: shown ? (await card.innerText()).replace(/\s+/g, " ").trim().slice(0, 400) : null };
+  };
+  const sameLine = async () => ({ sameLine: await page.getByTestId("follow-up-settings-same").filter({ visible: true }).first().innerText({ timeout: 3000 }).catch(() => null) });
+  // What each worker holds for the reviewers (follow.settings-sync): the value hash, when and from which host.
+  const syncViews = async () => Object.fromEntries(await Promise.all(Object.values(hosts).map(async h => { const v = await call(h, "follow.settings-sync", {}).catch(e => String(e.message)); return [h.name, typeof v === "string" ? v : { reviewers: Object.fromEntries(Object.entries(v.fields).filter(([k]) => k.startsWith("reviewers."))), choice: v.choice }]; })));
+  // The app's side (client/settings-sync.ts keeps it on globalThis): which copies it has, what it found unsettled.
+  const appSync = async () => page.evaluate(() => { const s = globalThis.__followUpSettingsSync; return s ? { copies: s.copies.map(c => ({ hostId: c.hostId, label: c.label, online: c.online, client: !!c.client })), views: [...s.views.keys()], older: [...s.older], state: { synced: s.state.synced.length, unsettled: s.state.unsettled.map(d => d.key), offer: s.state.offer.map(o => o.label), pending: s.state.pending } } : null; }).catch(e => String(e.message));
+  const reviewersOn = async () => Object.fromEntries(await Promise.all(Object.values(hosts).map(async h => [h.name, (await readJson(h, "reviewers.json"))?.defaults?.map(r => r.login) ?? null])));
+  const sameSettingsSteps = async () => {
+    const SIZES = [["1440", { width: 1440, height: 1000 }], ["2560", { width: 2560, height: 1440 }], ["phone", { width: 390, height: 844 }]];
+    await step("9a-meeting-settings", "Settings on host A: the hosts differ, so the one-time card asks which to keep", async () => { const r = await goSettings(hosts.a.serverId, "projects"); await settle(4000); return { ...r, ...(await meeting()), reviewers: await reviewersOn(), sync: await syncViews(), app: await appSync() }; });
+    await step("9b-meeting-home", "Home on host A: the same card", async () => { await goHome(hosts.a.serverId); return meeting(); });
+    await step("9c-meeting-details", "What differs: open by default for three or fewer", async () => {
+      await goSettings(hosts.a.serverId, "projects"); await settle(3000);
+      // Three differences or fewer show open; a longer list opens on See what differs.
+      const toggle = page.getByTestId("follow-up-settings-meeting-details").filter({ visible: true }).first();
+      if (await toggle.isVisible().catch(() => false)) { await toggle.click({ timeout: 10_000 }); await settle(800); }
+      return { list: await page.getByTestId("follow-up-settings-meeting-list").filter({ visible: true }).first().innerText({ timeout: 3000 }).catch(() => null) };
+    });
+    for (const [size, viewport] of SIZES) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme });
+      await step(`9r-meeting-${size}-${scheme}`, `The card on Settings at ${size}, ${scheme}`, async () => { await goSettings(hosts.a.serverId, "projects"); return meeting(); });
+      await step(`9r-home-${size}-${scheme}`, `The card on Home at ${size}, ${scheme}`, async () => { await goHome(hosts.a.serverId); return meeting(); });
+    }
+    await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
+    await step("9d-use-host-b", "Use host-b's: both hosts take B's reviewers and the card leaves", async () => {
+      await goSettings(hosts.a.serverId, "projects"); await settle(3000);
+      await page.getByTestId(`follow-up-settings-use-${hosts.b.serverId}`).filter({ visible: true }).first().click({ timeout: 10_000 });
+      let reviewers = null;
+      for (let i = 0; i < 20; i++) { await settle(1500); reviewers = await reviewersOn(); if (reviewers.a?.[0] === "bob" && reviewers.b?.[0] === "bob") break; }
+      return { reviewers, ...(await meeting()), ...(await sameLine()) };
+    });
+    for (const [size, viewport] of SIZES) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme });
+      await step(`9r-same-${size}-${scheme}`, `Settings once both hosts match, at ${size}, ${scheme}`, async () => { const r = await goSettings(hosts.b.serverId, "projects"); return { ...r, ...(await sameLine()), ...(await meeting()) }; });
+    }
+    await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
+  };
 
-  if (argv.includes("--assistant")) {
+  if (argv.includes("--hosts-card")) {
+    if (mode !== "both") throw new Error("--hosts-card needs --follow-up both");
+    await hostsCardSteps();
+  } else if (argv.includes("--assistant")) {
     if (mode !== "both") throw new Error("--assistant needs --follow-up both");
     await assistantSteps();
   } else if (argv.includes("--settings")) {
     await settingsSteps();
+    if (mode === "both") await sameSettingsSteps();
   } else if (REPRO === "dispatch") {
     const dialog = () => page.getByRole("dialog", { name: "Dispatch" }).filter({ visible: true });
     const dispatchOpen = async (ms = 4000) => dialog().first().waitFor({ timeout: ms }).then(() => true, () => false);

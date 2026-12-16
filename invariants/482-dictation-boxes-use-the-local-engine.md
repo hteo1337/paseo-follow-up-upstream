@@ -5,14 +5,14 @@
    plugin is installed: `DictatedField`, `DictationField` or, in a composer row, `useComposerDictation`
    (`client/dictation.tsx`). It dictates through that plugin's engine over its unix socket
    (`<PASEO_HOME>/dictation/engine.sock`, its docs/socket.md), relayed by the worker (`server/dictation-engine.ts`), so
-   there is one speech model in memory, never a second. The app records 16 kHz parts (`shared/dictation-audio.ts`,
-   copied from that plugin), keeps each one in IndexedDB until the worker says the engine has it on disk, and never
+   there is one speech model in memory, never a second. The app records 16 kHz parts with that plugin's own recorder
+   (`client/dictation-kit/`, copied unchanged, invariant 860), keeps each one in IndexedDB until the worker says the engine has it on disk, and never
    times out (`client/dictation-engine.ts`): a live bar under the box with the time and the words so far, × or Esc
    cancels, Done stops and puts the text in at the caret; slow reads "Still transcribing, your recording is saved"; a
    failure keeps the recording with Retry and Download (.wav). One recording at a time app-wide; leaving the box
    mid-recording stops it (keeps it), and text whose box is gone stays in the dictation plugin's Settings (a toast says
    so; `inserted` is sent only for text that reached a box). Plugin absent, not running or older than socket version 2,
-   or no web mic (phones): no mic and no error (`follow.dictation-check`, the kit's ok / absent / unknown). Local only:
+   or no way to record (no web mic, and no phone-app recorder for plugins): no mic and no error (`follow.dictation-check`, the kit's ok / absent / unknown). Local only:
    no cloud speech, no network call with audio. A field's place in its parent goes on its column (`splitPlace`); a field
    that grows (`flex: 1`) is the part that gives up height, the bar never shrinks, so the bar can't spill over the next
    line and lose Done's taps (Report an issue on a phone). The field never goes below its own minHeight and its column

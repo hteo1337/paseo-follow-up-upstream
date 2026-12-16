@@ -1081,9 +1081,65 @@
       "text": "The engine couldn't transcribe it.",
       "context": "Dictation bar's reason when the dictation plugin's engine failed without saying why."
     },
-    "app.dictation.errorSaved": {
-      "text": "{{error}} Your recording is saved.",
-      "context": "Dictation bar when finishing failed. {{error}} is the error's text."
+    "app.dictation.offline": {
+      "text": "Saved on this device. It goes to your host when you're back online.",
+      "context": "Dictation bar while the connection to the host is down: the recording is kept on this phone or computer and sent later by itself."
+    },
+    "app.dictation.notConnected": {
+      "text": "Follow-up isn't connected to its host.",
+      "context": "Dictation error when no box can reach the host right now; the recording is kept and sent once it can."
+    },
+    "app.dictation.micWentQuiet": {
+      "text": "The mic stopped sending sound, so the recording stopped there. What you said is kept.",
+      "context": "Dictation bar when the microphone went silent on its own (for example a phone back from the lock screen); the words so far are transcribed."
+    },
+    "app.dictation.micWentQuietNothing": {
+      "text": "The mic stopped sending sound, so the recording stopped there.",
+      "context": "Dictation bar when the microphone went silent on its own before anything was said."
+    },
+    "app.dictation.micTaken": {
+      "text": "The recording stopped when the screen locked or another app took the mic. What you said is kept.",
+      "context": "Dictation bar when a phone locked, a call came or another app took the microphone; the words so far are transcribed."
+    },
+    "app.dictation.micBackground": {
+      "text": "The recording stopped when Paseo went to the background. What you said is kept.",
+      "context": "Dictation bar when the Paseo phone app went to the background mid-recording; phones stop the mic there."
+    },
+    "app.dictation.micNotAllowed": {
+      "text": "Paseo isn't allowed to use the microphone. Allow it in your system or browser settings, then try again.",
+      "context": "Dictation error when the browser or desktop app refused microphone access."
+    },
+    "app.dictation.micNotAllowedPhone": {
+      "text": "Paseo isn't allowed to use the microphone. Allow it in Settings, then try again.",
+      "context": "Dictation error in the phone app when microphone access is refused; Settings is the phone's Settings app."
+    },
+    "app.dictation.micNotFound": {
+      "text": "No microphone was found.",
+      "context": "Dictation error when the device has no microphone."
+    },
+    "app.dictation.micBusy": {
+      "text": "The microphone is busy in another app.",
+      "context": "Dictation error when another app holds the microphone."
+    },
+    "app.dictation.micPaseoBusy": {
+      "text": "Paseo's own dictation is using the microphone. Stop it, then try again.",
+      "context": "Dictation error in the phone app while Paseo's built-in dictation is recording."
+    },
+    "app.dictation.micDidntStart": {
+      "text": "The microphone didn't start. Another app may be using it.",
+      "context": "Dictation error in the phone app when the microphone failed to open."
+    },
+    "app.dictation.noPluginMic": {
+      "text": "This app doesn't give plugins the microphone yet.",
+      "context": "Dictation error on a Paseo app version that has no microphone for plugins."
+    },
+    "app.dictation.micNeedsHttps": {
+      "text": "This browser can't use the microphone here. Open Paseo over https, then try again.",
+      "context": "Dictation error when the browser refuses the microphone because the page isn't https (phones do this); https stays as is."
+    },
+    "app.dictation.micDidntStartTry": {
+      "text": "The microphone didn't start. Try again, or check that no other app is using it.",
+      "context": "Dictation error when the microphone failed to open for a reason the browser didn't name."
     },
     "app.dictation.orphaned": {
       "text": "Your dictation finished after its box closed. It's saved in Settings → Dictation.",
@@ -1413,6 +1469,386 @@
       "text": "Add {{check}} to the repairs for {{pr}}",
       "context": "Screen-reader label of that button. {{check}} is the check's name, {{pr}} the PR's reference, e.g. \"#12\"."
     },
+    "settings.sync.title": {
+      "text": "Settings differ between hosts",
+      "context": "Title of the one-time card shown when two hosts with Follow-up were set up differently before their settings were kept the same (Settings and Home)."
+    },
+    "settings.sync.waiting": {
+      "text": "Waiting for every host to be online to use your pick; nothing changes until then.",
+      "context": "The same card after a host was picked while another host is offline."
+    },
+    "settings.sync.hide": {
+      "text": "Hide what differs",
+      "context": "Button on the card that folds the list of settings that differ."
+    },
+    "settings.sync.show": {
+      "text": "See what differs ({{count}})",
+      "context": "Button on the card that opens the list of settings that differ. {{count}} is how many differ."
+    },
+    "settings.sync.hideHint": {
+      "text": "Hides the list",
+      "context": "Screen-reader hint for the Hide what differs button."
+    },
+    "settings.sync.showHint": {
+      "text": "Shows each setting and every host's value",
+      "context": "Screen-reader hint for the See what differs button."
+    },
+    "settings.sync.both": {
+      "text": "{{a}} and {{b}}",
+      "context": "Two host names joined, in the settings-sync lines and card. {{a}} and {{b}} are host names such as dev-box."
+    },
+    "settings.sync.many": {
+      "text": "{{rest}} and {{last}}",
+      "context": "Three or more host names joined. {{rest}} is the first hosts joined by commas, {{last}} the last host."
+    },
+    "settings.sync.meeting_one": {
+      "text": "{{hosts}} have {{count}} setting set differently.",
+      "context": "First sentence of the first-meeting card (Settings and Home) that appears when two hosts with Follow-up were set up differently. {{hosts}} are the hosts joined (dev-box and laptop)."
+    },
+    "settings.sync.meeting_other": {
+      "text": "{{hosts}} have {{count}} settings set differently.",
+      "context": "First sentence of the first-meeting card (Settings and Home) that appears when two hosts with Follow-up were set up differently. {{hosts}} are the hosts joined (dev-box and laptop)."
+    },
+    "settings.sync.detail": {
+      "text": "Pick which host's settings to keep; the other hosts take them. From then on a change on any host reaches the rest.",
+      "context": "Second sentence of the first-meeting card (Settings and Home) that appears when two hosts with Follow-up were set up differently, explaining the buttons below it."
+    },
+    "settings.sync.keep": {
+      "text": "Keep {{host}}'s settings",
+      "context": "Button on the first-meeting card (Settings and Home) that appears when two hosts with Follow-up were set up differently, one per host. Pressing copies that host's settings to every other host. {{host}} is a host name."
+    },
+    "settings.sync.reason": {
+      "text": "{{host}} follows the most workspaces.",
+      "context": "Line on the first-meeting card (Settings and Home) that appears when two hosts with Follow-up were set up differently saying why the first button's host is offered first. {{host}} is a host name."
+    },
+    "settings.sync.differently": {
+      "text": "set differently",
+      "context": "Shown as each host's value in the card's list when the values would otherwise read the same (two different custom settings)."
+    },
+    "settings.sync.title2": {
+      "text": "Follow-up on {{hosts}}",
+      "context": "Settings' top line with Follow-up on two hosts or more. {{hosts}} are the hosts joined (dev-box and laptop)."
+    },
+    "settings.sync.sameOnBoth": {
+      "text": "Settings are the same on both.",
+      "context": "Settings' top line, below the title, when both hosts keep their settings the same automatically."
+    },
+    "settings.sync.sameOnAll": {
+      "text": "Settings are the same on all {{count}}.",
+      "context": "Settings' top line, below the title, when every host (three or more) keeps its settings the same automatically."
+    },
+    "settings.sync.sameOn": {
+      "text": "Settings are the same on {{hosts}}.",
+      "context": "Settings' top line when some hosts keep their settings the same and another runs an older Follow-up. {{hosts}} are the hosts that do."
+    },
+    "settings.sync.older": {
+      "text": "{{host}} runs an older Follow-up: update it to keep its settings the same.",
+      "context": "Settings' top line, one per host whose Follow-up is too old to keep settings the same. {{host}} is a host name."
+    },
+    "settings.sync.offline": {
+      "text": "{{host}} is offline; it gets your changes when it's back.",
+      "context": "Settings' top line, one per host Paseo can't reach now; changes reach it later. {{host}} is a host name."
+    },
+    "settings.sync.store.display": {
+      "text": "Chats & display",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.questions": {
+      "text": "Agents",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.state": {
+      "text": "Following",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.agents": {
+      "text": "Agents",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.prWorkflow": {
+      "text": "Pull requests",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.reviewers": {
+      "text": "Pull requests",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.dispatch": {
+      "text": "New work",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.store.updates": {
+      "text": "General",
+      "context": "Settings category name, first part of a setting's name in the settings-sync card's list of what differs (Category · Setting)."
+    },
+    "settings.sync.field.display.enable_header_button": {
+      "text": "Workspace header button",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_follow_up_sidebar_row": {
+      "text": "Follow-up in the sidebar",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_composer_pill": {
+      "text": "Pill above the message box",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_inbox": {
+      "text": "Needs you",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_inbox_pr_closed": {
+      "text": "Flag merged and closed PRs",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_brief_nudge": {
+      "text": "Ask agents to say what they need",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_new_sidebar_row": {
+      "text": "{{dispatch}} in the sidebar",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs. {{dispatch}} is the Dispatch product name; keep the name unchanged."
+    },
+    "settings.sync.field.display.enable_catch_up_sidebar_row": {
+      "text": "Catch up in the sidebar",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_dispatch": {
+      "text": "{{dispatch}}",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs. {{dispatch}} is the Dispatch product name; keep the name unchanged."
+    },
+    "settings.sync.field.display.enable_compass": {
+      "text": "Compass",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_prs": {
+      "text": "Pull requests",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_prs_sidebar_row": {
+      "text": "Pull requests in the sidebar",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.view_choices": {
+      "text": "Choices on Follow-up's pages",
+      "context": "Name of the Chats & display setting that keeps the view choices made on Follow-up's pages (the Pull requests page's tab, PR statistics' period and sort), as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.prs_files_view": {
+      "text": "How a PR's files are listed",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_dock_beside_chat": {
+      "text": "Show Follow-up beside the chat",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_chat_questions": {
+      "text": "Questions you ask in chat",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_workspace_view_beta": {
+      "text": "New workspace view (beta)",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.home_sort": {
+      "text": "Home's order",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.sidebar_sort": {
+      "text": "The sidebar's order",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.home_view": {
+      "text": "How Home's list is arranged",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.home_active": {
+      "text": "Home's Active filter",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.sidebar_active": {
+      "text": "The sidebar's Active filter",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.language": {
+      "text": "Language",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.open_workspace_on": {
+      "text": "Opening from the sidebar and Home",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.header_button_opens": {
+      "text": "What the header button opens",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.search_shortcut": {
+      "text": "Search from anywhere",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.new_shortcut": {
+      "text": "{{dispatch}} from anywhere",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs. {{dispatch}} is the Dispatch product name; keep the name unchanged."
+    },
+    "settings.sync.field.display.notices_seen": {
+      "text": "Notices you closed",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.home_detail_fraction": {
+      "text": "Home's right pane width",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.catch_up_rail_fraction": {
+      "text": "Catch up's queue width",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_ranker": {
+      "text": "AI priority",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_overseer": {
+      "text": "Assistant",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_trust_bypass": {
+      "text": "Approve prompts in Bypass",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_summaries": {
+      "text": "Summaries",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_cards": {
+      "text": "Agent cards",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.display.enable_chat_cards": {
+      "text": "Cards in chats",
+      "context": "Name of the Chats & display setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.questions.mode": {
+      "text": "While a question is open",
+      "context": "Name of the Agents setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.state.enable_follow_every": {
+      "text": "Follow every workspace",
+      "context": "Name of the Following setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.state.enable_auto_sends_default": {
+      "text": "Auto-send for new workspaces",
+      "context": "Name of the Following setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.state.activeWindowDays": {
+      "text": "Active window",
+      "context": "Name of the Following setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.state.maxAutoSends": {
+      "text": "Repairs at once",
+      "context": "Name of the Following setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.state.projectDefaults": {
+      "text": "Following",
+      "context": "Name of the Following setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.agents.enable_wait": {
+      "text": "Wait for background jobs",
+      "context": "Name of the Agents setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.agents.enable_outside_runs": {
+      "text": "Show Progress runs",
+      "context": "Name of the Agents setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.prWorkflow.workflows": {
+      "text": "Workflows",
+      "context": "Name of the Pull requests setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.prWorkflow.rule": {
+      "text": "Workflow for new repositories",
+      "context": "Name of the Pull requests setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.prWorkflow.repos": {
+      "text": "Workflow",
+      "context": "Name of the Pull requests setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.reviewers.defaults": {
+      "text": "Default reviewers",
+      "context": "Name of the Pull requests setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.reviewers.repos": {
+      "text": "Reviewers",
+      "context": "Name of the Pull requests setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.dispatch.actions": {
+      "text": "{{dispatchPossessive}} actions",
+      "context": "Name of the New work setting, as listed on the settings-sync card's list of what differs. {{dispatchPossessive}} is the possessive product name, Dispatch's."
+    },
+    "settings.sync.field.dispatch.noTeam": {
+      "text": "Issues with no team rule",
+      "context": "Name of the New work setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.dispatch.rules": {
+      "text": "Team rule",
+      "context": "Name of the New work setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.dispatch.bases": {
+      "text": "Base branch",
+      "context": "Name of the New work setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.updates.mode": {
+      "text": "Updates",
+      "context": "Name of the General setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.updates.channel": {
+      "text": "Update channel",
+      "context": "Name of the General setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.field.updates.enable_whats_new": {
+      "text": "What's new",
+      "context": "Name of the General setting, as listed on the settings-sync card's list of what differs."
+    },
+    "settings.sync.role.about": {
+      "text": "Summaries",
+      "context": "Name of an agent role (Settings → Agents) on the settings-sync card's list of what differs."
+    },
+    "settings.sync.role.overseer": {
+      "text": "Assistant",
+      "context": "Name of an agent role (Settings → Agents) on the settings-sync card's list of what differs."
+    },
+    "settings.sync.role.recovery": {
+      "text": "Recovery",
+      "context": "Name of an agent role (Settings → Agents) on the settings-sync card's list of what differs."
+    },
+    "settings.sync.role.ranker": {
+      "text": "AI priority",
+      "context": "Name of an agent role (Settings → Agents) on the settings-sync card's list of what differs."
+    },
+    "settings.sync.role.dispatch": {
+      "text": "{{dispatch}}",
+      "context": "Name of an agent role (Settings → Agents) on the settings-sync card's list of what differs. {{dispatch}} is the Dispatch product name; keep the name unchanged."
+    },
+    "settings.sync.value.on": {
+      "text": "on",
+      "context": "A setting's value in the card's list of what differs: switched on."
+    },
+    "settings.sync.value.off": {
+      "text": "off",
+      "context": "A setting's value in the card's list of what differs: switched off."
+    },
+    "settings.sync.value.default": {
+      "text": "default",
+      "context": "A setting's value in the card's list: never changed from the default."
+    },
+    "settings.sync.value.none": {
+      "text": "none",
+      "context": "A setting's value in the card's list: an empty list (no reviewers, for example)."
+    },
+    "settings.sync.value.custom": {
+      "text": "custom",
+      "context": "A setting's value in the card's list when it is a structure too big to show in a few words."
+    },
+    "settings.sync.value.more": {
+      "text": "{{shown}} +{{count}}",
+      "context": "A list value shortened: {{shown}} is its first three entries, {{count}} how many more there are."
+    },
     "settings.assistantHost.runsOn": {
       "text": "The Assistant, today's message, Compass, AI priority and PR statistics run on {{host}}.",
       "context": "Settings, the host line on top of every screen, with Follow-up on two hosts or more. {{host}} is the host the one Assistant and its once-a-day jobs run on."
@@ -1424,6 +1860,142 @@
     "settings.assistantHost.replaced": {
       "text": "{{gone}} no longer has Follow-up; the Assistant and today's message now run on {{now}}.",
       "context": "Settings' host line, shown for three days after the Assistant's host lost Follow-up. {{gone}} is that host, {{now}} the host the Assistant moved to."
+    },
+    "settings.hosts.title": {
+      "text": "Hosts",
+      "context": "Title of the card at the top of Settings → General when Follow-up runs on two hosts or more: one row per host Paseo knows, with its Follow-up version."
+    },
+    "settings.hosts.here": {
+      "text": "You're here",
+      "context": "Tag on the row of the host whose settings entry opened this page."
+    },
+    "settings.hosts.assistant": {
+      "text": "The Assistant runs here",
+      "context": "Tag on the row of the host the Assistant (Follow-up's own agent) lives on."
+    },
+    "settings.hosts.offline": {
+      "text": "Offline",
+      "context": "Tag on the row of a host Paseo can't reach now."
+    },
+    "settings.hosts.reading": {
+      "text": "Reading its version",
+      "context": "Screen-reader label on a row's loading shapes while that host's Follow-up hasn't answered yet (no trailing ellipsis: the shapes show the wait)."
+    },
+    "settings.hosts.current": {
+      "text": "{{version}} · Up to date",
+      "context": "A row's state: the host runs the newest version. {{version}} is a version number like 2.9.0."
+    },
+    "settings.hosts.ready": {
+      "text": "{{version}} · {{target}} is ready",
+      "context": "A row's state: the host is behind. {{version}} is what it runs, {{target}} the version every host updates to."
+    },
+    "settings.hosts.newer": {
+      "text": "{{version}} · Newer than the rest",
+      "context": "A row's state when this host runs a newer version than the others' update target (it never goes down)."
+    },
+    "settings.hosts.waiting": {
+      "text": "{{version}} · Installs {{target}} when its agents are idle",
+      "context": "A row's state: the update is ready and waits for a quiet moment on that host."
+    },
+    "settings.hosts.waitingBusy": {
+      "text": "{{version}} · Installs {{target}} when its agents are idle ({{busy}})",
+      "context": "The same, with what it waits on. {{busy}} is the updater's own words, like \"2 agents are mid-turn\"."
+    },
+    "settings.hosts.installing": {
+      "text": "Installing {{target}}…",
+      "context": "A row's state while the host installs the update."
+    },
+    "settings.hosts.settling": {
+      "text": "{{version}} · Just updated from {{from}}",
+      "context": "A row's state right after an update, while the host watches that the new version starts."
+    },
+    "settings.hosts.rolledBack": {
+      "text": "{{version}} · {{target}} rolled back: {{reason}}",
+      "context": "A row's state after the new version failed to start and the host went back. {{reason}} is why, in the updater's words."
+    },
+    "settings.hosts.failed": {
+      "text": "{{version}} · Couldn't install {{target}}: {{reason}}",
+      "context": "A row's state after an install failed and nothing changed."
+    },
+    "settings.hosts.untrusted": {
+      "text": "{{version}} · {{target}} isn't verified, so it isn't installed",
+      "context": "A row's state when npm couldn't confirm where the new version was built."
+    },
+    "settings.hosts.pinned": {
+      "text": "{{version}} · Updates by hand: {{source}}",
+      "context": "A row's state for an install that can't update itself. {{source}} is where it came from, like \"a Git checkout\"."
+    },
+    "settings.hosts.lastSeen": {
+      "text": "{{version}} when last seen at {{time}}",
+      "context": "An offline host's state: the version it ran when the app last reached it. {{time}} is a clock time, or a date and time."
+    },
+    "settings.hosts.offlineLine": {
+      "text": "Not reached yet",
+      "context": "An offline host's state when the app never reached its Follow-up."
+    },
+    "settings.hosts.offlineAuto": {
+      "text": "Updates itself when it's back",
+      "context": "Added to an offline host's state when updates install automatically."
+    },
+    "settings.hosts.none": {
+      "text": "No Follow-up here",
+      "context": "A row's state for a host without Follow-up, or whose Follow-up didn't load in this app."
+    },
+    "settings.hosts.noneHint": {
+      "text": "Add it from Paseo's Settings → {{host}} → Plugins. If it's there already, approve it in this app.",
+      "context": "Under a host without Follow-up: how to add it. {{host}} is the host's name."
+    },
+    "settings.hosts.update": {
+      "text": "Update",
+      "context": "A row's button: installs the update on that host, waiting for its agents to be idle."
+    },
+    "settings.hosts.updateLabel": {
+      "text": "Update {{host}} to {{target}}",
+      "context": "Screen-reader label of a row's Update button."
+    },
+    "settings.hosts.anyway": {
+      "text": "Update now",
+      "context": "A row's button while the update waits for agents: installs now."
+    },
+    "settings.hosts.anywayHint": {
+      "text": "Agents mid-turn continue after Follow-up reloads.",
+      "context": "Screen-reader hint for Update now."
+    },
+    "settings.hosts.retry": {
+      "text": "Try again",
+      "context": "A row's button after a failed or rolled-back update."
+    },
+    "settings.hosts.updateAll": {
+      "text": "Update all to {{target}}",
+      "context": "The card's button when two hosts or more are behind: updates each to the same version."
+    },
+    "settings.hosts.updateAllHint": {
+      "text": "{{count}} hosts are behind. Each installs when its own agents are idle.",
+      "context": "Next to Update all. {{count}} is how many hosts are behind."
+    },
+    "settings.hosts.footer": {
+      "text": "Each host installs its own updates, when its agents are idle, and rolls back on its own if a version fails. How Follow-up updates (below) is the same on every host.",
+      "context": "The card's last line: how updates work across hosts."
+    },
+    "settings.hosts.sent": {
+      "text": "{{host}} installs {{target}} when its agents are idle.",
+      "context": "Toast after pressing Update on a row."
+    },
+    "settings.hosts.sentAll": {
+      "text": "{{count}} hosts install {{target}} when their agents are idle.",
+      "context": "Toast after Update all."
+    },
+    "settings.hosts.updatesOn": {
+      "text": "Updates on {{host}}",
+      "context": "Settings → General's Updates section title when Follow-up runs on two hosts or more: the status below is this host's."
+    },
+    "settings.hosts.howEvery": {
+      "text": "How every host updates",
+      "context": "The update-mode section's title with two hosts or more (the mode and channel are the same on every host)."
+    },
+    "settings.hosts.modeEvery": {
+      "text": "Keep every host up to date",
+      "context": "The update-mode row's label with two hosts or more."
     },
     "settings.questions.agentsAskDecisionsTheyCanTMake": {
       "text": "Agents ask decisions they can't make themselves in Follow-up, with lettered options and a recommendation. The mode tells the agent what to do until you answer, and applies to questions asked from now on. Big questions, ones that would reach outside this computer or that most of the work depends on, always wait.",

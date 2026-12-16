@@ -12,7 +12,7 @@ import { applyEntryPatch, isArchivedEntry, sameJson, listEntry, listEntrySchema,
 import type { Workspace } from "../shared/model";
 import { activeNeeds, needsYou } from "../shared/attention";
 import { useSidebarViewActive } from "./inbox";
-import { useHomeCounts, type HomeSources } from "./home-data";
+import { useHomeCounts, HostWorkspaces, type HomeSources, type PaseoWorkspaces } from "./home-data";
 import { CountBadge, SidebarGear, useDisplayNow } from "./sidebar-rows";
 import { catchUpRowOn, followUpRowActive } from "../shared/sidebar-rows";
 import { onVisible, whileVisible } from "./visibility";
@@ -195,7 +195,7 @@ export function useLive<T>(store: LiveStore, select: () => T): T {
 }
 
 /** The header button's icon: Follow-up's mark. While the workspace needs you, its end dot turns into the warning dot. */
-export function headerIcon(store: LiveStore) {
+export function headerIcon(store: LiveStore, paseo?: () => PaseoWorkspaces | undefined) {
   return function HeaderIcon(props: PluginButtonIconProps) {
     const tr = useText();
     const need = useLive(store, () => { const w = store.get(props.workspaceId); return w ? activeNeeds(w).length : 0; });
@@ -203,6 +203,7 @@ export function headerIcon(store: LiveStore) {
       <Icon icon={FOLLOW_UP_ICON} size={props.size} color={props.color} />
       {/* On screen whenever this workspace's chats are: a chat answer that lands in view counts as read (client/chat-seen.tsx). */}
       <ChatAnswersSeen workspaceId={props.workspaceId} />
+      <HostWorkspaces paseo={paseo?.()} />
       {need > 0 && <View testID="follow-up-need-dot" accessibilityLabel={tr("app.live.needYou", { count: need })} style={{ position: "absolute", ...needDotBox(props.size), width: NEED_DOT, height: NEED_DOT, borderRadius: NEED_DOT / 2, backgroundColor: props.theme.colors.statusWarning }} />}
     </View>;
   };
@@ -218,7 +219,7 @@ export function sidebarItem(sources: HomeSources, screenId: string, links: { ope
   // With two hosts or more the count is every host's (one-needs-you-number-fleet-wide, invariant 402).
   const noOpen = () => undefined;
   return function FollowSidebarItem(props: PluginSidebarItemProps) {
-    return <WithFleet own={sources} openView={noOpen} dockSide={noOpen}>{f => <FollowSidebarRow {...props} counted={f.sources} />}</WithFleet>;
+    return <><HostWorkspaces paseo={sources.paseo} /><WithFleet own={sources} openView={noOpen} dockSide={noOpen}>{f => <FollowSidebarRow {...props} counted={f.sources} />}</WithFleet></>;
   };
   function FollowSidebarRow({ currentScreen, openScreen, theme, layout, counted }: PluginSidebarItemProps & { counted: HomeSources }) {
     const tr = useText();

@@ -3,6 +3,8 @@
 // Follow-up on a laptop and a VM couldn't tell which host's settings were on screen. With two hosts or more that have
 // Follow-up, every settings screen names its host and links to every other host's own settings; with one, nothing
 // changes. Every id and label here is invented.
+import { QueryClientProvider } from "@tanstack/react-query";
+import { testQueryClient } from "./support/query-client";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -77,7 +79,7 @@ test("the bar draws on a settings screen with two hosts, and its link opens the 
   try {
     native.refHost.set({ hosts, workspaces: refs, titles: {} });
     let r!: Root;
-    await act(() => { r = create(ce(SettingsHostBar, { own: mine.key, host: { id: "srv-dev", label: "dev-box" }, category: "agents", theme, compact: false })); });
+    await act(() => { r = create(ce(QueryClientProvider, { client: testQueryClient() }, ce(SettingsHostBar, { own: mine.key, host: { id: "srv-dev", label: "dev-box" }, category: "agents", theme, compact: false }))); });
     const words = texts(r);
     assert.match(words, /Settings for dev-box/);
     assert.match(words, /Open settings for laptop/);
@@ -89,7 +91,7 @@ test("the bar draws on a settings screen with two hosts, and its link opens the 
 
     // The laptop leaves the page: one host again, nothing drawn.
     await act(() => { other.remove(); });
-    await act(() => { r = create(ce(SettingsHostBar, { own: mine.key, host: { id: "srv-dev", label: "dev-box" }, category: "agents", theme, compact: true })); });
+    await act(() => { r = create(ce(QueryClientProvider, { client: testQueryClient() }, ce(SettingsHostBar, { own: mine.key, host: { id: "srv-dev", label: "dev-box" }, category: "agents", theme, compact: true }))); });
     assert.equal(texts(r), "");
     r.unmount();
   } finally { mine.remove(); other.remove(); native.refHost.set({ hosts: [], workspaces: [], titles: {} }); }

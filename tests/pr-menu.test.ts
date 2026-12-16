@@ -50,6 +50,8 @@ test("prs-row-menu: each section adds its others from DESIGN.md's table, never i
   assert.ok(!actions(input(rowOf(ready))).includes("pr_auto_merge"), "Ready to merge: it merges now, so no Auto-merge (pr_batch refuses it there)");
   assert.ok(actions(input(rowOf(waiting))).includes("pr_draft"), "Waiting on others: Mark as draft");
   assert.ok(!actions(input(rowOf(waiting))).includes("pr_auto_merge"), "Waiting on others: Auto-merge is the row's own button");
+  // A phone has no hover, so Waiting on others' Auto-merge comes from the row menu (docs/prs.md, invariant 327).
+  assert.ok(actions(input(rowOf(waiting), { noHover: true })).includes("pr_auto_merge"), "Waiting on others on a phone: Auto-merge in the menu");
   assert.ok(!actions(input(rowOf(review))).some(a => a === "pr_draft" || a === "pr_pick_reviewers" || a === "pr_auto_merge"), "someone else's PR: nothing of the author's");
   assert.deepEqual(actions(input(rowOf(draft))), ["pr_open", "pr_copy_link", "pr_send_agent"]);
   const on = prRowMenu(input(rowOf(pr({ number: 3106, decision: "approved", autoMerge: true }))));

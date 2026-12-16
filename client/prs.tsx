@@ -83,6 +83,8 @@ export type PrsDeps = {
   openWorkspace?: (workspaceId: string) => void;
   /** The owning workspace's waiting Needs-you item (Home's word and line), opening it on Home: the pane's line beside Open workspace. */
   waitingFor?: (workspaceId: string) => Waiting | null;
+  /** Whether a workspace tracking this PR waits on the developer (Home's Needs you), before the PR is read (invariant 874). */
+  waitingForPr?: (key: string) => boolean;
 };
 
 export type Waiting = { word: string | null; line: string; open: () => void };
@@ -307,7 +309,7 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
     addSection: canAddSection(inbox, v?.sections) ? () => setForm({ field: "name" }) : null,
     editFilter: id => setForm({ id, field: "filter" }),
     shownAll, showAll: (id, on) => setShownAll(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; }),
-    openLink, openWorkspace: deps.openWorkspace, waitingFor: deps.waitingFor, cursor, extendTo,
+    openLink, openWorkspace: deps.openWorkspace, waitingFor: deps.waitingFor, waitingForPr: deps.waitingForPr, cursor, extendTo,
     retry: (row, action) => action === "add_reviewers" ? act("add_reviewers", [row.key], retryReviewers(action, pickedLogins.current[row.key])) : runPrimary(ctx, row, action),
     dispatchOn, menuKey: menu?.key ?? null,
     reviewing, openReview: (key, event) => { setReviewing(event ? { key, event } : null); if (event && open !== key) openRow(key); },
@@ -324,7 +326,7 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
   };
   /** The open menu's items and what each runs: the page's own paths (follow.pr-batch, the pane, Dispatch's form). */
   const menuRow = menu ? inbox.rows.get(menu.key) ?? null : null;
-  const menuItems = menuRow ? prRowMenu({ row: menuRow, workspace: !!menuRow.pr.workspace && !!deps.openWorkspace, dispatch: dispatchOn }) : [];
+  const menuItems = menuRow ? prRowMenu({ row: menuRow, workspace: !!menuRow.pr.workspace && !!deps.openWorkspace, dispatch: dispatchOn, noHover: compact }) : [];
   const pickItem = (item: RowMenuItem) => {
     const row = menuRow; if (!row) return;
     void runPrAction(item, {
@@ -527,7 +529,7 @@ type RowCtx = {
   selecting: boolean; toggle: (key: string) => void; openRow: (key: string) => void; act: (action: BatchKind, keys: string[]) => void;
   /** Invariant 489: a row's own button runs through this, refused when its row just moved or another row took the press. */
   guard: (key: string, run: () => void) => void;
-  savePref: (id: string, patch: SectionPref) => void; openLink: (url: string) => void; openWorkspace?: (workspaceId: string) => void; waitingFor?: (workspaceId: string) => Waiting | null;
+  savePref: (id: string, patch: SectionPref) => void; openLink: (url: string) => void; openWorkspace?: (workspaceId: string) => void; waitingFor?: (workspaceId: string) => Waiting | null; waitingForPr?: (key: string) => boolean;
   /** The keyboard's row (desktop web). */ cursor?: string | null;
   /** ⇧click: select every row from where the range started to this one. */ extendTo?: (key: string) => void;
   /** Dispatch is on: Send to an agent opens its form. */ dispatchOn: boolean;
@@ -1112,7 +1114,8 @@ function PhoneSection({ ctx, section }: { ctx: RowCtx; section: Section }) {
   const { theme } = ctx; const c = theme.colors;
   const all = ctx.shownAll.has(section.id); const setAll = (on: boolean) => ctx.showAll(section.id, on);
   const folded = section.folded;
-  return <View style={{ marginTop: 6 }}>
+  // Named like the desktop card (SectionCard), so a section is found by its name at any size.
+  return <View accessibilityLabel={section.name} style={{ marginTop: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 4 }}>
       <Pressable accessibilityRole="button" aria-expanded={!folded} accessibilityLabel={`${section.name}, ${tallyWords(section)}`} onPress={() => ctx.savePref(section.id, { folded: !folded })} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 }}>
         <Icon name={folded ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
@@ -1531,7 +1534,7 @@ function LinkedPane({ ctx, target, via, logins, width, phone, onSwitch, onClose 
       {d ? <>
         <PrHeadline theme={theme} compact={phone} p={null} title={d.title ?? `${changeNoun([target.repo]).One} ${ref}`} now={now} />
         {d.state === "CLOSED" && <Text style={[t.meta, { fontWeight: "600" }]}>Closed</Text>}
-      </> : <PaneHeadSkeleton theme={theme} compact={phone} title actions={!phone || fallback} action={openForge} />}
+      </> : <PaneHeadSkeleton theme={theme} compact={phone} title actions={!phone || fallback} action={openForge} waiting={!phone && !!ctx.waitingForPr?.(target.key)} />}
     </View>
     {d ? <ScrollView style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingHorizontal: phone ? 16 : 20, paddingTop: 14, paddingBottom: 48 }}>
       <PrDetailBody ctx={ctx} s={subject} description={description} initialWidth={width - (phone ? 32 : 40)} facts={() => null} />

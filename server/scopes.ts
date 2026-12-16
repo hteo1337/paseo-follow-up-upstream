@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { State, Workspace } from "../shared/model";
 import type { AgentMode, AgentWorkflow } from "../shared/pr-workflow";
 import { dueByAgent, type DueEntry } from "../shared/task-due";
-import { ownedByAgent, type OwnedTask } from "../shared/coordination";
+import { coordinatorsOf, ownedByAgent, rollupOf, type OwnedTask, type Rollup } from "../shared/coordination";
 import { askAgent, runOpen } from "../shared/outside-run";
 
 export type Role = "main" | "contributor" | "recovery";
@@ -26,13 +26,15 @@ export type Role = "main" | "contributor" | "recovery";
  * the run, which the line names.
  */
 export type RunEntry = { plugin: string; open: boolean; asks: string[]; sameIds: string[] };
-type Entry = { role: Role; workspaceId: string; workflow?: AgentWorkflow; demoted?: { to: string; at: string; reason: string | null; by: string }; due?: DueEntry[]; run?: RunEntry; runFile?: string };
+/** `rollup` (pr-events-go-to-the-pr-owner): a main agent's one line on its coordinators' open PRs, said by its Stop hook when a PR's state differs from what the agent last heard (`prs`). */
+type Entry = { role: Role; workspaceId: string; workflow?: AgentWorkflow; demoted?: { to: string; at: string; reason: string | null; by: string }; due?: DueEntry[]; run?: RunEntry; runFile?: string; rollup?: Rollup };
 /**
  * `workflow` (1.4.0-beta.14) is the workspace's PR workflow and review-fix command, so the hook and bridge give
  * GitHub-only workspaces GitHub instructions. Absent: Graphite with /fix-pr, as every earlier version said.
  */
 export function scopes(state: State, workflow?: (w: Workspace) => AgentWorkflow, now = Date.now(), runFile?: (w: Workspace) => string | null, dues?: Map<string, Record<string, DueEntry[]>>): Record<string, Entry> {
   const agents: Record<string, Entry> = {};
+  const coordinators = coordinatorsOf(state.workspaces);
   for (const w of state.workspaces) {
     if (!w.enable_tracking || w.archived) continue;
     const flow = workflow ? { workflow: workflow(w) } : {};
@@ -41,7 +43,8 @@ export function scopes(state: State, workflow?: (w: Workspace) => AgentWorkflow,
       agents[id] ??= { role: "contributor", workspaceId: w.id, ...flow, ...(lost ? { demoted: { to: lost.to, at: lost.at, reason: lost.reason, by: lost.by } } : {}) };
     }
     for (const b of w.batches) if (b.recipientAgentId && !b.settledAt && ["sending", "sent", "blocked", "uncertain"].includes(b.state) && b.tasks.every(t => t.kind === "inventory")) agents[b.recipientAgentId] = { role: "recovery", workspaceId: w.id, ...flow };
-    agents[w.mainAgentId] = { role: "main", workspaceId: w.id, ...flow };
+    const rollup = coordinators.has(w.id) ? rollupOf(coordinators.get(w.id)!) : null;
+    agents[w.mainAgentId] = { role: "main", workspaceId: w.id, ...flow, ...(rollup ? { rollup } : {}) };
     const byAgent = dueByAgent(w, now); dues?.set(w.id, byAgent);
     for (const [id, due] of Object.entries(byAgent)) { const e = agents[id]; if (e && e.workspaceId === w.id && e.role !== "recovery") e.due = due; }
     // Where the workspace's run file is (or would be, before a run starts), so a turn that starts the run is

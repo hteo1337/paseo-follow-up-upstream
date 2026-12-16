@@ -584,10 +584,11 @@ test("scale budget: CI's own steady readings never fail their gates: the judged 
  */
 test("scale budget: the peak budget's median must describe main's latest judged peaks", async () => {
   const b = await import("../scripts/scale-budget.mjs");
-  const steady = [329, 327, 331, 328, 330, 326, 329, 332, 328, 330, 327, 329, 331, 328, 329].map(x => x - 329 + b.CI_PEAK_P50_MB);
+  const at = (i: number) => new Date(Date.UTC(2026, 11, 7, 0, 40 * i)).toISOString();
+  const steady = [329, 327, 331, 328, 330, 326, 329, 332, 328, 330, 327, 329, 331, 328, 329].map((x, i) => ({ at: at(i), peakMb: x - 329 + b.CI_PEAK_P50_MB }));
   assert.equal(b.peakDriftVerdict(steady).over, false);
-  assert.equal(b.peakDriftVerdict(steady.map(x => x + 5)).over, true, "a +5 MB step on main fails the drift check");
-  assert.equal(b.peakDriftVerdict(steady.slice(0, 5).map(x => x + 9)).over, false, "too few readings judge nothing");
+  assert.equal(b.peakDriftVerdict(steady.map(r => ({ ...r, peakMb: r.peakMb + 5 }))).over, true, "a +5 MB step on main fails the drift check");
+  assert.equal(b.peakDriftVerdict(steady.slice(0, 5).map(r => ({ ...r, peakMb: r.peakMb + 9 }))).over, false, "too few readings judge nothing");
   const { readFile } = await import("node:fs/promises");
   const src = await readFile("scripts/scale-readings.mjs", "utf8");
   assert.match(src, /peakDriftVerdict\(/, "scale-readings --drift checks the peak too");
@@ -630,7 +631,7 @@ test("scale drift: a peak step on main fails the scale-drift job (exit 1, ::erro
   };
   const steady = await run(i => CI_PEAK_P50_MB - 2 + (i % 5));
   assert.equal(steady.status, 0, steady.stderr);
-  assert.match(steady.stdout, new RegExp(`judged peaks: median ${CI_PEAK_P50_MB} MB`));
+  assert.match(steady.stdout, new RegExp(`judged peaks \\(since [^)]*; the last \\d+ h, at least \\d+, at most \\d+\\): median \\d+ MB, CI_PEAK_P50_MB ${CI_PEAK_P50_MB} `));
   const step = await run(i => i < 8 ? CI_PEAK_P50_MB - 1 + (i % 3) : CI_PEAK_P50_MB + 4 + (i % 3));
   assert.equal(step.status, 1, "the job fails");
   assert.match(step.stderr, /::error::main's test:scale judged peak moved up \d+ MB/);
@@ -718,7 +719,7 @@ test("idle phase: scale-readings leaves out-of-phase readings out of the idle nu
   const out = spawnSync(process.execPath, ["scripts/scale-readings.mjs", "--drift", "--from", f], { encoding: "utf8", timeout: 20_000, env: { ...process.env, GH_TOKEN: "" } });
   assert.equal(out.status, 0, out.stderr + out.stdout);
   assert.match(out.stdout, /5 of 20 readings out of phase/);
-  assert.match(out.stdout, new RegExp(`judged peaks: median ${CI_PEAK_P50_MB} MB`));
+  assert.match(out.stdout, new RegExp(`judged peaks \\(since [^)]*\\): median ${CI_PEAK_P50_MB} MB`));
 });
 
 test("idle phase: scale-check waits out a settle in its plain idle window and says so on the scale-diag line", async () => {

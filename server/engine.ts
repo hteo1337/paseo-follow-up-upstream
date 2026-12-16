@@ -9,6 +9,7 @@ import { AUTO_BASELINE_MAX, AUTO_BASELINE_SETTLE_MS, completionBlockers, complet
 import { Store } from "./store";
 import { Github } from "./github";
 import { forgeOf, sameRepo } from "../shared/forge";
+import { prRoutes } from "../shared/coordination";
 import { batchPrompt, messageText, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
 import { answerRecipients, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOpen as isOpenQuestion, type Question } from "../shared/questions";
@@ -293,6 +294,8 @@ export class Engine {
     let current = await this.store.snapshot();
     if (this.gateway.reopenable && current.workspaces.some(w => w.enable_tracking && w.archived) && await this.reopenArchived(current)) current = await this.store.snapshot();
     const active = current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant);
+    // pr-events-go-to-the-pr-owner: which open PRs a coordinator owns, from this pass's starting state (no read).
+    const routes = prRoutes(current.workspaces);
     // The developer's Refresh of a dormant workspace still reads its PRs (only its PRs: no agent observation, repairs or
     // sends). Before 2.0.1-beta.2 it read nothing, so a stale PR error there outlived every Refresh.
     const asleep = o.workspaceId ? current.workspaces.find(w => w.id === o.workspaceId && w.enable_tracking && !w.archived && w.dormant) : undefined;
@@ -319,13 +322,17 @@ export class Engine {
       const githubOff = original.prs.some(p => forgeOf(p.repo) === "github") ? off : null;
       const last = this.observedPass.get(original.id);
       // A scheduled task due since the last pass makes it a full pass, so a trigger fires at its time, not up to a minute late.
-      const untouched = (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
+      const routed = routes.get(original.id);
+      // Nothing routed before or now (every workspace without a coordinator): no compare at all on the tick.
+      const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
+      const untouched = !rerouted && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
         original.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, !isHot(original) && !awaitsRead(original)); });
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents;
         w.backgroundBusy = runtime.backgroundBusy ?? false;
         w.mainBusy = repairWait(runtime);
+        if (rerouted) { if (routed) w.prRoutes = routed; else delete w.prRoutes; }
         if ((w.githubWait?.until ?? null) !== githubWait) w.githubWait = githubWait ? { until: githubWait } : null;
         if ((w.githubOff ?? null) !== githubOff) w.githubOff = githubOff;
         if (runtime.mainTitle !== undefined && (w.mainAgentTitle ?? null) !== runtime.mainTitle) w.mainAgentTitle = runtime.mainTitle;

@@ -272,14 +272,14 @@ function PullRequestsCategory({ theme, compact }: { theme: Theme; compact: boole
  * General: setup and the installed version with its release notes. Auto-update adds its Updates section here.
  * "Set up Follow-up again" is the first row, so it's on the first screen Settings opens on.
  */
-function GeneralCategory({ theme, compact, setup, openReport }: { theme: Theme; compact: boolean; setup?: { entry: SetupEntry; open: () => void }; openReport?: () => void }) {
+function GeneralCategory({ theme, compact, setup, openReport, hostLabel }: { theme: Theme; compact: boolean; setup?: { entry: SetupEntry; open: () => void }; openReport?: () => void; hostLabel?: string }) {
   const tr = useText();
   return <>
     {setup && <SettingsSection title={tr("settings.general.setup")}>
       <SettingsCard><SettingsAction label={setup.entry.label} hint={setup.entry.hint} actionLabel={setup.entry.action} onPress={setup.open} /></SettingsCard>
     </SettingsSection>}
     <LanguageSection theme={theme} />
-    <UpdatesSections theme={theme} compact={compact} />
+    <UpdatesSections theme={theme} compact={compact} hostLabel={hostLabel} />
     {/* What it changes and how to undo it (setup-says-what-it-changes, invariant 436): the welcome page's words, here for good. */}
     <SettingsSection title={tr("settings.general.whatFollowUpChanges")} info={UNDO_LINE}>
       <SettingsCard>
@@ -406,7 +406,7 @@ export function FollowSettings({ theme, layout, host, openSetup, openReport, ope
   const onboarding = useOnboarding();
   const entry = setupEntry(onboarding.data);
   const setup = openSetup ? { entry, open: () => openSetup(entry.resume) } : undefined;
-  const content = category === "general" ? <GeneralCategory theme={theme} compact={compact} setup={setup} openReport={openReport} />
+  const content = category === "general" ? <GeneralCategory theme={theme} compact={compact} setup={setup} openReport={openReport} hostLabel={host ? host.label.trim() || host.id : undefined} />
     : category === "following" ? <FollowingCategory theme={theme} compact={compact} />
     // Pull requests (the id is Reviewers' from before 2.9): the PR page, how PRs ship, reviewer lists and stats.
     : category === "reviewers" ? <PullRequestsCategory theme={theme} compact={compact} />

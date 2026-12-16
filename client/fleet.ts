@@ -25,6 +25,8 @@ export type FleetCopy = {
   /** This copy's own client, bound to its host: RPCs and Paseo's API for its workspaces. */
   rpc: PluginClientContext["rpc"];
   paseo: PluginClientContext["paseo"];
+  /** This copy's whole client, for its feeds (your-settings-are-the-same-on-every-host, invariant 481). Absent on older copies. */
+  client?: PluginClientContext;
   openView(workspaceId: string): void;
   dockSide(workspaceId: string): void;
 };
@@ -118,6 +120,9 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
     subscribe: p.subscribe, version: p.version,
     all: () => p.memo("all", () => { const labels = labeled(); return [...copies.flatMap(c => c.sources.paseo.all().map(w => dress(c.hostId, w, labels))), ...plainLites()]; }),
     get: (id: string) => p.memo(`get:${id}`, () => { const c = ownerOf(id); const w = c?.sources.paseo.get(id); return w ? dress(c!.hostId, w) : plainLites().find(x => x.id === id); }),
+    // paseo-lists-come-from-the-host: a row's archive facts from its own host; search's PRs from every host.
+    details: (id: string) => ownerOf(id)?.sources.paseo.details?.(id),
+    whole: () => { for (const c of copies) c.sources.paseo.whole?.(); },
     stop: async () => undefined,
     // a-phone-open-draws-the-last-sidebar (invariant 873): filled once every online host's copy has its answer.
     listed: () => copies.every(c => !c.online || (c.sources.paseo.listed?.() ?? true)),

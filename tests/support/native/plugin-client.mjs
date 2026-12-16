@@ -53,6 +53,17 @@ export const composersHost = { set(fn) { composersImpl = fn; } };
 let refState = { hosts: [], workspaces: [], titles: {} };
 export const refHost = { set(next) { refState = next; } };
 export const useHosts = () => refState.hosts;
-export const useWorkspaces = (query = {}) => query.hosts ? refState.workspaces.filter(r => query.hosts.includes(r.hostId)) : refState.workspaces;
+/**
+ * Paseo 0.21's `useWorkspaces`: refs on the asked hosts; `where` sees each entry as its snapshot (a test's refs carry
+ * the snapshot fields they need). `refHost.set({ ..., outside: true })` throws as Paseo's hook does outside the host's
+ * state provider; `clientStateHost.set(false)` takes the export away, as on a host before client state.
+ */
+const listWorkspaces = (query = {}) => {
+  if (refState.outside) throw new Error("Plugin state hooks must run inside a plugin host");
+  const mine = query.hosts ? refState.workspaces.filter(r => query.hosts.includes(r.hostId)) : refState.workspaces;
+  return query.where ? mine.filter(query.where) : mine;
+};
+export let useWorkspaces = listWorkspaces;
+export const clientStateHost = { set(present) { useWorkspaces = present ? listWorkspaces : undefined; } };
 export const useWorkspace = ref => refState.titles[ref.id] != null ? { title: refState.titles[ref.id], name: refState.titles[ref.id] } : null;
 export const useAgents = () => [];

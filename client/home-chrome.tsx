@@ -90,6 +90,8 @@ export function useOmnibox(model: HomeModel, sources: HomeSources, extraProvider
   const images = useImageAttachments({ target: askOn ? { kind: "overseer" } : null, keep: OVERSEER_ASK_KEY });
   // Linked keys and titles: fetched only while there's a query (client/linked.tsx explains why).
   const linked = useLinkedIndex(searching);
+  // PRs of rows Paseo's state drew alone: read once, only when the developer searches (paseo-lists-come-from-the-host).
+  useEffect(() => { if (searching) (sources.paseo as { whole?: () => void }).whole?.(); }, [searching, sources.paseo]);
   // Built lazily: nothing is indexed until the developer types.
   const buildIndex = () => indexDocs(homeSearchDocs({ model, paseo: sources.paseo.all(), tracked: sources.live.all(), archived: sources.live.archived(), agents: sources.extras.agents(), linked }));
   const index = useMemo(() => searching ? buildIndex() : null,
@@ -286,6 +288,7 @@ export function useListFilter(model: HomeModel, sources: HomeSources, aboutOvers
   const extras = useSyncExternalStore(sources.extras.subscribe, sources.extras.version, sources.extras.version);
   const searching = query.trim().length > 0;
   const linked = useLinkedIndex(searching);
+  useEffect(() => { if (searching) (sources.paseo as { whole?: () => void }).whole?.(); }, [searching, sources.paseo]);
   // The same documents Home's search indexes; built only while there's a query.
   const index = useMemo(() => searching ? indexDocs(homeSearchDocs({ model, paseo: sources.paseo.all(), tracked: sources.live.all(), archived: sources.live.archived(), agents: sources.extras.agents(), linked })) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps

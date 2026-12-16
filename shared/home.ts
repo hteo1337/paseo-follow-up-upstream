@@ -1,4 +1,5 @@
 import { finishLine } from "./status";
+import { prLinkOf } from "./pr-link";
 import { isOpenDraft } from "./pr-glyph";
 import { CHECKS_NOT_STARTED, PR_CHECKING_WORD, checksState } from "./pr-status";
 import { finishedTask } from "./finished";
@@ -891,6 +892,15 @@ export function nextNeeds(model: HomeModel, after: string | null): Workstream | 
 export function waitingFor(model: Pick<HomeModel, "groups">, workspaceId: string): { key: string; word: string | null; line: string } | null {
   const s = model.groups.find(g => g.id === "needs")?.items.find(x => x.workspaceId === workspaceId);
   return s ? { key: s.key, word: s.word, line: s.line } : null;
+}
+
+/**
+ * Whether the Needs-you item of the workspace that tracks this PR (`repo#n`) waits on the developer: the PR pane's
+ * waiting line, known from Home before the PR's own read, so the pane's head holds its place at first paint
+ * (invariant 874, `the-waiting-line-holds-its-place`).
+ */
+export function waitingForPr(model: Pick<HomeModel, "groups">, key: string): boolean {
+  return !!model.groups.find(g => g.id === "needs")?.items.some(x => !!x.workspaceId && !!x.pr?.url && prLinkOf(x.pr.url)?.key === key);
 }
 
 /** Quiet, folded by project. Projects with the most recent activity first. */

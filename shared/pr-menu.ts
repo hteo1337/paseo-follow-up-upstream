@@ -19,6 +19,8 @@ export type PrMenuInput = {
   workspace: boolean;
   /** Dispatch is on (its feature switch): Send to an agent opens its form. */
   dispatch: boolean;
+  /** A phone: no hover, so the buttons a desktop row shows on hover are here (invariant 327). */
+  noHover?: boolean;
 };
 
 /**
@@ -37,7 +39,7 @@ export function stackLines(prs: readonly Pick<InboxPr, "repo" | "number" | "titl
   return [...prs].reverse().map(p => `${refOf(p.repo, p.number)} ${p.title}`).join("\n");
 }
 
-export function prRowMenu({ row, workspace, dispatch }: PrMenuInput): RowMenuItem[] {
+export function prRowMenu({ row, workspace, dispatch, noHover = false }: PrMenuInput): RowMenuItem[] {
   const p = row.pr;
   const site = changeNoun([p.repo]).site;
   const items: RowMenuItem[] = [
@@ -56,7 +58,8 @@ export function prRowMenu({ row, workspace, dispatch }: PrMenuInput): RowMenuIte
   // merge gets it only to turn off: a PR that can merge now merges (DESIGN.md: Auto-merge shows while Merge is waiting),
   // and pr_batch refuses auto_merge there ("ready now"), so the menu never offers what the batch refuses.
   const autoOff = p.autoMerge && forgeActs(p.repo, "auto_merge_off");
-  const autoOn = !p.autoMerge && !p.draft && p.canMerge && forgeActs(p.repo, "auto_merge") && s === "noreviewers";
+  // On a phone (no hover) Waiting on others' own button is here too: docs/prs.md, invariant 327.
+  const autoOn = !p.autoMerge && !p.draft && p.canMerge && forgeActs(p.repo, "auto_merge") && (s === "noreviewers" || (noHover && s === "waiting"));
   if (autoOff) items.push({ key: "auto", action: "pr_auto_merge", label: "Turn off auto-merge", icon: "CircleOff", arg: "auto_merge_off" });
   else if (autoOn) items.push({ key: "auto", action: "pr_auto_merge", label: "Auto-merge", icon: "GitMerge", arg: "auto_merge", hint: "Once checks and reviews pass" });
   if (s === "waiting" && !p.draft && forgeActs(p.repo, "draft")) items.push({ key: "draft", action: "pr_draft", label: "Mark as draft", icon: "FilePen" });

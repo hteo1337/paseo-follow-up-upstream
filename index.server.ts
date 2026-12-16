@@ -81,6 +81,8 @@ import { sendingOf } from "./shared/sending";
 import { Github } from "./server/github";
 import { PrStats } from "./server/pr-stats";
 import { FleetStore } from "./server/fleet";
+import { HostsSeenStore } from "./server/hosts-seen";
+import { SettingsSync, agentsAdapter, dispatchAdapter, documentAdapter, followAdapter, mapStoreAdapter, updatesAdapter } from "./server/settings-sync";
 import { SCALE } from "./shared/scale";
 import { ASSISTANT_FLEET_CONTRACT, assistantHereLine } from "./shared/assistant-host";
 import { pendingRepair, repairOf } from "./server/pr-send-fix";
@@ -135,8 +137,9 @@ import { turnPrint } from "./server/outside-runs/turn-print";
 import { maintainTasks, type NudgeReceipt } from "./shared/task-due";
 import { PrWorkflowStore } from "./server/pr-workflow";
 import { anyNoReview, commandName, handsMergeBack, reviewRules } from "./shared/pr-workflow";
-import { applyChange, configReviewRules, mergeMethodFor, noReviewRepos } from "./shared/workflows";
+import { applyChange, configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
+import { cacheAge } from "./shared/cache-age";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
 import { batchArchive, pruneUnsent } from "./server/batch-archive";
 import { statusCheck } from "./server/status-check";
@@ -223,6 +226,11 @@ import { forgeOf, gitlabParts, prOfUrl, repoOfKey, prKeyOf, refOf } from "./shar
 /** Agent calls that only the main agent makes: one of these from a successor means the handover is in use. */
 const MAIN_WORK = new Set(["follow.sync", "follow.register-pr", "follow.obligation", "follow.done", "follow.acknowledge", "follow.exclude-stack", "follow.ask-question", "follow.record-answer", "follow.withdraw-question", "follow.needs-you"]);
 
+/** RPCs that may change a setting (invariant 481): the settings sync stamps right after one succeeds. */
+const SETTINGS_TOUCH = /^follow\.(set-|save-reviewers$|agent-act$|overseer-act$|run-action$)/;
+/** How long the projects' repositories read for settings sync are reused (they change only when a project is added). */
+const PROJECT_REPOS_MS = 60_000;
+
 export default function contribute(server: PluginServerContext) {
   // Report an issue's "recent warnings and errors": this worker's own [follow-up] console lines, in memory only.
   const startedAt = Date.now();
@@ -267,12 +275,17 @@ export default function contribute(server: PluginServerContext) {
   const rpcTiming = new RpcTiming(); rpcTiming.start();
   // RPCs only (0.16 overloads `server.handle` for subscriptions too): a subscription goes straight to `server.handle`
   // through `serveFeed`, never into `handlers`, so the in-process path can't call one with an RPC context.
+  // Set once the settings sync exists (below); the RPCs that can change a setting call it after they succeed.
+  let settingsTouched = () => {};
   const handle = <I extends ZodType, O extends ZodType>(contract: PluginRpcContract<I, O>, handler: (input: zOutput<I>, context: PluginHandlerContext) => unknown) => {
     // Main-agent work by a successor makes its handover stick (see handBackMainAgent): noted after the call succeeds.
     // The main agent's own Follow-up calls count as use (a-working-agent-is-in-use), outside a repair's turn.
     const work = MAIN_WORK.has(contract.name), use = OWN_USE_CALLS.has(contract.name);
-    const run = work || use ? (async (input: { agentId?: string }, context: PluginHandlerContext) => {
+    // your-settings-are-the-same-on-every-host (invariant 481): a call that may change a setting stamps it at once.
+    const touches = SETTINGS_TOUCH.test(contract.name);
+    const run = work || use || touches ? (async (input: { agentId?: string }, context: PluginHandlerContext) => {
       const out = await (handler as (i: unknown, c: PluginHandlerContext) => unknown)(input, context);
+      if (touches) settingsTouched();
       if (input?.agentId && work) await noteMainWork(input.agentId).catch(() => undefined);
       if (input?.agentId && use) await noteInUse(input.agentId, { call: true, repairTurn: repairTurns.has(input.agentId) }).catch(() => undefined);
       return out;
@@ -2087,7 +2100,11 @@ export default function contribute(server: PluginServerContext) {
   });
   // A worker that couldn't start never moves: under probation it is rolled back, and a later good start moves.
   const evaluateMove = () => stopped || loadError ? Promise.resolve() : pluginMove.evaluate().catch(() => undefined);
-  const updatesView = async (): Promise<UpdatesView> => demoOverride(directory, "updates", updatesViewSchema, { ...await updater.view(), move: await pluginMove.view().catch(() => null) });
+  // the-hosts-card-updates-every-host-to-one-version (invariant 493): what the app last saw of every host, for
+  // updates_status's `hosts` and the card's "when last seen"; null with one host.
+  const hostsSeen = new HostsSeenStore(directory);
+  void hostsSeen.load();
+  const updatesView = async (): Promise<UpdatesView> => demoOverride(directory, "updates", updatesViewSchema, { ...await updater.view(), move: await pluginMove.view().catch(() => null), hosts: await hostsSeen.read().catch(() => null) });
   // The new worker reports in for the installer's probation once it is ready, with the reason if it couldn't start.
   void ready.then(async () => {
     const me = await selfInstall();
@@ -2104,6 +2121,7 @@ export default function contribute(server: PluginServerContext) {
     return updatesView();
   });
   handle(rpc.setUpdatesRpc, async ({ mode, channel, enable_whats_new }) => { await updater.setSettings({ mode, channel, enable_whats_new }); return updatesView(); });
+  handle(rpc.hostsSeenRpc, async input => { await hostsSeen.set(input); return { ok: true }; });
   handle(rpc.installUpdateRpc, async ({ version, anyway }) => { await updater.install(version, !!anyway); return updatesView(); });
   handle(rpc.retryMoveRpc, async () => { await pluginMove.retry(); return updatesView(); });
   handle(rpc.dismissUpdateNoticeRpc, async ({ id }) => { await updater.dismiss(id); return updatesView(); });
@@ -2167,9 +2185,10 @@ export default function contribute(server: PluginServerContext) {
     const projectOf = new Map((rows?.workspaces ?? []).map(w => [w.id, (w as { projectId?: string | null }).projectId ?? null]));
     return new Map([...holders].map(([key, h]) => [key, { ...h, projectId: projectOf.get(h.workspaceId) ?? null }]));
   };
+  const dispatchStore = new DispatchStore(directory);
   const dispatcher = new DispatchService({
     featureGate: id => gate(id),
-    store: new DispatchStore(directory),
+    store: dispatchStore,
     // Compass's suggestions for New's My issues and `{why}` (compass is set before New is ever opened).
     compass: async () => compass && await gate("compass:show") ? compass.suggestions() : [],
     images: imageStore,
@@ -2791,6 +2810,89 @@ export default function contribute(server: PluginServerContext) {
   // the value carries over and readers take either name meanwhile (followUpRowOn).
   void ready.then(async () => { const doc = await displayBridge.read(); const next = followUpRowMigration(doc.values); if (next) await displayBridge.write(doc.revision, next); })
     .catch(e => console.warn(`[follow-up] display: couldn't move showSidebar yet (${e instanceof Error ? e.message : e}); readers take either name`));
+  // your-settings-are-the-same-on-every-host (invariant 481, server/settings-sync.ts): each store as flat fields with
+  // stamps; the app reads them (follow.settings-sync, follow.settings-feed) and writes each field's newest value to
+  // the copies that differ (follow.settings-sync-apply). Workers never reach each other.
+  let reposAt = 0, reposRead: Promise<{ repoOf: Map<string, string>; idsOf: Map<string, string[]> }> | null = null;
+  const projectRepos = () => {
+    if (!reposRead || cacheAge(Date.now(), reposAt) > PROJECT_REPOS_MS) {
+      reposAt = Date.now();
+      // Dispatch's own project read (one gitProjectRepo reader, a-source-names-its-own-repo-and-holder).
+      reposRead = (async () => {
+        const repoOf = new Map<string, string>(), idsOf = new Map<string, string[]>();
+        for (const p of await dispatchProjects().catch(() => [])) {
+          if (!p.repo) continue;
+          const key = repoKey(p.repo);
+          repoOf.set(p.id, key); idsOf.set(key, [...idsOf.get(key) ?? [], p.id]);
+        }
+        return { repoOf, idsOf };
+      })();
+    }
+    return reposRead;
+  };
+  const settingsSync = new SettingsSync({
+    directory,
+    here: () => fleet.record()?.here ?? null,
+    tracked: async () => (await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived).length,
+    adapters: [
+      documentAdapter("display", displayBridge, displayPreferences.schema.parse({}) as Record<string, unknown>),
+      documentAdapter("questions", questionsBridge, questionPreferences.schema.parse({}) as Record<string, unknown>),
+      followAdapter(store as never, projectRepos, () => { void engine.nudge(); }),
+      agentsAdapter(agentSettings as never),
+      mapStoreAdapter("prWorkflow", { read: () => prWorkflow.read() as never, mutate: fn => prWorkflow.mutate(fn as never), defaults: emptyPrWorkflowConfig() as never, maps: ["repos"] }),
+      mapStoreAdapter("reviewers", { read: () => reviewerStore.read() as never, mutate: fn => reviewerStore.mutate(fn as never), defaults: { defaults: [] }, maps: ["repos"] }),
+      dispatchAdapter(dispatchStore as never, projectRepos),
+      updatesAdapter({ read: () => updatesStore.read() as never, write: next => updatesStore.write(next as never), set: change => updater.setSettings(change as never) }),
+    ],
+  });
+  const settingsFeed = new ValueFeed({ read: () => settingsSync.view() });
+  settingsSync.onChange = () => void settingsFeed.changed();
+  let touchTimer: ReturnType<typeof setTimeout> | null = null;
+  settingsTouched = () => { if (touchTimer || stopped) return; touchTimer = setTimeout(() => { touchTimer = null; void settingsSync.observe().catch(() => undefined); }, 500); };
+  // A change no RPC made (an agent tool that writes a store directly, a file edited by hand) is stamped within a
+  // minute, but only while two hosts or more share Follow-up (one host: nothing to keep the same, and no timer).
+  const settingsBeat = setInterval(() => { if (fleet.multiHost() && !stopped) void settingsSync.observe().catch(() => undefined); }, 60_000);
+  settingsBeat.unref?.();
+  handle(rpc.settingsSyncRpc, async () => { await requireReady(); return settingsSync.view(); });
+  handle(rpc.settingsSyncApplyRpc, async ({ fields, summary, doneChoice }, { paseo }) => {
+    await requireReady(); seen(paseo);
+    const written = await settingsSync.apply(fields);
+    if (summary) settingsSync.setSummary(summary);
+    if (doneChoice !== undefined) await settingsSync.clearChoice(doneChoice);
+    if (written.length) { feeds.home(); void writeBriefState().catch(() => undefined); }
+    return { written };
+  });
+  const settingsHostsView = async () => {
+    const summary = await settingsSync.summary(), choice = await settingsSync.choice();
+    const hosts = summary?.hosts ?? [];
+    const multiHost = hosts.length > 1;
+    const labelOf = (id: string) => hosts.find(h => h.id === id)?.label ?? id;
+    const byKey = new Map<string, { setting: string; values: { host: string; value: string }[] }>();
+    for (const d of summary?.differ ?? []) byKey.set(d.key, { setting: d.setting, values: d.values.map(v => ({ host: v.host, value: v.value })) });
+    const differ = [...byKey.values()];
+    return {
+      multiHost, hosts: hosts.map(h => ({ label: h.label, here: h.here, online: h.online, synced: h.synced })), differ,
+      pending: choice ? { host: labelOf(choice.hostId), at: new Date(choice.at).toISOString() } : null,
+      asOf: summary ? new Date(summary.at).toISOString() : null,
+      line: !multiHost ? "Follow-up runs on one host: its settings are this host's." : differ.length
+        ? `Settings are the same on every host except ${differ.length} set differently before they were kept the same: use_host_settings picks the host whose settings every host takes.`
+        : "Settings are the same on every host: a change on one reaches the others the next time the app sees them.",
+    };
+  };
+  handle(rpc.settingsHostsRpc, async () => { await requireReady(); return settingsHostsView(); });
+  handle(rpc.settingsUseHostRpc, async ({ host }, context) => {
+    await requireReady();
+    const summary = await settingsSync.summary();
+    const want = host.trim().toLowerCase();
+    const pick = summary?.hosts.find(h => h.id.toLowerCase() === want || h.label.toLowerCase() === want);
+    if (!pick || (summary?.hosts.length ?? 0) < 2) throw new Error(`No host named "${host}" has Follow-up${summary ? `: ${summary.hosts.map(h => h.label).join(", ")}` : ""}.`);
+    if (!pick.synced) throw new Error(`${pick.label} runs an older Follow-up that doesn't keep settings the same. Update it first.`);
+    await settingsSync.choose(pick.id, actorOf(context).kind === "agent" ? `agent:${(actorOf(context) as { agentId?: string }).agentId ?? ""}` : "developer");
+    return settingsHostsView();
+  });
+  // No observation at start-up: it reads every settings store (and Paseo's projects), and a cold start's peak is the
+  // worker's tightest budget. The app's first read or write observes first (view, apply), an RPC that may change a
+  // setting observes 500 ms later, and with two hosts the minute's beat does (settings-sync-stays-off-start-up).
   // Report an issue's workspaces (server/report-send.ts): one per report, archived once it's filed, cancelled or failed.
   // Whether reports go to a workspace on this host now (invariant 470): kept current on every store change, so a
   // report agent's prompt (built synchronously) says so.
@@ -3120,6 +3222,7 @@ export default function contribute(server: PluginServerContext) {
   serve(rpc.inboxFeed, (_input, push) => inboxFeed.serve(push));
   serve(rpc.homeFeed, (_input, push) => homeFeed.serve(push));
   serve(rpc.displayFeed, (_input, push) => displayFeed.serve(push));
+  serve(rpc.settingsFeed, (_input, push) => settingsFeed.serve(push));
   // The PR stats page (docs/pr-stats.md): one feed per repository on screen. While a subscriber is open the repository
   // syncs every 5 minutes instead of hourly; a run's end or a settings write pushes its status, and the page re-reads.
   const statsFeeds = new Map<string, ValueFeed<Awaited<ReturnType<typeof prStats.feedState>>>>();
@@ -3344,7 +3447,7 @@ export default function contribute(server: PluginServerContext) {
   const removers = [
     server.on("agent.permission_requested", async (event, { paseo }) => { trustApi = paseo; await trust.handle(event.agent, event.request as never).catch(() => undefined); }),
     // A switch turned back on from anywhere (Settings, set_display, another device): Dispatch's queued starts go on.
-    displaySettings.subscribe(() => { void writeBriefState().catch(() => undefined); void dispatcher.retryDue().catch(() => undefined); feeds.home(); }),
+    displaySettings.subscribe(() => { void writeBriefState().catch(() => undefined); void dispatcher.retryDue().catch(() => undefined); feeds.home(); settingsTouched(); }),
     // The shared directory learns from events instead of polling Paseo (see DaemonDirectory). Registered first so the
     // handlers below read the patched rows.
     server.on("agent.turn_started", async event => gateway.directory.turnStarted(event.agent, event.turnId)),

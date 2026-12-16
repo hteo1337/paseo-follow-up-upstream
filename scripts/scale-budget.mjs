@@ -329,11 +329,109 @@ export function stepFailRate(readings, stepMb, k, budgetMb) {
   let pass = 0; for (let j = need; j <= k; j++) pass += choose(k, j) * f ** j * (1 - f) ** (k - j);
   return 1 - pass;
 }
-/** peak-follows-main: main's latest DRIFT_WINDOW judged peaks against CI_PEAK_P50_MB (SE of their median ~1 MB: 1.25 × 3.0 / √15). */
+/** peak-follows-main: main's recent judged peaks (peakDriftWindow) against CI_PEAK_P50_MB (SE of a 7-reading median ~1.4 MB: 1.25 × 3.0 / √7). */
 export const PEAK_DRIFT_LIMIT_MB = 4;
-export function peakDriftVerdict(judgedMb, { p50Mb = CI_PEAK_P50_MB, window = DRIFT_WINDOW, limitMb = PEAK_DRIFT_LIMIT_MB } = {}) {
-  return idleDriftVerdict(judgedMb, { p50Mb, window, limitMb });
+/**
+ * drift-window-clears-after-a-fix: which of main's judged peaks the drift verdict reads. The readings of the last
+ * DRIFT_HOURS (by the newest reading's time, so a recorded file judges the same as CI), at least DRIFT_MIN_READINGS
+ * (the last DRIFT_MIN_READINGS when fewer are that recent) and at most DRIFT_WINDOW. Fewer than DRIFT_MIN_READINGS in
+ * all judge nothing.
+ * Why: a count-only window of 15 stayed red for 15 main pushes after a step was fixed. Since #845 (2026-12-15) main's
+ * push runs share one concurrency group, so main reads ~1.5 readings an hour instead of ~4 (12-15 16:30Z to 23:30Z: 11
+ * readings in 7 h, 33 runs cancelled while queued), and a fixed step held scale-drift red, and releases with it, for
+ * ~10 h (13 of 15 readings predated #851's fix). With 3 h and 7, a fixed step clears after 4 post-fix pushes at today's
+ * pace (~2.7 h) and after ~7 on a busy day (4 an hour, still ~1.75 h); the time bound keeps the clear time near
+ * 2-3 h whatever the pace. 7 is the smallest count whose median keeps one odd run from deciding (3 of 7 can be
+ * anything), at a median SE of ~1.4 MB, so the ±4 limit sits ~2.9 SE out. A slow creep still fails: the window reads
+ * main's latest level against a constant budget (budgets-are-constants), and a shorter window reaches a creep's
+ * level sooner, not later. A red verdict from cross-runner level alone is confirmed by a same-runner paired probe
+ * before a release refuses (scripts/scale-probe.mjs, confirm-drift-with-a-paired-probe).
+ */
+export const DRIFT_HOURS = 3;
+export const DRIFT_MIN_READINGS = 7;
+/** `readings`: { at, ... } oldest first. Returns the slice the drift verdict judges (see DRIFT_HOURS). */
+export function driftWindow(readings, { hours = DRIFT_HOURS, min = DRIFT_MIN_READINGS, max = DRIFT_WINDOW } = {}) {
+  if (!readings.length) return [];
+  const newest = Date.parse(readings.at(-1).at);
+  const recent = readings.filter(r => newest - Date.parse(r.at) <= hours * 3_600_000).length;
+  return readings.slice(-Math.min(max, Math.max(min, recent)));
 }
+/** `readings`: { at, peakMb } oldest first (a reading without a peak is left out). The window's median against CI_PEAK_P50_MB. */
+export function peakDriftVerdict(readings, { p50Mb = CI_PEAK_P50_MB, limitMb = PEAK_DRIFT_LIMIT_MB, hours = DRIFT_HOURS, min = DRIFT_MIN_READINGS, max = DRIFT_WINDOW } = {}) {
+  const judged = driftWindow(readings.filter(r => typeof r.peakMb === "number"), { hours, min, max });
+  const v = idleDriftVerdict(judged.map(r => r.peakMb), { p50Mb, limitMb, window: judged.length });
+  return { ...v, from: judged[0]?.at ?? null, over: judged.length >= min && v.over };
+}
+/**
+ * confirm-drift-with-a-paired-probe: a red scale-drift is "suspect" until a same-runner paired probe confirms it.
+ * CI's pool reads the same tree ±5 MB apart by runner (2026-12-15: main read 342 against 336 while #875's same-runner
+ * pairs read #851's tree and main's within +1.25 MB), so a release never refuses on cross-runner level alone. The probe
+ * (.github/workflows/scale-probe.yml, started by scripts/scale-probe.mjs) runs test:scale on SCALE_PROBE_BASE's tree and
+ * main's on one runner, PROBE_PAIRS jobs, alternating which goes first, and judges the median head - base difference:
+ * the peak's against PEAK_DRIFT_LIMIT_MB, idle's against DRIFT_LIMIT_MB (same-runner idle pairs still read -9 to 0 on
+ * trees at one level in #875, so the tighter per-image limit would refuse on noise). Only a step up refuses.
+ * SCALE_PROBE_BASE is the newest release whose tree both budgets describe (CI_PEAK_P50_MB's 12-10 readings and the
+ * 12-15 idle re-derivation, #800): v2.9.0-beta.0 read peaks 334-335 and in-phase idle at main's 241-242 level. Base is
+ * the budget's tree, not the last release, so a creep under the limit per release still adds up and fails: the probe
+ * measures how far main moved from the tree the budget describes, which is what scale-drift judges, minus the runner.
+ * Re-deriving a budget moves SCALE_PROBE_BASE to a release cut from the readings' level.
+ */
+export const SCALE_PROBE_BASE = "v2.9.0-beta.0";
+export const PROBE_PAIRS = 4;
+/** At least this many complete pairs (both trees read on the runner) decide; fewer is inconclusive. */
+export const PROBE_MIN_PAIRS = 3;
+/**
+ * How long a release waits for the probe (scale-probe.mjs --release-check --wait-min, default this) before refusing.
+ * A release runs under a 5300 s timeout, so it can't wait out a whole probe (two test:scale runs per job, ~45-60 min).
+ * On a timeout the probe keeps running and the release refuses naming SKIP_DRIFT_OK; rerunning the release reuses that
+ * same probe (found by its title) and reads it once it finishes, instead of starting another.
+ */
+export const PROBE_WAIT_MIN = 45;
+/**
+ * One probe job's log as its pair: the scale-diag readings after each `PROBE-TREE base|head` marker. A tree whose run
+ * printed no line (it failed before judging) is missing, and the job is no pair.
+ */
+export function probePair(logText) {
+  const out = {}; let tree = null;
+  for (const line of logText.split("\n")) {
+    const m = /PROBE-TREE (base|head)\b/.exec(line);
+    if (m) { tree = m[1]; continue; }
+    if (!tree || out[tree]) continue;
+    const [r] = scaleDiagReadings(line);
+    if (r) out[tree] = r;
+  }
+  return out.base && out.head ? { base: out.base, head: out.head } : null;
+}
+/**
+ * The probe's verdict over its jobs' pairs (nulls: jobs without one). `confirmed`: a real step up (median head - base
+ * over a limit); `cleared`: enough pairs and none over; `inconclusive`: fewer than PROBE_MIN_PAIRS pairs.
+ */
+export function probeVerdict(pairs, { minPairs = PROBE_MIN_PAIRS, peakLimitMb = PEAK_DRIFT_LIMIT_MB, idleLimitMb = DRIFT_LIMIT_MB } = {}) {
+  const got = pairs.filter(Boolean);
+  const peaks = got.filter(p => typeof p.base.peakMb === "number" && typeof p.head.peakMb === "number").map(p => p.head.peakMb - p.base.peakMb);
+  // Idle reads in-phase pairs only (idle-reading-waits-out-a-settle): a settle in either window moves it ~40 MB.
+  const idles = got.filter(p => p.base.inPhase !== false && p.head.inPhase !== false).map(p => p.head.idleMb - p.base.idleMb);
+  const peakStepMb = peaks.length ? median(peaks) : null; const idleStepMb = idles.length >= minPairs ? median(idles) : null;
+  if (peaks.length < minPairs) return { state: "inconclusive", pairs: got.length, peakStepMb, idleStepMb, peakLimitMb, idleLimitMb };
+  const over = peakStepMb > peakLimitMb || (idleStepMb !== null && idleStepMb > idleLimitMb);
+  return { state: over ? "confirmed" : "cleared", pairs: got.length, peakStepMb, idleStepMb, peakLimitMb, idleLimitMb };
+}
+/**
+ * What a release does with main's scale-drift and, when it is red, the probe. `drift`: the newest finished scale-drift's
+ * conclusion on main ("success", "failure", or null for none). `probe`: probeVerdict's result, or { state: "unavailable",
+ * why } when it could not start or finish within PROBE_WAIT_MIN. Red and unconfirmed refuses: a probe that can't run
+ * never lets a release through on its own (the fallback is the stated override, SKIP_DRIFT_OK).
+ */
+export function releaseDriftDecision({ drift, probe }) {
+  if (drift !== "failure") return { allow: true, line: `scale-drift on main: ${drift ?? "no finished run"}` };
+  if (!probe) return { allow: false, probe: true, line: "scale-drift is red on main: suspect until a same-runner paired probe confirms it" };
+  const steps = `peak ${fmt(probe.peakStepMb)} (limit ${probe.peakLimitMb}), idle ${fmt(probe.idleStepMb)} (limit ${probe.idleLimitMb}) over ${probe.pairs} pairs`;
+  if (probe.state === "cleared") return { allow: true, line: `scale-drift red on main is cross-runner level, not a step: the paired probe read main against ${SCALE_PROBE_BASE} at ${steps}` };
+  if (probe.state === "confirmed") return { allow: false, line: `refused: the paired probe confirms main stepped up from ${SCALE_PROBE_BASE}: ${steps}. Find what grew and fix it.` };
+  const why = probe.state === "inconclusive" ? `the probe read too few pairs (${probe.pairs} of ${PROBE_MIN_PAIRS} needed)` : probe.why ?? "the probe could not run";
+  return { allow: false, line: `refused: scale-drift is red on main and ${why}, so it is unconfirmed. Rerun, or release anyway with SKIP_DRIFT_OK="<why>".` };
+}
+const fmt = x => (x === null || x === undefined ? "-" : `${x >= 0 ? "+" : ""}${x} MB`);
 /**
  * test:scale's idle CPU budget (realistic seed), derived from CI's own distribution like the RSS budgets. It was a
  * typed-in 3 %. 2026-12-09: 608 CI readings of the idle window's CPU, 2026-12-04 00:25 to 12-09 01:46 UTC

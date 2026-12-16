@@ -25,6 +25,11 @@ The orchestrator is Tom, or the coordinating agent he runs releases from. Featur
 stop.
 
 1. Start from a clean `main` that has every PR to ship.
+   Main's `scale-drift` must not stand red unconfirmed: `node scripts/scale-probe.mjs --release-check` passes a green
+   one, and treats a red one as suspect until a same-runner paired probe (`.github/workflows/scale-probe.yml`, main
+   against `SCALE_PROBE_BASE`) reads it. Cross-runner level alone clears; a confirmed step, or a probe that can't
+   decide within `PROBE_WAIT_MIN` (45 min; a release runs under a 5300 s timeout), refuses (`SKIP_DRIFT_OK="<why>"` only when the step is understood;
+   confirm-drift-with-a-paired-probe).
 2. **Notes come in two tiers.**
    - **A beta** gets no CHANGELOG section. Its fragments stay in `changes/` for the next stable or rc, and its GitHub
      release shows them as they are.

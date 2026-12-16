@@ -102,19 +102,31 @@ export function PhoneListSkeleton({ theme, label }: { theme: Theme; label: strin
  * The pane's head while its PR is read: the title's line (or the known title, drawn by the caller), the author and
  * branch line and the actions row, each the real one's height (PrHeadline's meta line, the 32 px buttons).
  */
-export function PaneHeadSkeleton({ theme, compact, title, actions, action }: { theme: Theme; compact: boolean; title: boolean; actions: boolean;
-  /** Drawn in the actions row's place once set (the forge button after FALLBACK_MS, or at once on a failed read). */ action?: ReactNode }) {
+export function PaneHeadSkeleton({ theme, compact, title, actions, action, waiting = false }: { theme: Theme; compact: boolean; title: boolean; actions: boolean;
+  /** Drawn in the actions row's place once set (the forge button after FALLBACK_MS, or at once on a failed read). */ action?: ReactNode;
+  /**
+   * The PR's workspace waits on the developer (Home knows before the read): the actions row holds the waiting line and
+   * Open workspace with the real row's flex (ActionsRow: grow, a 260 px basis, wrapping), so a narrow pane takes the
+   * same second line at first paint and nothing moves when the PR's text lands (invariant 874).
+   */ waiting?: boolean }) {
   const b = bar(theme);
   const shown = useShownAfter();
   const hide = { opacity: shown ? 1 : 0 };
   return <View style={{ gap: 8 }}>
     {title && <View style={[{ height: compact ? 26 : 29, justifyContent: "center" }, hide]}><Skeleton width="58%" height={compact ? 15 : 16} color={b} /></View>}
     <View style={[{ height: 17, justifyContent: "center" }, hide]}><Skeleton width="46%" height={9} color={b} /></View>
-    {actions && <View style={[{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 2, minHeight: 32 }, action ? null : hide]}>
+    {actions && <View style={[{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 2, minHeight: 32 }, action ? null : hide]}>
       {action ?? <>
         <Skeleton width={96} height={32} radius={6} color={b} />
         <Skeleton width={74} height={32} radius={6} color={b} />
         <Skeleton width={64} height={10} color={b} />
+      </>}
+      {waiting && <>
+        <View style={{ flex: 1 }} />
+        <View testID="follow-up-pr-waiting-slot" style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, flexGrow: 1, flexBasis: 260, minWidth: 0, minHeight: 32 }}>
+          <Skeleton width="60%" height={10} color={b} />
+          <Skeleton width={120} height={32} radius={6} color={b} />
+        </View>
       </>}
     </View>}
   </View>;

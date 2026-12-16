@@ -1,4 +1,5 @@
 import type { OutsideRuns } from "./outside-runs";
+import { MAIN_UNAVAILABLE } from "../shared/coordination";
 import type { OutsideRun } from "../shared/outside-run";
 import { daemonAuth, daemonFailure, daemonSocketFactory, daemonUrl, socketBesideClient } from "./daemon-url.mjs";
 import { imageSupport, imagesLeftOff } from "./image-support";
@@ -615,7 +616,7 @@ export class PaseoGateway implements Gateway {
     // (paseoShowsLive, invariant 111); only Paseo's list of unarchived agents is read for it.
     if (!workspace && !paseoShowsLive(w.id, workspace, index.byId.get(w.mainAgentId))) return { taskAgents, busy: false, reason: "Workspace is archived", archived: true };
     const a = index.byId.get(w.mainAgentId) ?? await this.connect(client => this.directory.live(client, w.mainAgentId));
-    if (!a || a.archivedAt || a.workspaceId !== w.id) return { taskAgents, busy: false, reason: "Main agent is unavailable or moved to another workspace", archived: false };
+    if (!a || a.archivedAt || a.workspaceId !== w.id) return { taskAgents, busy: false, reason: MAIN_UNAVAILABLE, archived: false };
     const recoveryIds = new Set(w.batches.filter(b => b.tasks.every(t => t.kind === "inventory")).flatMap(b => [b.recipientAgentId, ...b.recoveryHandoffs.map(h => h.fromAgentId)]));
     for (const id of index.recoveryLabeled) recoveryIds.add(id);
     const here = index.byWorkspace.get(w.id) ?? [];

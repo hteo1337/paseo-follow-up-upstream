@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { gestureNow } from "./gesture-clock";
 import { Platform } from "react-native";
 import { clickRefusal, movedRows, steadySections, type Placed, type SteadyRow, type SteadySection } from "../shared/steady-rows";
 import { hoverWithinProps } from "./hover-within";
@@ -35,22 +36,36 @@ export function useMoveGuard(placed: readonly Placed[], refuse: (why: string) =>
   const state = useRef<{ placed: readonly Placed[]; at: Map<string, number> } | null>(null);
   const sig = placed.map(p => `${p.section}|${p.key}|${p.action ?? ""}`).join("\n");
   const lastSig = useRef<string | null>(null);
-  if (sig !== lastSig.current) { lastSig.current = sig; state.current = { placed: [...placed], at: movedRows(state.current, placed, Date.now()) }; }
+  if (sig !== lastSig.current) { lastSig.current = sig; state.current = { placed: [...placed], at: movedRows(state.current, placed, gestureNow()) }; }
   const down = useRef<{ key: string | null; at: number }>({ key: null, at: 0 });
   const refuseRef = useRef(refuse); refuseRef.current = refuse;
   const guard = useCallback((key: string, run: () => void) => {
-    const now = Date.now();
+    const now = gestureNow();
     const why = clickRefusal({ key, at: state.current?.at ?? new Map(), now, downKey: now - down.current.at < DOWN_MS ? down.current.key : null });
     down.current = { key: null, at: 0 };
     if (why) { refuseRef.current(why); return; }
     run();
   }, []);
   // Web: which row the press began on, read from the DOM row under the pointer (`data-pr-key`), before any re-render.
-  const props = useMemo(() => Platform.OS !== "web" ? {} : {
-    onPointerDownCapture: (e: { target?: unknown }) => {
-      const el = e.target as { closest?(s: string): { getAttribute(n: string): string | null } | null } | undefined;
-      down.current = { key: el?.closest?.("[data-pr-key]")?.getAttribute("data-pr-key") ?? null, at: Date.now() };
-    },
-  }, []);
+  // A DOM capture listener on the list's own node, through its ref: react-native-web forwards only the props it knows
+  // to the DOM, and dropped `onPointerDownCapture`, so this check never ran (2026-12-16, downKey always null).
+  const props = useMemo(() => Platform.OS !== "web" ? {} : { ref: pointerDownRef(key => { down.current = { key, at: gestureNow() }; }) }, []);
   return { guard, props };
+}
+
+type DomTarget = { closest?(s: string): { getAttribute(n: string): string | null } | null };
+type DomNode = { addEventListener(t: string, f: (e: { target?: unknown }) => void, capture: boolean): void; removeEventListener(t: string, f: (e: { target?: unknown }) => void, capture: boolean): void };
+
+/**
+ * A ref that listens for pointerdown in the capture phase on its node and reports the `data-pr-key` of the row under
+ * the pointer (null off a row). Detaches when the node goes. Exported for tests/steady-rows.test.ts.
+ */
+export function pointerDownRef(report: (key: string | null) => void): (node: unknown) => void {
+  let attached: DomNode | null = null;
+  const on = (e: { target?: unknown }) => report((e.target as DomTarget | undefined)?.closest?.("[data-pr-key]")?.getAttribute("data-pr-key") ?? null);
+  return node => {
+    if (attached) { attached.removeEventListener("pointerdown", on, true); attached = null; }
+    const n = node as Partial<DomNode> | null;
+    if (n && typeof n.addEventListener === "function") { (n as DomNode).addEventListener("pointerdown", on, true); attached = n as DomNode; }
+  };
 }

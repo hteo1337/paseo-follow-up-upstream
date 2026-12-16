@@ -1,4 +1,5 @@
 import { moveViewSchema } from "./plugin-move";
+import { hostsSeenSchema } from "./hosts-seen";
 import { z } from "zod";
 import { compareVersions, type Channel } from "./version";
 import { INSTALL_KINDS, releaseNoteSchema as noteSchema, type InstallKind } from "./changelog";
@@ -62,6 +63,8 @@ export const updatesViewSchema = z.object({
   notice: z.object({ id: z.string(), kind: z.enum(["available", "rolled-back"]), version: z.string(), from: z.string().nullable() }).nullable(),
   /** 2.0's one-time move to the new plugin id (shared/plugin-move.ts); absent or null when there's nothing to say. */
   move: moveViewSchema.nullable().optional(),
+  /** What the app last saw of every host's Follow-up (invariant 493); absent or null with one host. */
+  hosts: hostsSeenSchema.nullable().optional(),
 });
 export type UpdatesView = z.infer<typeof updatesViewSchema>;
 

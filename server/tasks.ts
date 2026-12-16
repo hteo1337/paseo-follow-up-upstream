@@ -30,6 +30,8 @@ export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = 
   for (const pr of w.prs) {
     // The same conditions taskGone (shared/send-decision.ts) reads: a task is yielded exactly while it isn't gone.
     if (!repairable(pr)) continue;
+    // pr-events-go-to-the-pr-owner: a coordinator's own workspace repairs its PR; this one sends nothing for it.
+    if (w.prRoutes?.[pr.key]) continue;
     const s = pr.snapshot!;
     if (s.conflict) add("conflict", pr.key, `Resolve merge conflicts on ${fullRefOf(pr.repo, pr.number)}`, [s.head, s.base, "conflict"]);
     // Review comments Off: no review-comment repair at all; the threads stay on the PR row for people.

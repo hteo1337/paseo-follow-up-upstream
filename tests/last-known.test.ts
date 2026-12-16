@@ -90,8 +90,11 @@ test("a restarted client draws the last client's list, Needs you, Home and heade
       // The feeds and Paseo's list then replace what was kept.
       second.host.push("follow.workspaces-feed", { revision: 5, full: true, workspaces: [workspace("w3", "Kiln schedule")], removed: [], error: null });
       answer(); mock.timers.tick(100); await settle();
+      // A surface mounts and hands over Paseo's client state (paseo-lists-come-from-the-host).
+      second.workspaces.adopt({ subscribe: () => () => undefined, getSnapshot: () => ({ workspaces: [{ id: "w2", name: "Harbor map" }] }) });
+      mock.timers.tick(100); await settle();
       assert.deepEqual(second.live.all().map(w => w.title), ["Kiln schedule"], "the feed's first event replaces the kept list");
-      assert.deepEqual(second.workspaces.all().map(w => w.name), ["Harbor map"], "a kept Paseo row the listing doesn't name is removed");
+      assert.deepEqual(second.workspaces.all().map(w => w.name), ["Harbor map"], "a kept Paseo row the host's state doesn't name is removed");
       assert.deepEqual([...second.buttons], ["w2"], "and its header button with it");
     } finally { await second.stop(); }
 

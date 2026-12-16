@@ -56,6 +56,11 @@ and the developer decides when those go out.
   turn to end. An archived workspace, archived agent or gone agent cancels, checked again when the message goes.
   This and a scheduled task's message are invariant 1's requested-message exception; automatic nudges, repairs,
   briefs and auto-sends still never wake an unloaded agent.
+- **A coordinator's PR is watched for the coordinator too** (`pr-events-go-to-the-pr-owner`). A PR in the caller's
+  `prRoutes` (its coordinator also registered it, [workspaces.md](workspaces.md#tasks-obligations)) gets a second watch
+  under the coordinator's agent and workspace. The caller keeps its own and ends its turn as usual; the reply and its
+  message name the owner ("With Docs coordinator, who gets the repair; merges are yours."), and what that message told
+  the main agent isn't repeated by its roll-up. Guarded by `tests/pr-routing.test.ts`.
 - **A waited-for failure is sent once** (`a-waited-for-failure-is-sent-once`). When the agent waiting is the main agent,
   Auto-send is on and a repair batch carrying this PR's checks task is queued or out, the repair is the one message and
   the watch ends quietly (`coveredByRepair`). With Auto-send off, or a contributor waiting, the watch sends it.

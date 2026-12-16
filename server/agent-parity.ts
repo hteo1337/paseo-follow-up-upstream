@@ -1,4 +1,7 @@
 import { JOB_IDS } from "../shared/activity-page";
+import { hostsForAgent, installHostRefusal } from "../shared/hosts-card";
+import type { HostsSeen } from "../shared/hosts-seen";
+import { hostsSeenNow } from "./hosts-seen";
 import { PERIODS as USAGE_PERIODS } from "../shared/usage-stats";
 import { FEATURE_IDS, type FeatureId } from "../shared/features.mjs";
 import { CARDS_NOTE, cardAsInput } from "../shared/cards";
@@ -141,6 +144,8 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "usage", rpc: "follow.usage", kind: "read", input: none },
   { name: "overseer_status", rpc: "follow.overseer-status", kind: "read", input: none },
   { name: "assistant_host", rpc: "follow.assistant-host", kind: "read", input: none },
+  { name: "settings_hosts", rpc: "follow.settings-hosts", kind: "read", input: none },
+  { name: "use_host_settings", rpc: "follow.settings-use-host", kind: "planned", before: { rpc: "follow.settings-hosts" }, input: z.strictObject({ host: id, ...confirm }), toRpc: a => ({ host: a.host }) },
   { name: "overseer_start", rpc: "follow.overseer-start", kind: "planned", before: { rpc: "follow.overseer-status" }, input: z.strictObject({ ...confirm }) },
   { name: "overseer_restart", rpc: "follow.overseer-restart", kind: "planned", before: { rpc: "follow.overseer-status" }, input: z.strictObject({ ...confirm }) },
   { name: "overseer_ask", rpc: "follow.overseer-ask", kind: "planned", input: z.strictObject({ text: z.string().trim().min(1).max(2000).optional(), images: imagePaths, ...confirm }) },
@@ -229,12 +234,15 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "release_notes", rpc: "follow.release-notes", kind: "read", input: z.strictObject({ ...pageInput }), toRpc: () => ({}),
     view: (out: { previous: string | null; notes: { version: string }[] }, a) => { const b = boundDone(out.notes, n => !out.previous || compareVersions(n.version, out.previous) <= 0, { newestFirst: (x, y) => compareVersions(y.version, x.version), hint: "release_notes offset/limit pages these (newest first)", offset: a.offset, limit: a.limit }); return { ...out, notes: b.items, older: b.done }; } },
   // Settings → General: status (mode, channel, newest versions, phase, pending notes, history), Check now, mode/channel, Install now
-  { name: "updates_status", rpc: "follow.updates", kind: "read", input: none },
+  // With two hosts or more, `hosts` is what the app last saw of every host (invariant 493): version, state, behind.
+  { name: "updates_status", rpc: "follow.updates", kind: "read", input: none, view: (out: { hosts?: HostsSeen | null }) => ({ ...out, hosts: hostsForAgent(out.hosts ?? null, Date.now()) }) },
   { name: "check_updates", rpc: "follow.updates", kind: "write", input: none, toRpc: () => ({ check: "manual" }) },
   { name: "set_updates", rpc: "follow.set-updates", kind: "planned", before: { rpc: "follow.updates", input: () => ({}) },
     input: z.strictObject({ mode: z.enum(UPDATE_MODES).optional(), channel: z.enum(["stable", "beta"]).optional(), enable_whats_new: z.boolean().optional(), ...confirm }) },
   { name: "install_update", rpc: "follow.install-update", kind: "planned", before: { rpc: "follow.updates", input: () => ({}) },
-    input: z.strictObject({ version: z.string().trim().min(1).max(64), anyway: z.boolean().optional(), ...confirm }) },
+    // `host` (invariant 493, U8): this host installs as before; another host is refused with how it gets the update.
+    input: z.strictObject({ version: z.string().trim().min(1).max(64), anyway: z.boolean().optional(), host: z.string().trim().max(200).optional(), ...confirm }),
+    guard: a => installHostRefusal(a.host, hostsSeenNow()), toRpc: ({ host: _host, ...a }) => a },
   // Settings → General: 2.0's move to the new plugin id (status is in updates_status), Try again
   { name: "retry_move", rpc: "follow.retry-move", kind: "planned", before: { rpc: "follow.updates", input: () => ({}) }, input: z.strictObject({ ...confirm }) },
   // Report an issue's Send: opens a workspace for the report with one agent that does the work (server/report-send.ts).
@@ -357,6 +365,10 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.usage": { tools: ["usage"] },
   "follow.overseer-status": { tools: ["overseer_status"] },
   // one-assistant-on-one-host (invariant 478): the app keeping its hosts in step. No person presses anything here.
+  // your-settings-are-the-same-on-every-host (invariant 481): the app keeping every host's settings the same.
+  "follow.settings-sync": { exempt: "The app reads each host's settings with their stamps to keep them the same; settings_hosts tells an agent what differs." },
+  "follow.settings-sync-apply": { exempt: "The app writes each setting's newest value to the hosts that differ; it follows from a change, not a click. use_host_settings is the one choice a person makes." },
+  "follow.settings-use-host": { tools: ["use_host_settings"] },
   "follow.fleet-facts": { exempt: "The app reads each host's facts to choose the Assistant's host; assistant_host tells an agent the choice." },
   "follow.set-fleet": { exempt: "The app tells each host where the Assistant lives; it follows from which hosts have Follow-up, not from a click (there is no Move)." },
   "follow.fleet-rows-out": { exempt: "The app reads a host's rows to carry them to the Assistant's host; an agent reads workstreams." },
@@ -400,6 +412,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.updates": { tools: ["updates_status", "check_updates"] },
   "follow.set-updates": { tools: ["set_updates"] },
   "follow.install-update": { tools: ["install_update"] },
+  "follow.hosts-seen": { exempt: "The Hosts card hands each host what it saw of every host; updates_status's hosts tells an agent. Each host's Update is install_update on that host." },
   "follow.client-drop": { exempt: "The client reports a part of the view a boundary left out (invariant 266), for the developer to read on the host; nothing for an agent to do." },
   "follow.client-time-zone": { exempt: "The device reports its timezone so an agent's tonight/tomorrow match the developer's clock; nothing for an agent to do." },
   "follow.retry-move": { tools: ["retry_move"] },

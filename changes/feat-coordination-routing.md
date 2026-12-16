@@ -1,0 +1,1 @@
+- When the main agent hands a task to a coordinator, that coordinator's PRs send their failing checks and fixes to the coordinator, and the main agent gets one short line on which are green or failing.
