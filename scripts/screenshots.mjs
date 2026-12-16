@@ -8907,7 +8907,8 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
     }));
     const homeAsk = async (page, size) => {
       await openHome(page); if (size.width !== 1440) await page.setViewportSize(size);
-      const f = vis(page.getByRole("textbox", { name: /ask the Assistant|Search or ask|^Search/i })); await f.waitFor({ timeout: 30_000 });
+      // By its label, whichever wording fits the width.
+      const f = vis(page.locator('input[aria-label*="ask the Assistant" i], textarea[aria-label*="ask the Assistant" i], input[aria-label^="Search" i]')); await f.waitFor({ timeout: 30_000 });
       return f;
     };
     // A phone's Home ask at rest and with the caret: its words have room, its buttons are 44.
@@ -8982,7 +8983,8 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
         await vis(page.getByRole("button", { name: "Comment on this" })).click();
       } else {
         await para.evaluate(el => { const n = [...el.childNodes].find(x => x.nodeType === 3) ?? el.firstChild; const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, Math.min(24, n.textContent.length)); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event("selectionchange")); });
-        await page.waitForTimeout(400); await vis(page.getByRole("button", { name: /^Comment(?![… ])/ })).click();
+        await page.waitForTimeout(400);
+        await vis(page.getByRole("button", { name: /^Comment\b(?! on this)/ })).click();
       }
       return vis(page.getByRole("textbox", { name: "Your comment" }));
     }));
