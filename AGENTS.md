@@ -80,57 +80,803 @@ Paseo app (web, desktop, phone)          Paseo daemon (host)                    
 
 ## File index
 
-| Subsystem | Files | Doc |
-| --- | --- | --- |
-| Worker entry, RPC wiring, session attach, teardown | `index.server.ts`, `shared/contracts.ts`, `server/feeds.ts`, `server/rpc-timing.ts`, `server/teardown.ts`, `server/daemon.ts`, `server/shared-file.ts`, `server/directory.ts`, `server/plugin-list.ts`, `server/request-trace.ts`, `server/store.ts`, `server/cow.ts`, `server/json-file-store.ts`, `server/write-behind.ts`, `server/list-cache.ts`, `shared/list.ts`, `server/etag.ts`, `shared/list-trust.ts`, `client/list-read.ts`, `scripts/list-fingerprint.ts` and `shared/list-fingerprint.ts` (generated; the list's trust path, invariant 908) | [architecture](docs/architecture.md) |
-| Discovery, ownership, main agent | `server/discovery.ts`, `server/turn-events.ts`, `server/workspace-agent.ts`, `server/background-agents.ts`, `server/submissions.ts`, `server/register-pr.ts`, `server/pr-owner.ts`, `shared/pr-ownership.ts`, `server/exclusions.ts`, `server/history-cache.ts`, `server/recovery-handoff.ts`, `server/recovery-config.ts`, `shared/settings.ts`, `shared/reopen.ts` | [workspaces](docs/workspaces.md) |
-| Batches, repairs, tasks, questions, spec, Done, status invariants | `server/engine.ts`, `shared/status.ts`, `shared/send-decision.ts`, `shared/task-rows.ts`, `shared/send-words.ts`, `shared/task-status.ts`, `shared/status-invariants.ts`, `shared/spin.ts`, `server/status-check.ts`, `server/tasks.ts`, `server/obligations.ts`, `server/batch-archive.ts`, `server/questions.ts`, `server/spec.ts`, `server/delivery.ts`, `server/message-queue.ts`, `shared/queue.ts`, `server/session-guard.ts`, `shared/follow-up.ts`, `shared/model.ts`, `shared/questions.ts`, `shared/put-in-chat.ts`, `shared/spec.ts`, `shared/task-trigger.ts`, `server/scheduled-tasks.ts`, `shared/task-due.ts`, `shared/task-view.ts`, `shared/task-dup.ts`, `shared/communication.ts`, `shared/activity.ts`, `shared/coordination.ts` (task owners, quiet hand-offs and the tips), `server/turn-load.ts` (the main agent's load) | [workspaces](docs/workspaces.md) |
-| What each agent is working on now (the agent line on the panel and Home rows; sync_workspace `milestone`, `workspace_now`); what a PR's checks are doing (`checksState`) | `shared/now.ts`, `shared/pr-status.ts`, `client/now-lines.tsx` | [workspaces](docs/workspaces.md#what-each-agent-is-working-on) |
-| Agent peek: an agent's current turn on hover (panel lines, Home rows) or a phone sheet; `TurnView` rows, "timeline already on screen" | `shared/turn.ts`, `shared/peek.ts`, `client/turn-view.tsx`, `client/on-screen.tsx`, `server/transcript.ts` | [client](docs/client.md#agent-peek) |
-| Needs-you inbox, brief, Home | `server/inbox.ts`, `server/replied-open.ts`, `server/brief-timeline.ts`, `server/inbox-classifier.ts`, `shared/message-sender.ts`, `server/inbox-directory.ts`, `server/turn-timeline.ts`, `shared/inbox.ts`, `shared/brief.ts`, `shared/headline.ts`, `shared/optimistic-answers.ts`, `shared/optimistic-removals.ts`, `client/pending-removals.ts`, `shared/home.ts`, `shared/home-arrange.ts`, `shared/sending.ts`, `shared/needs-block.ts`, `shared/one-ask.ts` (one Needs-you item per ask), `shared/needs-group.ts`, `shared/search.ts`, `shared/match.mjs`, `shared/layout-swap.mjs`, `shared/sort.ts`, `shared/attention.ts`, `shared/pr-tone.ts`, `client/note-link.tsx`, `server/dismiss.ts`, `client/dismiss.tsx`, `shared/catch-up.ts`, `client/catch-up.tsx`, `client/more-context.tsx`, `client/question-context.tsx`, `shared/question-draft.ts`, `client/question-draft.ts`, `shared/dictation.ts`, `client/dictation.tsx`, `client/dictation-engine.ts`, `client/dictation-kit/session.ts`, `client/dictation-kit/web.ts`, `client/dictation-kit/host-mic.ts`, `client/dictation-kit/capture.ts`, `client/dictation-kit/errors.ts`, `client/dictation-kit/audio.ts` and `client/dictation-kit/contracts.ts` (copied unchanged from paseo-dictation, invariant 860), `server/dictation-engine.ts` (invariant 482), `server/context-requests.ts`, `shared/your-questions.ts`, `client/chat-seen.tsx`, `shared/row-chips.ts`, `client/row-chips.tsx`, `client/send-control.tsx`, `shared/alerts.ts`, `server/alerts.ts`, `client/alert-rows.tsx`, `server/call-plugin/index.ts` (vendored from paseo-plugin-kit), `shared/read.ts`, `shared/filters.ts`, `shared/quota-stop.ts` and `client/quota-hint.tsx` (provider quota stops wait, invariant 494) | [needs-you](docs/needs-you.md) |
-| Summary (internal id `about`), Rename title with AI | `server/about.ts`, `server/transcript.ts`, `shared/about.ts`, `server/rename.ts`, `shared/rename.ts` | [ai-roles](docs/ai-roles.md) |
-| Dispatch (New before 2.4): start work from an issue, PR, link or words | `shared/dispatch.ts`, `shared/issue-workspace.ts`, `shared/linear-issues.ts`, `shared/new-view.ts`, `server/dispatch.ts`, `server/linear-issues.ts`, `client/new.tsx`, `client/dispatch-toast.ts`, `client/action-row.tsx`, `client/new-entry.tsx`, `client/sidebar-rows.tsx`, `client/sidebar-mark.tsx`, `shared/sidebar-rows.ts`, `shared/new-name.ts`, `shared/new-settings.ts`, `client/new-settings.tsx`, `shared/workspace-name.ts` (how a workspace Follow-up opens is named, invariant 458), `shared/dispatch-host.ts` (the Host row, invariant 505) | [dispatch](docs/dispatch.md) |
-| Morning brief: the whole Linear queue (sweep, snapshot, changes since you last read it), the brief's Since block, the queue screen, raised issues in Needs you | `shared/linear-queue.ts`, `server/linear-queue.ts`, `shared/brief-since.ts`, `client/brief-since.tsx` | [morning-brief](docs/morning-brief.md) |
-| The day line: today's meetings on a line, which the daily message draws | `shared/daily-brief.ts` | [morning-brief](docs/morning-brief.md#the-day-line) |
-| The daily message: the Overseer's page for today (title by date and content, Since yesterday, main tasks, action items, the day), its build once a workday and on Regenerate, the Overseer row's line and dot, its chat card (`daily_message`, `regenerate_day`); its sources, the header row of what the Assistant reads now and every item's evidence (invariant 450) | `shared/daily-message.ts`, `server/daily-message.ts`, `client/daily-message.tsx`, `shared/source-display.ts`, `client/source-strip.tsx` | [morning-brief](docs/morning-brief.md#the-daily-message) |
-| The Overseer panel: one component for Home's detail pane, the sidebar's Overseer row (full width) and phones; today's message, What's moving, the conversation | `shared/overseer-panel.ts`, `client/overseer-panel.tsx` | [morning-brief](docs/morning-brief.md#the-overseer-panel) |
-| Settings → Sources (was Compass, before that Morning brief): this week's plan (from Compass, a link, off; the one-time import and the move into Compass), the queue's settings and the brief's When | `shared/morning-brief.ts`, `server/morning-brief.ts`, `client/morning-brief-settings.tsx` | [morning-brief](docs/morning-brief.md#settings) |
-| The brief's sources: recipes matched by tools, discovery, health, switches, Retry, Ask for unknown sources; the one read seam (an MCP endpoint the developer set, read in process first; mcpproxy's tool-read; or the agent reader: the servers of the harnesses on in Paseo (Claude Code, Codex, Pi), Claude Code's read through guarded turns) | `shared/brief-sources.ts`, `server/brief-sources.ts`, `server/source-tools.ts`, `shared/tool-args.ts`, `shared/source-hosts.ts`, `server/source-hosts.ts`, `server/http-mcp.ts` and `shared/http-mcp.ts` (the MCP endpoint host), `client/mcp-endpoint.tsx` (its setting), `shared/ask.ts`, `server/ask.ts` | [morning-brief](docs/morning-brief.md#sources) |
-| Setup by conversation: the Overseer's setup tools (scan, one test read, connect as planned, sign-in link and paste-back), their cards in its chat, setup mode, the entry points (Settings → Sources' Start setup, the invite, New's Linear line, onboarding, the message's footer), the invite's state and a fresh install's Sources default | `shared/source-setup.ts`, `server/source-setup.ts`, `client/source-setup.tsx` | [morning-brief](docs/morning-brief.md#setup-by-conversation) |
-| Compass: the one place for priority inputs (Settings → Compass: its sources and the built-in inputs, each with a role), the sources that set the developer's priorities (who, places, roles, reading notes, glossary), their reads, notes and matching, plans on arrival; pinned context on screen (the panel's Why it matters, Home's reason line, Catch up's line) | `shared/compass.ts`, `server/compass.ts`, `client/compass-settings.tsx`, `client/why-it-matters.tsx`, `client/priority-line.tsx` | [compass](docs/compass.md) |
-| What agents show in the workspace view (cards: `show_card`, blocks, media, freshness, the spec card) | `shared/cards.ts`, `server/cards.ts`, `shared/card-view.ts`, `shared/card-md.ts`, `client/shown-cards.tsx`, `client/card-blocks.tsx`, `client/card-data.ts`, `client/card-viewer.tsx`, `client/card-link.tsx`, `client/spec-card-chip.tsx`, `client/before-after.tsx`; blocks of Follow-up objects drawn live (`prs`): `shared/card-prs.ts`, `client/card-prs.tsx`, `client/toast-place.ts` (where its toast sits on desktop: above the composer); the panel beside the Assistant's real chat: `client/assistant-side.tsx` | [cards](docs/cards.md), [assistant-cards](docs/assistant-cards.md) |
-| Linked items (Linear issues, Slack threads, docs a workspace is about) | `server/linked.ts`, `shared/linked.ts`, `shared/linked-extract.ts`, `shared/linked-display.ts`, `client/linked.tsx`, `client/brand-icons.ts` | [linked-items](docs/linked-items.md) |
-| Overseer, priority ranker, AI jobs, Settings → Agents; one Assistant across hosts (invariant 478: `shared/assistant-host.ts`, `server/fleet.ts`, `client/assistant-host.ts`; its schemas build on first use: `shared/lazy-schema.ts`, as every top-level schema does, invariant 894) | `shared/assistant-host.ts`, `server/fleet.ts`, `client/assistant-host.ts`, `shared/lazy-schema.ts`, `server/overseer.ts`, `server/overseer-prompt.md`, `server/ranker.ts`, `server/priorities.ts`, `server/ai-jobs.ts`, `server/job-guard.ts`, `server/agent-settings.ts`, `shared/overseer.ts`, `shared/ranker.ts`, `shared/priorities.ts`, `shared/agent-settings.ts` | [ai-roles](docs/ai-roles.md) |
-| PR workflow (Graphite or GitHub), PR actions, reviewers, deployments, Send to Paseo; repositories, PR keys and URLs on GitHub and GitLab (`shared/forge.ts`, invariant 334); reading GitLab merge requests (invariant 335); acting on them through glab (invariant 336) | `shared/forge.ts`, `shared/merge-queue.ts` (which merge queue a repository uses and where a PR stands in it, invariant 829), `server/gitlab-hosts.ts`, `server/gitlab.ts`, `server/pr-workflow.ts`, `server/github.ts`, `server/github-api.ts`, `server/read-backoff.ts`, `server/github-usage.ts`, `shared/github-usage.ts` (what each GitHub request cost, invariant 439), `shared/poll.ts`, `server/graphite.ts`, `server/pr-actions.ts`, `server/browser-bridge.ts`, `server/reviewer-config.ts`, `server/deployments.ts`, `server/deployment-anchor.ts`, `shared/pr-workflow.ts`, `shared/workflows.ts`, `shared/pr-actions.ts`, `shared/reviewers.ts`, `shared/rerun-checks.ts` and `client/check-actions.tsx` (Rerun failed checks and Add to repairs, invariant 476), `shared/reviewers-click.ts`, `shared/keep-in-place.ts`, `client/reviewers-button.tsx`, `server/github-setup.ts`, `shared/github-setup.ts`, `server/send-to-paseo.ts`, `shared/send-to-paseo.ts`, `client/send-to-paseo.tsx`, `scripts/send-to-paseo-stub.ts` | [prs](docs/prs.md) |
-| The Pull requests page: every open PR the developer is on, in sections by what each needs, its sidebar row, the pane with the description, row and batch actions without a workspace (`pr_inbox`, `pr_detail`, `pr_batch`, `set_pr_sections`, `pr_send_to_agent`), its keys (invariant 370), its row menu (invariant 371), Undo (invariant 372), Add reviewers in one click and in bulk (invariant 395), Send fix for a tracked PR (invariant 397), custom sections and each card's gear (invariant 375), the pane's facts column (invariant 376), the one PR detail the pane and the workspace PR sheet draw (invariant 377), its search (invariant 379), an approved PR leaving Needs your review (invariant 399) | `shared/pr-inbox.ts`, `server/pr-inbox.ts`, `client/prs.tsx`, `client/prs-skeleton.tsx` (its loading shapes, invariant 807), `shared/pr-glyph.ts` and `client/draft-mark.tsx` (a PR's glyph and the draft mark, invariant 485), `shared/pr-status-tip.ts` (what each status icon says on hover, invariant 485), `client/repo-menu.tsx` (the page's repository menu, invariant 421), `client/pr-detail.tsx`, `shared/pr-link.ts`, `client/pr-link.tsx` and `client/pr-link-seam.tsx` (every PR link's hover preview and its press to the PR's page, invariants 461, 462), `shared/avatars.ts`, `server/avatars.ts`, `client/face.tsx` (faces, invariant 393), `shared/pr-subject.ts`, `client/prs-entry.tsx`, `shared/steady-rows.ts` and `client/steady-rows.ts` (rows never move under the pointer, invariant 489; `client/gesture-clock.ts`, the monotonic clock its press windows and every sub-second gesture window use), `shared/prs-keys.ts`, `shared/pr-menu.ts`, `shared/pr-undo.ts`, `shared/pr-sections.ts`, `shared/reviewer-preset.ts`, `server/pr-send-fix.ts`; reviews written on the description (invariants 384, 385, `pr_review`), boxes on its images and sent reviews read back (invariant 386; `client/image-viewer.tsx`'s drawing mode, `shared/image-fit.ts`): `shared/pr-review.ts`, `server/pr-review.ts`, `client/pr-review.tsx`; the same review on a GitLab merge request as draft notes, Approve there with Undo, and its description images (invariants 409, 410, 411): `server/gitlab-review.ts`, `server/png-box.ts` (a box drawn into a PNG, Node's zlib only); every image in a PR's words read by the daemon and fitted in the pane (invariant 443): `server/pr-images.ts`; the files as a list or tree, their filter and the patch's colours and changed words (invariant 434): `shared/file-tree.ts`, `shared/highlight.ts` (worker only) | [prs](docs/prs.md#the-pull-requests-page) |
-| PR statistics (records, store, sync, the GitHub budget gate, metrics, settings, tools and the page) | `shared/pr-stats-records.ts`, `shared/pr-stats.ts`, `shared/pr-stats-settings.ts`, `shared/pr-stats-page.ts`, `shared/workweek.ts`, `server/pr-stats.ts`, `client/pr-stats-settings.tsx`, `client/pr-stats.tsx`, `server/pr-stats-gate.ts`, `server/pr-stats-store.ts`, `server/pr-stats-sync.ts` | [pr-stats](docs/pr-stats.md) |
-| Outside runs: another plugin's run (Progress first) read-only, its asks and stuck items, answers to it, the run line and bookkeeping turns; the pill rule, the notice and Settings words | `shared/outside-run.ts`, `shared/progress-run.mjs`, `server/outside-runs/index.ts`, `server/outside-runs/progress.ts`, `server/outside-runs/turn-print.ts`, `server/outside-answers.ts`, `scripts/scale-progress.mjs` | [outside-runs](docs/outside-runs.md), [progress](docs/progress.md) (the developer's page) |
-| Agent tools and agent parity; agent requests to install or start outside code (Approve/Decline in Needs you) | `server/mcp.mjs`, `server/rpc-bridge.ts`, `server/approvals.ts`, `shared/approvals.ts`, `server/native-tools.ts`, `server/session-mcp.ts`, `server/agent-mcp.ts`, `server/mcp-registrations.ts`, `server/scopes.ts`, `server/agent-actions.ts`, `server/agent-parity.ts`, `shared/plan-change.ts`, `shared/actor.ts`, `shared/chat.ts` | [rpcs-and-tools](docs/rpcs-and-tools.md) |
-| Provider hooks, static text in the system prompt, what each provider gets, turn-end checks without a hook, another plugin's ask; what Follow-up says to agents and the one turn-end decision; whether Codex runs the hooks; why a session gets none of Follow-up's tools (invariant 911) | `server/agent-hooks.ts`, `server/codex-hooks.ts`, `server/agent-hook.mjs`, `server/session-prompt.ts`, `shared/provider-support.ts`, `server/session-capabilities.ts`, `server/turn-end.ts`, `shared/ask-shape.ts`, `shared/agent-text.mjs`, `shared/turn-checks.mjs`, `scripts/inline.mjs` | [hooks](docs/hooks.md) |
-| Wait for checks (one message when a PR's checks finish; the polling nudge); only the newest run of each check counts (invariant 497); a cancelled check is never failed (invariant 855) | `shared/check-watch.ts`, `server/check-watches.ts`, `server/wait-for-checks.ts`, `shared/latest-checks.ts` | [wait-for-checks](docs/wait-for-checks.md) |
-| Wait for background jobs | `server/wait.ts`, `server/host-features.ts`, `server/wait-jobs.ts`, `server/wait-runner.sh`, `shared/wait.ts` | [wait](docs/wait.md) |
-| Feature switches: one switch per big feature (the registry, the worker's gates, the screens' hooks and the header switch) | `shared/features.mjs`, `shared/features.d.mts`, `server/features.ts`, `client/features.tsx`, `client/live-inside.ts` | [settings](docs/settings.md#feature-switches) |
-| Your settings the same on every host (invariant 481: the scope table, the stamps, the app's catch-up, the first-meeting card) | `shared/settings-sync.ts`, `server/settings-sync.ts`, `client/settings-sync.ts`, `client/settings-meeting.tsx` | [settings](docs/settings.md#the-same-on-every-host) |
-| The Hosts card: every host's Follow-up version and update state, Update / Update all to one version (invariant 493) | `shared/hosts-card.ts`, `shared/hosts-seen.ts`, `server/hosts-seen.ts`, `client/hosts-card.tsx` | [updates](docs/updates.md#several-hosts) |
-| Onboarding, release notes and What's new, display settings, trust bypass | `server/onboarding.ts`, `shared/sidebar-setup.ts`, `shared/sidebar-hosts.ts`, `shared/settings-hosts.ts`, `client/settings-host.tsx`, `server/release-notes.ts`, `server/trust-bypass.ts`, `shared/onboarding.ts`, `shared/setup-popup.ts`, `shared/changelog.ts`, `shared/version.ts`, `shared/display.ts`, `client/display-store.ts`, `shared/header-press.ts`, `shared/settings-nav.ts`, `shared/settings-search.mjs`, `shared/settings-index.mjs` (generated), `client/settings-search.tsx`, `client/settings-reveal.ts` | [settings](docs/settings.md), [search](docs/settings.md#search) |
-| Translations: Follow-up's own Language setting, the one text layer (one file of text per area), the translators' export, the hardcoded-text guard | `shared/i18n.ts`, `shared/text/`, `client/i18n.tsx`, `scripts/i18n-export.ts`, `scripts/i18n-scan.ts`, `locales/` (its English files are generated by `npm run i18n:export`, never committed) | [translations](docs/translations.md) |
-| Self-update (check, install, watchdog, rollback), 2.0's move from 1.x | `server/plugin-move.ts`, `server/data-move.ts`, `shared/plugin-move.ts`, `shared/legacy.ts`, `server/updater.ts`, `server/update-registry.ts`, `server/update-provenance.ts`, `server/update-watchdog.mjs`, `server/updates.ts`, `shared/updates.ts`, `shared/update-policy.ts`, `client/updates.tsx` | [updates](docs/updates.md) |
-| Resource governor, never waking agents, worker memory, usage meters; the usage record and Follow-up's own model budget (invariant 203) | `server/governor.ts`, `server/memory.ts`, `server/agent-load.ts`, `server/usage.ts`, `shared/agent-load.ts`, `shared/resources.ts`, `shared/usage.ts`, `shared/usage-record.ts`, `server/usage-record.ts`, `server/turn-usage.ts` | [resources](docs/resources.md) |
-| Follow-up's usage page: its own model use by feature, the one cheaper setting per heavy line, Home's meter link, `usage_stats`; summed over every host (invariant 508) | `shared/usage-stats.ts`, `shared/usage-fleet.ts`, `client/usage-stats.tsx` | [usage](docs/usage.md) |
-| Follow-up activity: the page that absorbs the usage page and the log (headline, Right now, jobs, what it did, what it cost), the job register, Home's Activity button and the links into it, `activity` and `retry_job` | `shared/activity-page.ts`, `server/job-runs.ts`, `client/activity.tsx`, `client/activity-link.tsx` | [usage](docs/usage.md#activity) |
-| The workspace view (Home's pane, side panel, tab), its agent card and section hints; the reply box's `/` list; the new view (index and reader, beta) | `client/view-r.tsx`, `client/view-r-header.tsx`, `shared/view-r.ts`, `shared/overview-board.ts`, `shared/overview-waits.ts`, `client/send-hold.ts`, `shared/question-layout.ts`, `client/option-list.tsx`, `shared/option-rows.ts`, `client/panel.tsx`, `client/card-boundary.tsx`, `client/agent-card.tsx`, `client/agent-live.tsx`, `client/reply-box.tsx`, `client/hint.tsx`, `client/tab-showing.ts`, `shared/tab-showing.ts`, `shared/workspace-layout.ts`, `client/large.tsx`, `client/slash-commands.tsx`, `client/float-over.ts`, `client/raise-over.tsx`, `shared/agent-commands.ts`, `server/agent-commands.ts` | [client](docs/client.md#the-workspace-view) |
-| The Chat section's body (steady height, read-back, Show more) and the reply box's draft (shared with the agent's composer) and growing height | `shared/turn-clamp.ts`, `client/composers.ts`, `shared/composer-text.ts`, `client/draft-text.ts`, `client/reply-draft.ts`, `shared/reply-draft.ts`, `client/grow.ts`, `shared/grow.ts` | [client](docs/client.md#chat-section), [client](docs/client.md#the-reply-draft) |
-| UI | `index.client.tsx`, `client/`, `client/fleet.ts` (one list over every host, invariant 356), `client/fleet-view.tsx` (the gate every list and count reads through, invariant 401), `shared/own-version.ts` (this copy's version, for the handoff), `client/question-title.tsx`, `shared/question-title.ts`, `client/kept.ts`, `client/view-choice.ts` and `shared/view-choices.ts` (view choices kept per developer, invariant 500), `client/last-known.ts`, `client/last-known-device.ts`, `shared/last-known.ts`, `client/kept-sidebar.ts`, `shared/kept-sidebar.ts`, `shared/first-paint.ts` (what the first frame after a load carries), `client/row-badges.tsx`, `shared/row-badges.ts`, `client/host-slot.tsx`, `client/one-shot.ts`, `shared/one-shot.ts` (one-shot route requests, invariant 452), `client/dialog-frame.tsx`, `shared/dialog-fit.ts`, `client/field.tsx`, `client/type-scale.tsx` (Paseo's Interface size, invariant 479), `shared/placeholder-fit.ts`, `client/keyboard.tsx`, `client/scroll-gutter.ts`, `client/steady-width.ts`, `shared/steady-width.ts` (a scrollbar never flips a layout, invariant 834), `client/scroll-allowlist.ts`, `client/split.tsx`, `client/display-split.tsx`, `shared/split.ts`, `client/layout-notice.tsx`, `client/pane-allowlist.ts`, `client/search-key.ts`, `shared/search-key.ts`, `client/anywhere-actions.ts`, `client/key-badge.tsx`, `client/search-focus.ts`, `shared/search-focus.ts`, `client/layout-capture.ts`, `shared/send-shortcut.ts`, `shared/home-keys.ts`, `client/open-link.ts`, `shared/link-open.ts`, `shared/markdown.ts`, `client/text-image.tsx`, `client/full-window.tsx`, `client/layer.tsx`, `shared/line-hover.ts`, `client/line-hover.tsx`, `client/hover-within.ts`, `shared/hover-within.ts`, `client/current-row.tsx`, `shared/current-row.ts`, `client/project-icon.tsx` (Paseo's project icon, invariant 480) | [client](docs/client.md), [images in agent text](docs/client.md#images-in-agent-text) |
-| Chat card for agents and workspaces an agent creates | `shared/created.ts`, `server/created-items.ts`, `client/created.tsx` | [client](docs/client.md#created-agent-and-workspace-cards) |
-| Chat cards for Follow-up's moments (a card shown, a question asked, a question asked in chat) and the frame every chat card shares | `shared/moments.ts`, `client/moments.tsx`, `client/timeline-card.tsx`, `client/view-at.ts` | [client](docs/client.md#follow-up-s-moments-in-the-chat) |
-| Pasted images in every field whose words reach an agent (caps, the store, who takes them, the one component) | `shared/images.ts`, `server/image-store.ts`, `server/image-support.ts`, `client/image-attach.tsx`, `client/unsent-images.ts` | [client](docs/client.md#pasted-images), [rpcs-and-tools](docs/rpcs-and-tools.md#pasted-images) |
-| Shared copy and errors, scale bounds, paged lists | `shared/presentation.ts`, `shared/errors.ts`, `shared/tool-result.ts`, `shared/tool-name.ts`, `shared/scale.ts`, `shared/paged.ts`, `shared/history.ts`, `shared/finished.ts`, `server/bounded-reply.ts`, `client/paged-list.tsx` | [client](docs/client.md) |
-| Each workspace's sidebar word as Paseo workspace metadata (`follow-up.state`) and the client's presence marker | `shared/workspace-state.ts`, `server/workspace-state.ts`, `client/workspace-state.ts` | [workspace-state](docs/workspace-state.md) |
-| Tests, checks and README screenshots | `tests/`, `scripts/`, `scripts/screenshots.mjs`, `scripts/shots/index.mjs` (one file per scene in `scripts/shots/`, `tests/screenshot-scenes.test.ts`), `scripts/graphql-vars.mjs`, `scripts/graphql-vars.d.mts`, `scripts/fixture-face.mjs` (invented faces the fake GitHub serves, invariant 393), `scripts/split-search-stub.mjs`, `scripts/split-search-stub.d.mts`, `button-visibility.test.mjs` | [testing](docs/testing.md) |
-| Report an issue (shared module, Follow-up's adapter, the sheet) | `server/report-issue/index.ts`, `server/report-issue/redact.ts`, `server/report-issue/render.ts`, `server/report-issue/github.ts`, `server/report-issue/diagnostics.ts`, `server/report-issue/session.ts`, `shared/report-issue-sheet/index.ts` (vendored from paseo-plugin-kit), `server/report-issue-adapter.ts`, `server/report-send.ts`, `server/report-local.ts`, `shared/report-send.ts`, `client/report-issue.tsx`, `scripts/fake-github.d.mts` | [report-issue](docs/report-issue.md) |
-| Moving a workspace's Follow-up state to another host (the bundle, export, import, moved; the two-daemon check) | `shared/workspace-transfer.ts`, `scripts/check-transfer.mjs` | [workspaces](docs/workspaces.md#moving-to-another-host) |
-| Invariants: one file each, the generated index, the claim rule, `--rescue` for old branches | `scripts/invariants.mjs`, `tests/invariants.test.ts`, `invariants/` | [Invariants](#invariants) |
-| Releases | `changes/`, `CHANGELOG.md`, `scripts/release-notes.mjs`, `scripts/publish-npm.mjs`, `scripts/release-body.mjs`, `scripts/backfill-release-notes.mjs`, `scripts/check-release-note.mjs`, `.github/workflows/` | [releasing](docs/releasing.md) |
+### Worker entry, RPC wiring, session attach, teardown
+
+- `index.server.ts`
+- `shared/contracts.ts`
+- `server/feeds.ts`
+- `server/rpc-timing.ts`
+- `server/teardown.ts`
+- `server/daemon.ts`
+- `server/shared-file.ts`
+- `server/directory.ts`
+- `server/plugin-list.ts`
+- `server/request-trace.ts`
+- `server/store.ts`
+- `server/cow.ts`
+- `server/json-file-store.ts`
+- `server/write-behind.ts`
+- `server/list-cache.ts`
+- `shared/list.ts`
+- `server/etag.ts`
+- `shared/list-trust.ts`
+- `client/list-read.ts`
+- `scripts/list-fingerprint.ts` and `shared/list-fingerprint.ts` (generated; the list's trust path, invariant 908)
+
+Doc: [architecture](docs/architecture.md)
+
+### Discovery, ownership, main agent
+
+- `server/discovery.ts`
+- `server/turn-events.ts`
+- `server/workspace-agent.ts`
+- `server/background-agents.ts`
+- `server/submissions.ts`
+- `server/register-pr.ts`
+- `server/pr-owner.ts`
+- `shared/pr-ownership.ts`
+- `server/exclusions.ts`
+- `server/history-cache.ts`
+- `server/recovery-handoff.ts`
+- `server/recovery-config.ts`
+- `shared/settings.ts`
+- `shared/reopen.ts`
+
+Doc: [workspaces](docs/workspaces.md)
+
+### Batches, repairs, tasks, questions, spec, Done, status invariants
+
+- `server/engine.ts`
+- `shared/status.ts`
+- `shared/send-decision.ts`
+- `shared/task-rows.ts`
+- `shared/send-words.ts`
+- `shared/task-status.ts`
+- `shared/status-invariants.ts`
+- `shared/spin.ts`
+- `server/status-check.ts`
+- `server/tasks.ts`
+- `server/obligations.ts`
+- `server/batch-archive.ts`
+- `server/questions.ts`
+- `server/spec.ts`
+- `server/delivery.ts`
+- `server/message-queue.ts`
+- `shared/queue.ts`
+- `server/session-guard.ts`
+- `shared/follow-up.ts`
+- `shared/model.ts`
+- `shared/questions.ts`
+- `shared/put-in-chat.ts`
+- `shared/spec.ts`
+- `shared/task-trigger.ts`
+- `server/scheduled-tasks.ts`
+- `shared/task-due.ts`
+- `shared/task-view.ts`
+- `shared/task-dup.ts`
+- `shared/communication.ts`
+- `shared/activity.ts`
+- `shared/coordination.ts` (task owners, quiet hand-offs and the tips)
+- `server/turn-load.ts` (the main agent's load)
+
+Doc: [workspaces](docs/workspaces.md)
+
+### What each agent is working on now (the agent line on the panel and Home rows; sync_workspace `milestone`, `workspace_now`); what a PR's checks are doing (`checksState`)
+
+- `shared/now.ts`
+- `shared/pr-status.ts`
+- `client/now-lines.tsx`
+
+Doc: [workspaces](docs/workspaces.md#what-each-agent-is-working-on)
+
+### Agent peek: an agent's current turn on hover (panel lines, Home rows) or a phone sheet; `TurnView` rows, "timeline already on screen"
+
+- `shared/turn.ts`
+- `shared/peek.ts`
+- `client/turn-view.tsx`
+- `client/on-screen.tsx`
+- `server/transcript.ts`
+
+Doc: [client](docs/client.md#agent-peek)
+
+### Needs-you inbox, brief, Home
+
+- `server/inbox.ts`
+- `server/replied-open.ts`
+- `server/brief-timeline.ts`
+- `server/inbox-classifier.ts`
+- `shared/message-sender.ts`
+- `server/inbox-directory.ts`
+- `server/turn-timeline.ts`
+- `shared/inbox.ts`
+- `shared/brief.ts`
+- `shared/headline.ts`
+- `shared/optimistic-answers.ts`
+- `shared/optimistic-removals.ts`
+- `client/pending-removals.ts`
+- `shared/home.ts`
+- `shared/home-arrange.ts`
+- `shared/sending.ts`
+- `shared/needs-block.ts`
+- `shared/one-ask.ts` (one Needs-you item per ask)
+- `shared/needs-group.ts`
+- `shared/search.ts`
+- `shared/match.mjs`
+- `shared/layout-swap.mjs`
+- `shared/sort.ts`
+- `shared/attention.ts`
+- `shared/pr-tone.ts`
+- `client/note-link.tsx`
+- `server/dismiss.ts`
+- `client/dismiss.tsx`
+- `shared/catch-up.ts`
+- `client/catch-up.tsx`
+- `client/more-context.tsx`
+- `client/question-context.tsx`
+- `shared/question-draft.ts`
+- `client/question-draft.ts`
+- `shared/dictation.ts`
+- `client/dictation.tsx`
+- `client/dictation-engine.ts`
+- `client/dictation-kit/session.ts`
+- `client/dictation-kit/web.ts`
+- `client/dictation-kit/host-mic.ts`
+- `client/dictation-kit/capture.ts`
+- `client/dictation-kit/errors.ts`
+- `client/dictation-kit/audio.ts` and `client/dictation-kit/contracts.ts` (copied unchanged from paseo-dictation, invariant 860)
+- `server/dictation-engine.ts` (invariant 482)
+- `server/context-requests.ts`
+- `shared/your-questions.ts`
+- `client/chat-seen.tsx`
+- `shared/row-chips.ts`
+- `client/row-chips.tsx`
+- `client/send-control.tsx`
+- `shared/alerts.ts`
+- `server/alerts.ts`
+- `client/alert-rows.tsx`
+- `server/call-plugin/index.ts` (vendored from paseo-plugin-kit)
+- `shared/read.ts`
+- `shared/filters.ts`
+- `shared/quota-stop.ts` and `client/quota-hint.tsx` (provider quota stops wait, invariant 494)
+
+Doc: [needs-you](docs/needs-you.md)
+
+### Summary (internal id `about`), Rename title with AI
+
+- `server/about.ts`
+- `server/transcript.ts`
+- `shared/about.ts`
+- `server/rename.ts`
+- `shared/rename.ts`
+
+Doc: [ai-roles](docs/ai-roles.md)
+
+### Dispatch (New before 2.4): start work from an issue, PR, link or words
+
+- `shared/dispatch.ts`
+- `shared/issue-workspace.ts`
+- `shared/linear-issues.ts`
+- `shared/new-view.ts`
+- `server/dispatch.ts`
+- `server/linear-issues.ts`
+- `client/new.tsx`
+- `client/dispatch-toast.ts`
+- `client/action-row.tsx`
+- `client/new-entry.tsx`
+- `client/sidebar-rows.tsx`
+- `client/sidebar-mark.tsx`
+- `shared/sidebar-rows.ts`
+- `shared/new-name.ts`
+- `shared/new-settings.ts`
+- `client/new-settings.tsx`
+- `shared/workspace-name.ts` (how a workspace Follow-up opens is named, invariant 458)
+- `shared/dispatch-host.ts` (the Host row, invariant 505)
+
+Doc: [dispatch](docs/dispatch.md)
+
+### Morning brief: the whole Linear queue (sweep, snapshot, changes since you last read it), the brief's Since block, the queue screen, raised issues in Needs you
+
+- `shared/linear-queue.ts`
+- `server/linear-queue.ts`
+- `shared/brief-since.ts`
+- `client/brief-since.tsx`
+
+Doc: [morning-brief](docs/morning-brief.md)
+
+### The day line: today's meetings on a line, which the daily message draws
+
+- `shared/daily-brief.ts`
+
+Doc: [morning-brief](docs/morning-brief.md#the-day-line)
+
+### The daily message: the Overseer's page for today (title by date and content, Since yesterday, main tasks, action items, the day), its build once a workday and on Regenerate, the Overseer row's line and dot, its chat card (`daily_message`, `regenerate_day`); its sources, the header row of what the Assistant reads now and every item's evidence (invariant 450)
+
+- `shared/daily-message.ts`
+- `server/daily-message.ts`
+- `client/daily-message.tsx`
+- `shared/source-display.ts`
+- `client/source-strip.tsx`
+
+Doc: [morning-brief](docs/morning-brief.md#the-daily-message)
+
+### The Overseer panel: one component for Home's detail pane, the sidebar's Overseer row (full width) and phones; today's message, What's moving, the conversation
+
+- `shared/overseer-panel.ts`
+- `client/overseer-panel.tsx`
+
+Doc: [morning-brief](docs/morning-brief.md#the-overseer-panel)
+
+### Settings → Sources (was Compass, before that Morning brief): this week's plan (from Compass, a link, off; the one-time import and the move into Compass), the queue's settings and the brief's When
+
+- `shared/morning-brief.ts`
+- `server/morning-brief.ts`
+- `client/morning-brief-settings.tsx`
+
+Doc: [morning-brief](docs/morning-brief.md#settings)
+
+### The brief's sources: recipes matched by tools, discovery, health, switches, Retry, Ask for unknown sources; the one read seam (an MCP endpoint the developer set, read in process first; mcpproxy's tool-read; or the agent reader: the servers of the harnesses on in Paseo (Claude Code, Codex, Pi), Claude Code's read through guarded turns)
+
+- `shared/brief-sources.ts`
+- `server/brief-sources.ts`
+- `server/source-tools.ts`
+- `shared/tool-args.ts`
+- `shared/source-hosts.ts`
+- `server/source-hosts.ts`
+- `server/http-mcp.ts` and `shared/http-mcp.ts` (the MCP endpoint host)
+- `client/mcp-endpoint.tsx` (its setting)
+- `shared/ask.ts`
+- `server/ask.ts`
+
+Doc: [morning-brief](docs/morning-brief.md#sources)
+
+### Setup by conversation: the Overseer's setup tools (scan, one test read, connect as planned, sign-in link and paste-back), their cards in its chat, setup mode, the entry points (Settings → Sources' Start setup, the invite, New's Linear line, onboarding, the message's footer), the invite's state and a fresh install's Sources default
+
+- `shared/source-setup.ts`
+- `server/source-setup.ts`
+- `client/source-setup.tsx`
+
+Doc: [morning-brief](docs/morning-brief.md#setup-by-conversation)
+
+### Compass: the one place for priority inputs (Settings → Compass: its sources and the built-in inputs, each with a role), the sources that set the developer's priorities (who, places, roles, reading notes, glossary), their reads, notes and matching, plans on arrival; pinned context on screen (the panel's Why it matters, Home's reason line, Catch up's line)
+
+- `shared/compass.ts`
+- `server/compass.ts`
+- `client/compass-settings.tsx`
+- `client/why-it-matters.tsx`
+- `client/priority-line.tsx`
+
+Doc: [compass](docs/compass.md)
+
+### What agents show in the workspace view (cards: `show_card`, blocks, media, freshness, the spec card)
+
+- `shared/cards.ts`
+- `server/cards.ts`
+- `shared/card-view.ts`
+- `shared/card-md.ts`
+- `client/shown-cards.tsx`
+- `client/card-blocks.tsx`
+- `client/card-data.ts`
+- `client/card-viewer.tsx`
+- `client/card-link.tsx`
+- `client/spec-card-chip.tsx`
+- `client/before-after.tsx`
+- blocks of Follow-up objects drawn live (`prs`): `shared/card-prs.ts`
+- `client/card-prs.tsx`
+- `client/toast-place.ts` (where its toast sits on desktop: above the composer)
+- the panel beside the Assistant's real chat: `client/assistant-side.tsx`
+
+Doc: [cards](docs/cards.md), [assistant-cards](docs/assistant-cards.md)
+
+### Linked items (Linear issues, Slack threads, docs a workspace is about)
+
+- `server/linked.ts`
+- `shared/linked.ts`
+- `shared/linked-extract.ts`
+- `shared/linked-display.ts`
+- `client/linked.tsx`
+- `client/brand-icons.ts`
+
+Doc: [linked-items](docs/linked-items.md)
+
+### Overseer, priority ranker, AI jobs, Settings → Agents; one Assistant across hosts (invariant 478: `shared/assistant-host.ts`, `server/fleet.ts`, `client/assistant-host.ts`; its schemas build on first use: `shared/lazy-schema.ts`, as every top-level schema does, invariant 894)
+
+- `shared/assistant-host.ts`
+- `server/fleet.ts`
+- `client/assistant-host.ts`
+- `shared/lazy-schema.ts`
+- `server/overseer.ts`
+- `server/overseer-prompt.md`
+- `server/ranker.ts`
+- `server/priorities.ts`
+- `server/ai-jobs.ts`
+- `server/job-guard.ts`
+- `server/agent-settings.ts`
+- `shared/overseer.ts`
+- `shared/ranker.ts`
+- `shared/priorities.ts`
+- `shared/agent-settings.ts`
+
+Doc: [ai-roles](docs/ai-roles.md)
+
+### PR workflow (Graphite or GitHub), PR actions, reviewers, deployments, Send to Paseo; repositories, PR keys and URLs on GitHub and GitLab (`shared/forge.ts`, invariant 334); reading GitLab merge requests (invariant 335); acting on them through glab (invariant 336)
+
+- `shared/forge.ts`
+- `shared/merge-queue.ts` (which merge queue a repository uses and where a PR stands in it, invariant 829)
+- `server/gitlab-hosts.ts`
+- `server/gitlab.ts`
+- `server/pr-workflow.ts`
+- `server/github.ts`
+- `server/github-api.ts`
+- `server/read-backoff.ts`
+- `server/github-usage.ts`
+- `shared/github-usage.ts` (what each GitHub request cost, invariant 439)
+- `shared/poll.ts`
+- `server/graphite.ts`
+- `server/pr-actions.ts`
+- `server/browser-bridge.ts`
+- `server/reviewer-config.ts`
+- `server/deployments.ts`
+- `server/deployment-anchor.ts`
+- `shared/pr-workflow.ts`
+- `shared/workflows.ts`
+- `shared/pr-actions.ts`
+- `shared/reviewers.ts`
+- `shared/rerun-checks.ts` and `client/check-actions.tsx` (Rerun failed checks and Add to repairs, invariant 476)
+- `shared/reviewers-click.ts`
+- `shared/keep-in-place.ts`
+- `client/reviewers-button.tsx`
+- `server/github-setup.ts`
+- `shared/github-setup.ts`
+- `server/send-to-paseo.ts`
+- `shared/send-to-paseo.ts`
+- `client/send-to-paseo.tsx`
+- `scripts/send-to-paseo-stub.ts`
+
+Doc: [prs](docs/prs.md)
+
+### The Pull requests page: every open PR the developer is on, in sections by what each needs, its sidebar row, the pane with the description, row and batch actions without a workspace (`pr_inbox`, `pr_detail`, `pr_batch`, `set_pr_sections`, `pr_send_to_agent`), its keys (invariant 370), its row menu (invariant 371), Undo (invariant 372), Add reviewers in one click and in bulk (invariant 395), Send fix for a tracked PR (invariant 397), custom sections and each card's gear (invariant 375), the pane's facts column (invariant 376), the one PR detail the pane and the workspace PR sheet draw (invariant 377), its search (invariant 379), an approved PR leaving Needs your review (invariant 399)
+
+- `shared/pr-inbox.ts`
+- `server/pr-inbox.ts`
+- `client/prs.tsx`
+- `client/prs-skeleton.tsx` (its loading shapes, invariant 807)
+- `shared/pr-glyph.ts` and `client/draft-mark.tsx` (a PR's glyph and the draft mark, invariant 485)
+- `shared/pr-status-tip.ts` (what each status icon says on hover, invariant 485)
+- `client/repo-menu.tsx` (the page's repository menu, invariant 421)
+- `client/pr-detail.tsx`
+- `shared/pr-link.ts`
+- `client/pr-link.tsx` and `client/pr-link-seam.tsx` (every PR link's hover preview and its press to the PR's page, invariants 461, 462)
+- `shared/avatars.ts`
+- `server/avatars.ts`
+- `client/face.tsx` (faces, invariant 393)
+- `shared/pr-subject.ts`
+- `client/prs-entry.tsx`
+- `shared/steady-rows.ts` and `client/steady-rows.ts` (rows never move under the pointer, invariant 489; `client/gesture-clock.ts`, the monotonic clock its press windows and every sub-second gesture window use)
+- `shared/prs-keys.ts`
+- `shared/pr-menu.ts`
+- `shared/pr-undo.ts`
+- `shared/pr-sections.ts`
+- `shared/reviewer-preset.ts`
+- `server/pr-send-fix.ts`
+- reviews written on the description (invariants 384, 385, `pr_review`), boxes on its images and sent reviews read back (invariant 386; `client/image-viewer.tsx`'s drawing mode, `shared/image-fit.ts`): `shared/pr-review.ts`
+- `server/pr-review.ts`
+- `client/pr-review.tsx`
+- the same review on a GitLab merge request as draft notes, Approve there with Undo, and its description images (invariants 409, 410, 411): `server/gitlab-review.ts`
+- `server/png-box.ts` (a box drawn into a PNG, Node's zlib only)
+- every image in a PR's words read by the daemon and fitted in the pane (invariant 443): `server/pr-images.ts`
+- the files as a list or tree, their filter and the patch's colours and changed words (invariant 434): `shared/file-tree.ts`
+- `shared/highlight.ts` (worker only)
+
+Doc: [prs](docs/prs.md#the-pull-requests-page)
+
+### PR statistics (records, store, sync, the GitHub budget gate, metrics, settings, tools and the page)
+
+- `shared/pr-stats-records.ts`
+- `shared/pr-stats.ts`
+- `shared/pr-stats-settings.ts`
+- `shared/pr-stats-page.ts`
+- `shared/workweek.ts`
+- `server/pr-stats.ts`
+- `client/pr-stats-settings.tsx`
+- `client/pr-stats.tsx`
+- `server/pr-stats-gate.ts`
+- `server/pr-stats-store.ts`
+- `server/pr-stats-sync.ts`
+
+Doc: [pr-stats](docs/pr-stats.md)
+
+### Outside runs: another plugin's run (Progress first) read-only, its asks and stuck items, answers to it, the run line and bookkeeping turns; the pill rule, the notice and Settings words
+
+- `shared/outside-run.ts`
+- `shared/progress-run.mjs`
+- `server/outside-runs/index.ts`
+- `server/outside-runs/progress.ts`
+- `server/outside-runs/turn-print.ts`
+- `server/outside-answers.ts`
+- `scripts/scale-progress.mjs`
+
+Doc: [outside-runs](docs/outside-runs.md), [progress](docs/progress.md) (the developer's page)
+
+### Agent tools and agent parity; agent requests to install or start outside code (Approve/Decline in Needs you)
+
+- `server/mcp.mjs`
+- `server/rpc-bridge.ts`
+- `server/approvals.ts`
+- `shared/approvals.ts`
+- `server/native-tools.ts`
+- `server/session-mcp.ts`
+- `server/agent-mcp.ts`
+- `server/mcp-registrations.ts`
+- `server/scopes.ts`
+- `server/agent-actions.ts`
+- `server/agent-parity.ts`
+- `shared/plan-change.ts`
+- `shared/actor.ts`
+- `shared/chat.ts`
+
+Doc: [rpcs-and-tools](docs/rpcs-and-tools.md)
+
+### Provider hooks, static text in the system prompt, what each provider gets, turn-end checks without a hook, another plugin's ask; what Follow-up says to agents and the one turn-end decision; whether Codex runs the hooks; why a session gets none of Follow-up's tools (invariant 911)
+
+- `server/agent-hooks.ts`
+- `server/codex-hooks.ts`
+- `server/agent-hook.mjs`
+- `server/session-prompt.ts`
+- `shared/provider-support.ts`
+- `server/session-capabilities.ts`
+- `server/turn-end.ts`
+- `shared/ask-shape.ts`
+- `shared/agent-text.mjs`
+- `shared/turn-checks.mjs`
+- `scripts/inline.mjs`
+
+Doc: [hooks](docs/hooks.md)
+
+### Wait for checks (one message when a PR's checks finish; the polling nudge); only the newest run of each check counts (invariant 497); a cancelled check is never failed (invariant 855)
+
+- `shared/check-watch.ts`
+- `server/check-watches.ts`
+- `server/wait-for-checks.ts`
+- `shared/latest-checks.ts`
+
+Doc: [wait-for-checks](docs/wait-for-checks.md)
+
+### Wait for background jobs
+
+- `server/wait.ts`
+- `server/host-features.ts`
+- `server/wait-jobs.ts`
+- `server/wait-runner.sh`
+- `shared/wait.ts`
+
+Doc: [wait](docs/wait.md)
+
+### Feature switches: one switch per big feature (the registry, the worker's gates, the screens' hooks and the header switch)
+
+- `shared/features.mjs`
+- `shared/features.d.mts`
+- `server/features.ts`
+- `client/features.tsx`
+- `client/live-inside.ts`
+
+Doc: [settings](docs/settings.md#feature-switches)
+
+### Your settings the same on every host (invariant 481: the scope table, the stamps, the app's catch-up, the first-meeting card)
+
+- `shared/settings-sync.ts`
+- `server/settings-sync.ts`
+- `client/settings-sync.ts`
+- `client/settings-meeting.tsx`
+
+Doc: [settings](docs/settings.md#the-same-on-every-host)
+
+### The Hosts card: every host's Follow-up version and update state, Update / Update all to one version (invariant 493)
+
+- `shared/hosts-card.ts`
+- `shared/hosts-seen.ts`
+- `server/hosts-seen.ts`
+- `client/hosts-card.tsx`
+
+Doc: [updates](docs/updates.md#several-hosts)
+
+### Onboarding, release notes and What's new, display settings, trust bypass
+
+- `server/onboarding.ts`
+- `shared/sidebar-setup.ts`
+- `shared/sidebar-hosts.ts`
+- `shared/settings-hosts.ts`
+- `client/settings-host.tsx`
+- `server/release-notes.ts`
+- `server/trust-bypass.ts`
+- `shared/onboarding.ts`
+- `shared/setup-popup.ts`
+- `shared/changelog.ts`
+- `shared/version.ts`
+- `shared/display.ts`
+- `client/display-store.ts`
+- `shared/header-press.ts`
+- `shared/settings-nav.ts`
+- `shared/settings-search.mjs`
+- `shared/settings-index.mjs` (generated)
+- `client/settings-search.tsx`
+- `client/settings-reveal.ts`
+
+Doc: [settings](docs/settings.md), [search](docs/settings.md#search)
+
+### Translations: Follow-up's own Language setting, the one text layer (one file of text per area), the translators' export, the hardcoded-text guard
+
+- `shared/i18n.ts`
+- `shared/text/`
+- `client/i18n.tsx`
+- `scripts/i18n-export.ts`
+- `scripts/i18n-scan.ts`
+- `locales/` (its English files are generated by `npm run i18n:export`, never committed)
+
+Doc: [translations](docs/translations.md)
+
+### Self-update (check, install, watchdog, rollback), 2.0's move from 1.x
+
+- `server/plugin-move.ts`
+- `server/data-move.ts`
+- `shared/plugin-move.ts`
+- `shared/legacy.ts`
+- `server/updater.ts`
+- `server/update-registry.ts`
+- `server/update-provenance.ts`
+- `server/update-watchdog.mjs`
+- `server/updates.ts`
+- `shared/updates.ts`
+- `shared/update-policy.ts`
+- `client/updates.tsx`
+
+Doc: [updates](docs/updates.md)
+
+### Resource governor, never waking agents, worker memory, usage meters; the usage record and Follow-up's own model budget (invariant 203)
+
+- `server/governor.ts`
+- `server/memory.ts`
+- `server/agent-load.ts`
+- `server/usage.ts`
+- `shared/agent-load.ts`
+- `shared/resources.ts`
+- `shared/usage.ts`
+- `shared/usage-record.ts`
+- `server/usage-record.ts`
+- `server/turn-usage.ts`
+
+Doc: [resources](docs/resources.md)
+
+### Follow-up's usage page: its own model use by feature, the one cheaper setting per heavy line, Home's meter link, `usage_stats`; summed over every host (invariant 508)
+
+- `shared/usage-stats.ts`
+- `shared/usage-fleet.ts`
+- `client/usage-stats.tsx`
+
+Doc: [usage](docs/usage.md)
+
+### Follow-up activity: the page that absorbs the usage page and the log (headline, Right now, jobs, what it did, what it cost), the job register, Home's Activity button and the links into it, `activity` and `retry_job`
+
+- `shared/activity-page.ts`
+- `server/job-runs.ts`
+- `client/activity.tsx`
+- `client/activity-link.tsx`
+
+Doc: [usage](docs/usage.md#activity)
+
+### The workspace view (Home's pane, side panel, tab), its agent card and section hints; the reply box's `/` list; the new view (index and reader, beta)
+
+- `client/view-r.tsx`
+- `client/view-r-header.tsx`
+- `shared/view-r.ts`
+- `shared/overview-board.ts`
+- `shared/overview-waits.ts`
+- `client/send-hold.ts`
+- `shared/question-layout.ts`
+- `client/option-list.tsx`
+- `shared/option-rows.ts`
+- `client/panel.tsx`
+- `client/card-boundary.tsx`
+- `client/agent-card.tsx`
+- `client/agent-live.tsx`
+- `client/reply-box.tsx`
+- `client/hint.tsx`
+- `client/tab-showing.ts`
+- `shared/tab-showing.ts`
+- `shared/workspace-layout.ts`
+- `client/large.tsx`
+- `client/slash-commands.tsx`
+- `client/float-over.ts`
+- `client/raise-over.tsx`
+- `shared/agent-commands.ts`
+- `server/agent-commands.ts`
+
+Doc: [client](docs/client.md#the-workspace-view)
+
+### The Chat section's body (steady height, read-back, Show more) and the reply box's draft (shared with the agent's composer) and growing height
+
+- `shared/turn-clamp.ts`
+- `client/composers.ts`
+- `shared/composer-text.ts`
+- `client/draft-text.ts`
+- `client/reply-draft.ts`
+- `shared/reply-draft.ts`
+- `client/grow.ts`
+- `shared/grow.ts`
+
+Doc: [client](docs/client.md#chat-section), [client](docs/client.md#the-reply-draft)
+
+### UI
+
+- `index.client.tsx`
+- `client/`
+- `client/fleet.ts` (one list over every host, invariant 356)
+- `client/fleet-view.tsx` (the gate every list and count reads through, invariant 401)
+- `shared/own-version.ts` (this copy's version, for the handoff)
+- `client/question-title.tsx`
+- `shared/question-title.ts`
+- `client/kept.ts`
+- `client/view-choice.ts` and `shared/view-choices.ts` (view choices kept per developer, invariant 500)
+- `client/last-known.ts`
+- `client/last-known-device.ts`
+- `shared/last-known.ts`
+- `client/kept-sidebar.ts`
+- `shared/kept-sidebar.ts`
+- `shared/first-paint.ts` (what the first frame after a load carries)
+- `client/row-badges.tsx`
+- `shared/row-badges.ts`
+- `client/host-slot.tsx`
+- `client/one-shot.ts`
+- `shared/one-shot.ts` (one-shot route requests, invariant 452)
+- `client/dialog-frame.tsx`
+- `shared/dialog-fit.ts`
+- `client/field.tsx`
+- `client/type-scale.tsx` (Paseo's Interface size, invariant 479)
+- `shared/placeholder-fit.ts`
+- `client/keyboard.tsx`
+- `client/scroll-gutter.ts`
+- `client/steady-width.ts`
+- `shared/steady-width.ts` (a scrollbar never flips a layout, invariant 834)
+- `client/scroll-allowlist.ts`
+- `client/split.tsx`
+- `client/display-split.tsx`
+- `shared/split.ts`
+- `client/layout-notice.tsx`
+- `client/pane-allowlist.ts`
+- `client/search-key.ts`
+- `shared/search-key.ts`
+- `client/anywhere-actions.ts`
+- `client/key-badge.tsx`
+- `client/search-focus.ts`
+- `shared/search-focus.ts`
+- `client/layout-capture.ts`
+- `shared/send-shortcut.ts`
+- `shared/home-keys.ts`
+- `client/open-link.ts`
+- `shared/link-open.ts`
+- `shared/markdown.ts`
+- `client/text-image.tsx`
+- `client/full-window.tsx`
+- `client/layer.tsx`
+- `shared/line-hover.ts`
+- `client/line-hover.tsx`
+- `client/hover-within.ts`
+- `shared/hover-within.ts`
+- `client/current-row.tsx`
+- `shared/current-row.ts`
+- `client/project-icon.tsx` (Paseo's project icon, invariant 480)
+
+Doc: [client](docs/client.md), [images in agent text](docs/client.md#images-in-agent-text)
+
+### Chat card for agents and workspaces an agent creates
+
+- `shared/created.ts`
+- `server/created-items.ts`
+- `client/created.tsx`
+
+Doc: [client](docs/client.md#created-agent-and-workspace-cards)
+
+### Chat cards for Follow-up's moments (a card shown, a question asked, a question asked in chat) and the frame every chat card shares
+
+- `shared/moments.ts`
+- `client/moments.tsx`
+- `client/timeline-card.tsx`
+- `client/view-at.ts`
+
+Doc: [client](docs/client.md#follow-up-s-moments-in-the-chat)
+
+### Pasted images in every field whose words reach an agent (caps, the store, who takes them, the one component)
+
+- `shared/images.ts`
+- `server/image-store.ts`
+- `server/image-support.ts`
+- `client/image-attach.tsx`
+- `client/unsent-images.ts`
+
+Doc: [client](docs/client.md#pasted-images), [rpcs-and-tools](docs/rpcs-and-tools.md#pasted-images)
+
+### Shared copy and errors, scale bounds, paged lists
+
+- `shared/presentation.ts`
+- `shared/errors.ts`
+- `shared/tool-result.ts`
+- `shared/tool-name.ts`
+- `shared/scale.ts`
+- `shared/paged.ts`
+- `shared/history.ts`
+- `shared/finished.ts`
+- `server/bounded-reply.ts`
+- `client/paged-list.tsx`
+
+Doc: [client](docs/client.md)
+
+### Each workspace's sidebar word as Paseo workspace metadata (`follow-up.state`) and the client's presence marker
+
+- `shared/workspace-state.ts`
+- `server/workspace-state.ts`
+- `client/workspace-state.ts`
+
+Doc: [workspace-state](docs/workspace-state.md)
+
+### Tests, checks and README screenshots
+
+- `tests/`
+- `scripts/`
+- `scripts/screenshots.mjs`
+- `scripts/shots/index.mjs` (one file per scene in `scripts/shots/`, `tests/screenshot-scenes.test.ts`)
+- `scripts/graphql-vars.mjs`
+- `scripts/graphql-vars.d.mts`
+- `scripts/fixture-face.mjs` (invented faces the fake GitHub serves, invariant 393)
+- `scripts/split-search-stub.mjs`
+- `scripts/split-search-stub.d.mts`
+- `button-visibility.test.mjs`
+
+Doc: [testing](docs/testing.md)
+
+### Report an issue (shared module, Follow-up's adapter, the sheet)
+
+- `server/report-issue/index.ts`
+- `server/report-issue/redact.ts`
+- `server/report-issue/render.ts`
+- `server/report-issue/github.ts`
+- `server/report-issue/diagnostics.ts`
+- `server/report-issue/session.ts`
+- `shared/report-issue-sheet/index.ts` (vendored from paseo-plugin-kit)
+- `server/report-issue-adapter.ts`
+- `server/report-send.ts`
+- `server/report-local.ts`
+- `shared/report-send.ts`
+- `client/report-issue.tsx`
+- `scripts/fake-github.d.mts`
+
+Doc: [report-issue](docs/report-issue.md)
+
+### Moving a workspace's Follow-up state to another host (the bundle, export, import, moved; the two-daemon check)
+
+- `shared/workspace-transfer.ts`
+- `scripts/check-transfer.mjs`
+
+Doc: [workspaces](docs/workspaces.md#moving-to-another-host)
+
+### Invariants: one file each, the generated index, the claim rule, `--rescue` for old branches
+
+- `scripts/invariants.mjs`
+- `tests/invariants.test.ts`
+- `invariants/`
+
+Doc: [Invariants](#invariants)
+
+### Releases
+
+- `changes/`
+- `CHANGELOG.md`
+- `scripts/release-notes.mjs`
+- `scripts/publish-npm.mjs`
+- `scripts/release-body.mjs`
+- `scripts/backfill-release-notes.mjs`
+- `scripts/check-release-note.mjs`
+- `.github/workflows/`
+
+Doc: [releasing](docs/releasing.md)
 
 ## Invariants
 
