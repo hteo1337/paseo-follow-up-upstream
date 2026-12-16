@@ -13,4 +13,4 @@
    developer on a review bot's comment: the page showed the raw `[`, the image and words, then `](` and the whole URL;
    the same review found a footer's `*… **Word***` drawn as italic then a raw `*Word***`. A link's image acts as the link:
    `[![x](img) View the run](url)` opens `url` and is named by its words, never "Open image". Guarded by
-   `tests/prs-filter-links.test.ts` and `scripts/screenshots.mjs --only prs-links`.
+   `tests/prs-filter-links.test.ts`.

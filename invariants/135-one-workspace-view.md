@@ -19,4 +19,4 @@
    draws the view's column and drives the tab (invariant 278). The larger
    view (`LARGE_SCREEN`) is retired: its id only redirects to the tab. 2026-11-27, the developer: one view instead of
    the panel, the larger view and Home's pane each laying out the same workspace differently. Guarded by
-   `tests/workspace-view.test.ts`, `tests/side-panel-one-line.test.ts` and `scripts/screenshots.mjs --only workspace-view,side-panel`.
+   `tests/workspace-view.test.ts` and `tests/side-panel-one-line.test.ts`.

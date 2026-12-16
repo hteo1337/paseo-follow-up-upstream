@@ -204,8 +204,8 @@ Guarded by `tests/seed-clock.test.ts`.
 
 `scripts/fixture-provider.ts` is the synthetic agent provider these daemons use. Its `fixture-scripts.json` mode
 plays a scripted turn (timeline items, Follow-up RPCs, a permission) for a given prompt, for `scripts/screenshots.mjs`;
-an item may name the previous RPC's result as `{{rpc.<key>}}` (a tool call carrying the id the server made, as
-`--only question-answers` does for its chat cards, invariant 259).
+an item may name the previous RPC's result as `{{rpc.<key>}}` (a tool call carrying the id the server made, as a
+chat card's does, invariant 259).
 `scripts/harness.mjs` gives them their slot and cleanup (below), and points the browser at
 `scripts/harness-fonts.conf` (`FONTCONFIG_FILE`): the machine's fonts with `system-ui` and `sans-serif` on a font that
 has a bold face. Paseo's phone layout puts `system-ui` first, and on a machine whose default sans has none every phone
@@ -401,19 +401,17 @@ PLAYWRIGHT_CORE=<playwright-core dir> CHROMIUM=<chromium binary> ~/paseo-harness
   and the browser's clock is frozen with `page.clock`. The server id is fixed and project ids come from a counter, so
   the sidebar's project avatar keeps its colour. Two runs give the same images. It waits on UI states, not
   sleeps.
-- **Report a bug… (`--only home --report-panel-review`).** Review evidence, not README images:
-  the panel's ⋯ with the entry, the row menu on a phone, the sheet already about the workspace, and the dry run the
-  agent shows before any yes (`scripts/report-preview.ts`: the real Reporter and Follow-up's adapter on a fictional
-  workspace, offline, the environment rows fictional; nothing is filed). Desktop and phone, light and dark; every shot
-  fails on horizontal overflow.
 - **Synthetic only.** `example/app`, made-up people (Dana, Ravi), Linear-style keys (`APP-142`, `WEB-17`). Never real
   repos, names, channels or anything from a real Paseo home. This is a public repo.
 - **Shots** (`follow-up-<shot>.png`, into `--out`, default `docs/screenshots/`): `setup`, `home`, `panel`,
   `questions`, `pill`, `pr-sheet`, `phone`, `whats-new`, `linked-items` (the Linked list open over Home's detail) and
   `sidebar` (Follow-up's sidebar view on Paseo 0.16, cropped to the sidebar; shoot it alone with
-  `HARNESS_PASEO=0.16`). Review shots (not in the default set): `put-in-chat` (Paseo 0.16 or later: the question's actions
-  row on the dialog, phone and pill, then the chat's card right after Put in chat and after the message is sent). `--only a,b` shoots a subset. Home is reached with
+  `HARNESS_PASEO=0.16`). `--only a,b` shoots a subset. Home is reached with
   `scripts/ui-home.mjs`, which fails the shot instead of shooting the wrong page.
+- **Review scenes are per-PR.** A PR's review renders are its own scene file (`scripts/shots/<name>.mjs`, AGENTS.md
+  "Screenshots and the gallery"); the "before" is the same file run on a checkout of `main`, and the scene is deleted
+  once the PR merges. The script keeps only the README set, what a script, test or `package.json` runs, and the
+  checks in the table above (`--only <name>` rows).
 - **Theme.** Dark for desktop shots, light for the phone shot; `--scheme dark|light` overrides both.
 - **Wide screens** (invariant 301). Every desktop shot (one as wide as the 1440×900 desktop) is shot again at each
   `--wide` size, default `2000x1050` (`--wide 2000x1050,2560x1440` for more, `--wide none` to skip), saved as

@@ -135,6 +135,5 @@ Five-minute rediscovery is used only during active backfill. Transcript lines ar
 `rtifact` before UTF-8 decoding and JSON parsing. Oversized individual
 lines are skipped rather than retained without bound. Raw transcript prose is never persisted in this index.
 
-Run `scripts/screenshots.mjs --only local-titles --scheme dark` and the light variant for linked rows and the spec chip.
 `node scripts/scale-check.mjs --realistic --workspaces 140 --awake 5 --title-index --rss-budget realistic` seeds
 synthetic transcript appends and verifies two boosted ticks, realistic peak RSS, and reply latency below 300 ms.

@@ -23,20 +23,20 @@ const check = (version: string | null, only: string[], argv: string[] = []) => r
 test("every screenshot group accepts later Paseo minors and majors", async () => {
   for (const version of ["0.20.0", "0.100.0", "1.0.0", "10.0.0"]) {
     for (const group of groups) await assert.doesNotReject(() => check(version, [group]), `${group} on ${version}`);
-    for (const flag of ["--sidebar-review", "--overseer-review", "--keys-review", "--parity-review"])
+    for (const flag of ["--overseer-review", "--notes-review", "--whats-new-review"])
       await assert.doesNotReject(() => check(version, ["home"], [flag]));
   }
 });
 
 test("lower bounds reject old or missing CLIs and name the actual requirement", async () => {
-  for (const [group, minimum] of [["home", 15], ["chat-section", 15], ["cards", 16], ["view-r", 16], ["sidebar", 16], ["badges", 17]] as const) {
+  for (const [group, minimum] of [["home", 15], ["new", 15], ["cards", 16], ["restart", 16], ["sidebar", 16], ["spinner-phase", 17]] as const) {
     await assert.doesNotReject(() => check(`0.${minimum}.0`, [group]));
     for (const version of [null, "unknown", `0.${minimum - 1}.99`])
       await assert.rejects(() => check(version, [group]), new RegExp(`${group}.*0\\.${minimum}\\.0 or later`));
   }
   // Combining groups must retain the highest minimum, regardless of selection order.
-  await assert.rejects(() => check("0.16.9", ["chat-section", "badges"]), /0\.17\.0 or later/);
-  await assert.rejects(() => check("0.15.9", ["needs-you-chips", "cards"]), /0\.16\.0 or later/);
+  await assert.rejects(() => check("0.16.9", ["new", "spinner-phase"]), /0\.17\.0 or later/);
+  await assert.rejects(() => check("0.15.9", ["question-block", "cards"]), /0\.16\.0 or later/);
 });
 
 test("the shared version helper compares patches and accepts CLI output", async () => {

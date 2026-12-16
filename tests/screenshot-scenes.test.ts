@@ -36,7 +36,7 @@ function arrayLiteral(name: string): string[] {
 
 test("screenshot scenes: every file loads with its names, the first one its file name, and no name twice", async () => {
   const scenes = await loadScenes();
-  assert.ok(scenes.length > 100, "found the scenes");
+  assert.ok(scenes.length > 40, "found the scenes");
   assert.equal(scenes.length, sceneFiles.length);
   const inline = new Set([...arrayLiteral("SHOTS"), ...arrayLiteral("REVIEW_SHOTS")]);
   const clash = scenes.flatMap(s => s.names).filter(n => inline.has(n));

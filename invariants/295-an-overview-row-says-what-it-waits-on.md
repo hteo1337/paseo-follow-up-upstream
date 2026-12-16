@@ -28,4 +28,4 @@
    the index's Agents line counts the same lines the Overview draws (`workspaceNow` in `sectionSummary`), so a
    compacting main agent reads "1 compacting" there and "compacting its context" on the Overview, never "idle" beside
    it. 2026-12-06 review: the index said "AGENTS 1 idle" while the Overview said the main agent was compacting.
-   Guarded by `tests/overview-waits.test.ts` and `scripts/screenshots.mjs --only view-r --shot ^ov-`.
+   Guarded by `tests/overview-waits.test.ts`.

@@ -15,5 +15,4 @@
    panel still draws one line, its title and "Showing in the tab" (`ShowingInTab`); it goes when the new view stops being a beta.
    2026-12-06, the developer: "Showing in the tab" wasted the sidebar (reported at narrow width); the panel should show
    the view's column and drive the tab. This replaces invariant 135's one-line rule (Q198). Guarded by
-   `tests/panel-drives-tab.test.ts`, `tests/side-panel-one-line.test.ts` and
-   `scripts/screenshots.mjs --only view-r --shot ^pd-`.
+   `tests/panel-drives-tab.test.ts` and `tests/side-panel-one-line.test.ts`.

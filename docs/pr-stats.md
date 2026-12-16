@@ -238,8 +238,6 @@ one keeps the stored object.
   period's range from the zone's week start, the sync line's states, and a team line that names no one.
 - `tests/pr-stats-service.test.ts` also covers the page's feed: a run's end and a settings write announce the
   repository (`onChange`), its status comes from `stats.json` (`feedState`), and Home's icon flag (`anyOn`).
-- `scripts/screenshots.mjs --only pr-stats` renders the page, the drill-down and every state at 1440 and 390, light
-  and dark, on fictional data in a Sunday-to-Thursday zone; `--only pr-stats-off` the page before anything is on.
 - `tests/pr-stats-metrics.test.ts`: a table per metric: drafts, ready and ask times, bots, the ignore list, deleted
   users, the team filter, stack-aware starts and folding, removed requests, working hours across a weekend and both
   DST changes, periods in a zone, nearest-rank, and 10,000 records.

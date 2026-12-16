@@ -8,8 +8,7 @@
    `QuestionBody`'s field with its actions, the brief card's answer and note fields, Catch up's More context ask and note. No pane keeps its own typing or
    keyboard state for its dock. 2026-11-17: on Home on a phone, the question card's Send sat under the dock after
    Something else opened its field, because the dock hid its Sign off row only while its own reply box had focus.
-   Guarded by `tests/dock-in-view.test.ts` and `scripts/screenshots.mjs --only dock-in-view` (390 wide, the keyboard
-   down and up).
+   Guarded by `tests/dock-in-view.test.ts`.
    **A dialog's actions stay in view** in a short window too: every dialog or sheet whose content ends in a row of
    actions draws through `DialogFrame` (`client/dialog-frame.tsx`). On desktop its body scrolls inside the height the
    window leaves (`dialogBodyMax`, `shared/dialog-fit.ts`: Paseo's desktop card, 85 % of the window less its overlay's
@@ -20,5 +19,4 @@
    full-width sheet (2026-11-30, the developer: "widen the release notes popup a bit, so these get in nice"; 2.6.0's
    screenshots read small at 600). 2026-11-29 (the kept-state
    critique): at 844×390, which a landscape phone reaches as the desktop tier, the PR sheet's "Open on GitHub" sat below
-   the window's edge and scrolled with the body. Guarded by `tests/dialog-fit.test.ts` and `scripts/screenshots.mjs
-   --only dialog-fit` (844×390 and 1280×600: each dialog's actions inside the window).
+   the window's edge and scrolled with the body. Guarded by `tests/dialog-fit.test.ts`.

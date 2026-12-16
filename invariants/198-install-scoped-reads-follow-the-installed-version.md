@@ -9,6 +9,4 @@
    version line moves with it. No app reload; What's new closes per version, so the new version's notes open. 2026-12-01,
    the developer after 2.6.0-beta.14 to 2.6.0 under an open app (the relay connection dropped as 2.6.0 started): What's
    new from Settings showed 2.5.1 on top, no 2.6.0 and no Installed tag, and didn't open by itself until a reload.
-   Guarded by `tests/install-scoped-reads.test.ts` (a scan for any other read kept for the session) and
-   `scripts/screenshots.mjs --only notes-after-update` (an update under an open web client whose connection drops
-   meanwhile; writes `notes-after-update.json`).
+   Guarded by `tests/install-scoped-reads.test.ts` (a scan for any other read kept for the session).

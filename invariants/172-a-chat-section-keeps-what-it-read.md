@@ -18,5 +18,4 @@
    composer is that agent's (`useChatBeside`, `client/composers.ts`; never hidden on a host without them). 2026-11-29, the developer:
    "It's a bit jittery, sometimes just collapses and loads, when collapsed and opened it loads again"; `useTurn` reset
    to nothing on every fold and the card remounted when it changed column. Guarded by `tests/chat-keeps.test.ts`
-   (fails on 2.6's `useTurn`), `tests/turn-fold-full.test.ts` and `scripts/screenshots.mjs --only chat-section` (the
-   steps' box the same height in every shot).
+   (fails on 2.6's `useTurn`) and `tests/turn-fold-full.test.ts`.

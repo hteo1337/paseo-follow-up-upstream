@@ -7,4 +7,4 @@
    Skip is on every screen size, phone included, and means "use the defaults"; Close (X) means "come back later".
    2026-12-13, the setup audit: one step mixed checks, chat switches, jobs with model pickers and four feature
    switches, and the welcome page named no hooks, tools or cards. Guarded by `tests/onboarding.test.ts`,
-   `tests/setup-popup.test.ts`, `tests/job-rows.test.ts` and `scripts/screenshots.mjs --only setup-popup`.
+   `tests/setup-popup.test.ts` and `tests/job-rows.test.ts`.

@@ -7,5 +7,4 @@
    `<details>`/`<summary>` (a `<details>` starting its own line), turns `<img>` into an image and `<br>` into a line
    break, drops comments, and drops every other tag with its words kept; those two are the only tags read as
    structure, and nothing is ever rendered as HTML. The one-line view reads a box as ☐/☑, a table as its rows, a fold
-   as its summary and words. Every surface on the parser gets the same. Guarded by `tests/pr-markdown.test.ts` and
-   `scripts/screenshots.mjs --only prs-markdown`.
+   as its summary and words. Every surface on the parser gets the same. Guarded by `tests/pr-markdown.test.ts`.

@@ -8,5 +8,5 @@
    clear"; right-aligned numbers ended a short lead before the next column's bar, so "2" sat closer to the next bar than
    to its own. A table too narrow for every column at its smallest is drawn as the phone's list, never overflowing.
    Guarded by `tests/pr-stats-header.test.ts` and the render check `statsHeaderAligned` in `scripts/screenshots.mjs`
-   (`--only pr-stats-header`, and the `prs` flow's `prs-stats` shots): within 1 px at 1440, 1920 and 2560, and each
+   (the `prs` flow's `prs-stats` shots): within 1 px at 1440, 1920 and 2560, and each
    number's glyphs nearer its own bar than the next.

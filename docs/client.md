@@ -472,7 +472,7 @@ same sheets and actions.
   answers under it, unless it is long and the reader has room: then it is a newspaper, its first lines full width and
   the rest of it with its context left of the options, field and Send (`questionLayout`, `shared/question-layout.ts`,
   invariant 254; CSS floats and Pretext were weighed in PR notes: the estimate needs no measuring pass and runs on
-  phones too). `scripts/screenshots.mjs --only question-layout` renders six question shapes in every place. Narrow, a row pushes the reader with Back and ‹ ›, and a question's
+  phones too). Narrow, a row pushes the reader with Back and ‹ ›, and a question's
   answer foot sticks to the bottom (`footSticky`) with Later and Reply while it fits in a share of the screen
   (`footPin`); taller, it follows the question in the scroll and only its Send row sticks. Every surface draws a question's options
   through one piece, `OptionList` and `OptionRow` (`client/option-list.tsx`, sizes in `shared/option-rows.ts`): one

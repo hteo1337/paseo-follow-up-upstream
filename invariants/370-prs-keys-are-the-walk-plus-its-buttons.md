@@ -9,4 +9,4 @@
    never on a row whose click is still running. Esc closes the pane first, then clears the selection; with neither it
    stays Paseo's. Every key is plain (⇧ only for J/K), none is a combo in `PASEO_BOUND` other than the plain Enter and
    Esc a focused surface owns, and a letter the page shares with Home means the same thing there; Home's P opens the
-   page only while its feature is on. Guarded by `tests/prs-keys.test.ts` and `scripts/screenshots.mjs --only prs-keys`.
+   page only while its feature is on. Guarded by `tests/prs-keys.test.ts`.

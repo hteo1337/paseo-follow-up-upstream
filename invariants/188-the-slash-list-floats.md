@@ -15,5 +15,4 @@
    typing `/` grew the whole chat card while the list was open and shrank it after (the list sat in the composer's
    flow), and a `/` after a space or newline mid-message showed nothing (`slashQuery` matched the whole text). Guarded
    by `tests/agent-commands.test.ts` (out of the flow, the height cap, the clipping edges, the `/` word at the caret,
-   the in-place pick) and the `slash-float-*` shots (`--only slash-commands`: card height and field position
-   unchanged, list inside the card, the mid-message list).
+   the in-place pick).

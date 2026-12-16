@@ -12,5 +12,4 @@
    2000×1050 window: the reader was capped and left-aligned, then a ~500 px empty band, then the column, the page
    empty from a third of the way down and the question's context still behind More: "redesign all the screens to look
    their best on a large screen". Guarded by `tests/wide-screens.test.ts` (fails on 2.7.0-beta.29) and the
-   `wide-screens-use-their-width` status invariant; renders: `scripts/screenshots.mjs --only view-r --wide
-   2000x1050,2560x1440`.
+   `wide-screens-use-their-width` status invariant.

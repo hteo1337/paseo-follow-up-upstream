@@ -6,7 +6,7 @@
 //   review    true for a review scene (REVIEW_SHOTS); gallery and README shots are named in SHOTS instead
 //   traits    shared setup it needs from scripts/screenshots.mjs, read through wants(trait): "pr-stats" (PR stats
 //             seeded), "prs-api" (the Pull requests page's fake GitHub API), "fixture-owners", "linear-new-issues",
-//             "compass-claude", "fake-cgroup", "seed-audit-billing-email", "reviewer-ravi", "repo-ops",
+//             "compass-claude", "fake-cgroup", "seed-audit-billing-email", "repo-ops",
 //             "needs-you-states", "pick-notes-states", "overseer-provider". A list applies to every name; an object
 //             ({ name: [traits] }) gives each name its own
 //   states()  optional: the scene's own workspaces, added to the seed when it runs (instead of joining seed()'s list)

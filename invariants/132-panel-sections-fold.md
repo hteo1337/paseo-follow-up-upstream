@@ -7,5 +7,4 @@
    Spec, agent and recovery. Unlike Home's Needs you group (invariant 22), the panel's Needs you stays folded once the
    developer folds it. A new section takes a `PANEL_FOLDS` id or an exemption with a reason. 2026-11-27, the
    developer: "Make sure all panels on the right sidebar are collapsable, like the agent's tasks one, also the needs
-   you panel." Guarded by `tests/panel-folds.test.ts` (every element the panel lays out, every `Card`) and
-   `scripts/screenshots.mjs --only panel-folds` (Enter both ways and a reload).
+   you panel." Guarded by `tests/panel-folds.test.ts` (every element the panel lays out, every `Card`).

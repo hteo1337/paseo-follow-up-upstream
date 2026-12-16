@@ -12,5 +12,5 @@
    point at it at the turn's end (`askedPointLine`, `shared/agent-text.mjs`), as the duplicate reply did. 2026-12-16,
    issue #849: an agent answered the turn-end check by asking Q1 and stopped without `needs_you`; the check doesn't
    nudge its own reply (invariant 247), so the turn fell back to "No ask stated" and the chat collapsed to "Finished ·
-   Waiting on your answer to Q1" with no card. Guarded by `tests/turn-questions-brief.test.ts`, `INVARIANTS`
-   (`a-turn-s-questions-are-its-ask`) and `scripts/shots/turn-questions.mjs`.
+   Waiting on your answer to Q1" with no card. Guarded by `tests/turn-questions-brief.test.ts` and `INVARIANTS`
+   (`a-turn-s-questions-are-its-ask`).

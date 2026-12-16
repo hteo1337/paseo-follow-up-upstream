@@ -16,6 +16,4 @@
    after the server confirms and its copy shows the item again, so a copy sent before the Undo never takes it away; a
    refused Undo drops the entry and the toast says why. "Nobody's on it" rows have no workspace: the same entries under
    `ISSUES`, read through `withPendingIssues` by the home store's `queue()` (the rows, Needs you's count and the brief
-   line), settled by the worker's queue (`settledIssues`). Guarded by `tests/instant-remove.test.ts`, `tests/instant-undo-inbox.test.ts`, `INVARIANTS` and
-   `scripts/screenshots.mjs --only instant-remove` (click to gone, and Undo to back, per surface; writes
-   `instant-remove.json`).
+   line), settled by the worker's queue (`settledIssues`). Guarded by `tests/instant-remove.test.ts`, `tests/instant-undo-inbox.test.ts` and `INVARIANTS`.

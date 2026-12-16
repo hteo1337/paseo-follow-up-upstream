@@ -199,11 +199,15 @@ up-to-date image is always to hand. It stays out of the npm package; the README'
 - Update `INDEX.md`: `node scripts/gallery-index.mjs` rewrites it with each file's commit and version.
 - The renders a PR already makes for its final review count: copy the matching ones in under the gallery's names
   instead of shooting twice.
-- A new scene is a new file, `scripts/shots/<name>.mjs` (`--only <name>`; the format is at the top of
-  `scripts/shots/index.mjs`), never a line in `scripts/screenshots.mjs`: the script loads every scene file by name, so
-  two PRs that add scenes touch different files. The scene lists its shared setup as `traits` (read with `wants()`),
-  adds its own workspaces with `states()`, and takes the script's helpers from `kit`. `tests/screenshot-scenes.test.ts`
-  checks the names, the traits and that every helper a scene uses is in `kit`.
+- Review scenes are per-PR. A PR that needs renders writes its scene as a new file, `scripts/shots/<name>.mjs`
+  (`--only <name>`; the format is at the top of `scripts/shots/index.mjs`), never a line in `scripts/screenshots.mjs`:
+  the script loads every scene file by name, so two PRs that add scenes touch different files. Its "before" is the same
+  scene run on `main` (the file copied into a checkout of `main`). Once the PR merges, the scene is deleted, with any
+  setup only it used. What stays: the README set (`SHOTS`, `whats-new`), what a script, test or `package.json` runs
+  (`frames`, `gallery`, `feeds`, ...) and the checks [docs/testing.md](docs/testing.md) lists as `--only <name>` rows;
+  a scene that should outlive its PR as a check gets a row there. The scene lists its shared setup as `traits` (read
+  with `wants()`), adds its own workspaces with `states()`, and takes the script's helpers from `kit`.
+  `tests/screenshot-scenes.test.ts` checks the names, the traits and that every helper a scene uses is in `kit`.
 - `npm run shots:gallery` (`scripts/gallery-shots.sh`, through the harness slot) re-shoots the whole gallery;
   `-- --shot '^gallery-(home|pill)-'` re-shoots some surfaces. Details in [docs/testing.md](docs/testing.md#screenshots).
 
