@@ -1,0 +1,1 @@
+- On a phone, a dictation bar's Done and Retry stay in view above a sheet's buttons, so you never scroll to stop a recording.

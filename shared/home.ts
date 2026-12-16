@@ -1,4 +1,5 @@
 import { finishLine } from "./status";
+import { isOpenDraft } from "./pr-glyph";
 import { CHECKS_NOT_STARTED, PR_CHECKING_WORD, checksState } from "./pr-status";
 import { finishedTask } from "./finished";
 import { threadsToCount } from "./pr-ownership";
@@ -86,7 +87,8 @@ export function recentMainChange(w: Pick<Workspace, "mainHistory" | "mainAgentId
   return last && last.by !== "developer" && last.to === w.mainAgentId && now - Date.parse(last.at) < 24 * 60 * 60_000 ? last : null;
 }
 /** `checks.spoken`: what a screen reader says for `text` when the glyph alone would be ambiguous ("4 PRs with failed checks"). */
-export type PrChip = { label: string; tone: PrTone; checks: { text: string; tone: BadgeTone; spoken?: string } | null; url: string | null };
+/** `draft`: the PR the chip names is an open draft, drawn with the draft glyph and a muted "Draft" (invariant 485). */
+export type PrChip = { label: string; tone: PrTone; checks: { text: string; tone: BadgeTone; spoken?: string } | null; url: string | null; draft?: boolean };
 /** A Paseo workspace as Home needs it. Untracked workspaces still get a row, in Quiet. */
 export type PaseoWorkspaceLite = {
   id: string; name: string; project: string | null; activityAt: string | null;
@@ -218,7 +220,7 @@ function prChecks(s: Pr["snapshot"]): ChipChecks | null {
     : s.failedChecks?.length ? { text: `✗ ${s.failedChecks.length}`, tone: "danger", spoken: plural(s.failedChecks.length, "failed check") }
     : checksState(s) === "running" ? { text: PR_CHECKING_WORD, tone: "muted" }
     : checksState(s) === "not-started" ? { text: CHECKS_NOT_STARTED.toLowerCase(), tone: "muted" }
-    : s.draft ? { text: "draft", tone: "muted" }
+    : checksState(s) === "cancelled" ? { text: `⊘ ${s.cancelledChecks!.length}`, tone: "warning", spoken: plural(s.cancelledChecks!.length, "cancelled check") }
     : threadsToCount(s).length ? { text: plural(threadsToCount(s).length, "thread"), tone: "warning" }
     : { text: "✓", tone: "success", spoken: "checks passed" };
 }
@@ -231,14 +233,15 @@ export function prChipSpoken(pr: PrChip): string {
   const [, number, more] = /^([#!]\d+)(?:\+(\d+))?$/.exec(pr.label) ?? [, pr.label, undefined];
   // forge-refs: "!41" is a GitLab merge request.
   const name = `${number?.startsWith("!") ? "Merge request" : "Pull request"} ${number}${more ? ` and ${more} more` : ""}`;
-  return pr.checks ? `${name}, ${pr.checks.spoken ?? pr.checks.text}` : name;
+  const said = pr.draft ? `${name}, draft` : name;
+  return pr.checks ? `${said}, ${pr.checks.spoken ?? pr.checks.text}` : said;
 }
-/** How bad an open PR's checks are, worst first: failing, open threads, unknown, running, draft, clear. */
+/** How bad an open PR's checks are, worst first: failing, open threads or a cancelled required check (invariant 855), unknown, running, draft, clear. */
 function chipRank(s: Pr["snapshot"]): number {
   // A failed check read before a partial read is still a failure: the chip counts it as the live line does.
   if (s?.failedChecks?.length) return 0;
   if (!s?.complete) return 2;
-  return threadsToCount(s).length ? 1 : s.checksPending ? 3 : s.draft ? 4 : 5;
+  return threadsToCount(s).length || s.cancelledChecks?.length ? 1 : s.checksPending ? 3 : s.draft ? 4 : 5;
 }
 /** A PR summary as a row draws it: "#2143 +5", the count apart from the number (the label keeps "#2143+5"). */
 export const prLabelText = (label: string): string => label.replace(/\+(\d)/, " +$1");
@@ -251,6 +254,7 @@ export const prLabelText = (label: string): string => label.replace(/\+(\d)/, " 
  * threads. An open PR whose status isn't known keeps it from saying ✓. 2026-11-22: a
  * 126-PR workspace with four PRs failing checks read "#1001+125 ✓", the first PR's state.
  */
+const chipDraft = (pr: Pr): boolean => isOpenDraft(pr.snapshot);
 export function prChip(w: Workspace | undefined): PrChip | null {
   if (!w?.prs.length) return null;
   const ordered = stackOrder(w.prs);
@@ -258,7 +262,7 @@ export function prChip(w: Workspace | undefined): PrChip | null {
   const more = (open.length || ordered.length) - 1;
   if (open.length <= 1) {
     const pr: Pr = open[0] ?? ordered.at(-1)!;
-    return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks: prChecks(pr.snapshot), url: pr.snapshot?.url ?? null };
+    return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks: prChecks(pr.snapshot), url: pr.snapshot?.url ?? null, draft: chipDraft(pr) };
   }
   const ranks = open.map(p => chipRank(p.snapshot));
   const worst = Math.min(...ranks);
@@ -269,7 +273,7 @@ export function prChip(w: Workspace | undefined): PrChip | null {
     : worst === 1 ? { text: plural(sum(s => threadsToCount(s).length), "thread"), tone: "warning" }
     : worst === 2 ? null
     : prChecks(pr.snapshot);
-  return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks, url: pr.snapshot?.url ?? null };
+  return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks, url: pr.snapshot?.url ?? null, draft: chipDraft(pr) };
 }
 
 /**
@@ -280,6 +284,8 @@ export function prChip(w: Workspace | undefined): PrChip | null {
  * shrank to "#142+1", cutting its red "✗ 1".
  */
 const CHIP_CHAR_PX = 5.1;
+/** "Draft", the chip's draft mark in English (`prs.draftMark`). */
+const DRAFT_WORD_CHARS = 5;
 export function railKeeps(s: Pick<Workstream, "badges" | "pr">): number {
   const first = railChips(s)[0];
   return first ? chipPx(first) : 0;
@@ -287,7 +293,8 @@ export function railKeeps(s: Pick<Workstream, "badges" | "pr">): number {
 /** One chip's drawn width at 11 px, whole. */
 function chipPx(c: RailChip): number {
   const px = c.kind === "badge" ? 12 + c.badge.text.length * CHIP_CHAR_PX
-    : 2 + 12 + 11 + 4 + prLabelText(c.pr.label).length * CHIP_CHAR_PX + (c.pr.checks ? 4 + c.pr.checks.text.length * CHIP_CHAR_PX : 0);
+    : 2 + 12 + 11 + 4 + prLabelText(c.pr.label).length * CHIP_CHAR_PX + (c.pr.checks ? 4 + c.pr.checks.text.length * CHIP_CHAR_PX : 0)
+      + (c.pr.draft ? 4 + DRAFT_WORD_CHARS * CHIP_CHAR_PX : 0);
   // +8: the rail starts at this width, and a few pixels short clipped the chip's last mark ("#142+1 ✗…", r7 1280). Whole:
   // the first chip takes its width from the line (down to LINE_FLOOR), or drops into "+N", never cut.
   return Math.ceil(px) + 8;

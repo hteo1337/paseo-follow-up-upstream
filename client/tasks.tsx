@@ -11,7 +11,7 @@ import { linkedQuestion, type TaskStatus } from "../shared/task-status";
 import { finishedParts, summaryParts, taskSummary, taskViewRows, type TaskViewRow } from "../shared/task-view";
 import { Button, Card, text, type Theme, SubmitScope } from "./kit";
 import { usePagedList } from "./paged-list";
-import { SkeletonText, Spinner } from "./motion";
+import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { useDetailPending } from "./workspace-data";
 import type { Colors } from "./theme";
 import { RichText } from "./rich-text";
@@ -145,7 +145,7 @@ function MetaLine({ row, theme }: { row: TaskViewRow; theme: Theme }) {
 function NoteSkeleton({ theme }: { theme: Theme }) {
   const c = theme.colors;
   return <View style={{ marginTop: 3, paddingLeft: 8, borderLeftWidth: 2, borderLeftColor: c.border }}>
-    <SkeletonText lines={2} lineHeight={17} color={c.surface2} label="Loading the agent's note" />
+    <SkeletonText lines={2} lineHeight={17} color={skeletonColor(c)} label="Loading the agent's note" />
   </View>;
 }
 

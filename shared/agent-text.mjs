@@ -119,6 +119,23 @@ export const communicationNote = "Reply: read the thread first. Without the deve
 export function fieldNotes(input) {
   return [input?.trigger ? triggerNote : null, input?.communication ? communicationNote : null].filter(Boolean);
 }
+/**
+ * Coordination tips (docs/coordination.md, the "coordination" switch in shared/features.mjs): one note in
+ * update_obligation's reply when a write moves the workspace's open tasks into a bigger band. Said once at the move,
+ * never in the session text (agent-text-has-one-home). The bands' sizes are data in shared/coordination.ts.
+ */
+export const BAND_NOTES = {
+  team: "Coordination: this workspace now has several open tasks. Start one agent per independent group of tasks (up to 3), each owning its tasks (workingAgentId); keep edits to shared files with yourself or one agent. Brief each with the goal, its boundaries and what to send back. The developer's own instructions win.",
+  coordinators: "Coordination: this workspace now has many open tasks. Give each area a coordinator in its own workspace that owns that area's tasks and PRs and runs its own agents, at most one level below it; their reports stop there. You keep the goal, the developer's questions, merges and Done. The developer's own instructions win.",
+};
+/**
+ * Quiet hand-offs (docs/coordination.md): the Stop-hook line for an agent that owns another agent's task and ended a
+ * turn that did work without updating it or messaging anyone, and the main agent's line when the owner went quiet.
+ */
+export const ownerLine = (id, title) => `Task ${id} "${title}" was handed to you and is still open: before you stop, tell the agent that handed it to you where it stands (done with evidence, or what it waits on).`;
+/** The header over tasks handed to this agent from another workspace that came due: it reports, it doesn't close them. */
+export const ownerDueHeader = "Follow-up: these tasks were handed to you and are due. For each, tell the agent that handed it to you where it stands.";
+export const handoffLine = (id, title, who, state, minutes) => `Hand-off quiet: task ${id} "${title}": ${who} is ${state} and hasn't updated it in ${minutes} min. Ask it where the task stands, or take the task back.`;
 export const linkInstruction = "Pin what this work turns on with link_item: the spec, a doc or site it follows, an artifact you publish for the developer, the issue or thread it starts from. Not things you only mention.";
 const atQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 /**

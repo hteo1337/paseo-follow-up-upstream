@@ -28,15 +28,15 @@ test("recovery-offers-one-primary-action: no state offers both Run and Retry", (
 test("recovery-offers-one-primary-action: the action per state", () => {
   const at = (state: (typeof STATES)[number] | undefined, extra: { archived?: boolean; starting?: boolean } = {}) =>
     recoveryActions(state ? { state, recipientAgentId: "recovery-1" } : undefined, { archived: false, starting: false, ...extra }).primary;
-  assert.deepEqual(at(undefined), { kind: "run", title: "Run recovery", disabled: false }, "idle, never run");
-  assert.deepEqual(at("completed"), { kind: "run", title: "Run recovery", disabled: false }, "idle after a finished run");
-  assert.deepEqual(at("cancelled"), { kind: "run", title: "Run recovery", disabled: false });
+  assert.deepEqual(at(undefined), { kind: "run", title: "Run recovery", disabled: false, loading: false }, "idle, never run");
+  assert.deepEqual(at("completed"), { kind: "run", title: "Run recovery", disabled: false, loading: false }, "idle after a finished run");
+  assert.deepEqual(at("cancelled"), { kind: "run", title: "Run recovery", disabled: false, loading: false });
   assert.deepEqual(at("pending"), { kind: "run-queued", title: "Run queued recovery", disabled: false });
-  assert.deepEqual(at("sending"), { kind: "run", title: "Starting recovery…", disabled: true });
-  assert.deepEqual(at("sent"), { kind: "run", title: "Run recovery", disabled: true }, "running: nothing to start");
+  assert.deepEqual(at("sending"), { kind: "run", title: "Run recovery", disabled: true, loading: true });
+  assert.deepEqual(at("sent"), { kind: "run", title: "Run recovery", disabled: true, loading: false }, "running: nothing to start");
   assert.deepEqual(at("blocked"), { kind: "retry", title: "Retry recovery", disabled: false });
   assert.deepEqual(at("uncertain"), { kind: "retry", title: "Retry recovery", disabled: false });
-  assert.deepEqual(at(undefined, { starting: true }), { kind: "run", title: "Starting recovery…", disabled: true });
+  assert.deepEqual(at(undefined, { starting: true }), { kind: "run", title: "Run recovery", disabled: true, loading: true });
   assert.equal(at("completed", { archived: true }).disabled, true, "an archived workspace starts no recovery");
 });
 

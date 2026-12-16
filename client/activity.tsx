@@ -1,7 +1,8 @@
+import { StatsSkeleton } from "./page-skeleton";
 import { monoFamily } from "./rich-text";
 import { useViewChoice } from "./view-choice";
 import { useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, View, type LayoutChangeEvent } from "react-native";
+import { Platform, View, type LayoutChangeEvent } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,7 +65,7 @@ export function ActivityPage({ theme, compact, period: initial, section, deps }:
       {!compact && <IconButton theme={theme} icon="Settings" label="Follow-up settings" tooltip onPress={() => deps.openSettings()} />}
     </View>
   </View>;
-  const body = query.isPending ? <ActivityIndicator accessibilityLabel="Loading Follow-up activity" color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginTop: 12 }} />
+  const body = query.isPending ? <StatsSkeleton c={c} compact={compact} label="Loading Follow-up activity" />
     : query.error && !p ? <View style={{ gap: 10 }}>
       <Text accessibilityRole="alert" style={[t.body, { color: c.statusDanger }]}>{`Couldn't read Follow-up's activity: ${errorText(query.error)}`}</Text>
       <Button theme={theme} compact={compact} title="Try again" onPress={() => void query.refetch()} />

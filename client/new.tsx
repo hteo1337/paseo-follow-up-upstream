@@ -26,7 +26,7 @@ import {
 import { followDispatch, isFollowed } from "./dispatch-toast";
 import { bottomInset, errorText, useNow } from "./kit";
 import { ActionRow, Choices, focusRing } from "./action-row";
-import { Spinner } from "./motion";
+import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { pushToast } from "./toast-store";
 import { tint, withAlpha, type Colors, type Theme } from "./theme";
 import { createHostSlot } from "./host-slot";
@@ -234,7 +234,7 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
       <Field c={c} compact={compact} label="Agent" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.agentPick.isDefault ? "Follow-up's default" : "For this one"}</Text>}>
         <Chip c={c} compact={compact} icon="Bot" label={agentText(plan)} open={open === "agent"} accessibilityLabel={`Agent ${agentText(plan)}. Change`} onPress={() => { loadCatalog(); toggle("agent"); }} />
       </Field>
-      {open === "agent" && (!catalog ? <View style={{ padding: 10 }}><Spinner color={c.foregroundMuted} size={14} label="Loading agents" /></View> : <View style={{ gap: 6 }}>
+      {open === "agent" && (!catalog ? <AfterDelay><View accessible accessibilityLabel="Loading agents" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{[88, 72, 96].map(w => <Skeleton key={w} width={w} height={compact ? 44 : 32} radius={8} color={skeletonColor(c)} />)}</View></AfterDelay> : <View style={{ gap: 6 }}>
         <Choices c={c} compact={compact} items={catalog.providers.filter(p => p.available).map(p => ({ id: p.id, label: p.label, on: p.id === provider?.id }))} onPick={id => set({ agent: { provider: id } })} />
         {provider && provider.models.length > 0 && <Choices c={c} compact={compact} items={provider.models.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.model ?? plan.agentPick.picked?.model) }))} onPick={id => set({ agent: { ...overrides.agent, provider: provider.id, model: id } })} />}
         {provider && provider.modes.length > 0 && <Choices c={c} compact={compact} items={provider.modes.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.mode ?? plan.agentPick.picked?.mode) }))} onPick={id => { set({ agent: { ...overrides.agent, provider: provider.id, mode: id } }); setOpen(null); }} />}

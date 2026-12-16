@@ -14,8 +14,11 @@ export const RERUN_RUNNING = "Rerunning…";
 export const RERUN_DONE = "Checks rerunning";
 /** How long a rerun at one head holds a second click: GitHub takes a moment to show the checks running again. */
 export const RERUN_HOLD_MS = 2 * 60_000;
-/** A check run GitHub finished as one of these is a failure a rerun can retry (`action_required` waits on a person). */
-export const RERUN_CONCLUSIONS: ReadonlySet<string> = new Set(["failure", "timed_out", "cancelled", "startup_failure"]);
+/**
+ * A check run GitHub finished as one of these is one a rerun can retry (`action_required` waits on a person): failures,
+ * and the cancelled and stale runs `checkVerdict` names cancelled (invariant 855), so every cancelled check offered is rerun.
+ */
+export const RERUN_CONCLUSIONS: ReadonlySet<string> = new Set(["failure", "timed_out", "cancelled", "stale", "startup_failure"]);
 
 /** What the rule reads about a PR: its state, how many checks fail, where it lives and whether the developer can write there. */
 export type RerunSubject = { repo: string; state: string; failed: number; head: string; canWrite?: boolean };

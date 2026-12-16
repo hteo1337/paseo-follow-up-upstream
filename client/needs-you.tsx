@@ -8,6 +8,7 @@ import { sendOutcome } from "../shared/sending";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Spinner } from "./motion";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { resyncLists } from "./live-copies";
@@ -258,7 +259,7 @@ function QuestionState({ workspace: w, questionId, theme }: { workspace: Workspa
   if (!q) return null;
   const state = meanwhile(w, q, pending);
   return <View style={{ flexDirection: "row", gap: 5 }}>
-    <View style={{ paddingTop: 2 }}><Icon name={state.icon} size={11} color={state.color(c)} /></View>
+    <View style={{ paddingTop: 2 }}>{state.icon === "LoaderCircle" ? <Spinner size={11} color={state.color(c)} label={state.text} /> : <Icon name={state.icon} size={11} color={state.color(c)} />}</View>
     <Text numberOfLines={4} style={[text(c).small, { flex: 1, color: state.color(c) }]}>{state.text}</Text>
   </View>;
 }

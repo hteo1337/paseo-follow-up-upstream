@@ -1,4 +1,4 @@
-import { latestChecks } from "../shared/latest-checks";
+import { checkVerdict, latestChecks } from "../shared/latest-checks";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Graphite } from "./graphite";
@@ -67,28 +67,37 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
   const checksHead: string | null = pr.commits.nodes[0]?.commit.oid ?? null;
   const foreign = !!checksHead && checksHead !== pr.headRefOid;
   const contexts = foreign ? undefined : pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts;
-  const failed = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
   const requiredSet = new Set(required);
   // Only the newest run of each check decides it (invariant 497): a stale or superseded run on the same head is dropped.
+  // Each one is then judged by the one rule (`checkVerdict`, invariant 855): a cancelled run is never a failure.
   const checks = latestChecks<Node>(contexts?.nodes ?? []);
   const seen = new Set<string>();
+  // Cancellations dedupe on their own: a passing status context of the same name never hides a cancelled check run.
+  const cancelledSet = new Set<string>();
   const failedChecks: string[] = [];
   const otherFailedChecks: string[] = [];
+  const cancelledChecks: string[] = [];
   let checksPending = false;
   let checksRunning = false;
   let checksSeen = 0;
   for (const c of checks) {
     const name = c.name ?? c.context;
-    const conclusion = c.conclusion ?? c.state;
-    if (!["SKIPPED", "NEUTRAL"].includes(conclusion)) checksSeen++;
-    if ((c.status && c.status !== "COMPLETED") || (!c.status && ["PENDING", "EXPECTED"].includes(conclusion))) checksRunning = true;
+    const verdict = checkVerdict(c);
+    // Cancelled with no newer run (latestChecks kept the newest): a required one is its own final state, any other is
+    // left out. Skipped: reported, not counted as seen.
+    if (verdict === "cancelled") {
+      if (requiredSet.has(name) && !cancelledSet.has(name)) { seen.add(name); cancelledSet.add(name); cancelledChecks.push(name); checksSeen++; }
+      continue;
+    }
+    if (verdict !== "skipped") checksSeen++;
+    if (verdict === "running") checksRunning = true;
     if (!requiredSet.has(name)) {
-      if ((!c.status || c.status === "COMPLETED") && failed.has(conclusion)) otherFailedChecks.push(name);
+      if (verdict === "failed") otherFailedChecks.push(name);
       continue;
     }
     seen.add(name);
-    if ((c.status && c.status !== "COMPLETED") || !conclusion || conclusion === "PENDING") checksPending = true;
-    else if (failed.has(conclusion)) failedChecks.push(name);
+    if (verdict === "running") checksPending = true;
+    else if (verdict === "failed") failedChecks.push(name);
   }
   if ([...requiredSet].some(name => !seen.has(name))) checksPending = true;
   if (foreign) { checksPending = true; checksRunning = true; }
@@ -107,7 +116,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     mergeWhenReady: "unknown",
     threads: threads.nodes.filter((t: Node) => !t.isResolved).map((t: Node) => threadOf(t, observedAt)),
     ...(typeof pr.viewerDidAuthor === "boolean" ? { mine: pr.viewerDidAuthor } : {}),
-    failedChecks, otherFailedChecks, checksPending, checksRunning, ...(checksHead ? { checksHead } : {}), checksSeen,
+    failedChecks, otherFailedChecks, ...(cancelledChecks.length ? { cancelledChecks } : {}), checksPending, checksRunning, ...(checksHead ? { checksHead } : {}), checksSeen,
     complete: !threads.pageInfo.hasNextPage && !contexts?.pageInfo.hasNextPage && (pr.state !== "OPEN" || pr.mergeable !== "UNKNOWN"), observedAt,
     ...(typeof pr.mergeStateStatus === "string" ? { mergeStateStatus: pr.mergeStateStatus } : {}),
     ...(typeof pr.isInMergeQueue === "boolean" ? { inMergeQueue: pr.isInMergeQueue } : {}),

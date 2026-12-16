@@ -2,5 +2,10 @@
 import { texts } from "./define";
 
 export default texts(() => ({
-  dispatch: {},
+  dispatch: {
+    actions: {
+      "readingThePlan": ["Reading the plan",
+        "Dispatch, the action row. Screen-reader label on the button-shaped placeholders while the plan for the picked work is still being read; the buttons replace them."],
+    },
+  },
 }));

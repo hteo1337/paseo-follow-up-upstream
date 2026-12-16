@@ -98,6 +98,11 @@
       "followUp": "Follow-up",
       "orMakeFollowUpTheWholeSidebar": "Or make Follow-up the whole sidebar",
       "needsYouAndYourWorkspacesInPlace": "Needs you and your workspaces in place of Paseo's workspace list. Only Paseo can switch it: in Paseo, pick ",
+      "needsYouAndYourWorkspaces": "Needs you and your workspaces in place of Paseo's workspace list.",
+      "switchBackAnyTime": "Switch back any time in Paseo's Settings → Sidebar.",
+      "useFollowUpsView": "Use Follow-up's view",
+      "paseoDidntSwitch": "Paseo didn't switch. Pick it yourself: ",
+      "followUpIsYourSidebarNow": "Follow-up is your sidebar now.",
       "paseoOrder": "To reorder these rows, or hide one on this device only: Paseo Settings → Sidebar.",
       "info": "Follow-up's rows at the top of Paseo's sidebar, the same on every device. A row you switch off goes; what it opens stays on Home and in ⌘K."
     },
@@ -170,7 +175,6 @@
     "recoveryActions": {
       "runQueuedRecovery": "Run queued recovery",
       "retryRecovery": "Retry recovery",
-      "startingRecovery": "Starting recovery…",
       "runRecovery": "Run recovery"
     },
     "alertRows": {
@@ -328,9 +332,29 @@
     }
   },
   "cards": {},
-  "common": {},
-  "compass": {},
-  "dispatch": {},
+  "common": {
+    "retry": "Retry"
+  },
+  "compass": {
+    "endpoint": {
+      "title": "MCP endpoint",
+      "off": "Not set. Sources are read through your MCP servers as usual.",
+      "readsThrough_one": "Reads go through the endpoint · {{count}} read since Follow-up started",
+      "readsThrough_other": "Reads go through the endpoint · {{count}} reads since Follow-up started",
+      "url": "Endpoint URL",
+      "keyFile": "Key file",
+      "keyFileHint": "A file only you can read (chmod 600) holding the key. Follow-up reads it when it connects and never stores or shows the key.",
+      "header": "Key header",
+      "headerHint": "Authorization sends Bearer and the key; any other header sends the key as it is.",
+      "save": "Save and check",
+      "stop": "Stop using it"
+    }
+  },
+  "dispatch": {
+    "actions": {
+      "readingThePlan": "Reading the plan"
+    }
+  },
   "home": {
     "assistant": {
       "onHost": "on {{host}}"
@@ -373,6 +397,29 @@
   "needsYou": {},
   "onboarding": {},
   "prs": {
+    "draftMark": "Draft",
+    "tipChecksPassed": "Checks: {{passed}} passed",
+    "tipChecksFailed": "Checks: {{failed}} failed, {{passed}} passed",
+    "tipChecksFailedNames": "Checks: {{failed}} failed ({{names}}), {{passed}} passed",
+    "tipChecksRunning": "Checks: {{running}} running, {{passed}} passed",
+    "tipChecksNone": "Checks: none on this pull request",
+    "tipReviewApproved": "Review: approved",
+    "tipReviewApprovedBy": "Review: approved by {{who}}",
+    "tipReviewChanges": "Review: changes requested",
+    "tipReviewChangesBy": "Review: changes requested by {{who}}",
+    "tipReviewWaiting": "Review: waiting on {{who}}",
+    "tipReviewNoneYet": "Review: none yet, nobody asked",
+    "tipReviewNotNeeded": "Review: not required here",
+    "tipMergeClean": "Merge: can merge into {{base}}",
+    "tipMergeConflicts": "Can't merge: conflicts with {{base}}",
+    "tipMergeBehind": "Can't merge yet: behind {{base}}, update the branch",
+    "tipMergeBlocked": "Can't merge yet: {{why}}",
+    "tipMergeBlockedPlain": "Can't merge yet: blocked",
+    "tipMergeDraft": "Can't merge: still a draft",
+    "tipMergeQueued": "Merge: in the merge queue",
+    "tipMergeAuto": "Merge: merges by itself when ready (auto-merge on)",
+    "tipMerged": "Merged",
+    "tipYou": "you",
     "stack": {
       "merged": "{{count}} merged",
       "hideMerged": "Hide {{count}} merged",
@@ -483,6 +530,7 @@
       "claudeCodeInBypassAndCodexIn": "Claude Code in Bypass and Codex in Full access still stop on some tool prompts. Follow-up approves those while the agent is in that mode, and logs each one. Agents in any other mode still ask, and questions and plan approvals still come to you."
     },
     "reviewers": {
+      "loadingReviewers": "Loading reviewers",
       "reviewerLists": "Reviewer lists",
       "whoAddReviewersAsksOnAPR": "Who Add reviewers asks on a PR: a list per repository, or the default for every repository without one. A login is a GitHub user (octocat) or a team (org/team). Teammates each keep their own lists."
     },
@@ -734,7 +782,7 @@
       "deployRobotRelease": "deploy-robot, release-*",
       "turnOnPRStatsFor": "Turn on PR stats for {{repo}}?",
       "turnOn": "Turn on",
-      "countingPRsChangedInTheLast90": "Counting PRs changed in the last 90 days…",
+      "countingPRsChangedInTheLast90": "Counting PRs changed in the last 90 days",
       "stillCountingYouCanTurnStatsOn": "Still counting. You can turn stats on now; they show their progress here.",
       "about": "About ",
       "pRs": "{{prTotal}} PRs",

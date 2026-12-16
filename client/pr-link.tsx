@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { DraftMark } from "./draft-mark";
+import { isOpenDraft, prGlyph } from "../shared/pr-glyph";
 import { Platform, View, useWindowDimensions } from "react-native";
+import { AfterDelay, Skeleton, skeletonColor } from "./motion";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Layer } from "./layer";
@@ -316,17 +319,23 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
   const row = p ? linkedRow(p, known.logins, now) : null;
   const state = row ? mergeState(row) : description.detail?.state === "CLOSED" ? { text: "Closed", tone: "muted" as const } : null;
   const site = browserTarget(target, null);
+  // The header's draft mark says it; the state line would only say Draft again.
+  const draftSaid = isOpenDraft(p) && state?.text === "Draft";
   const openLink = (url: string) => openLinkQuietly(url);
   const ctx: FactsCtx = { theme, compact, now, openLink, outcomes: {}, act: () => undefined, picking: null, setPicking: () => undefined, pickReviewers: () => undefined, refresh: () => undefined, refreshing: false, readOnly: true };
   return <>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Icon name={p?.state === "MERGED" ? "GitMerge" : "GitPullRequest"} size={13} color={c.foregroundMuted} />
-      <Text selectable numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
+      <Icon name={prGlyph(p ?? description.detail)} size={13} color={c.foregroundMuted} />
+      <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, minWidth: 0 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
+      {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
+      <View style={{ flex: 1 }} />
       {openPage && <View style={{ flexShrink: 0 }}><Button theme={theme} compact={compact} kind="ghost" icon="PanelRightOpen" title="Open full page" onPress={() => { onLeave(); noteLinkPush(); openPage?.(target); }} /></View>}
       <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${site.site}`} tooltip onPress={() => { onLeave(); openLink(site.url); }} />
     </View>
-    <PrHeadline theme={theme} compact={compact} p={p} title={description.detail?.title ?? (description.loading ? `Reading ${refOf(target.repo, target.number)}…` : refOf(target.repo, target.number))} now={now} />
-    {state && <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+    {/* Invariant 819: an unread title is its line in skeleton (the headline's height), never "Reading #N…". */}
+    {p || description.detail?.title || !description.loading ? <PrHeadline theme={theme} compact={compact} p={p} title={description.detail?.title ?? refOf(target.repo, target.number)} now={now} />
+      : <View accessible accessibilityLabel={`Reading ${refOf(target.repo, target.number)}`} style={{ height: compact ? 23 : 29, justifyContent: "center" }}><AfterDelay><Skeleton width="62%" height={compact ? 14 : 16} color={skeletonColor(c)} /></AfterDelay></View>}
+    {state && !draftSaid && <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, state.tone) }} />
       <Text style={{ color: toneInk(c, state.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{state.text}</Text>
     </View>}

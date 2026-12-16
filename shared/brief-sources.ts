@@ -2,6 +2,7 @@ import { z } from "zod";
 import { githubOffText, type GithubOff } from "./github-setup";
 import { ASK, askItemSchema, type AskCall, type AskItem } from "./ask";
 import { isWriteShaped, SOURCE_HOSTS, type SourceHost } from "./source-hosts";
+import { mcpEndpointSchema, type McpEndpoint } from "./http-mcp";
 
 /**
  * The Morning brief's sources (docs/morning-brief.md#sources): every source is found by the tools its server exposes,
@@ -313,6 +314,8 @@ export type SourceRead = { at: string; ok: boolean; error: string | null };
 export function upstreamHealth(u: Upstream | undefined): { health: SourceHealthState; detail: string | null; command?: string } {
   if (!u) return { health: "failed", detail: "Your MCP servers no longer list it." };
   if (u.host === "codex") return { health: "off", detail: u.summary ?? "Reads need Claude Code or mcpproxy." };
+  // The MCP endpoint lists only what it can reach: a listed server is connected.
+  if (u.host === "http") return { health: "ok", detail: null };
   if (u.host === "claude") {
     if (u.action === "login") return { health: "sign-in", detail: u.connector ? "Needs a sign-in: connect it in claude.ai's Connectors settings." : "Needs a sign-in: run /mcp in Claude Code and pick it." };
     if (u.action === "pending") return { health: "failed", detail: "Claude Code hasn't checked it: approve it, or trust its folder, in Claude Code." };
@@ -436,6 +439,8 @@ export const sourcesChangeSchema = z.strictObject({
   check: z.boolean().optional(),
   /** Preview an Ask source (`mcp:<server>`): one ask now, its items shown, nothing turned on. Turning Ask on needs one. */
   preview: z.string().min(1).max(120).optional(),
+  /** The MCP endpoint sources are read from first ({url, keyFile, header}: a key file path, never the key), or null to stop using one. */
+  endpoint: mcpEndpointSchema.nullable().optional(),
 });
 export type SourcesChange = z.infer<typeof sourcesChangeSchema>;
 
@@ -468,4 +473,6 @@ export function applySourcesChange(on: Readonly<Record<string, boolean>>, rows: 
 /** `checking`: the host is being asked now; `retrying`: sources being read again now (the card polls until both clear). */
 /** `previewing`: Ask sources being previewed now. */
 /** `host`: what served the last discovery: mcpproxy, the agent reader (`agent`), or nothing yet. */
-export type SourcesView = { sources: BriefSource[]; host?: "mcpproxy" | "agent" | null; checkedAt: string | null; error: string | null; line: ReturnType<typeof sourcesLine>; checking: boolean; retrying: string[]; previewing: string[] };
+export type SourcesView = { sources: BriefSource[]; host?: "http" | "mcpproxy" | "agent" | null;
+  /** Which host served, each host's read count (no data), and the MCP endpoint setting (a key file path, never the key) with its last error. */
+  hosts?: { served: "http" | "mcpproxy" | "agent" | null; reads: Record<"http" | "mcpproxy" | "agent", number>; endpoint: McpEndpoint | null; endpointError: string | null }; checkedAt: string | null; error: string | null; line: ReturnType<typeof sourcesLine>; checking: boolean; retrying: string[]; previewing: string[] };

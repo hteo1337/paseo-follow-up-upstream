@@ -16,7 +16,7 @@ import type { ListWorkspace as Workspace } from "../shared/list";
 import { CHIP_MAX, LINKED_EMPTY, linkedChip, linkedFilter, linkedGroups, linkedRow, linkedSpec, pasteToAdd, referencesShown, type LinkedChipModel, type RowGlyph } from "../shared/linked-display";
 import { BRAND_ICONS } from "./brand-icons";
 import { Button, CardRow, IconButton, errorText, space, text, type Theme } from "./kit";
-import { Skeleton } from "./motion";
+import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
 import { SpecChip, SpecSheet } from "./spec";
 import type { Colors } from "./theme";
 import { Field } from "./field";
@@ -134,12 +134,12 @@ export function LinkedItemsRow({ workspace: w, theme, compact }: { workspace: Wo
   const query = useLinked(w.id);
   const sheets = useLinkedSheets(w, theme, compact);
   const model = linkedChip(query.data?.counts as LinkedView["counts"] | undefined, 6);
-  const line = query.error ? `Couldn't load: ${errorText(query.error)}` : query.isPending ? "Loading…" : model ? model.tooltip : "None yet. Agents link the issues and threads they start from.";
+  const line = query.error ? `Couldn't load: ${errorText(query.error)}` : query.isPending ? null : model ? model.tooltip : "None yet. Agents link the issues and threads they start from.";
   return <CardRow theme={theme} compact={compact}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
       <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
         <Text style={t.label}>Linked items</Text>
-        <Text numberOfLines={2} style={t.meta}>{line}</Text>
+        {line === null ? <AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(theme.colors)} widths={["70%"]} label="Loading linked items" /></AfterDelay> : <Text numberOfLines={2} style={t.meta}>{line}</Text>}
       </View>
       <Button theme={theme} compact={compact} icon={model ? "List" : "Plus"} title={model ? "Open" : "Add"}
         accessibilityLabel={model ? "Open linked items" : "Add a linked item"} onPress={sheets.open} />
@@ -235,8 +235,8 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
 
       {query.isPending ? <View accessibilityLabel="Loading linked items" style={{ paddingHorizontal: gutter, paddingTop: 12, gap: 18 }}>
         {[0, 1, 2].map(i => <View key={i} style={{ flexDirection: "row", gap: 12 }}>
-          <Skeleton width={14} height={14} radius={7} color={c.surface2} />
-          <View style={{ flex: 1, gap: 7 }}><Skeleton width={i === 1 ? "62%" : "78%"} height={10} color={c.surface2} /><Skeleton width="44%" height={8} color={c.surface2} /></View>
+          <Skeleton width={14} height={14} radius={7} color={skeletonColor(c)} />
+          <View style={{ flex: 1, gap: 7 }}><Skeleton width={i === 1 ? "62%" : "78%"} height={10} color={skeletonColor(c)} /><Skeleton width="44%" height={8} color={skeletonColor(c)} /></View>
         </View>)}
       </View>
       : query.error ? <Text accessibilityRole="alert" style={[t.meta, { paddingHorizontal: gutter, paddingTop: 8, color: c.statusDanger }]}>Couldn't load the list: {errorText(query.error)}</Text>

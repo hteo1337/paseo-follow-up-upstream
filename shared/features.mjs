@@ -101,6 +101,15 @@ export const FEATURES = [
     ],
   },
   {
+    id: "coordination", label: "Coordination tips", category: "agents", store: "agents", field: "enable_coordination_tips", default: true,
+    does: "When a workspace's open tasks grow, the main agent gets one short tip on splitting the work: a few agents, or coordinators that run their own.",
+    off: "Off: no tips. Task owners and quiet hand-offs are still followed.",
+    tools: [],
+    gates: [
+      { id: "coordination:note", kind: "data", where: "index.server.ts", what: "the tip in update_obligation's reply" },
+    ],
+  },
+  {
     id: "wait", label: "Wait for background jobs", category: "agents", store: "agents", field: "enable_wait", default: true,
     does: "Agents hand a long job to Follow-up and get one message when it ends, instead of polling.",
     off: "Off: no wait_* tools and no words about them.",

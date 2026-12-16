@@ -9,12 +9,14 @@ import { waitingOnWords, waitsOnReviewer } from "./pr-ownership";
  * check failed), running (a check is in progress), not-started (a required check hasn't reported and nothing runs:
  * an upstream fork PR whose required checks never start), passed. `checksPending` stays the merge gate (a missing
  * required check still blocks a merge), but it is never read as "running": only `checksRunning` says that. A snapshot
- * from before `checksRunning` was stored reads `checksPending` as running until its next read.
+ * from before `checksRunning` was stored reads `checksPending` as running until its next read. cancelled: a required
+ * check's newest run was cancelled with nothing newer and nothing else runs (invariant 855); never failed, never waiting.
  */
-export type ChecksState = "failed" | "running" | "not-started" | "passed";
-export function checksState(s: { failedChecks?: readonly string[]; checksPending?: boolean; checksRunning?: boolean }): ChecksState {
+export type ChecksState = "failed" | "running" | "not-started" | "cancelled" | "passed";
+export function checksState(s: { failedChecks?: readonly string[]; cancelledChecks?: readonly string[]; checksPending?: boolean; checksRunning?: boolean }): ChecksState {
   if (s.failedChecks?.length) return "failed";
   if (s.checksRunning ?? s.checksPending) return "running";
+  if (s.cancelledChecks?.length) return "cancelled";
   return s.checksPending ? "not-started" : "passed";
 }
 /** The not-started case in plain words, on the PR row, the chip and the PR sheet. */
@@ -43,6 +45,7 @@ export function prPresentation(pr: Pr): { label: string; tone: "merged" | "appro
   const checks = checksState(s);
   if (checks === "running") return { label: "Checks running", tone: "neutral" };
   if (checks === "not-started") return { label: CHECKS_NOT_STARTED, tone: "neutral" };
+  if (checks === "cancelled") return { label: s.cancelledChecks!.length === 1 ? "Check cancelled" : "Checks cancelled", tone: "warning" };
   return s.reviewDecision === "APPROVED" ? { label: "Approved", tone: "approved" } : { label: "In review", tone: "neutral" };
 }
 

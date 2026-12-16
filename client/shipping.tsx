@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { PagedRows } from "./paged-list";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "./text";
 import { useRpc } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
@@ -63,7 +64,7 @@ export function ShippingSettings({ theme, compact }: { theme: Theme; compact: bo
   const checked = query.dataUpdatedAt ? ago(query.dataUpdatedAt) : null;
   const busy = change.isPending;
   return <SettingsSection title="Shipping PRs" info={shippingInfo(data)}>
-    {query.isPending && <ActivityIndicator accessibilityLabel="Loading how PRs ship" color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+    {query.isPending && <SettingsSkeleton rows={1} control="select" c={c} label="Loading how PRs ship" />}
     {query.error && <SettingsCard><SettingsAction label="Couldn't load how PRs ship" hint={errorText(query.error)} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>}
     {data && <>
       <Text style={[t.label, { marginTop: 4 }]}>Workflows</Text>
@@ -93,7 +94,7 @@ export function ShippingSettings({ theme, compact }: { theme: Theme; compact: bo
         </View>} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12, borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: compact ? 16 : 14, paddingVertical: 8 }}>
           <Text style={[t.meta, { flex: 1 }]}>{`${checked ? `Checked ${checked}` : "Not checked yet"} · looks at what's installed and how each repository is set up.`}</Text>
-          <Button theme={theme} compact={compact} title={recheck.isPending ? "Checking…" : "Check again"} disabled={recheck.isPending} loading={recheck.isPending} onPress={() => recheck.mutate()} />
+          <Button theme={theme} compact={compact} title="Check again" disabled={recheck.isPending} loading={recheck.isPending} onPress={() => recheck.mutate()} />
         </View>
       </Disclosure> : <Text style={t.meta}>Repositories show here once Follow-up sees a PR in them or a project with a GitHub remote.</Text>}
     </>}
@@ -219,7 +220,7 @@ export function ShippingStep({ theme, compact }: { theme: Theme; compact: boolea
     onError: e => toast.error(errorText(e)),
   });
   const later = <Text style={t.meta}>Change this later in Settings → Pull requests → Shipping PRs.</Text>;
-  if (query.isPending) return <ActivityIndicator accessibilityLabel="Checking how your repositories ship PRs" color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} />;
+  if (query.isPending) return <SettingsSkeleton rows={2} control="none" c={c} label="Checking how your repositories ship PRs" />;
   if (query.error) return <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{errorText(query.error)}</Text>;
   const data = query.data!;
   if (!data.repos.length) return <View style={{ gap: 10 }}><Text style={t.body}>Follow-up works this out per repository when it sees the first PR.</Text>{later}</View>;

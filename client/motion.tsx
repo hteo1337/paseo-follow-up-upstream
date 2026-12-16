@@ -4,6 +4,7 @@ import { spinStart } from "../shared/spin";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable } from "./text";
+import { isLight, withAlpha, type Colors } from "./theme";
 
 // The native driver is unavailable on web, where react-native-web animates in JS.
 const native = () => Platform.OS !== "web";
@@ -106,6 +107,39 @@ export function inStep(el: WebAnimated | null): void {
   } catch { /* an engine without Web Animations keeps its own phase */ }
 }
 
+/**
+ * The shared loading set (invariant 819, `loading-is-never-static-text`): a loading state draws the content's shape in
+ * `Skeleton`s (or `SkeletonText` for lines), held back by `AfterDelay` so a fast read never flashes it, and a small
+ * inline wait is a `Spinner` (or a Button's own `loading`). Never a static "Loading…" line.
+ */
+export const LOADING_DELAY_MS = 250;
+
+/** True once `ms` has passed since the caller mounted (or `key` changed): a loading shape waits this long to show. */
+export function useShownAfter(ms = LOADING_DELAY_MS, key?: string): boolean {
+  const [shown, setShown] = useState(ms <= 0);
+  useEffect(() => {
+    if (ms <= 0) return;
+    setShown(false);
+    const id = setTimeout(() => setShown(true), ms);
+    return () => clearTimeout(id);
+  }, [ms, key]);
+  return shown;
+}
+
+/** Its children take their place at once but show only after LOADING_DELAY_MS (nothing moves when they appear). */
+export function AfterDelay({ children, ms = LOADING_DELAY_MS }: { children: ReactNode; ms?: number }) {
+  const shown = useShownAfter(ms);
+  return <View style={{ opacity: shown ? 1 : 0 }}>{children}</View>;
+}
+
+/**
+ * The skeleton's bar colour on either theme: a faint ink, so it reads on any surface it sits on (in light, the raised
+ * surface vanished inside a settings card, whose fill is that surface; 2026-12-15 renders).
+ */
+export function skeletonColor(c: Colors): string {
+  return withAlpha(c.foregroundMuted, isLight(c) ? 0.14 : 0.16);
+}
+
 /** A soft breathing placeholder bar for loading states. Static under reduced motion. */
 export function Skeleton({ width, height = 10, color, radius = 4 }: { width: number | `${number}%`; height?: number; color: string; radius?: number }) {
   const reduced = useReducedMotion();
@@ -130,6 +164,18 @@ export function SkeletonText({ lines, lineHeight, color, widths = ["92%", "64%"]
   return <View accessible accessibilityLabel={label} style={{ gap: 0 }}>
     {Array.from({ length: lines }, (_, i) => <View key={i} style={{ height: lineHeight, justifyContent: "center" }}>
       <Skeleton width={widths[i % widths.length]} height={Math.round(lineHeight * 0.55)} color={color} />
+    </View>)}
+  </View>;
+}
+
+/**
+ * Rows still being read: `rows` bars, each in a row as tall as the real one (`rowHeight`, its padding inside), so the
+ * list that replaces them starts where they did. `label` is what a screen reader hears instead.
+ */
+export function SkeletonRows({ rows, rowHeight, color, widths = ["58%", "74%", "46%"], barHeight = 10, inset = 0, label }: { rows: number; rowHeight: number; color: string; widths?: `${number}%`[]; barHeight?: number; inset?: number; label: string }) {
+  return <View accessible accessibilityLabel={label}>
+    {Array.from({ length: rows }, (_, i) => <View key={i} style={{ height: rowHeight, justifyContent: "center", paddingHorizontal: inset }}>
+      <Skeleton width={widths[i % widths.length]} height={barHeight} color={color} />
     </View>)}
   </View>;
 }

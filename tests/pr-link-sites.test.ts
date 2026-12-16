@@ -39,7 +39,7 @@ test("the wrapper hovers through DOM events, reads through the page's read, and 
 test("the page opens a PR the list doesn't hold, with the forge button from the first frame", () => {
   const s = src("client/prs.tsx");
   assert.match(s, /function LinkedPane/);
-  assert.match(s, /!inbox\.rows\.has\(params\.item\)/);
+  assert.match(s, /!inbox\.rows\.has\(open\)/);
   assert.match(s, /fallbackShown\(\{ loaded: !!d, failed/);
   assert.match(src("index.client.tsx"), /bindOpenPrPage\(target => client\.openScreen\(\{ screenId: PRS_SCREEN, params: linkParams\(target/);
 });

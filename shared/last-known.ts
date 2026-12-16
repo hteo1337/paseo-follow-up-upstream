@@ -5,19 +5,37 @@ import type { z } from "zod";
  * plugin reload, a reconnect with a new client, and on Paseo 0.19.0 to 0.20.2's web app every popstate navigation
  * (browser Back, Workspace Switcher's fallback; 0.20.3 keeps the client through those). The new client used to start with empty stores, so the header button, the pill, the
  * sidebar badge, Home and the workspace view vanished or drew empty until the worker's feeds answered (seconds on a
- * busy host). Each store now keeps its last state in sessionStorage when the client stops, and the next client draws
- * from it on its first frame; the feeds' first events then replace it.
+ * busy host). Each store now keeps its last state when the client stops or the app goes to the background, and the
+ * next client draws from it on its first frame; the feeds' first events then replace it.
  *
- * Pure: the record's shape, its size bound and its checks. client/last-known.ts reads and writes sessionStorage.
+ * a-phone-open-draws-the-last-sidebar (invariant 873): the records outlive the app, not just the tab. They used to live in
+ * sessionStorage, which Paseo's phone app (React Native) doesn't have, so every phone open started with an empty
+ * sidebar until the worker answered, and a new browser tab did too. They now live in persistent device storage:
+ * localStorage on web and desktop, and Follow-up's device settings document (`follow-up-last-known`, Paseo's native
+ * storage) on the phone (client/last-known.ts, client/kept-sync.ts).
+ *
+ * Pure: the record's shape, its size bounds and its checks.
  */
 
 /** Bump when a kept value's meaning changes in a way its schema can't tell. */
-export const LAST_KNOWN_FORMAT = 1;
-export const LAST_KNOWN_PREFIX = "follow-up:last-known:";
-/** Per store. sessionStorage holds about 5 MB per origin and Paseo uses it too; past this a store keeps nothing. */
-export const LAST_KNOWN_MAX_CHARS = 1_000_000;
-/** A record older than this is not drawn: a tab left hidden for hours shows the worker's answer, not a stale list. */
-export const LAST_KNOWN_MAX_AGE_MS = 6 * 3600_000;
+export const LAST_KNOWN_FORMAT = 2;
+/** Versioned: a format whose keys or meaning change gets a new prefix, and the old keys are dropped on start. */
+export const LAST_KNOWN_PREFIX = "follow-up:last-known:v2:";
+/** The 2.9 and earlier keys (sessionStorage, format 1): removed wherever they are found. */
+export const LEGACY_LAST_KNOWN_PREFIX = "follow-up:last-known:";
+/**
+ * Per store. localStorage holds about 5 MB per origin and Paseo keeps its own state there; the phone keeps every store
+ * in one native storage entry (Android's AsyncStorage reads an entry through a 2 MB window). Past this a store keeps
+ * nothing.
+ */
+export const LAST_KNOWN_MAX_CHARS = 400_000;
+/** Every store together; a store that would go past it keeps nothing (stores are kept in registration order). */
+export const LAST_KNOWN_MAX_TOTAL_CHARS = 900_000;
+/**
+ * A record older than this is not drawn. Long enough that a phone opened the next morning draws last night's sidebar
+ * at once (the feeds replace it within seconds); a record from last week shows the worker's answer instead.
+ */
+export const LAST_KNOWN_MAX_AGE_MS = 3 * 24 * 3600_000;
 
 /** `host`: the Paseo host (serverId) whose client kept it, when that client knew it. */
 type Record = { format: number; at: number; value: unknown; host?: string };
@@ -44,6 +62,12 @@ export function decodeLastKnown<S extends z.ZodTypeAny>(text: string | null, sch
   if (host && typeof record.host === "string" && record.host !== host) return null;
   const parsed = schema.safeParse(record.value);
   return parsed.success ? parsed.data : null;
+}
+
+/** The host a stored record was kept for, or null (none named, or not a record). */
+export function keptHost(text: string | null): string | null {
+  if (!text) return null;
+  try { const h = (JSON.parse(text) as { host?: unknown }).host; return typeof h === "string" ? h : null; } catch { return null; }
 }
 
 /** The serverId in a Paseo route (`/h/<serverId>/…`), or null. */

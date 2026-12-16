@@ -125,10 +125,15 @@ export function isReset(r: RoleView, catalog: Catalog | null | undefined): boole
 
 const stillLoading = (catalog: Catalog | null | undefined) => !!catalog?.providers.some(providerSettling);
 
+/** What a reader hears while the provider catalog is read; on screen it's a skeleton (invariant 819). */
+export const READING_PROVIDERS = "Reading your providers…";
+/** The header while the catalog is still being read (drawn as its shape, not its words). */
+export const loadingHeader = (h: JobsHeader): boolean => h.text === READING_PROVIDERS;
+
 export type JobsHeader = { text: string; tone: "muted" | "warning"; action: "use" | "retry" | "check" | null; differ: number };
 /** The line above the rows, and its one action. */
 export function jobsHeader(rows: readonly JobRowModel[], catalog: Catalog | null | undefined, loading: boolean): JobsHeader {
-  if (loading && !catalog) return { text: "Reading your providers…", tone: "muted", action: null, differ: 0 };
+  if (loading && !catalog) return { text: READING_PROVIDERS, tone: "muted", action: null, differ: 0 };
   if (catalog?.error && !catalog.providers.length) return { text: "Couldn't read Paseo's providers. The current picks still work.", tone: "warning", action: "retry", differ: 0 };
   if (catalog?.providers.some(p => p.reason === "Still loading")) return { text: "Paseo is still checking your providers…", tone: "muted", action: null, differ: 0 };
   const unreached = catalog?.providers.filter(providerSettling) ?? [];

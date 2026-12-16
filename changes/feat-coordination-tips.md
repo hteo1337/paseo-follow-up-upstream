@@ -1,0 +1,1 @@
+- When an agent hands off a task and the agent doing it goes quiet, Follow-up reminds it to report and, after 30 minutes, tells the main agent; growing task lists get one tip on splitting the work (Settings → Agents → Coordination tips).

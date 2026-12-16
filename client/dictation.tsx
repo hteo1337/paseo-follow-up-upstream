@@ -8,6 +8,7 @@ import { Text } from "./text";
 import { Button, IconButton, text, type Theme } from "./kit";
 import { PressScale, Spinner } from "./motion";
 import { withAlpha } from "./theme";
+import { revealBar, type DockNode } from "./dock";
 import { pushToast } from "./toast-store";
 import { useText, textNow } from "./i18n";
 import { EngineSession, hasWebMic, openWebMic, type EngineView, type OpenMic } from "./dictation-engine";
@@ -249,6 +250,23 @@ function RecordingDot({ theme, level }: { theme: Theme; level: number }) {
   </View>;
 }
 
+/**
+ * The bar keeps itself in view (a-live-bar-stays-above-the-dock): each time it appears or grows (a second line for
+ * Done, Retry), it scrolls into its scroll view, above any dock under it. Shrinking never scrolls.
+ */
+function useBarInView() {
+  const ref = useRef<View>(null);
+  const last = useRef(0);
+  return {
+    ref,
+    onLayout: (e: { nativeEvent: { layout: { height: number } } }) => {
+      const h = Math.ceil(e.nativeEvent.layout.height);
+      if (h > last.current) revealBar(ref.current as unknown as DockNode);
+      last.current = h;
+    },
+  };
+}
+
 /** The room the bar's words keep on the actions' line; below it the actions wrap to a line of their own. */
 const BAR_WORDS_MIN = 170;
 
@@ -260,7 +278,8 @@ function EngineBar({ view, theme, compact, session }: { view: EngineView; theme:
   const tone = bar.tone === "live" ? c.statusDanger : bar.tone === "warning" ? c.statusWarning : bar.tone === "danger" ? c.statusDanger : null;
   // A narrow box (the side panel, a phone) wraps the actions under the words, never squeezes the words to nothing:
   // the words ask for BAR_WORDS_MIN before the actions may share their line.
-  return <View accessibilityLiveRegion="polite" style={{ flexShrink: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2, minHeight: compact ? 44 : 32, paddingLeft: 8, paddingRight: 2, paddingVertical: 2, borderRadius: 8,
+  const inView = useBarInView();
+  return <View ref={inView.ref} onLayout={inView.onLayout} accessibilityLiveRegion="polite" style={{ flexShrink: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2, minHeight: compact ? 44 : 32, paddingLeft: 8, paddingRight: 2, paddingVertical: 2, borderRadius: 8,
     backgroundColor: tone ? withAlpha(tone, 0.08) : c.surface1, borderWidth: 1, borderColor: tone ? withAlpha(tone, 0.28) : c.border }}>
     {bar.tone === "live" ? <RecordingDot theme={theme} level={view.level} />
       : bar.tone === "muted" ? <Spinner color={c.foregroundMuted} size={12} label={tr("app.dictation.transcribing")} />

@@ -130,7 +130,7 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
   const buttons = a.workspace
     ? <Button theme={theme} compact={compact} kind="ghost" icon="SquareArrowOutUpRight" title={a.workspace.title} accessibilityLabel={`Open ${a.workspace.title}`} onPress={() => onRow(a.workspace!.key)} />
     : dispatchOn ? <>
-        <Button theme={theme} compact={compact} kind="ghost" icon="Plus" title={busy ? "Opening…" : "Open a workspace"} loading={busy} accessibilityLabel={`Open a workspace for ${a.title}`} onPress={() => void start()} />
+        <Button theme={theme} compact={compact} kind="ghost" icon="Plus" title="Open a workspace" loading={busy} accessibilityLabel={`Open a workspace for ${a.title}`} onPress={() => void start()} />
         <IconButton theme={theme} compact={compact} icon="Ellipsis" label={`More ways to start ${a.title}`} onPress={() => openNew({ source: a.source })} />
       </> : null;
   const quote = quoteSaysMore(a.title, a.quote) ? a.quote : null;
@@ -227,7 +227,7 @@ export function DailyMessageView({ theme, compact, view, regenerate, navigation,
     {!m.reads?.length && m.errors.length > 0 && <Text style={[t.meta, { color: c.statusWarning }]}>{m.errors.join(" · ")}</Text>}
     {/* Connect lives in the panel's header row; the footer offers it only where that row isn't drawn (connectInFooter). */}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border }}>
-      <Button theme={theme} compact={compact} icon="RefreshCw" title={view.running ? "Reading…" : "Regenerate"} loading={view.running} onPress={regenerate} />
+      <Button theme={theme} compact={compact} icon="RefreshCw" title="Regenerate" loading={view.running} onPress={regenerate} />
       {!zero && openQueue && m.sources.includes("Linear") && <Button theme={theme} compact={compact} kind="ghost" icon="ListOrdered" title="Your Linear queue" accessibilityHint="Every issue by priority" onPress={openQueue} />}
       {zero && onSetup && connectInFooter({ rowShown, connected: 0 }) && <Button theme={theme} compact={compact} kind="ghost" icon="Plug" title="Connect a source" accessibilityHint="Slack, Linear, your calendar and more" onPress={onSetup} />}
     </View>

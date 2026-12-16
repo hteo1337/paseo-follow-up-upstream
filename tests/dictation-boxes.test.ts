@@ -15,7 +15,8 @@ const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(
 
 register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; findAll(f: (n: Node) => boolean): Node[] };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
+type RenderOptions = { createNodeMock?: (el: Node) => unknown };
+const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, options?: RenderOptions) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 const { QuestionBody } = await import("../client/questions");
 const { ReplyBox } = await import("../client/reply-box");
 const { engineMic, engineSession, forgetEngineCheck } = await import("../client/dictation");
@@ -72,11 +73,11 @@ test.after(() => { rpc.reply = defaultReply; engineMic.open = undefined; });
 
 const settle = (ms = 10) => act(async () => { await new Promise(res => setTimeout(res, ms)); });
 
-async function mount(el: unknown) {
+async function mount(el: unknown, options?: RenderOptions) {
   const client = testQueryClient();
   let r!: ReturnType<typeof create>;
   const orig = console.error; console.error = () => {};
-  try { await act(() => { r = create(createElement(QueryClientProvider, { client }, el)); }); await settle(); }
+  try { await act(() => { r = create(createElement(QueryClientProvider, { client }, el), options); }); await settle(); }
   finally { console.error = orig; }
   const all = (f: (n: Node) => boolean) => r.root.findAll(n => typeof n.type !== "string" && f(n));
   const labelled = (label: RegExp) => all(x => typeof x.props.onPress === "function" && label.test(String(x.props.accessibilityLabel ?? "")))[0];
@@ -85,7 +86,7 @@ async function mount(el: unknown) {
   const texts = () => all(x => typeof x.props.children === "string").map(x => x.props.children as string);
   return { press, labelled, field, texts, root: () => r.root, unmount: () => act(() => r.unmount()) };
 }
-const card = () => mount(createElement(QuestionBody, { workspace: workspace({ questions: [question] }), question, theme, now: clock, compact: false }));
+const card = (options?: RenderOptions) => mount(createElement(QuestionBody, { workspace: workspace({ questions: [question] }), question, theme, now: clock, compact: false }), options);
 
 test("no paseo-dictation engine: no mic and no error", async () => {
   engine.check = "absent";
@@ -204,7 +205,8 @@ test("a field that fills its sheet gives up height to the bar, never the other w
   const column = () => root.findAll(n => typeof n.type === "string" && flat(n.props.style).flex === 1 && "minHeight" in flat(n.props.style))[0];
   assert.ok(column(), "the field's column");
   assert.equal(flat(column().props.style).minHeight, 72, "the field's minHeight before the bar is measured");
-  const measured = root.findAll(n => typeof n.props.onLayout === "function" && n.findAll(m => m.props.accessibilityLiveRegion === "polite").length > 0).at(-1)!;
+  // The column measures the bar's box around it (the bar's own onLayout only keeps it in view).
+  const measured = root.findAll(n => typeof n.props.onLayout === "function" && n.props.accessibilityLiveRegion !== "polite" && n.findAll(m => m.props.accessibilityLiveRegion === "polite").length > 0).at(-1)!;
   await act(async () => { measured.props.onLayout({ nativeEvent: { layout: { height: 88 } } }); });
   assert.equal(flat(column().props.style).minHeight, 72 + 88 + 6, "the field, the gap and the bar");
   const box = root.findAll(n => typeof n.type === "string" && flat(n.props.style).position === "relative" && flat(n.props.style).flexShrink === 1)[0];
@@ -303,4 +305,29 @@ test("a phone's mic puts the keyboard away when dictation starts; a desktop's le
       await c.unmount();
     }
   } finally { rn.Keyboard.dismiss = orig; }
+});
+
+// a-live-bar-stays-above-the-dock (invariant 887): on a phone the mic puts the keyboard away, so nothing has focus while
+// recording and the focused-field reveal never runs. Report an issue's Done sat under its Start report dock until you
+// scrolled (2026-12-16). The bar scrolls itself into view whenever it appears or grows, in any scroll view, any dock.
+test("a live bar scrolls itself into view when it appears or grows, with the 16 px gap, so a dock never covers Done", async () => {
+  const reveals: { block?: string; margin?: string }[] = [];
+  const c = await card({ createNodeMock: el => {
+    if ((el.props as { accessibilityLiveRegion?: string }).accessibilityLiveRegion !== "polite") return null;
+    const style: { scrollMarginBottom?: string } = {};
+    return { style, scrollIntoView: (o?: { block?: string }) => reveals.push({ block: o?.block, margin: style.scrollMarginBottom }) };
+  } });
+  await c.press(/^Dictate$/);
+  const bar = () => c.root().findAll(n => typeof n.type !== "string" && n.props.accessibilityLiveRegion === "polite" && typeof n.props.onLayout === "function")[0];
+  assert.ok(bar(), "the bar is up");
+  const layout = (height: number) => act(() => { bar().props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height } } }); });
+  await layout(44);
+  assert.deepEqual(reveals, [{ block: "nearest", margin: "16px" }], "shown: scrolled into view, the least distance, 16 px clear of the dock");
+  await layout(44);
+  assert.equal(reveals.length, 1, "the same height doesn't scroll again (you may have scrolled away on purpose)");
+  await layout(92);
+  assert.equal(reveals.length, 2, "a second line (Done wrapped under the words) scrolls again");
+  await layout(44);
+  assert.equal(reveals.length, 2, "shrinking never scrolls");
+  await c.unmount();
 });

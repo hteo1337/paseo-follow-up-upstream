@@ -542,6 +542,7 @@ function holdReason(p: Pr): string {
   if (s.failedChecks?.length) return "checks failed";
   if (checksState(s) === "running") return "checks running";
   if (checksState(s) === "not-started") return "checks not started";
+  if (checksState(s) === "cancelled") return "a check cancelled";
   if (s.draft) return "a draft";
   if (s.threads?.length) return "open threads";
   if (s.reviewDecision !== "APPROVED") return "not approved yet";

@@ -1,11 +1,12 @@
 import { english, type Tr } from "../shared/i18n";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { useText } from "./i18n";
-import { useFeatureOn } from "./features";
+import { FeatureSwitch, useFeatureOn } from "./features";
 import { useEffect, useState } from "react";
 import { usePagedList } from "./paged-list";
 import { PAGE } from "../shared/paged";
 import { useViewSync, useViewVersion } from "./view-store";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { Pressable, Text } from "./text";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
@@ -58,7 +59,7 @@ function QuestionSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
   const toast = useToast();
   const info = tr("settings.questions.agentsAskDecisionsTheyCanTMake");
   return <SettingsSection title={tr("settings.questions.withYourAgents")} info={tr("settings.questions.whatFollowUpTellsYourAgentsOr", { info: info })}>
-    {settings.status === "loading" && <ActivityIndicator accessibilityLabel={tr("settings.questions.loadingQuestionSettings")} color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+    {settings.status === "loading" && <SettingsSkeleton rows={1} control="select" c={c} label={tr("settings.questions.loadingQuestionSettings")} />}
     {(settings.status === "error" || settings.status === "invalid") && <SettingsCard>
       <SettingsAction label={tr("settings.questions.couldnTLoadTheQuestionMode")} hint={settings.error} actionLabel={tr("settings.questions.retry")} onPress={() => void settings.reload()} />
       {settings.status === "invalid" && <SettingsAction label={tr("settings.questions.useTheDefaultWorkAround")} actionLabel={tr("settings.questions.reset")} disabled={settings.saving} onPress={() => void settings.reset()} />}
@@ -72,6 +73,7 @@ function QuestionSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
     {settings.status === "ready" && settings.saveError && <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{settings.saveError}</Text>}
     <AgentDisplaySwitches theme={theme} />
     <WaitSettings theme={theme} />
+    <FeatureSwitch id="coordination" />
   </SettingsSection>;
 }
 
@@ -97,7 +99,7 @@ function FollowingCategory({ theme, compact }: { theme: Theme; compact: boolean 
   const [ask, setAsk] = useState<boolean | null>(null);
   return <>
     <SettingsSection title={tr("settings.following.defaults")} info={tr("settings.following.followUpFollowsEveryWorkspaceSPR")}>
-      {query.isPending && <ActivityIndicator accessibilityLabel={tr("settings.following.loadingFollowingSettings")} color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+      {query.isPending && <SettingsSkeleton rows={2} c={c} label={tr("settings.following.loadingFollowingSettings")} />}
       {query.error && <SettingsCard><SettingsAction label={tr("settings.following.couldnTLoadFollowingSettings")} hint={errorText(query.error)} actionLabel={tr("settings.following.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
       {data && <SettingsCard>
         <SettingsSwitch label={tr("settings.following.followEveryWorkspace")} hint={tr("settings.following.newAndExistingWorkspacesExceptTheOnes")} value={data.enable_follow_every} disabled={change.isPending}
@@ -179,7 +181,7 @@ function ProjectsFold({ theme, compact }: { theme: Theme; compact: boolean }) {
   const projects = query.data?.projects;
   // A shared host lists hundreds of projects: pages (client/paged-list.tsx).
   const page = usePagedList({ items: projects ?? [], theme, compact, noun: "projects" });
-  if (query.isPending) return <ActivityIndicator accessibilityLabel={tr("settings.projects.loadingProjects")} color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />;
+  if (query.isPending) return <SettingsSkeleton rows={1} control="none" c={c} label={tr("settings.projects.loadingProjects")} />;
   if (query.error || !projects) return <SettingsCard><SettingsAction label={tr("settings.projects.couldnTLoadProjects")} hint={query.error ? errorText(query.error) : undefined} actionLabel={tr("settings.projects.retry")} onPress={() => void query.refetch()} /></SettingsCard>;
   if (!projects.length) return <Text style={t.meta}>{tr("settings.projects.projectsAppearHereOnceYouAddThem")}</Text>;
   return <Disclosure id="following.projects" title={tr("settings.projects.projects")} summary={projectsSummary(projects)} defaultOpen={projectsOpenByDefault(projects.length)} theme={theme} compact={compact}>

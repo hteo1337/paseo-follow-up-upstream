@@ -3,7 +3,9 @@ import { useText } from "./i18n";
 import { useEffect, useState, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
 import { PagedRows } from "./paged-list";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
+import { AfterDelay, SkeletonRows, skeletonColor } from "./motion";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { Text } from "./text";
 import { Icon, Modal, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -47,7 +49,8 @@ export function PrStatsSettings({ theme, compact, onPage = false }: { theme: The
   const alreadyOn = data?.repos.find(r => r.repo === adding.trim() && r.state !== "off") ?? null;
   const addValid = isGithubRepo(adding.trim()) && !alreadyOn;
   return <SettingsSection title={tr("settings.stats.pRStatistics")} info={tr("settings.stats.pRStatisticsShowWhoOpensPRsAnd")}>
-    {query.isPending && <ActivityIndicator accessibilityLabel={tr("settings.stats.loadingPRStatisticsSettings")} color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+    {/* Still reading: the card's own shape, a switch row per repository (invariant 819). */}
+    {query.isPending && <SettingsSkeleton rows={2} c={c} label={tr("settings.stats.loadingPRStatisticsSettings")} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.stats.couldnTLoadPRStatistics")} hint={errorText(query.error)} actionLabel={tr("settings.stats.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
     {data && <>
       <SettingsCard>
@@ -242,7 +245,8 @@ export function OptInSheet({ repo, theme, compact, onClose, onTurnOn }: { repo: 
         <Button shortcut theme={theme} compact={compact} grow={compact} kind="primary" title={tr("settings.stats.turnOn")} disabled={!canTurnOn} onPress={onTurnOn} />
       </View>}>
         {query.isPending && <View style={{ gap: 4 }}>
-          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><ActivityIndicator color={c.foregroundMuted} /><Text style={t.meta}>{tr("settings.stats.countingPRsChangedInTheLast90")}</Text></View>
+          {/* Counting: the estimate's lines in place, never "Counting…" (invariant 819); a reader hears what is counted. */}
+          <AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 28 : 24} widths={["62%", "84%", "70%"]} color={skeletonColor(c)} label={tr("settings.stats.countingPRsChangedInTheLast90")} /></AfterDelay>
           {slow && <Text style={t.meta}>{tr("settings.stats.stillCountingYouCanTurnStatsOn")}</Text>}
         </View>}
         {blocked && <View style={{ gap: 4 }}>

@@ -70,6 +70,11 @@ export const snapshotSchema = z.object({
     /** Who started the thread (login), `own`: the developer did, `answered`: its newest comment is the developer's (invariant 382). */
     by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional() })),
   failedChecks: z.array(z.string()), otherFailedChecks: z.array(z.string()).optional(), checksPending: z.boolean(),
+  /**
+   * Required checks whose newest run was cancelled, with no newer run of them (invariant 855): a timeout-minutes limit or
+   * a hand-cancel. Never failed and never awaited: its own final state, which Rerun failed checks offers to run again.
+   */
+  cancelledChecks: z.array(z.string()).optional(),
   /** Any check still running, required or not (a non-required one can still fail). Drives polling cadence (shared/poll.ts). */
   checksRunning: z.boolean().optional(),
   /**
@@ -183,6 +188,11 @@ export const obligationSchema = z.object({
    * Tasks saved before 2.7.0 have none; their card is asked at the time it is made.
    */
   blockedAt: z.string().optional(),
+  /**
+   * When an agent's update_obligation last wrote it (ISO), whatever changed (coordination: a handed-off task unchanged
+   * for COORDINATION.handoffQuietMinutes while its agent isn't running is a quiet hand-off). Absent before 2.9.
+   */
+  updatedAt: z.string().optional(),
   /** When it was done or waived (ISO). Finished tasks are pruned 30 days later (shared/task-due.ts pruneFinished). */
   finishedAt: z.string().optional(),
   /**

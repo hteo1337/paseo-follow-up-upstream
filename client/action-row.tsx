@@ -3,7 +3,9 @@ import { Platform, View } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { isMac } from "../shared/search-key";
-import { actionKeyLabel, type ActionKey, type Bar, type BarButton } from "../shared/new-view";
+import { PLAN_READING, actionKeyLabel, type ActionKey, type Bar, type BarButton } from "../shared/new-view";
+import { AfterDelay, Skeleton, skeletonColor } from "./motion";
+import { useText } from "./i18n";
 import { disabledPrimary, withAlpha, type Colors } from "./theme";
 
 /**
@@ -68,6 +70,7 @@ const moreItems = (more: BarButton[], compact: boolean) => more.map(b => ({ id: 
 
 /** `reason: false` drops the "why disabled" line when the caller already asks the question above the row (New's phone dock). */
 export function ActionRow({ bar, c, compact, onAction, onOpen, more: moreProp, setMore: setMoreProp, reason = true }: { bar: Bar; c: Colors; compact: boolean; onAction: (id: string) => void; onOpen: (workspaceId: string) => void; more?: boolean; setMore?: (v: boolean) => void; reason?: boolean }) {
+  const tr = useText();
   const [ownMore, setOwnMore] = useState(false);
   const more = moreProp ?? ownMore; const setMore = setMoreProp ?? setOwnMore;
   if (bar.kind === "existing") {
@@ -88,6 +91,11 @@ export function ActionRow({ bar, c, compact, onAction, onOpen, more: moreProp, s
       </View>}
     </View>;
   }
+  // The plan is still being read: the buttons' shapes where they'll stand, never "Reading…" (invariant 819).
+  if (bar.disabled === PLAN_READING) return <AfterDelay><View accessible accessibilityLabel={tr("dispatch.actions.readingThePlan")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    <Skeleton width={compact ? "100%" : 148} height={compact ? 44 : 32} radius={6} color={skeletonColor(c)} />
+    <Skeleton width={compact ? 132 : 116} height={compact ? 44 : 32} radius={6} color={skeletonColor(c)} />
+  </View></AfterDelay>;
   const disabled = !!bar.disabled;
   const moreBtn = bar.more.length > 0 && <BarBtn c={c} compact={compact} primary={false} disabled={disabled} trailing b={{ name: "More", icon: more ? "ChevronUp" : "ChevronDown", key: null }} onPress={() => setMore(!more)} />;
   return <View style={{ gap: 8 }}>

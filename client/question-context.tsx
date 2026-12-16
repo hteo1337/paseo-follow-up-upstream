@@ -1,4 +1,5 @@
 // A question's own context, the same on every surface that shows it (one-answer-flow-for-every-question): the agent's
+import { prGlyph } from "../shared/pr-glyph";
 import { useOpenLink } from "./open-link";
 // note, the links its text doesn't carry, the PR it is about, and More context. QuestionBody draws it, and so does the brief card for
 // each decision that is a tracked question, so a question in the chat timeline never drops what the panel shows.
@@ -66,7 +67,7 @@ export function QuestionContext({ workspace: w, question: q, theme, dense = fals
       </Pressable> : <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, color: c.foreground }]}>{link.label ? `${link.label}  ` : ""}<Text style={{ color: c.foregroundMuted, fontFamily: "monospace", fontSize: 11 }}>{link.path}</Text></Text>}
     </View>)}
     {!dense && pr && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Icon name="GitPullRequest" size={13} color={pr.snapshot?.state === "MERGED" ? mergedColor(c) : c.foregroundMuted} />
+      <Icon name={prGlyph(pr.snapshot)} size={13} color={pr.snapshot?.state === "MERGED" ? mergedColor(c) : c.foregroundMuted} />
       {/* "#142" opens the PR (a-row-that-names-a-pr-opens-it-in-one-click). */}
       <PrLinksProvider prs={prLinksByNumber([pr])}><RichText linkColor={c.foreground} numberOfLines={1} style={[t.meta, { flexShrink: 1 }]}>{`About ${refOf(pr.repo, pr.number)}${pr.snapshot?.title ? ` · ${pr.snapshot.title}` : ""}`}</RichText></PrLinksProvider>
     </View>}

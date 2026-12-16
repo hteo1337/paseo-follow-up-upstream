@@ -35,6 +35,8 @@ const NO_ROWS = Object.freeze([]) as unknown as InboxRow[];
  */
 export function createInboxStore(client: PluginClientContext) {
   let data: List | null = null;
+  /** The worker answered at least once (a kept list doesn't count). */
+  let heard = false;
   /** `view()`'s cache; reset whenever `data` or the review modes change. */
   let shown: { rows: InboxRow[]; overseer: InboxRow | null } | null = null;
   let offlineSince: number | null = null;
@@ -56,8 +58,10 @@ export function createInboxStore(client: PluginClientContext) {
 
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's rows draw the first frame. Kept without
   // its etag, so the first read is never answered "unchanged" against it; the feed's first event replaces it.
-  const kept = recallLastKnown("inbox", inboxListRpc.output);
-  if (kept) { data = { ...kept, etag: undefined }; setHandedBackPrs(kept.handedBack ?? []); }
+  // On the phone the records arrive a moment later (invariant 873): drawn then, unless the worker answered first.
+  const seedKept = (kept: List) => { data = { ...kept, etag: undefined }; setHandedBackPrs(kept.handedBack ?? []); };
+  const recalled = recallLastKnown("inbox", inboxListRpc.output, kept => { if (stopped || data) return; seedKept(kept); emit(); });
+  if (recalled.value) seedKept(recalled.value);
   const offKeep = registerLastKnown("inbox", () => data ? { ...data, etag: undefined, unchanged: undefined } : null);
 
   let feed: Feed | null = null;
@@ -74,7 +78,7 @@ export function createInboxStore(client: PluginClientContext) {
   const apply = (next: List) => {
       // Nothing changed since the answer this store holds: keep it, and only re-render if we were offline.
       if (next.unchanged && data) { if (offlineSince !== null || failures) { offlineSince = null; failures = 0; emit(); } return; }
-      data = next; offlineSince = null; failures = 0; shown = null;
+      data = next; heard = true; offlineSince = null; failures = 0; shown = null;
       // The worker's copy has moved on from a brief answered here (answered, or a newer one): nothing left to hold.
       if (answering.size) answering = new Map([...answering].filter(([id, at]) => next.rows.some(r => r.agentId === id && r.brief?.state === "open" && r.brief.at === at)));
       if (restoring.size) restoring = new Map([...restoring].filter(([id, h]) => next.rows.some(r => r.agentId === id && r.signedOffAt === h.signedOffAt)));
@@ -169,6 +173,7 @@ export function createInboxStore(client: PluginClientContext) {
     version: () => version,
     enabled: () => enabled && (data?.enabled ?? true),
     data: () => data,
+    heard: () => heard,
     // One empty list, never a fresh [] per call: readers memoize on it (Catch up's deck re-dealt every render).
     rows: () => (enabled && data?.enabled ? view().rows : NO_ROWS),
     /**
@@ -185,7 +190,7 @@ export function createInboxStore(client: PluginClientContext) {
     clearRecent() { recent = null; emit(); },
     refresh,
     nudge,
-    stop() { stopped = true; offKeep(); feed?.stop(); offVisible(); offNoReview(); if (timer) clearTimeout(timer); if (nudged) clearTimeout(nudged); listeners.clear(); unsubscribe(); },
+    stop() { stopped = true; offKeep(); recalled.cancel(); feed?.stop(); offVisible(); offNoReview(); if (timer) clearTimeout(timer); if (nudged) clearTimeout(nudged); listeners.clear(); unsubscribe(); },
 
     /**
      * Dismiss an agent's ask (dismissing-anything-in-needs-you-sends-the-agent-nothing): it leaves Needs you at once and

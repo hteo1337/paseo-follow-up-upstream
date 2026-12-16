@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileTempDir } from "./support/store-temp-dir";
 import { join } from "node:path";
-import { FILE_NAME, parseItems, problems, readInvariants, renderIndex, rescued, slugOf, writeItems } from "../scripts/invariants.mjs";
+import { FILE_NAME, byId, parseItems, problems, readInvariants, renderIndex, rescued, slugOf, writeItems } from "../scripts/invariants.mjs";
 
 test("invariants: every file is <number>-<slug>.md, opens with its own number, and no number is used twice", () => {
   const items = readInvariants();
@@ -27,9 +27,10 @@ test("invariants: AGENTS.md holds no numbered invariant again", () => {
 
 test("invariants: the index is in number order, one line each, and isn't committed", () => {
   const items = readInvariants();
-  const numbers = [...renderIndex(items).matchAll(/^- \*\*(\d+)\*\* \[/gm)].map(m => Number(m[1]));
-  assert.equal(numbers.length, items.length);
-  assert.deepEqual(numbers, [...numbers].sort((a, b) => a - b));
+  // A PR's second and later invariants are "852.2", so the id is read whole and ordered as the script orders it.
+  const ids = [...renderIndex(items).matchAll(/^- \*\*(\d+(?:\.\d+)?)\*\* \[/gm)].map(m => m[1]);
+  assert.equal(ids.length, items.length);
+  assert.deepEqual(ids, ids.map(id => ({ id })).sort(byId).map(i => i.id));
   // By number, whatever the file names' width, and a PR's second and later invariants right after its first.
   const dir = fileTempDir("invariants-");
   {

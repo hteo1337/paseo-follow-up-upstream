@@ -1,4 +1,5 @@
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { Pressable, Text } from "./text";
 import { OUTSIDE_RUNS_GUIDE, runsSettingsCopy } from "../shared/outside-run";
 import { outsideRunsKey, useOutsideRuns } from "./updates";
@@ -83,7 +84,7 @@ export function WaitSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
   // Drawn inside Settings → Agents → With your agents (2.9), so no section of its own.
   return <>
     {/* The card's place is kept while loading, so the Models section below doesn't jump. */}
-    {query.isPending && <SettingsCard><View style={{ minHeight: 72, justifyContent: "center", paddingHorizontal: 16 }}><ActivityIndicator accessibilityLabel="Loading the background jobs setting" color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} /></View></SettingsCard>}
+    {query.isPending && <SettingsSkeleton rows={1} c={c} label="Loading the background jobs setting" />}
     {query.error && <SettingsCard><SettingsAction label="Couldn't load the background jobs setting" hint={errorText(query.error)} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>}
     {wait && <SettingsCard>
       {/* Paseo 0.16 (reason "host"): what the host does comes first and stays whether the switch is on or off; it's

@@ -3,6 +3,7 @@ import type { PluginClientContext, PluginSidebarItemContribution, PluginSurfaceP
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { displayFeed, inboxListRpc, trustBypassRpc } from "../shared/contracts";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { openFeed } from "./feeds";
 import { SendToPaseoCard } from "./send-to-paseo";
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
@@ -10,7 +11,7 @@ import { useKeyBadge } from "./key-badge";
 import { NEW_ACTION, SEARCH_ACTION } from "./anywhere-actions";
 import { isMac, searchShortcutHint, searchShortcutOf, searchShortcutOptions, type SearchShortcut , isDesktopApp, newShortcutHint, newShortcutOptions, newShortcutPreset, type NewShortcut} from "../shared/search-key";
 import { useEffect, type ReactElement, type ReactNode } from "react";
-import { ActivityIndicator, Platform, View } from "react-native";
+import { Platform, View } from "react-native";
 import { Text } from "./text";
 import { sharedRead } from "./shared-read";
 import { BRIEF_NUDGE_HINT, followUpRowOn, trustBypassEnabled, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type HeaderButtonOpens, displayPreferences, displayRpc, trustCountText, type OpenWorkspaceOn } from "../shared/display";
@@ -121,7 +122,7 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
   // A key Paseo owns: its action has a binding, which a None pick doesn't register.
   const searchOwned = paseoKeys && settings.status === "ready" && searchShortcutOf(settings.values.search_shortcut) !== "none";
   const newOwned = !!newBadge && settings.status === "ready" && newShortcutPreset(settings.values.new_shortcut, isDesktopApp()) !== "none";
-  if (settings.status === "loading") return <ActivityIndicator accessibilityLabel={tr("settings.display.loadingDisplaySettings")} color={theme.colors.foregroundMuted} />;
+  if (settings.status === "loading") return <SettingsSkeleton rows={3} c={theme.colors} label={tr("settings.display.loadingDisplaySettings")} />;
   if (settings.status !== "ready") return (
     <View style={{ gap: 12 }}>
       <Text style={{ color: theme.colors.statusDanger }}>{settings.error}</Text>
@@ -217,6 +218,8 @@ export function contributeDisplay(client: PluginClientContext, item: PluginSideb
   let disposed = false;
   let pending = false;
   let generation = 0;
+  /** A read or the feed answered: a late kept record (the phone, invariant 873) no longer applies. */
+  let answered = false;
   const update = (values: Display) => { generation += 1; sidebar.set(followUpRowOn(values)); };
   const offUpdate = subscribeDisplay(update);
   const refresh = async () => {
@@ -225,7 +228,7 @@ export function contributeDisplay(client: PluginClientContext, item: PluginSideb
     const currentGeneration = generation;
     try {
       const result = await sharedRead("settings.display.read", () => client.rpc(displayRpc.read, {}));
-      if (generation === currentGeneration) apply(result);
+      if (generation === currentGeneration) { answered = true; apply(result); }
     } catch {
       // Retain the last valid preference through temporary disconnects.
     } finally { pending = false; }
@@ -246,14 +249,15 @@ export function contributeDisplay(client: PluginClientContext, item: PluginSideb
   // The feed went down (the worker restarted): read now and poll until it is back.
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's Display document draws the first frame
   // (the header button and pill wait on these values); the feed's first event replaces it.
-  const kept = recallLastKnown("display", displayFeed.event);
-  if (kept) apply(kept);
+  // On the phone the records arrive a moment later (invariant 873): applied then, unless a read or the feed came first.
+  const recalled = recallLastKnown("display", displayFeed.event, kept => { if (!answered) apply(kept); });
+  if (recalled.value) apply(recalled.value);
   const offKeep = registerLastKnown("display", displayDoc);
-  const feed = openFeed(client, displayFeed, {}, { event: doc => { generation += 1; apply(doc); }, down: pollDisplay, up: stopPoll });
+  const feed = openFeed(client, displayFeed, {}, { event: doc => { generation += 1; answered = true; apply(doc); }, down: pollDisplay, up: stopPoll });
   if (!feed) pollDisplay();
   const offVisible = onVisible(() => { if (!feed?.live) void refresh(); });
   return () => {
-    disposed = true; offKeep(); feed?.stop();
+    disposed = true; offKeep(); recalled.cancel(); feed?.stop();
     if (timer) clearInterval(timer); offVisible();
     offUpdate(); forgetDisplayDoc();
     sidebar.dispose();

@@ -33,8 +33,23 @@ export type TurnEndFacts = {
   now: number;
   /** Invariant 280: questions the agent's card links, still open after the developer's free text this turn. */
   stillOpen?: readonly string[];
+  /** coordination: tasks handed to this agent (scopes.json owners), the owned ones that came due, and their receipt. */
+  ownerTasks?: readonly OwnedLine[];
+  ownerDue?: readonly DueLine[];
+  ownerReceipt?: OwnerReceipt;
+  /** The turn told another agent where work stands (isAgentReport). */
+  reported?: boolean;
+  /** When the turn started (ms); 0 when the hook never saw it. */
+  startedAt?: number;
 };
-export type TurnEndDecision = { sync: boolean; nudge: boolean; due: string[]; receipt: NudgeReceipt | null; stillOpen: readonly string[]; any: boolean };
+export type OwnedLine = { workspaceId: string; id: string; updatedAt: string | null; line: string };
+export type OwnerLineReceipt = Record<string, { updatedAt: string | null; count: number; at: string }>;
+export type OwnerReceipt = { lines?: OwnerLineReceipt; due?: NudgeReceipt };
+export type OwnerDecision = { lines: string[]; due: string[]; receipt: { lines: OwnerLineReceipt; due: NudgeReceipt } | null };
+export type TurnEndDecision = { sync: boolean; nudge: boolean; due: string[]; receipt: NudgeReceipt | null; stillOpen: readonly string[]; owner?: OwnerDecision; any: boolean };
+export function isAgentReport(tool: unknown, input: unknown): boolean;
+export function pickOwnerLines(tasks: readonly OwnedLine[], receipt: OwnerLineReceipt, startedAt: number, now: number): { lines: string[]; receipt: OwnerLineReceipt };
+export function ownerBlock(owner: OwnerDecision, native: boolean): string;
 export function turnEndDecision(f: TurnEndFacts): TurnEndDecision;
 export function dueBlock(lines: readonly string[], native: boolean): string;
 export function turnEndMessage(d: TurnEndDecision, native?: boolean): string;

@@ -28,6 +28,7 @@ caller's own workspace (the caller is `context.agent.id`; there is no `agentId` 
    - which failed, with their names and the PR's checks link; a required check failing goes out at once, other
      failures once nothing runs;
    - merged, closed, or a merge conflict, whichever comes first;
+   - a required check cancelled with nothing newer, once nothing runs and the head has been quiet 3 minutes;
    - the time limit ran out (3 h by default, at most 12 h, like Wait's jobs).
 5. One-shot: a verdict, the PR leaving the workspace, or `cancel: true` ends the watch. Asking again for the same PR
    restarts its clock.
@@ -77,6 +78,14 @@ and the developer decides when those go out.
   finished one), so the older run's failure, or its cancellation by the newer run, never ends a wait while the newer
   one is queued. The Pull requests page, Rerun failed checks and GitLab's jobs read through the same helper. Guarded by
   `tests/superseded-runs.test.ts`.
+- **A cancelled check is never a failed one** (`a-cancelled-check-never-failed`, invariant 855). Each check's newest
+  run is judged by one rule (`checkVerdict`, `shared/latest-checks.ts`). A newer run that cancels an older one leaves
+  the older run's jobs cancelled, including a job only the older event runs, and before the newer run lists its own
+  jobs every check reads cancelled: a cancel with a newer run of that check, or of a check that isn't required, says
+  nothing. A required check whose newest run was cancelled with nothing newer (a `timeout-minutes` limit, a
+  hand-cancel) is its own answer: once nothing runs and the head has been quiet `WATCH_CANCELLED_SETTLE_MS` (3 min) the
+  wait ends with "1 check cancelled on <head>: build", which names `rerun_checks`. SKIPPED and NEUTRAL are reported and
+  never failed. Guarded by `tests/cancelled-checks.test.ts`.
 - **The tool call owns its own verdict.** While the call answers, its watches are `answering` and passes skip them, so a
   verdict in the reply isn't also messaged. A worker that stops mid-call clears the flag on load.
 

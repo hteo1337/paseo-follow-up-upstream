@@ -26,6 +26,7 @@ const NOT_AGENT_BOUND: Record<string, string> = {
   "pr-review.tsx|\"Summary\"": "the review's summary: the body of the developer's GitHub review, never to an agent",
   "source-setup.tsx|\"The address the sign-in ended on\"": "setup's paste-back: a localhost sign-in address for the login, never words to an agent",
   "shipping.tsx|{`Name for ${w.name}`}": "a workflow's name (a setting)",
+  "mcp-endpoint.tsx|{label}": "the MCP endpoint's URL, key file path and key header (settings), never words to an agent",
   "tasks.tsx|{`Why ${o.title} isn't needed`}": "Not needed's reason: kept as the waived task's evidence in Activity; no agent gets a message",
   "new.tsx|{label}": "EditLine: a branch or title value in New's preview, not words to the agent",
   "linked.tsx|\"Filter, or paste a link or key\"": "a filter and link field for linked items",

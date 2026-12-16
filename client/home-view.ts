@@ -149,13 +149,16 @@ export function createHomeExtras(client: PluginClientContext) {
   const offRemovals = subscribePendingRemovals(() => { const before = shownQueue.out, was = shownAlerts.out; if (readQueue() !== before || readAlerts() !== was) emit(); });
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's home-feed values draw the first frame
   // (Home, the badge's queue, Compass lines); the feed's first event replaces them. Values only: no side effects.
-  const kept = recallLastKnown("home", homeFeed.event.extend({ rank: homeFeed.event.shape.rank.nullable(), overseer: homeFeed.event.shape.overseer.nullable() }));
-  let heard = !!kept;
-  if (kept) {
+  const keptHome = homeFeed.event.extend({ rank: homeFeed.event.shape.rank.nullable(), overseer: homeFeed.event.shape.overseer.nullable() });
+  const seedKept = (kept: z.output<typeof keptHome>) => {
     priorities = kept.priorities; rank = kept.rank; overseer = kept.overseer;
     context = kept.context ?? []; dispatches = kept.dispatches ?? []; prStatsOn = kept.prStats ?? false;
     queue = kept.queue ?? NO_QUEUE; alerts = kept.alerts ?? []; compass = kept.compass ?? {}; if (kept.usage) usage = kept.usage;
-  }
+  };
+  // On the phone the records arrive a moment later (invariant 873): drawn then, unless the feed answered first.
+  const recalled = recallLastKnown("home", keptHome, kept => { if (stopped || heard) return; heard = true; seedKept(kept); emit(); });
+  let heard = !!recalled.value;
+  if (recalled.value) seedKept(recalled.value);
   const offKeep = registerLastKnown("home", () => heard
     ? { priorities, rank, overseer, usage, usageLive: true, context, dispatches, prStats: prStatsOn, queue, alerts: [...alerts], compass } : null);
 
@@ -454,7 +457,7 @@ export function createHomeExtras(client: PluginClientContext) {
       const set = agentWatchers.get(agentId) ?? new Set(); set.add(listener); agentWatchers.set(agentId, set);
       return () => { set.delete(listener); if (!set.size) agentWatchers.delete(agentId); };
     },
-    async stop() { stopped = true; offKeep(); stopFeeds(); offRemovals(); offVisible(); offSearchFocus(); activity.clear(); for (const t of timers) clearTimeout(t); timers.clear(); if (pending) clearTimeout(pending); listeners.clear(); unsubscribe(); await release?.(); },
+    async stop() { stopped = true; offKeep(); recalled.cancel(); stopFeeds(); offRemovals(); offVisible(); offSearchFocus(); activity.clear(); for (const t of timers) clearTimeout(t); timers.clear(); if (pending) clearTimeout(pending); listeners.clear(); unsubscribe(); await release?.(); },
   };
 }
 export type HomeExtras = ReturnType<typeof createHomeExtras>;

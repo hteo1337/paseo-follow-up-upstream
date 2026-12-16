@@ -183,6 +183,7 @@ follow the Display feed, so a switch flipped anywhere takes effect live without 
 | Summaries | Display `enable_summaries` | `summaries:run` (invariant 242); tool `workspace_about` |
 | Progress runs | agents.json `enable_outside_runs` | `progress:read` |
 | Wait for background jobs | agents.json `enable_wait` | `wait:run` |
+| Coordination tips | agents.json `enable_coordination_tips`, Settings → Agents under Wait for background jobs | `coordination:note` (the tip in `update_obligation`'s reply; task owners and quiet hand-offs stay on, [workspaces.md](workspaces.md#tasks-obligations)) |
 
 - **One switch, one write path.** Settings (`FeatureSwitch`, the first card of the feature's section, with
   `FeatureBody` muting the rest while it's off; the job rows' switches in Settings → Agents), the usage page and the

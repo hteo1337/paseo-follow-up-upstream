@@ -4,6 +4,7 @@ import type { ListObligation, ListWorkspace } from "./list";
 import { deployState } from "./follow-up";
 import { blockedOnDeveloper, taskQuestion, waitsOnDeveloper } from "./questions";
 import { refOf } from "./forge";
+import { quietHandoffs } from "./coordination";
 // Type only: task-trigger reads dueLabel from here, so a value import back would make a cycle (invariant 357).
 import type { TaskTrigger } from "./task-trigger";
 
@@ -150,16 +151,25 @@ export function nudgeLine(o: Pick<Obligation, "id" | "title" | "afterPrs">, d: T
 }
 
 export type DueEntry = { id: string; key: string; revision: number; dueAt: string; line: string };
-/** Due entries per agent for scopes.json: each task goes to the agent working on it (a contributor) and the main agent. */
+/**
+ * Due entries per agent for scopes.json: each task goes to the main agent and to the agent recorded on it
+ * (`workingAgentId`), wherever that agent works: a contributor here, or a coordinator in another workspace
+ * (coordination, docs/coordination.md; server/scopes.ts files the second kind under `owners`). The main agent also gets
+ * its quiet hand-offs (shared/coordination.ts quietHandoffs) for tasks with no due fact of their own.
+ */
 export function dueByAgent(w: Workspace, now: number, limit = 5): Record<string, DueEntry[]> {
   const out: Record<string, DueEntry[]> = {};
+  const due = new Set<string>();
   for (const o of w.obligations) {
     const d = taskDue(o, w, now);
     if (!d?.dueAt || isStale(o, d)) continue;
+    // A task already due by its own fact says that; a future re-check date doesn't hide a quiet hand-off.
+    if (Date.parse(d.dueAt) <= now) due.add(o.id);
     const entry = { id: o.id, key: d.key, revision: o.revision, dueAt: d.dueAt, line: nudgeLine(o, d) };
-    const owners = new Set([w.mainAgentId, ...(o.workingAgentId && w.contributorAgentIds?.includes(o.workingAgentId) ? [o.workingAgentId] : [])]);
+    const owners = new Set([w.mainAgentId, ...(o.workingAgentId ? [o.workingAgentId] : [])]);
     for (const a of owners) (out[a] ??= []).push(entry);
   }
+  for (const h of quietHandoffs(w)) if (!due.has(h.id)) (out[w.mainAgentId] ??= []).push(h);
   for (const a of Object.keys(out)) out[a] = out[a].sort((x, y) => x.dueAt.localeCompare(y.dueAt)).slice(0, limit);
   return out;
 }

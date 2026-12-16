@@ -1,10 +1,11 @@
+import { SettingsSkeleton } from "./settings-skeleton";
 import { useText } from "./i18n";
 import { FeatureBody, FeatureSwitch } from "./features";
 import { useState } from "react";
 import { PagedRows } from "./paged-list";
 import { NEW_ROW } from "../shared/new-name";
 import { useNewRowSetting } from "./new-entry";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -90,7 +91,7 @@ function ActionsSection({ theme, compact }: { theme: Theme; compact: boolean }) 
   const [confirm, setConfirm] = useState<string | null>(null);
   const added = query.data?.actions.filter(a => !a.builtin).length ?? 0;
   return <SettingsSection title={tr("settings.actions.actions")} info={info}>
-    {query.isPending && <ActivityIndicator accessibilityLabel={tr("settings.actions.loadingActions", { dispatchPossessive: NEW_OF })} color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+    {query.isPending && <SettingsSkeleton rows={2} control="none" c={c} label={tr("settings.actions.loadingActions", { dispatchPossessive: NEW_OF })} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.actions.couldnTLoadActions", { dispatchPossessive: NEW_OF })} hint={errorText(query.error)} actionLabel={tr("settings.actions.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
     {query.data && <View style={{ ...raised(c), borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
       {rows.map((row, i) => <ActionRowView key={row.id} row={row} first={i === 0} theme={theme} compact={compact} busy={change.isPending}
@@ -172,7 +173,7 @@ function WhereSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   // The fields clear only once the rule is saved: a failed save keeps what was typed.
   const add = () => change.mutate({ rules: { [key]: project } }, { onSuccess: () => { setTeam(""); setProject(PICK); } });
   return <SettingsSection title={tr("settings.routing.whereWorkGoes")} info={info}>
-    {query.isPending && <ActivityIndicator accessibilityLabel={tr("settings.routing.loadingWhereStartsWork", { dispatch: NEW_NAME })} color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+    {query.isPending && <SettingsSkeleton rows={2} control="select" c={c} label={tr("settings.routing.loadingWhereStartsWork", { dispatch: NEW_NAME })} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.routing.couldnTLoadRules", { dispatchPossessive: NEW_OF })} hint={errorText(query.error)} actionLabel={tr("settings.routing.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
     {view && <>
       <SettingsCard>

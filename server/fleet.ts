@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { lazySchema } from "../shared/lazy-schema";
 import { fleetRecordSchema, OUTBOX_MAX, outboxItemSchema, RETIRED_LINE_MS, retiredLine, runsOneHostJobs, splitOutbox, withHostRows, type FleetRecord, type HostRows, type OutboxItem } from "../shared/assistant-host";
 import type { WorkstreamRow } from "../shared/overseer";
 import { atomic } from "./overseer";
@@ -16,16 +17,16 @@ const ROWS_SAVE_MS = 10 * 60_000;
  * other), so with no record it runs everything, as before. Also kept here: the other hosts' rows the app carries to
  * the Assistant's host (`fleet-rows.json`) and the Assistant's sends queued for another host (in `fleet.json`).
  */
-const fileSchema = z.object({
+const fileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   record: fleetRecordSchema.nullable(),
   retired: z.object({ at: z.number(), for: z.string(), forLabel: z.string() }).nullable(),
   outbox: z.array(outboxItemSchema),
   expired: z.array(outboxItemSchema),
-});
+}));
 type FleetFile = z.infer<typeof fileSchema>;
 const EMPTY: FleetFile = { version: 1, record: null, retired: null, outbox: [], expired: [] };
-const rowsSchema = z.object({ version: z.literal(1), hosts: z.array(z.object({ hostId: z.string(), label: z.string(), at: z.number(), rows: z.array(z.object({ workspaceId: z.string() }).passthrough()) })) });
+const rowsSchema = lazySchema(() => z.object({ version: z.literal(1), hosts: z.array(z.object({ hostId: z.string(), label: z.string(), at: z.number(), rows: z.array(z.object({ workspaceId: z.string() }).passthrough()) })) }));
 /** Expired sends kept for the Assistant to read back, newest first. */
 const EXPIRED_KEEP = 20;
 

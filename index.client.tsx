@@ -51,7 +51,11 @@ import { LargeRedirect, LARGE_SCREEN } from "./client/large";
 import { bindDismissInbox } from "./client/dismiss";
 import { createInboxStore } from "./client/inbox-store";
 import { keepLastKnown, noteLastKnownHost, notedHost, startLastKnownClient } from "./client/last-known";
-import { contributeInboxCommands, markSidebarViewOffered } from "./client/inbox";
+import { appVisible, onVisibilityChange } from "./client/visibility";
+// Before any store recalls: on the phone the last-known records live in the device document (invariant 873).
+import "./client/last-known-device";
+import { registerKeptSidebar } from "./client/kept-sidebar";
+import { contributeInboxCommands, installSidebarViewChoice, markSidebarViewOffered } from "./client/inbox";
 import { setAppLocaleSource } from "./client/i18n";
 import type { BriefDeps } from "./client/brief";
 import { inboxSidebarView, registerSidebarSection, sidebarViewHost } from "./client/sidebar-view";
@@ -366,7 +370,11 @@ export default function contribute(host: PluginClientContext) {
   // Setup offers "Use Follow-up as your sidebar" only once the view is registered (invariant 289).
   if (views) { markSidebarViewOffered();
     const sidebar = inboxSidebarView(sources, openOverseer, openPanel, dockSide, searchKey);
+    // a-phone-open-draws-the-last-sidebar (invariant 873): the rows this view drew, kept for the next open.
+    removers.push(registerKeptSidebar());
     removers.push(views.addSidebarView({ id: "needs-you", title: textNow()("app.index.followUpNeedsYou"), description: textNow()("app.index.agentsThatNeedYouUntilYouSign"), Component: sidebar }));
+    // Paseo 0.21+: whether it's the sidebar, setup's one click and an agent's use_sidebar_view (invariant 801).
+    removers.push(installSidebarViewChoice(client));
     // Paseo mounts one copy's view; every copy (one per host) offers its rows to its one list (one-list-covers-every-host).
     // Its fleet entry (one-list-covers-every-host): its stores and its own host's actions, so the mounted view's one list
     // acts on this host's rows through this copy.
@@ -377,10 +385,13 @@ export default function contribute(host: PluginClientContext) {
   }
 
   const offPageHide = onPageHide(() => keepLastKnown());
+  // a-phone-open-draws-the-last-sidebar (invariant 873): a phone app is closed from the background, where no client
+  // stop or pagehide runs, so the stores are kept each time the app leaves the foreground (no write on a feed push).
+  const offHidden = onVisibilityChange(() => { if (!appVisible()) keepLastKnown(); });
 
   return async () => {
     // First, while every store still holds its values (invariant 213): the next client draws them on its first frame.
-    keepLastKnown(); offPageHide(); endLastKnown(); endPresence();
+    keepLastKnown(); offPageHide(); offHidden(); endLastKnown(); endPresence();
     setReportFallback(null); setReportError(null); setNewFallback(null);
     stopped = true;
     offActivity(); visibility.dispose(); removeDisplay(); removeCatchUpRow(); offSettle(); store.stop(); inbox.stop();

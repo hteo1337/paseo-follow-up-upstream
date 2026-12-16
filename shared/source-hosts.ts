@@ -10,8 +10,8 @@ import type { ReadTool } from "./brief-sources";
  * model's words. Pure: the parsers, the prompts and the read-only rule.
  */
 
-/** Which host a server came from: mcpproxy (when it is installed, it wins), Claude Code, or Codex. */
-export const SOURCE_HOSTS = ["mcpproxy", "claude", "codex"] as const;
+/** Which host a server came from: the MCP endpoint the developer set (it is tried first), mcpproxy (when it is installed), Claude Code, or Codex. */
+export const SOURCE_HOSTS = ["http", "mcpproxy", "claude", "codex"] as const;
 export type SourceHost = typeof SOURCE_HOSTS[number];
 
 /** A server the agent CLI lists, with the CLI's own health. `connector`: a claude.ai connector (its sign-in is on claude.ai). */

@@ -132,7 +132,7 @@ test("each action item's meta line says the rule that picked it", () => {
 test("Open a workspace is a quiet text button on the meta line; Catch up is the one filled button", () => {
   const view = readFileSync(new URL("../client/daily-message.tsx", import.meta.url), "utf8");
   const row = view.slice(view.indexOf("function ActionRow("), view.indexOf("/** Where a line goes:"));
-  assert.match(row, /kind="ghost" icon="Plus" title=\{busy \? "Opening…" : "Open a workspace"\}/);
+  assert.match(row, /kind="ghost" icon="Plus" title="Open a workspace" loading=\{busy\}/);
   assert.match(row, /kind="ghost" icon="SquareArrowOutUpRight"/, "the workspace already on it too");
   assert.match(row, /<Text style=\{\[t\.meta, \{ flexShrink: 1 \}\]\}>\{a\.who\}<\/Text>\s*\{buttons &&/, "the buttons sit beside the meta line");
   assert.doesNotMatch(row, /hovered|onHoverIn|under &&/, "always shown, one layout");

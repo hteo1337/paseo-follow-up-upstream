@@ -1,6 +1,6 @@
 import { english, type Tr } from "../shared/i18n";
 import { useText } from "./i18n";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { WithFleet } from "./fleet-view";
 import { Animated, Easing, Image, View } from "react-native";
 import { useSettings } from "@getpaseo/plugin/client";
@@ -13,9 +13,10 @@ import { subscribeDisplay } from "./display-store";
 import { sidebarVisibility } from "./sidebar-visibility";
 import { featureOnNow } from "./features";
 import { useHomeCounts, type HomeSources } from "./home-data";
-import { useSidebarViewActive, useSidebarViewOffered } from "./inbox";
+import { selectSidebarView, useSidebarViewActive, useSidebarViewOffered, useSidebarViewSelectable } from "./inbox";
+import { Button } from "./kit";
 import { isLight } from "./theme";
-import { SIDEBAR_SETUP_IMAGE, SIDEBAR_SETUP_PLACE, sidebarSetupShown } from "../shared/sidebar-setup";
+import { SIDEBAR_SETUP_IMAGE, SIDEBAR_SETUP_PLACE, sidebarSetupShown, sidebarSetupWay } from "../shared/sidebar-setup";
 import { useReducedMotion } from "./motion";
 import { FOLLOW_UP_ICON } from "./follow-up-icon";
 import { EndMark, OwnedSidebarRow } from "./sidebar-mark";
@@ -198,21 +199,44 @@ function SidebarPicture({ theme, compact }: { theme: Theme; compact: boolean }) 
 /**
  * What Follow-up adds to Paseo's sidebar, one component for Settings → Chats & display → In the sidebar and setup's In
  * your sidebar page (setup-does-it-in-place, invariant 451): the rows card, where Paseo reorders them, and, on a Paseo
- * with sidebar views while Follow-up isn't the sidebar yet (invariant 289), where to make it the whole sidebar. Paseo
- * gives plugins no way to switch the view, so it names the place and shows it.
+ * with sidebar views while Follow-up isn't the sidebar yet (invariant 289), how to make it the whole sidebar: one click
+ * on Paseo 0.21+ (`client.sidebarView.select`, invariant 801; agents: use_sidebar_view), else the place and its picture.
  */
 export function SidebarSetup({ theme, compact }: { theme: Theme; compact: boolean }) {
   const tr = useText();
   const c = theme.colors;
   const view = sidebarSetupShown({ offered: useSidebarViewOffered(), chosen: useSidebarViewActive() });
+  const way = sidebarSetupWay(useSidebarViewSelectable());
+  const [switching, setSwitching] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // After the click the group goes (Follow-up is the sidebar); a phone's sidebar is a closed drawer, so say it happened.
+  const [done, setDone] = useState(false);
   const meta = { color: c.foregroundMuted, fontSize: 12, lineHeight: 17 } as const;
+  const place = <Text style={{ color: c.foreground }}>{SIDEBAR_SETUP_PLACE}</Text>;
+  const use = async () => {
+    setSwitching(true); setFailed(false);
+    const ok = await selectSidebarView();
+    setSwitching(false); setFailed(!ok); setDone(ok);
+  };
   return <View style={{ gap: 10 }}>
     <SidebarRowsCard theme={theme} compact={compact} />
     <Text style={[meta, { paddingHorizontal: 4 }]}>{tr("app.sidebarRows.paseoOrder")}</Text>
+    {!view && done && <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 8, alignItems: "flex-start", marginTop: 6, paddingHorizontal: 4 }}>
+      <Icon name="CircleCheck" size={15} color={c.statusSuccess} />
+      <Text style={[meta, { flex: 1 }]}><Text style={{ color: c.foreground }}>{tr("app.sidebarRows.followUpIsYourSidebarNow")}</Text> {tr("app.sidebarRows.switchBackAnyTime")}</Text>
+    </View>}
     {view && <View style={{ gap: 8, marginTop: 6, paddingHorizontal: 4 }}>
       <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600" }}>{tr("app.sidebarRows.orMakeFollowUpTheWholeSidebar")}</Text>
-      <Text style={meta}>{tr("app.sidebarRows.needsYouAndYourWorkspacesInPlace")}<Text style={{ color: c.foreground }}>{SIDEBAR_SETUP_PLACE}</Text>.</Text>
-      <SidebarPicture theme={theme} compact={compact} />
+      {way === "button" ? <>
+        <Text style={meta}>{tr("app.sidebarRows.needsYouAndYourWorkspaces")} {tr("app.sidebarRows.switchBackAnyTime")}</Text>
+        <View style={{ alignItems: compact ? "stretch" : "flex-start", marginTop: 2 }}>
+          <Button theme={theme} compact={compact} kind="secondary" icon="PanelLeft" title={tr("app.sidebarRows.useFollowUpsView")} loading={switching} testID="sidebar-setup-use-view" onPress={() => { void use(); }} />
+        </View>
+        {failed && <Text accessibilityLiveRegion="polite" style={meta}>{tr("app.sidebarRows.paseoDidntSwitch")}{place}.</Text>}
+      </> : <>
+        <Text style={meta}>{tr("app.sidebarRows.needsYouAndYourWorkspacesInPlace")}{place}.</Text>
+        <SidebarPicture theme={theme} compact={compact} />
+      </>}
     </View>}
   </View>;
 }

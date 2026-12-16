@@ -3,6 +3,7 @@ import { type Clock, BRIEF_SETTINGS_DEFAULT, QUEUE_STATE_TYPES, SINCE_MODES, WEE
 import { ASK, askCallSchema, askItemSchema } from "./ask";
 import { COMPASS, compassChangeSchema, compassSettingsSchema, emptyCompass, type CompassSettings, type CompassSource, type Place } from "./compass";
 import { sourcesChangeSchema } from "./brief-sources";
+import { mcpEndpointSchema } from "./http-mcp";
 
 /**
  * Settings → Compass (docs/morning-brief.md#settings, docs/compass.md): the brief's own settings (sweep time, since,
@@ -79,13 +80,15 @@ export const morningBriefFileSchema = z.object({
     plans: z.record(z.string(), z.object({ at: z.string(), hash: z.string(), calls: z.array(askCallSchema).max(ASK.calls) })).default({}),
     /** Ask: each source's last ask, a preview or a morning's: its items, the reads it ran, or why it failed. */
     asked: z.record(z.string(), z.object({ at: z.string(), preview: z.boolean(), items: z.array(askItemSchema).max(ASK.items), calls: z.array(askCallSchema).max(ASK.calls), error: z.string().max(300).nullable() })).default({}),
-  }).default({ on: {}, checkedAt: null, reads: {}, plans: {}, asked: {} }),
+    /** The MCP endpoint sources are read from first (shared/http-mcp.ts): a URL, a key file path (never the key) and the key's header. */
+    endpoint: mcpEndpointSchema.nullable().default(null),
+  }).default({ on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }),
   /** Compass (shared/compass.ts): the sources that set the developer's priorities, their reading notes, the glossary. */
   compass: compassSettingsSchema.default(emptyCompass),
 });
 export type MorningBriefFile = z.infer<typeof morningBriefFileSchema>;
 export const emptyMorningBrief = (): MorningBriefFile => ({
-  version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, plans: {}, asked: {} }, compass: emptyCompass(),
+  version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }, compass: emptyCompass(),
 });
 
 /** A claude.ai artifact link without a query string or fragment, so no share key travels. */

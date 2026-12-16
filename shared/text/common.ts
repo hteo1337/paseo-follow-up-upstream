@@ -2,5 +2,8 @@
 import { texts } from "./define";
 
 export default texts(() => ({
-  common: {},
+  common: {
+    retry: ["Retry",
+      "Button. Reads or sends again what just failed (a pull request that couldn't be read, its description)."],
+  },
 }));

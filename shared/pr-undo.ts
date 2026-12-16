@@ -49,6 +49,40 @@ const undoable = (action: BatchKind, key: string) => action !== "approve" || for
  * take back), or null when the action has no Undo or nothing changed. Add reviewers' Undo takes back exactly who each
  * PR was asked, one call per distinct list.
  */
+/**
+ * A page batch's answer, read from follow.pr-inbox's outcomes (a-page-batch-replies-once-queued): null while any of its
+ * PRs still runs, else one result per key, the shape the waiting reply gave. A PR a later batch took over counts as
+ * uncertain: this batch's own outcome is gone, so its Undo offers nothing for it.
+ */
+export const RESTARTED_BEFORE_ANSWER = "Follow-up restarted before GitHub answered";
+export const NO_ANSWER_KEPT = "Follow-up no longer has GitHub's answer";
+/**
+ * `boot`: the worker's boot the batch was queued under and the one this read came from. Same boot, a PR with no outcome
+ * is a read from before the batch (a refresh in flight): wait, never settle on it. Another boot (a restart, a kill, a
+ * write held past the stop's deadline): every PR not settled reads uncertain, RESTARTED_BEFORE_ANSWER. `stale`: waited
+ * so long (past the server's 10-minute keep) that a missing outcome can't come back: uncertain too.
+ */
+/** A batch id's place in its worker's order (`b<seq>-<ms>`, PrInbox.batch); unknown shapes sort first. */
+export function batchSeq(id: string): number { const m = /^b(\d+)-/.exec(id); return m ? Number(m[1]) : -1; }
+export function batchResults(outcomes: Readonly<Record<string, { state: string; result: string; batch?: string; reviewers?: string[] }>>, batch: string, keys: readonly string[], o: { queued?: string; read?: string; stale?: boolean } = {}): BatchResult[] | null {
+  const restarted = !!o.queued && !!o.read && o.queued !== o.read;
+  const out: BatchResult[] = [];
+  for (const key of keys) {
+    const x = outcomes[key];
+    if (restarted && (!x || x.batch !== batch || x.state === "running")) { out.push({ key, state: "uncertain", result: RESTARTED_BEFORE_ANSWER }); continue; }
+    // An outcome from an EARLIER batch (a read that left before this batch's ack) says nothing about this one yet:
+    // the same as no outcome. Only a later batch (higher sequence, same worker) is a takeover.
+    const older = !!x && x.batch !== batch && batchSeq(x.batch ?? "") < batchSeq(batch);
+    if ((!x || older) && o.queued && !o.stale) return null;
+    // Gone after the wait: the page shows it unconfirmed. Taken over by a later batch (""): that batch's row speaks.
+    if (!x || older) { out.push({ key, state: "uncertain", result: o.queued ? NO_ANSWER_KEPT : "" }); continue; }
+    if (x.batch !== batch) { out.push({ key, state: "uncertain", result: "" }); continue; }
+    if (x.state === "running") return null;
+    out.push({ key, state: x.state, result: x.result, ...(x.reviewers?.length ? { reviewers: x.reviewers } : {}) });
+  }
+  return out;
+}
+
 export function undoToast(action: BatchKind, results: readonly BatchResult[]): UndoToast | null {
   const inverse = UNDO_OF[action]; const words = WORDS[action];
   if (!inverse || !words) return null;
@@ -122,4 +156,12 @@ export function undoFlow(action: BatchKind, keys: readonly string[], fx: UndoEff
       if (id === null) fx.push(t.message, undo, false); else fx.update(id, t.message, undo);
     },
   };
+}
+
+/**
+ * The outcomes a queued reply stands for, to put into the page's read at once (a-page-batch-replies-once-queued): each
+ * PR still running carries the batch's id, so a read without them never settles the batch as unconfirmed.
+ */
+export function queuedOutcomes(batch: string, action: string, results: readonly { key: string; state: string }[], at = Date.now()): Record<string, { batch: string; action: string; state: "running"; result: string; at: number }> {
+  return Object.fromEntries(results.filter(r => r.state === "running").map(r => [r.key, { batch, action, state: "running" as const, result: "", at }]));
 }

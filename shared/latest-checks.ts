@@ -55,3 +55,31 @@ export function latestChecks<T extends CheckLike>(checks: readonly T[]): T[] {
   }
   return out.filter((c): c is T => c !== null);
 }
+
+/**
+ * What one check's newest run says, the one rule every reader of a head's checks uses (invariant 855,
+ * `a-cancelled-check-never-failed`): the checks notice and `wait_for_checks` (`parsePr`), rows and chips, the Pull
+ * requests page's rows and facts, and GitLab's `checksOf`.
+ *
+ * - `cancelled`: CANCELLED or STALE (GitHub), `canceled` (GitLab). Never a failure: a newer run cancels an older one
+ *   on the same head (CI's `concurrency`), and a job only the older event ran stays cancelled with no newer run. It
+ *   counts as nothing reported: a required one is still awaited, any other is left out.
+ * - `skipped`: SKIPPED or NEUTRAL; reported, never a failure.
+ * - `running`: not finished (no conclusion yet counts as running).
+ */
+export type CheckVerdict = "running" | "failed" | "passed" | "skipped" | "cancelled";
+const RUNNING_STATES = new Set(["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"]);
+/** Conclusions (GitHub check runs and statuses, upper case) that are a failure. CANCELLED is not one (above). */
+export const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
+const CANCELLED_STATES = new Set(["CANCELLED", "STALE"]);
+const SKIPPED_STATES = new Set(["SKIPPED", "NEUTRAL"]);
+
+export function checkVerdict(c: CheckLike & { status?: string | null; conclusion?: string | null; state?: string | null }): CheckVerdict {
+  const status = c.__typename === "StatusContext" ? null : c.status ?? null;
+  const state = (status && status !== "COMPLETED" ? "PENDING" : c.conclusion ?? c.state ?? null)?.toUpperCase() ?? null;
+  if (!state || RUNNING_STATES.has(state)) return "running";
+  if (FAILED_CONCLUSIONS.has(state)) return "failed";
+  if (CANCELLED_STATES.has(state)) return "cancelled";
+  if (SKIPPED_STATES.has(state)) return "skipped";
+  return "passed";
+}

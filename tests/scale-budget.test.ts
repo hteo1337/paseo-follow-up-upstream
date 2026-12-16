@@ -79,40 +79,57 @@ test("the busy window is judged on growth: last fifth's median over the first fi
   assert.ok(v.over && v.growthMb > BUSY_GROWTH_BUDGET_MB, `a steady climb fails (grew ${v.growthMb} MB)`);
 });
 
-test("memory-returns-after-a-burst: the last gap's floor is judged against the run's own settled baseline", async () => {
-  const { burstBaselineMb, burstReturnVerdict, BURST_RETURN_BUDGET_MB, BURST_RETURN_GROWTH_MB } = await import("../scripts/scale-budget.mjs");
+test("memory-returns-after-a-burst: the settler's floor after the bursts is judged against its floor before them", async () => {
+  const { burstBaselineMb, burstReturnVerdict, burstSettleMb, BURST_RETURN_BUDGET_MB, BURST_RETURN_GROWTH_MB } = await import("../scripts/scale-budget.mjs");
   // Harness 2026-11-16, live-sized, 3-minute bursts: 2.1.0-beta.2's gaps 320-369 MB over a ~190 MB settled floor.
   const kept = [Array.from({ length: 36 }, (_, i) => 325 + (i % 5)), Array.from({ length: 36 }, (_, i) => 329 + (i % 4))];
   const returned = [Array.from({ length: 36 }, (_, i) => (i < 12 ? 316 : 197) + (i % 3)), Array.from({ length: 36 }, (_, i) => (i < 12 ? 318 : 199) + (i % 3))];
-  const v = burstReturnVerdict(kept, { baselineMb: 190 });
-  assert.ok(v.over && v.returnMb! > BURST_RETURN_GROWTH_MB, `memory held after the bursts fails (${v.floorMb} MB over a 190 MB baseline)`);
-  assert.equal(burstReturnVerdict(returned, { baselineMb: 190 }).over, false, "a gap that settles a minute in passes on its floor");
-  assert.equal(burstReturnVerdict([], { baselineMb: 190 }).over, false, "no cycles, no verdict");
-  // A constant level the worker holds from its start (--retain-mb) moves the baseline and the gap alike: not a leak.
-  assert.equal(burstReturnVerdict(returned.map(g => g.map(x => x + 40)), { baselineMb: 230 }).over, false);
-  // A leak (--leak-mb-per-min 8, ~12 minutes from the baseline's settle to the last gap's floor) fails.
-  assert.equal(burstReturnVerdict(returned.map(g => g.map(x => x + 96)), { baselineMb: 190 }).over, true);
+  // The settler not running in the quiet gap (the bug): no settle after the last burst fails, whatever the samples say.
+  const bug = burstReturnVerdict(kept, { baselineMb: 190, settleMb: null });
+  assert.ok(bug.over && bug.noSettle, "no settle in the last gap fails");
+  assert.equal(burstReturnVerdict(returned, { baselineMb: 190, settleMb: 199 }).over, false, "a settle back near the baseline passes");
+  // Memory a burst keeps: the settle can't return it, so its floor sits over the baseline by what was kept.
+  assert.equal(burstReturnVerdict(returned, { baselineMb: 190, settleMb: 190 + BURST_RETURN_GROWTH_MB + 1 }).over, true, "kept just over the budget fails");
+  assert.equal(burstReturnVerdict(returned, { baselineMb: 190, settleMb: 190 + BURST_RETURN_GROWTH_MB }).over, false, "at the budget passes");
+  // --retain-mb: a constant the worker holds from its start moves both settles alike, so it isn't growth.
+  assert.equal(burstReturnVerdict(returned.map(g => g.map(x => x + 40)), { baselineMb: 230, settleMb: 241 }).over, false);
+  // --leak-mb-per-min 3: CI's baseline settle lands 0.5-7 minutes before the first burst, the last gap's ~1 minute into
+  // it (8 minutes after the first burst), so at least 8.5 minutes of leak on top of the median run's 13 MB.
+  const leak = (perMin: number) => burstReturnVerdict(returned, { baselineMb: 200, settleMb: 200 + 13 + perMin * 8.5 });
+  assert.equal(leak(3).over, true, "a 3 MB/min leak fails"); assert.equal(leak(8).over, true);
+  // The floor and the gap medians are still reported.
+  const v = burstReturnVerdict(returned, { baselineMb: 190, settleMb: 199 });
+  assert.deepEqual([v.floorMb, v.gapMediansMb.length, v.returnMb], [200, 2, 9]);
+  assert.equal(burstReturnVerdict([], { baselineMb: 190, settleMb: null }).over, false, "no cycles, no verdict");
   // No settle before the bursts: the floor against the old absolute level.
   assert.equal(burstReturnVerdict(kept).over, true); assert.equal(burstReturnVerdict(returned).over, false);
   assert.equal(burstReturnVerdict(returned, BURST_RETURN_BUDGET_MB).over, false, "the old numeric argument still reads as the absolute budget");
   assert.equal(burstBaselineMb([{ s: -321, after: 188 }, { s: -40, after: 192 }, { s: 174, after: 203 }]), 192, "the last settle before the first burst");
   assert.equal(burstBaselineMb([{ s: 174, after: 203 }]), null);
+  assert.equal(burstSettleMb([{ s: -40, after: 192 }, { s: 174, after: 203 }, { s: 480, after: 226 }, { s: 600, after: 231 }], 420), 226, "the lowest settle from the last gap on");
+  assert.equal(burstSettleMb([{ s: -40, after: 192 }, { s: 174, after: 203 }], 420), null);
 });
 
-// burst-return-is-judged-against-the-run. 2026-11-27: the absolute 260 MB gate failed #360, a client-only PR, at 270 MB
-// while the same server code read 219-271 across CI runs. Every scale-live run of 2026-11-23 to 27 (74, every runner
-// CPU; tests/fixtures/ci-burst-return.txt: the pre-burst settled baseline, then the last gap's 5 s samples) passes the
-// gate, with room, and the same runs shifted by the 2.1.0-beta.2 bug's retention fail.
-test("burst-return-is-judged-against-the-run: every recorded CI run passes, and the same runs fail with memory kept", async () => {
-  const { burstReturnVerdict, BURST_RETURN_GROWTH_MB } = await import("../scripts/scale-budget.mjs");
-  const runs = (await readFile("tests/fixtures/ci-burst-return.txt", "utf8")).split("\n").filter(Boolean).map(l => { const [base, gap] = l.split(" "); return { baselineMb: Number(base), gap: gap!.split(",").map(Number) }; });
-  assert.ok(runs.length >= 70, `${runs.length} recorded runs`);
-  const verdicts = runs.map(r => burstReturnVerdict([r.gap], { baselineMb: r.baselineMb }));
-  const worst = Math.max(...verdicts.map(v => v.returnMb!));
-  assert.deepEqual(verdicts.filter(v => v.over).map(v => `${v.floorMb}/${v.baselineMb}`), [], "no recorded run fails");
-  assert.ok(BURST_RETURN_GROWTH_MB - worst >= 15, `the worst run (+${worst} MB) is at least 15 MB inside the budget`);
-  // The bug's retention (gaps held 130+ MB over the settled floor) fails every one of them.
-  assert.ok(runs.every(r => burstReturnVerdict([r.gap.map(x => Math.max(x, r.baselineMb + 130))], { baselineMb: r.baselineMb }).over));
+// burst-return-is-settle-to-settle. 2026-12-15: the gap's lower quartile against the baseline settle read 31-79 MB on
+// main (45 runs, 11-28 to 12-15) and failed #827 (docs and scripts only) at 81 against 75: after the gap's settle the
+// worker regrows 60-90 MB in ~2 minutes of quiet periodic work, so the quartile moved with the settle's timing. Settle to
+// settle, the same runs read 2-22 MB (tests/fixtures/ci-burst-settle.txt, 43 main runs); the budget is derived from them.
+test("burst-return-is-settle-to-settle: the budget is derived from main's recorded runs, every one passes, and memory kept fails", async () => {
+  const { burstReturnVerdict, BURST_RETURN_GROWTH_MB, BURST_SETTLE_SDS, CI_BURST_SETTLE_P50_MB, CI_BURST_SETTLE_SD_MB, MIN_READINGS } = await import("../scripts/scale-budget.mjs");
+  const runs = (await readFile("tests/fixtures/ci-burst-settle.txt", "utf8")).split("\n").filter(l => l && !l.startsWith("#")).map(l => { const [, , base, settle] = l.split(" "); return { baselineMb: Number(base), settleMb: Number(settle) }; });
+  assert.ok(runs.length >= MIN_READINGS, `${runs.length} recorded runs`);
+  const growth = runs.map(r => r.settleMb - r.baselineMb).sort((a, b) => a - b);
+  const p50 = growth.length % 2 ? growth[growth.length >> 1]! : (growth[growth.length / 2 - 1]! + growth[growth.length / 2]!) / 2;
+  const mean = growth.reduce((a, b) => a + b, 0) / growth.length;
+  const sd = Math.sqrt(growth.reduce((a, b) => a + (b - mean) ** 2, 0) / (growth.length - 1));
+  assert.equal(CI_BURST_SETTLE_P50_MB, p50, "the median is the fixture's"); assert.ok(Math.abs(CI_BURST_SETTLE_SD_MB - sd) < 0.01, `the SD is the fixture's (${sd.toFixed(2)})`);
+  assert.equal(BURST_RETURN_GROWTH_MB, Math.ceil(p50 + BURST_SETTLE_SDS * sd));
+  assert.ok(BURST_RETURN_GROWTH_MB < 75, "tighter than the quartile gate's 75");
+  const gap = [Array.from({ length: 36 }, (_, i) => 240 + (i % 9))];
+  assert.deepEqual(runs.filter(r => burstReturnVerdict(gap, r).over), [], "no recorded run fails");
+  assert.ok(BURST_RETURN_GROWTH_MB - growth.at(-1)! >= 8, `the worst run (+${growth.at(-1)} MB) is at least 8 MB inside the budget`);
+  // The bug's retention (130+ MB over the settled floor) fails every one of them, and so does a third of it.
+  assert.ok(runs.every(r => burstReturnVerdict(gap, { baselineMb: r.baselineMb, settleMb: r.baselineMb + 45 }).over));
 });
 
 /**
@@ -388,8 +405,8 @@ test("plain test:scale drains after its send phase too: nothing running, no time
   assert.equal(script, DIRTY_REFRESH_MS, "the script's copy of the directory's dirty re-read wait");
   // 2026-11-16 (#211, local): a 7th send late in the send phase; its turn, turn-end reads and the directory re-read after
   // them landed in the idle window: 5.3 requests a minute against 2. Only --busy drained before the idle window.
-  assert.deepEqual(drainPlan({ busyMs: 180_000 }), { quietMs: DRAIN_QUIET_MS, awaitRelist: true }, "the busy window keeps its drain");
-  assert.deepEqual(drainPlan({ busyMs: 0 }), { quietMs: SEND_DRAIN_QUIET_MS, awaitRelist: false }, "the send phase drains too");
+  assert.deepEqual(drainPlan({ busyMs: 180_000 }), { quietMs: DRAIN_QUIET_MS, awaitRelist: true, awaitClean: true }, "the busy window keeps its drain");
+  assert.deepEqual(drainPlan({ busyMs: 0 }), { quietMs: SEND_DRAIN_QUIET_MS, awaitRelist: false, awaitClean: true }, "the send phase drains too");
   // Without the busy window's known re-read, quiet must outlast one: a dirty directory re-reads within DIRTY_REFRESH_MS
   // of its last read, on the next tick.
   assert.ok(SEND_DRAIN_QUIET_MS >= DIRTY_REFRESH_MS + ENGINE_TICK_MS, "quiet outlasts a due re-read");

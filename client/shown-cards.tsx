@@ -3,7 +3,7 @@ import { RichText } from "./rich-text";
 import { Platform, View } from "react-native";
 import { usePaseo, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Text } from "./text";
-import { Skeleton } from "./motion";
+import { Skeleton, skeletonColor } from "./motion";
 import { Button, IconButton, text, useNow, type Theme } from "./kit";
 import { readable, withAlpha } from "./theme";
 import { FoldButton, PANEL_FOLDS, useFold } from "./fold";
@@ -137,7 +137,7 @@ function CardLoading({ title, theme, compact }: { title: string; theme: Theme; c
   const c = theme.colors;
   return <View accessibilityLabel={`Loading ${title}`} style={{ marginHorizontal: compact ? 16 : 12, marginTop: 12, borderRadius: 8, borderWidth: 1, borderColor: c.border, padding: 12, gap: 8 }}>
     <Text numberOfLines={2} style={text(c, compact).label}>{title}</Text>
-    <Skeleton width="60%" height={9} color={c.surface2} />
+    <Skeleton width="60%" height={9} color={skeletonColor(c)} />
   </View>;
 }
 

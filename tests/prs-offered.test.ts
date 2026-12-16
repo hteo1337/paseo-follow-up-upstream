@@ -36,7 +36,7 @@ test("the Pull requests page is offered only once the host is found to have some
 test("a direct route on a host with nothing to list draws a plain empty state that names no other forge", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(new URL("../client/prs.tsx", import.meta.url), "utf8");
-  assert.match(src, /if \(v && !pageOffered\(v\)\) return .*<NothingToList /);
+  assert.match(src, /if \((?:!openOnly && )?v && !pageOffered\(v\)\) return .*<NothingToList /);
   const body = src.slice(src.indexOf("function NothingToList"), src.indexOf("function OffPage"));
   assert.doesNotMatch(body, /GitLab|merge request/i);
 });

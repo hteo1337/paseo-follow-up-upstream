@@ -212,7 +212,9 @@ test("checks: a pipeline on another commit is nothing reported yet; a fresh pipe
   const running = checksOf({ sha: "h", head_pipeline: { id: 3, sha: "h", status: "running" } }, [{ name: "unit", status: "running" }, { name: "lint", status: "running", allow_failure: true }]);
   assert.equal(running.checksPending, true); assert.equal(running.checksRunning, true);
   assert.deepEqual(checksOf({ sha: "h", head_pipeline: null }, []), { failedChecks: [], otherFailedChecks: [], checksPending: false, checksRunning: false, checksSeen: 0 });
-  assert.deepEqual(checksOf({ sha: "h", head_pipeline: { id: 4, sha: "h", status: "canceled" } }, [{ name: "unit", status: "canceled" }]).failedChecks, ["unit"]);
+  // Invariant 855: a canceled job is never a failure; a required one is its own state, cancelled.
+  const canceled = checksOf({ sha: "h", head_pipeline: { id: 4, sha: "h", status: "canceled" } }, [{ name: "unit", status: "canceled" }]);
+  assert.deepEqual(canceled.failedChecks, []); assert.deepEqual(canceled.cancelledChecks, ["unit"]); assert.equal(canceled.checksPending, false);
 });
 
 test("approvals, merge status and discussions in GitHub's words", () => {

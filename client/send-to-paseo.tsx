@@ -6,7 +6,7 @@ import { sendToPaseoRpc, setUpSendToPaseoRpc } from "../shared/contracts";
 import { PAIRING_STEPS, SEND_TO_PASEO_COMMAND, SEND_TO_PASEO_EXTENSION_URL, SEND_TO_PASEO_IMAGE, SEND_TO_PASEO_PITCH, SEND_TO_PASEO_REPO_URL, sendToPaseoLine, sendToPaseoNext, sendToPaseoSteps, type SendToPaseoView, type StepMark } from "../shared/send-to-paseo";
 import { Button, IconButton, errorText, text, type Theme } from "./kit";
 import { openLink } from "./open-link";
-import { Spinner } from "./motion";
+import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { Text } from "./text";
 import { isLight, raised, type Colors } from "./theme";
 
@@ -37,12 +37,13 @@ const mono = Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Me
 /** The status line: a dot, or a spinner while something is under way, and the words. */
 export function SendToPaseoStatus({ theme, view, busy }: { theme: Theme; view: SendToPaseoView | undefined; busy?: boolean }) {
   const c = theme.colors; const t = text(c);
-  const line = view ? sendToPaseoLine(view) : { tone: "muted" as const, text: "Checking…" };
+  const line = view ? sendToPaseoLine(view) : null;
   const spinning = busy || !view || view.state === "installing" || view.state === "checking";
-  const color = line.tone === "success" ? c.statusSuccess : line.tone === "warning" ? c.statusWarning : c.foregroundMuted;
+  const color = line?.tone === "success" ? c.statusSuccess : line?.tone === "warning" ? c.statusWarning : c.foregroundMuted;
   return <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-    {spinning ? <Spinner color={c.foregroundMuted} size={14} /> : <Icon name={line.tone === "success" ? "CircleCheck" : line.tone === "warning" ? "CircleAlert" : "CircleDashed"} size={14} color={color} />}
-    <Text style={[t.meta, { flex: 1, color: line.tone === "success" ? c.foreground : t.meta.color }]}>{line.text}</Text>
+    {spinning ? <Spinner color={c.foregroundMuted} size={14} /> : <Icon name={line?.tone === "success" ? "CircleCheck" : line?.tone === "warning" ? "CircleAlert" : "CircleDashed"} size={14} color={color} />}
+    {/* Not read yet: the line's shape beside the spinner, never "Checking…" (invariant 819). */}
+    {line ? <Text style={[t.meta, { flex: 1, color: line.tone === "success" ? c.foreground : t.meta.color }]}>{line.text}</Text> : <View style={{ flex: 1 }}><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={["40%"]} label="Checking what is installed" /></View>}
   </View>;
 }
 

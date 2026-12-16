@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { SettingsSkeleton } from "./settings-skeleton";
+import { AfterDelay, SkeletonRows, Spinner, skeletonColor } from "./motion";
 import { useRoutedRpc } from "./fleet";
 import { openLinkQuietly } from "./open-link";
-import { ActivityIndicator, Platform, View } from "react-native";
+import { Platform, View } from "react-native";
 import { Icon, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
@@ -86,7 +88,7 @@ export function CompassSection({ theme, compact, after }: { theme: Theme; compac
   const data = query.data;
   const full = !!data && data.settings.sources.length >= COMPASS.sources;
   return <SettingsSection title="What sets your priorities" info="Everything AI priority, Needs you and the brief read, in one list. The people you add are read each workday morning, and during the day while Follow-up is open: Follow-up keeps a note of each priority with their words, and AI priority ranks your work by it. Only the people you pick are read, only through read-only tools, and a fast model with no tools reads them. Nothing is ever posted. Agents can set it up too.">
-    {query.isPending && <ActivityIndicator accessibilityLabel="Loading your sources" color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />}
+    {query.isPending && <SettingsSkeleton rows={2} c={c} label="Loading your sources" />}
     {query.error && <Text style={[t.meta, { color: c.statusWarning }]}>{`Couldn't load your sources: ${errorText(query.error)}`}</Text>}
     {data?.blocked && <Line icon="TriangleAlert" tone={c.statusWarning} text={data.blocked} theme={theme} compact={compact} />}
     {data && <View style={{ ...raised(c), borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
@@ -149,7 +151,7 @@ export function CompassWhen({ theme, compact, part }: { theme: Theme; compact: b
 
 /** "Read 09:02 · 3 notes live · 1 not matched to a workspace", or why the last read failed. */
 function statusLine(v: View_): string {
-  if (v.running) return "Reading…";
+  // While it reads, Read now spins (invariant 819) and this keeps the last read, never "Reading…".
   // One source already shows its count on its row; the total is news only with several.
   const parts = [v.lastRead ? `Read ${clock(v.lastRead.at)}` : "Not read yet", ...(v.settings.sources.length > 1 ? [`${v.notes.length} note${v.notes.length === 1 ? "" : "s"} live`] : [])];
   if (v.unplaced) parts.push(`${v.unplaced} not matched to a workspace`);
@@ -402,7 +404,7 @@ function FindPicker({ kind, onPick, onCancel, theme, compact }: { kind: FindKind
   // Its own scope: Enter checks a file here, and never reaches the editor's scope around it (which would swallow it).
   return <SubmitScope enabled={file && q.trim().length >= 2} onSubmit={() => setDebounced(q.trim())} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface0, overflow: "hidden" }}>
     <View style={{ flexDirection: "row", gap: 8, padding: 8, alignItems: "center" }}>
-      {auto ? <Text style={[t.meta, { flex: 1 }]}>{results.isFetching ? "Looking…" : "The calendars your calendar tool lists"}</Text>
+      {auto ? <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>{results.isFetching && <Spinner size={12} color={c.foregroundMuted} />}<Text style={[t.meta, { flex: 1 }]}>{"The calendars your calendar tool lists"}</Text></View>
         : <Field autoFocus accessibilityLabel={copy.label} value={q} onChangeText={setQ} placeholder={copy.placeholder}
           placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false}
           style={{ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface1, ...(file && q ? { fontFamily: "ui-monospace, Menlo, monospace" } : {}) }} />}
@@ -410,7 +412,7 @@ function FindPicker({ kind, onPick, onCancel, theme, compact }: { kind: FindKind
       <Button title="Cancel" kind="ghost" theme={theme} compact={compact} onPress={onCancel} />
     </View>
     {file && !debounced && <Text style={[t.meta, { paddingHorizontal: 12, paddingBottom: 8 }]}>A Markdown or text file, up to 64 KB. Follow-up reads it only when it changes, and its path never leaves this machine.</Text>}
-    {!file && !auto && results.isFetching && <Text style={[t.meta, { paddingHorizontal: 12, paddingBottom: 8 }]}>Searching…</Text>}
+    {!file && !auto && results.isFetching && <AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 44 : 34} inset={12} color={skeletonColor(c)} label="Searching" /></AfterDelay>}
     {results.data?.error && <Text style={[t.meta, { paddingHorizontal: 12, paddingBottom: 8, color: c.statusWarning }]}>{results.data.error}</Text>}
     {(results.data?.results ?? []).map(r => <Pressable key={r.id} accessibilityRole="button" onPress={() => onPick(r)}
       style={state => ({ minHeight: compact ? 44 : 34, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center", borderTopWidth: 1, borderTopColor: c.border, backgroundColor: state.pressed || (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>

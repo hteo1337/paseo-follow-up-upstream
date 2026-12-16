@@ -1,5 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityLink } from "./activity-link";
+import { DraftMark } from "./draft-mark";
+import { statusTip } from "../shared/pr-status-tip";
+import { useText } from "./i18n";
+import { isOpenDraft, prGlyph } from "../shared/pr-glyph";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
@@ -20,7 +24,6 @@ import { useOpenLink } from "./open-link";
 import { PagedRows } from "./paged-list";
 import { useHoverWithin } from "./hover-within";
 import { useMoveGuard, useSteadySections } from "./steady-rows";
-import { useText } from "./i18n";
 import type { Placed } from "../shared/steady-rows";
 import { PAGE } from "../shared/paged";
 import { changeNoun, forgeOf, parsePrKey, refOf, prRef, prUrl } from "../shared/forge";
@@ -35,7 +38,7 @@ import { Modal } from "@getpaseo/plugin/client/ui";
 import { DialogFrame } from "./dialog-frame";
 import { dismissToast, pushToast, runAction, updateToast } from "./toast-store";
 import { ToastHost } from "./toasts";
-import { UNDO_MS, UNDO_WAIT_MS, undoFlow } from "../shared/pr-undo";
+import { UNDO_MS, UNDO_WAIT_MS, batchResults, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
 import { openNew } from "./new";
 import { reviewerSettingsKey } from "./reviewers";
 import { setReviewerConfig } from "../shared/reviewers";
@@ -51,11 +54,13 @@ import { browserTarget, fallbackShown, FALLBACK_MS, PR_FROM_LINK, prLinkOf, type
 import { canGoBack, goBack } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { ReviewButton, useQuoting } from "./pr-review";
+import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
+import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";
 import { startEvent, type ReviewEvent } from "../shared/pr-review";
 /** Kept here too for tests that import it from the page (tests/pr-copy-line.test.ts). */
 export { CodeText } from "./pr-detail";
 import {
-  ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, outcomeButton, outcomeWord, pageColumns, pageOffered, prKey, PREVIEW, railItems, railPill, refusedLine,
+  ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, outcomeButton, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
@@ -88,13 +93,17 @@ const COLUMN_W = 200;
 const POLL_MS = 60_000;
 /** How soon the page reads again while the worker's search runs. */
 const READING_MS = 1_500;
+/** How soon the page reads again: shortly while a search or a queued batch runs (a-page-batch-replies-once-queued). */
+export const prsRefetchMs = (v: PrInboxView | undefined) => v?.reading || Object.values(v?.outcomes ?? {}).some(o => o.state === "running") ? READING_MS : POLL_MS;
 
 const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
 /** The page's outcome words take the actions a row shows; Undo's two (draft, auto_merge_off) read as their opposite's. */
+/** How long a queued batch waits for an outcome that is missing from a same-boot read: past the server's 10-minute keep. */
+const QUEUED_KEEP_MS = 11 * 60_000;
 const OUTCOME_ACTION: Record<string, Action | undefined> = { approve: "approve", merge: "merge", add_reviewers: "add_reviewers", auto_merge: "auto_merge", ready: "ready", send_fix: "send_fix", rerun_checks: "rerun_checks" };
-function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outcome | null {
+export function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outcome | null {
   const action = OUTCOME_ACTION[o.action];
   if (!action) return null;
   if (o.state === "running") return { action, phase: "running" };
@@ -106,7 +115,7 @@ function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outcome | n
 function useInboxRead(on: boolean) {
   const read = useRpc(prInboxRpc);
   // The worker never waits on GitHub: while its search runs (`reading`) the page reads again shortly.
-  return useQuery({ queryKey: PRS_KEY, queryFn: () => read({}), enabled: on, refetchInterval: q => q.state.data?.reading ? READING_MS : POLL_MS, refetchIntervalInBackground: false, staleTime: 30_000, placeholderData: prev => prev });
+  return useQuery({ queryKey: PRS_KEY, queryFn: () => read({}), enabled: on, refetchInterval: q => prsRefetchMs(q.state.data), refetchIntervalInBackground: false, staleTime: 30_000, placeholderData: prev => prev });
 }
 
 export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme; compact: boolean; params: PrsParams; deps: PrsDeps;
@@ -190,6 +199,17 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
   /** Runs one action on some PRs through follow.pr-batch: the rows read "Approving…" at once, then the server's outcome. */
   /** The logins Pick reviewers… last asked per PR, so Retry asks the same people (never the saved list in their place). */
   const pickedLogins = useRef<Record<string, string[]>>({});
+  /** Batches queued on the worker, settled from the outcomes each read brings (a-page-batch-replies-once-queued). */
+  // Each knows the worker's boot it was queued under: a read from the same boot that lacks it is older than the batch
+  // (wait), one from another boot means the worker restarted (unconfirmed). Past the server's keep, unconfirmed too.
+  const queued = useRef(new Map<string, { keys: string[]; boot?: string; at: number; done: (results: BatchResult[]) => void }>());
+  useEffect(() => {
+    if (!v) return;
+    for (const [id, q] of queued.current) {
+      const r = batchResults(v.outcomes, id, q.keys, { queued: q.boot, read: v.boot, stale: Date.now() - q.at > QUEUED_KEEP_MS });
+      if (r) { queued.current.delete(id); q.done(r); }
+    }
+  }, [v]);
   const act = (action: BatchKind, keys: string[], reviewers?: string[], undoing = false) => {
     if (action === "add_reviewers") for (const k of keys) { if (reviewers?.length) pickedLogins.current[k] = reviewers; else delete pickedLogins.current[k]; }
     const shown = OUTCOME_ACTION[action];
@@ -204,8 +224,25 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
       dismiss: dismissToast,
       run: (a, k, who) => act(a, k, who, true),
     });
-    batch({ action, keys, ...(reviewers?.length ? { reviewers } : {}) }).then(async r => {
+    batch({ action, keys, ...(reviewers?.length ? { reviewers } : {}), ack: true }).then(async r => {
       if (r.refused.length) toast.show(r.refused.length === 1 ? r.refused[0]!.why : `${r.refused.length} weren't changed: ${r.refused[0]!.why}`, { variant: "warning" });
+      // Queued: the reply came before GitHub's answers. The rows keep "running" until the outcomes settle the batch.
+      if (r.batch && r.results.some(x => x.state === "running")) {
+        queued.current.set(r.batch, { keys: r.results.map(x => x.key), boot: r.boot, at: Date.now(), done: results => {
+          undo?.settle(results);
+          clear();
+          // Unconfirmed stays on its row (warning, Check), never cleared to nothing: the worker's own outcome is gone (a
+          // restart, or past its keep). A PR a later batch took over (no reason) shows that batch's own outcome.
+          const unsure = results.filter(x => x.state === "uncertain" && x.result);
+          if (unsure.length) setPending(p => ({ ...p, ...Object.fromEntries(unsure.flatMap(x => { const o = toOutcome(x.key, { action, state: "uncertain", result: x.result, at: Date.now() }); return o ? [[x.key, o]] : []; })) }));
+        } });
+        // The reply's "running" goes into the page's read at once: a read started before the batch, or a local edit
+        // of the read (markSeen, sections), would otherwise lack it and settle the batch as unconfirmed.
+        await cache.cancelQueries({ queryKey: PRS_KEY });
+        cache.setQueryData<PrInboxView>(PRS_KEY, old => old && { ...old, outcomes: { ...old.outcomes, ...queuedOutcomes(r.batch!, action, r.results) } });
+        await cache.invalidateQueries({ queryKey: PRS_KEY });
+        return;
+      }
       undo?.settle(r.results);
       // The server's outcome (follow.pr-inbox `outcomes`) takes over from the local "running" once it's read.
       await cache.invalidateQueries({ queryKey: PRS_KEY });
@@ -368,7 +405,7 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
   useEffect(() => { if (compact && params.item) markSeen(params.item); }, [compact, params.item, v === undefined]);
 
   const toasts = <ToastHost theme={theme} compact={compact} />;
-  const header = <PageHeader ctx={ctx} view={view} meta={metaLine(v, now, inbox.noun)} warn={!!v?.error || !!v?.waitUntil} repo={repo} onRepo={setRepo} deps={deps} statsRepos={statsRepos}
+  const header = <PageHeader ctx={ctx} view={view} meta={metaLine(v, now)} warn={!!v?.error || !!v?.waitUntil} repo={repo} onRepo={setRepo} deps={deps} statsRepos={statsRepos}
     selecting={selecting} onSelecting={() => { setSelecting(s => !s); clearSelection(); }} refreshing={refreshing || !!v?.reading} onRefresh={refresh} onSearch={openSearch} onKeys={listOn && Platform.OS === "web" ? () => setKeysOpen(o => !o) : undefined} />;
   if (view === "stats") {
     const body = <View style={{ flex: 1 }}>{stats?.({ repo, onRepo: setRepo, onChoices: setStatsRepos })}</View>;
@@ -381,29 +418,41 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
       </View> : <>{header}{body}</>}
     </View>;
   }
-  // A PR opened from a link that the list doesn't show (or hasn't read yet): its pane at once, full width, from what is
-  // known, then the pane itself once its read is in (invariant 462). One the list holds opens in the list's own pane.
-  const linked = on && view === "list" && params.from === PR_FROM_LINK && params.item && open === params.item && !inbox.rows.has(params.item) ? prLinkOf(prUrl(parsePrKey(params.item)?.repo ?? "", parsePrKey(params.item)?.number ?? 0)) : null;
-  if (linked) return <View style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
-    <LinkedPane ctx={ctx} target={linked} via={params.via} logins={v?.logins ?? []} width={width || 720} phone={compact} onSwitch={k => { markSeen(k); setOpen(k); }} />
-    {rowMenu}
-    {toasts}
-  </View>;
+  // Invariant 807 (`prs-open-pr-first`): an open PR never waits on the list. One the list holds opens in the list's own
+  // pane; any other (a link's, a deep link's, one the list hasn't read yet) reads itself (LinkedPane) and draws beside
+  // the list, which fills in when its read lands (invariant 462's pane, now in the split on desktop).
+  // A first read that failed with nothing ever read is an error with Retry, never "nothing needs you" (no read, no claim).
+  // The header's line already says GitHub's words (and links GitHub use), so the block doesn't repeat them.
+  const failedEmpty = readFailedEmpty(v);
+  const listLoading = !v || (v.at === null && v.reading) || failedEmpty;
+  const listError = (query.error && !v) || failedEmpty ? <View style={{ padding: compact ? 16 : 20, gap: 12, alignItems: "flex-start" }}>
+    <Text style={[text(c, compact).body, { color: c.statusDanger }]}>{`Couldn't read your ${inbox.noun.many}${failedEmpty ? "." : `: ${errorText(query.error)}`}`}</Text>
+    <Button theme={theme} compact={compact} kind="secondary" icon="RotateCw" title={tr("common.retry")} onPress={refresh} loading={refreshing || !!v?.reading} />
+  </View> : null;
+  const targetOf = (key: string) => { const k = parsePrKey(key); return k ? prLinkOf(prUrl(k.repo, k.number)) : null; };
   if (!on) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}<OffPage theme={theme} compact={compact} noun={inbox.noun} onSettings={deps.openSettings} /></View>;
-  if (v && !pageOffered(v)) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}<NothingToList theme={theme} compact={compact} noun={inbox.noun} /></View>;
-  if (!v || (v.at === null && v.reading)) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}
-    {query.error && !v ? <Text style={[text(c, compact).body, { color: c.statusDanger, padding: 20 }]}>{`Couldn't read your ${inbox.noun.many}: ${errorText(query.error)}`}</Text>
-      : <Text style={[text(c, compact).meta, { padding: 20 }]}>{`Reading your ${inbox.noun.many} from ${inbox.noun.site}…`}</Text>}
-  </View>;
 
   if (compact && params.item) {
     const row = inbox.rows.get(params.item);
+    const target = row ? null : targetOf(params.item);
     return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
-      {row ? <PrPane ctx={ctx} row={row} width={390} phone onSwitch={k => deps.openPr?.(k)} /> : <Text style={[text(c, true).body, { padding: 16 }]}>{`This ${inbox.noun.short} isn't in your list any more.`}</Text>}
+      {row ? <PrPane ctx={ctx} row={row} width={390} phone onSwitch={k => deps.openPr?.(k)} />
+        : target ? <LinkedPane ctx={ctx} target={target} via={params.via} logins={v?.logins ?? []} width={390} phone onSwitch={k => deps.openPr?.(k)} />
+        : <Text style={[text(c, true).body, { padding: 16 }]}>{`This ${inbox.noun.short} isn't in your list any more.`}</Text>}
       {rowMenu}
       {toasts}
     </View>;
   }
+  const loadingLabel = `Reading your ${inbox.noun.many} from ${inbox.noun.site}`;
+  if (compact && listLoading) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}{listError ?? <PhoneListSkeleton theme={theme} label={loadingLabel} />}</View>;
+
+  const openTarget = !compact && open && !inbox.rows.has(open) ? targetOf(open) : null;
+  const openOnly = (open && !compact && (inbox.rows.has(open) || openTarget)) || null;
+  if (!openOnly && v && !pageOffered(v)) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}<NothingToList theme={theme} compact={compact} noun={inbox.noun} /></View>;
+  if (!openOnly && listLoading) return <View style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+    {listError ? <>{header}{listError}</> : <ListSkeleton theme={theme} header={header} column wide={width - COLUMN_W - 2 * LIST_PAD >= WIDE_LIST} label={loadingLabel} />}
+    {toasts}
+  </View>;
 
   const empty = inbox.rows.size === 0;
   const typed = search.trim();
@@ -434,12 +483,21 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
     {toasts}
   </View>;
 
-  const list = (narrowCounts: boolean) => <ListColumn ctx={ctx} header={header} bar={bar} empty={empty} counts={narrowCounts} sections={shownSections} focusLine={focusLine}
-    add={narrowCounts && !focus && !typed} search={searchLine} noMatch={noMatch} hold={{ props: { ...steady.props, ...moves.props }, waiting: steady.waiting, apply: steady.apply }} />;
+  const paneW = Math.round(width * prPaneFraction(width));
+  const list = (narrowCounts: boolean) => listLoading
+    ? listError ? <View style={{ flex: 1 }}>{header}{listError}</View> : <ListSkeleton theme={theme} header={header} column={false} wide={width - paneW - 2 * LIST_PAD >= WIDE_LIST} label={loadingLabel} />
+    : v && !pageOffered(v) ? <View style={{ flex: 1 }}>{header}<NothingToList theme={theme} compact={compact} noun={inbox.noun} /></View>
+    : <ListColumn ctx={ctx} header={header} bar={bar} empty={empty} counts={narrowCounts} sections={shownSections} focusLine={focusLine}
+      add={narrowCounts && !focus && !typed} search={searchLine} noMatch={noMatch} hold={{ props: { ...steady.props, ...moves.props }, waiting: steady.waiting, apply: steady.apply }} />;
+  const fromLink = (key: string) => params.from === PR_FROM_LINK && params.item === key;
+  const side = paneRow
+    ? <PrPane ctx={ctx} row={paneRow} width={paneW} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)}
+      back={fromLink(paneRow.key) && canGoBack()} forge={fromLink(paneRow.key) ? browserTarget(paneRow.pr, params.via === "graphite" ? "graphite" : params.via === "github" ? "github" : null) : undefined} />
+    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} via={fromLink(openTarget.key) ? params.via : undefined} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)} />
+    : null;
   return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
-    {paneRow
-      ? <ResizableSplit theme={theme} main={list(true)} side={<PrPane ctx={ctx} row={paneRow} width={Math.round(width * prPaneFraction(width))} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)}
-        back={params.from === PR_FROM_LINK && params.item === paneRow.key && canGoBack()} forge={params.from === PR_FROM_LINK && params.item === paneRow.key ? browserTarget(paneRow.pr, params.via === "graphite" ? "graphite" : params.via === "github" ? "github" : null) : undefined} />}
+    {side
+      ? <ResizableSplit theme={theme} main={list(true)} side={side}
         fraction={undefined} defaultFraction={prPaneFraction} minSide={360} minMain={380} range={[0.3, 0.75]} onCommit={() => undefined} label={`Resize the ${inbox.noun.one} pane`} testID="follow-up-prs-split" />
       : <View style={{ flex: 1, flexDirection: "row" }}>
         {!empty && <SectionsColumn ctx={ctx} focus={focus} onFocus={setFocus} />}
@@ -454,13 +512,14 @@ export function PrsPage({ theme, compact, params, deps, stats }: { theme: Theme;
 
 const builtIn = (s: Section) => s.id !== "all" && !s.custom;
 
-/** When the list last read GitHub, or why it can't. */
-function metaLine(v: PrInboxView | undefined, now: number, noun: PageNoun): string {
-  if (!v) return `Reads your open ${noun.shorts} from ${noun.site}`;
+/** When the list last read GitHub, or why it can't; null while its first read is out (the header shows a skeleton bar). */
+function metaLine(v: PrInboxView | undefined, now: number): string | null {
+  if (!v) return null;
   if (v.waitUntil && v.waitUntil > now) return `GitHub limit low · updates again at ${new Date(v.waitUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   // A GitLab host's error already names its host (server/pr-inbox.ts); GitHub's is said here.
   if (v.error) return /^GitLab\b/.test(v.error) ? v.error : `Couldn't read GitHub: ${v.error}`;
-  return v.at ? `Updated ${ago(Math.max(0, now - v.at))} ago` : "Not read yet";
+  // Invariant 819: no static loading words while the first read is out; the header draws a skeleton bar.
+  return v.at ? `Updated ${ago(Math.max(0, now - v.at))} ago` : null;
 }
 
 type RowCtx = {
@@ -510,7 +569,7 @@ function ViewSwitch({ theme, compact, view, onView }: { theme: Theme; compact: b
 function PageHeader({ ctx, view, meta, warn, repo, onRepo, deps, statsRepos, selecting, onSelecting, refreshing, onRefresh, onKeys, onSearch }: {
   /** The repositories Stats reads and the one it shows (its picker, invariant 428); null until Stats has read. */ statsRepos: { choices: RepoChoice[]; shown: string | null } | null;
   /** Opens the page's search ("/" from the keyboard). */ onSearch: () => void;
-  ctx: RowCtx; view: "list" | "stats"; meta: string; warn: boolean; repo: string | null; onRepo: (r: string | null) => void; deps: PrsDeps;
+  ctx: RowCtx; view: "list" | "stats"; meta: string | null; warn: boolean; repo: string | null; onRepo: (r: string | null) => void; deps: PrsDeps;
   selecting: boolean; onSelecting: () => void; refreshing: boolean; onRefresh: () => void;
   /** The keys sheet's way in for the mouse (S from the keyboard), as on Home. */ onKeys?: () => void;
 }) {
@@ -524,9 +583,11 @@ function PageHeader({ ctx, view, meta, warn, repo, onRepo, deps, statsRepos, sel
     : repos.length > 1 && <RepoMenu theme={theme} compact={compact} value={repo} all="All repositories" choices={repos.map(value => ({ value }))} onPick={onRepo} />;
   // A GitHub limit or a failed read: "See GitHub use →" opens Follow-up activity's GitHub section (what spent it, since when).
   // On a phone the link takes its own line under the notice, so the notice and the repository menu keep their words.
-  const useLink = warn && !/^GitLab\b/.test(meta) && <ActivityLink theme={ctx.theme} touch={ctx.compact} title="See GitHub use →" section="github" testID="follow-up-prs-github-use" />;
+  const useLink = warn && !!meta && !/^GitLab\b/.test(meta) && <ActivityLink theme={ctx.theme} touch={ctx.compact} title="See GitHub use →" section="github" testID="follow-up-prs-github-use" />;
   const metaText = <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 }}>
-    <Text numberOfLines={1} style={[t.meta, { flexShrink: 1 }, warn ? { color: warnInk(c) } : null]}>{meta}</Text>
+    {meta === null
+      ? <View style={{ height: t.meta.lineHeight, justifyContent: "center" }}><AfterDelay><Skeleton width={128} height={8} color={skeletonColor(c)} /></AfterDelay></View>
+      : <Text numberOfLines={1} style={[t.meta, { flexShrink: 1 }, warn ? { color: warnInk(c) } : null]}>{meta}</Text>}
     {!compact && useLink}
   </View>;
   const sw = <ViewSwitch theme={theme} compact={compact} view={view} onView={deps.onView} />;
@@ -812,14 +873,21 @@ function Lead({ ctx, row, size }: { ctx: RowCtx; row: Row; size: number }) {
 }
 
 
-/** One status glyph: its words are its hover tip (web `title`) and its accessibility label, the same words as the pane's. */
-function GlyphIcon({ theme, g, size = 14 }: { theme: Theme; g: Glyph; size?: number }) {
-  const c = theme.colors;
+/**
+ * One status glyph (a-status-icon-says-what-it-is): its tip (`statusTip`: the icon's name, its state and the PR's counts)
+ * is its hover title, its accessibility label and, on touch, a tap's toast. React Native Web drops `title` on a View,
+ * so the title is set on the DOM node (as IconButton's tooltip does); before, the hover said nothing.
+ */
+function GlyphIcon({ theme, g, p, me, touch = false, size = 14 }: { theme: Theme; g: Glyph; p: InboxPr; me?: readonly string[]; touch?: boolean; size?: number }) {
+  const c = theme.colors; const t = useText();
+  const tip = statusTip(g, p, me ?? [], t);
+  const node = useRef<View>(null);
+  useEffect(() => { if (Platform.OS === "web" && tip) (node.current as unknown as { setAttribute?: (k: string, v: string) => void } | null)?.setAttribute?.("title", tip); }, [tip]);
   // A slot the forge didn't fill holds its place in the column and draws nothing, like any unknown on the page.
   if (g.unknown) return <View style={{ width: 20 }} />;
-  return <View accessible accessibilityLabel={g.words} {...(Platform.OS === "web" ? { title: g.words } as object : {})} style={{ width: 20, alignItems: "center" }}>
-    <Icon name={GLYPH_ICON[g.kind] ?? "Minus"} size={size} color={g.kind === "none" ? withAlpha(c.foregroundMuted, 0.5) : toneInk(c, g.tone)} />
-  </View>;
+  const icon = <Icon name={GLYPH_ICON[g.kind] ?? "Minus"} size={size} color={g.kind === "none" ? withAlpha(c.foregroundMuted, 0.5) : toneInk(c, g.tone)} />;
+  if (touch) return <Pressable accessibilityRole="button" accessibilityLabel={tip} hitSlop={8} onPress={() => pushToast("info", tip)} style={{ width: 20, alignItems: "center" }}>{icon}</Pressable>;
+  return <View ref={node} accessible accessibilityLabel={tip} style={{ width: 20, alignItems: "center" }}>{icon}</View>;
 }
 
 const PRIMARY_ICON: Partial<Record<Action, string>> = { merge: "GitMerge", approve: "Check", add_reviewers: "UserPlus", open: "ExternalLink", send_fix: "Send" };
@@ -836,7 +904,7 @@ function runPrimary(ctx: RowCtx, row: Row, action: Action) {
 }
 
 /** The row's action cell: the section's primary, or what the click is doing or did. */
-function ActionCell({ ctx, row, show }: { ctx: RowCtx; row: Row; show: boolean }) {
+export function ActionCell({ ctx, row, show }: { ctx: RowCtx; row: Row; show: boolean }) {
   const { theme, compact, outcomes } = ctx; const c = theme.colors; const tr = useText();
   const o = outcomes[row.key];
   if (o) {
@@ -868,7 +936,7 @@ function rowWord(ctx: RowCtx, row: Row): { text: string; tone: Tone } {
 }
 
 /** A failed action's reason, on a full line of its own under the row's line 2 (never clipped at the line's end). */
-function FailLine({ ctx, row }: { ctx: RowCtx; row: Row }) {
+export function FailLine({ ctx, row }: { ctx: RowCtx; row: Row }) {
   const c = ctx.theme.colors; const tr = useText(); const o = ctx.outcomes[row.key]!;
   const verb = ({ merge: "Merge", approve: "Approve", auto_merge: "Auto-merge", add_reviewers: "Add reviewers", ready: "Ready for review", open: "Open" } as Record<Action, string>)[o.action];
   return <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "flex-start", gap: 5 }}>
@@ -924,6 +992,7 @@ function WideRow({ ctx, row, first, grid, section }: { ctx: RowCtx; row: Row; fi
   const o = ctx.outcomes[row.key];
   const failed = o?.phase === "failed";
   const merged = p.state === "MERGED" || o?.action === "merge" && o.phase === "done";
+  const draft = isOpenDraft(p);
   const revs = p.reviewers.slice(0, 3);
   // The hover action floats over the row's end: the cells under it (Changes, Updated) step aside while it shows, so
   // nothing reads half covered. Their words stay in the row's label and the pane.
@@ -944,7 +1013,7 @@ function WideRow({ ctx, row, first, grid, section }: { ctx: RowCtx; row: Row; fi
         {p.reviewers.length > 3 && <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{`+${p.reviewers.length - 3}`}</Text>}
       </View>;
       case "status": return <View key={k} style={{ width: COL.status, flexDirection: "row", justifyContent: "center", gap: 3 }}>
-        {statusGlyphs(p, row.me).map(g => <GlyphIcon key={g.what} theme={theme} g={g} />)}
+        {statusGlyphs(p, row.me).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} />)}
       </View>;
       case "changes": return <Text key={k} style={{ width: COL.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: covers ? 0 : 1 }}>
         {p.additions + p.deletions > 0 && <><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text><Text style={{ color: c.foregroundMuted }}>{" "}</Text><Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></>}
@@ -964,10 +1033,12 @@ function WideRow({ ctx, row, first, grid, section }: { ctx: RowCtx; row: Row; fi
       <View style={{ flex: 1, minWidth: 0, maxWidth: grid.titleMax, gap: 1 }}>
         <Text numberOfLines={1} style={{ color: merged ? c.foregroundMuted : c.foreground, fontSize: 13, lineHeight: 18, fontWeight: row.unread ? "600" : "500" }}>{p.title}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, minHeight: 16 }}>
-          {!!word.text && <Text numberOfLines={1} style={{ flexShrink: 0, color: toneInk(c, word.tone), fontSize: 12, lineHeight: 16, fontWeight: o && !failed ? "600" : "400" }}>{word.text}</Text>}
-          {row.stack && <MetaPart theme={theme} lead={!!word.text}><Icon name="Layers" size={12} color={c.foregroundMuted} /><Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{`${row.stack.at}/${row.stack.of}`}</Text></MetaPart>}
-          {p.threads.total > 0 && <MetaPart theme={theme} lead={!!word.text || !!row.stack} label={threadsWords(p)}><Icon name="MessageSquare" size={12} color={toneInk(c, threadsTone(p))} /><Text style={{ color: toneInk(c, threadsTone(p)), fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text></MetaPart>}
-          {(!!word.text || !!row.stack || p.threads.total > 0) && <MetaDot theme={theme} />}
+          {/* Invariant 819: an action in flight turns beside its word, never a static "Approving…". */}
+          {draft && <DraftMark muted={c.foregroundMuted} lineHeight={16} />}
+          {!!word.text && <MetaPart theme={theme} lead={draft}>{o?.phase === "running" && <View style={{ marginRight: 4 }}><Spinner color={toneInk(c, word.tone)} size={11} /></View>}<Text numberOfLines={1} style={{ flexShrink: 0, color: toneInk(c, word.tone), fontSize: 12, lineHeight: 16, fontWeight: o && !failed ? "600" : "400" }}>{word.text}</Text></MetaPart>}
+          {row.stack && <MetaPart theme={theme} lead={draft || !!word.text}><Icon name="Layers" size={12} color={c.foregroundMuted} /><Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{`${row.stack.at}/${row.stack.of}`}</Text></MetaPart>}
+          {p.threads.total > 0 && <MetaPart theme={theme} lead={draft || !!word.text || !!row.stack} label={threadsWords(p)}><Icon name="MessageSquare" size={12} color={toneInk(c, threadsTone(p))} /><Text style={{ color: toneInk(c, threadsTone(p)), fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text></MetaPart>}
+          {(draft || !!word.text || !!row.stack || p.threads.total > 0) && <MetaDot theme={theme} />}
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
         {failed && <FailLine ctx={ctx} row={row} />}
@@ -994,12 +1065,13 @@ function MetaLine({ ctx, row }: { ctx: RowCtx; row: Row }) {
   const o = ctx.outcomes[row.key];
   const num = { fontSize: fs, lineHeight: lh, fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
   const parts: ReactNode[] = [
+    isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} size={ic} fontSize={fs} lineHeight={lh} />,
     <Text style={[num, { color: c.foregroundMuted }]}>{compactRef(p, ctx.inbox.oneRepo)}</Text>,
     !!ctx.inbox.matchedBy?.get(row.key) && <Text numberOfLines={1} style={{ maxWidth: compact ? 190 : 180, color: c.foregroundMuted, fontSize: fs, lineHeight: lh }}>{ctx.inbox.matchedBy.get(row.key)}</Text>,
-    !!word.text && (o || narrowWord(row, false)) && <Text numberOfLines={1} style={{ maxWidth: compact ? 240 : 180, color: toneInk(c, word.tone), fontSize: fs, lineHeight: lh, fontWeight: o ? "600" : "400" }}>{word.text}</Text>,
+    !!word.text && (o || narrowWord(row, false)) && <>{o?.phase === "running" && <Spinner color={toneInk(c, word.tone)} size={ic} />}<Text numberOfLines={1} style={{ maxWidth: compact ? 240 : 180, color: toneInk(c, word.tone), fontSize: fs, lineHeight: lh, fontWeight: o ? "600" : "400" }}>{word.text}</Text></>,
     row.stack && <><Icon name="Layers" size={ic} color={c.foregroundMuted} /><Text style={[num, { color: c.foregroundMuted }]}>{`${row.stack.at}/${row.stack.of}`}</Text></>,
     p.threads.total > 0 && <><Icon name="MessageSquare" size={ic} color={toneInk(c, threadsTone(p))} /><Text style={[num, { color: toneInk(c, threadsTone(p)) }]}>{threadsShort(p)}</Text></>,
-    <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} size={ic} />)}</View>,
+    <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} touch={compact} size={ic} />)}</View>,
     <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now)}</Text>,
     p.additions + p.deletions > 0 && <Text style={num}><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text> <Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></Text>,
   ].filter(Boolean);
@@ -1220,8 +1292,10 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
   const head = <View style={{ gap: 8, paddingHorizontal: compact ? 16 : 20, paddingTop: compact ? 12 : 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       {back && <BackButton theme={theme} />}
-      <Icon name="GitPullRequest" size={13} color={c.foregroundMuted} />
-      <Text style={[t.meta, { flex: 1 }]}>{`${p.repo} ${refOf(p.repo, p.number)}`}</Text>
+      <Icon name={prGlyph(p)} size={13} color={c.foregroundMuted} />
+      <Text style={[t.meta, { flexShrink: 1 }]}>{`${p.repo} ${refOf(p.repo, p.number)}`}</Text>
+      {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
+      <View style={{ flex: 1 }} />
       <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${forge?.site ?? changeNoun([p.repo]).site}`} tooltip onPress={() => ctx.openLink(forge?.url ?? p.url)} />
       {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" tooltip onPress={onClose} />}
     </View>
@@ -1271,7 +1345,7 @@ function paneButtons(ctx: RowCtx, row: Row): PaneButton[] {
     // Someone else than whom the row names: the picker, one click away beside it.
     if (row.preset) add("add_reviewers", { title: "Pick others…", run: () => ctx.setPicking(row.key) });
   }
-  if (row.section === "drafts") add("ready", { title: "Ready for review", primary: true, run: () => ctx.act("ready", [row.key]) });
+  if (row.section === "drafts" && row.mine) add("ready", { title: "Ready for review", primary: true, run: () => ctx.act("ready", [row.key]) });
   // Its workspace has the fix queued (invariant 397): send it to the main agent from here, beside Open workspace.
   if (refuseWhy("send_fix", row) === null) add("send_fix", { title: "Send fix to its agent", icon: "Send", primary: !b.some(x => x.primary), run: () => ctx.act("send_fix", [row.key]) });
   return b;
@@ -1288,8 +1362,8 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
     : ctx.dispatchOn ? { title: "Send to an agent", icon: "Bot", run: () => openNew({ source: p.url, note: sendWords(row) }) } : null;
   // The owning workspace waits on the developer: its Needs-you item, one press from here (Home's word and line).
   const waiting = p.workspace ? ctx.waitingFor?.(p.workspace) ?? null : null;
-  // Failed checks: Rerun failed checks one click beside the word that names them (invariant 476).
-  const rerun = p.checks.state === "failed" ? <PaneRerun theme={theme} compact={dock || compact} row={row} outcome={ctx.outcomes[row.key]} act={(a, keys) => ctx.act(a, keys)} /> : null;
+  // Failed checks, or a required one cancelled with nothing newer (invariant 855): Rerun one click beside the word that names them (invariant 476).
+  const rerun = p.checks.state === "failed" || p.checks.cancelledNames?.length ? <PaneRerun theme={theme} compact={dock || compact} row={row} outcome={ctx.outcomes[row.key]} act={(a, keys) => ctx.act(a, keys)} /> : null;
   const stateWord = <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, state.tone) }} />
@@ -1428,39 +1502,46 @@ function BackButton({ theme }: { theme: Theme }) {
  * a failed read. Once the read is in, the page's own pane (PrPane) with the list row the read carries (`linkedRow`);
  * a closed PR, which has no row, its title, state and detail.
  */
-function LinkedPane({ ctx, target, via, logins, width, phone, onSwitch }: { ctx: RowCtx; target: PrLinkTarget; via?: string; logins: readonly string[]; width: number; phone: boolean; onSwitch: (key: string) => void }) {
-  const { theme, now } = ctx; const c = theme.colors; const t = text(c, phone);
+function LinkedPane({ ctx, target, via, logins, width, phone, onSwitch, onClose }: { ctx: RowCtx; target: PrLinkTarget; via?: string; logins: readonly string[]; width: number; phone: boolean; onSwitch: (key: string) => void; onClose?: () => void }) {
+  const { theme, now } = ctx; const c = theme.colors; const t = text(c, phone); const tr = useText();
   const subject: PrSubject = { key: target.key, repo: target.repo, number: target.number, url: target.url, headSha: "", updatedAt: 0 };
   const description = useDescription(subject);
   const forge = browserTarget(target, via === "graphite" ? "graphite" : via === "github" ? "github" : null);
   const [waited, setWaited] = useState(false);
-  useEffect(() => { const id = setTimeout(() => setWaited(true), FALLBACK_MS); return () => clearTimeout(id); }, [target.key]);
+  useEffect(() => { setWaited(false); const id = setTimeout(() => setWaited(true), FALLBACK_MS); return () => clearTimeout(id); }, [target.key]);
   const d = description.detail;
   const back = !phone && canGoBack();
-  if (d?.pr) return <PrPane ctx={ctx} row={linkedRow(d.pr, logins, now)} width={width} phone={phone} onSwitch={onSwitch} read={description} forge={forge} back={back} />;
+  if (d?.pr) return <PrPane ctx={ctx} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} forge={forge} back={back} />;
   const failed = !!description.error;
   const fallback = fallbackShown({ loaded: !!d, failed, waited: waited ? FALLBACK_MS : 0 });
-  const title = d?.title ?? `${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`;
-  return <View testID="follow-up-pr-linked" style={{ flex: 1 }}>
+  const ref = refOf(target.repo, target.number);
+  const openForge = fallback ? <Button theme={theme} compact={phone} kind="secondary" icon="ExternalLink" title={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} /> : null;
+  // The head as PrPane draws it, from the first frame: its line, the title (a skeleton until read), then the author line
+  // and the actions row in skeleton, whose place takes the forge button after FALLBACK_MS (invariant 807).
+  return <View testID="follow-up-pr-linked" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
     <View style={{ gap: 8, paddingHorizontal: phone ? 16 : 20, paddingTop: phone ? 12 : 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {back && <BackButton theme={theme} />}
-        <Icon name="GitPullRequest" size={13} color={c.foregroundMuted} />
-        <Text style={[t.meta, { flex: 1 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
+        <Icon name={prGlyph(d)} size={13} color={c.foregroundMuted} />
+        <Text style={[t.meta, { flexShrink: 1 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
+        <View style={{ flex: 1 }} />
         <IconButton theme={theme} compact={phone} icon="ExternalLink" label={`Open on ${forge.site}`} tooltip onPress={() => ctx.openLink(forge.url)} />
+        {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" tooltip onPress={onClose} />}
       </View>
-      <PrHeadline theme={theme} compact={phone} p={null} title={title} now={now} />
-      {d?.state === "CLOSED" && <Text style={[t.meta, { fontWeight: "600" }]}>Closed</Text>}
+      {d ? <>
+        <PrHeadline theme={theme} compact={phone} p={null} title={d.title ?? `${changeNoun([target.repo]).One} ${ref}`} now={now} />
+        {d.state === "CLOSED" && <Text style={[t.meta, { fontWeight: "600" }]}>Closed</Text>}
+      </> : <PaneHeadSkeleton theme={theme} compact={phone} title actions={!phone || fallback} action={openForge} />}
     </View>
     {d ? <ScrollView style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingHorizontal: phone ? 16 : 20, paddingTop: 14, paddingBottom: 48 }}>
       <PrDetailBody ctx={ctx} s={subject} description={description} initialWidth={width - (phone ? 32 : 40)} facts={() => null} />
     </ScrollView>
-      // The loading body: its line, then the row the fallback button takes, held from the first frame (nothing moves).
-      : <View style={{ paddingHorizontal: phone ? 16 : 20, paddingTop: 16, gap: 10 }}>
-        <Text style={[t.body, { color: failed ? c.statusDanger : c.foregroundMuted }]}>{failed ? `Couldn't read ${refOf(target.repo, target.number)}: ${errorText(description.error)}` : `Reading ${refOf(target.repo, target.number)} from ${changeNoun([target.repo]).site}…`}</Text>
-        <View style={{ minHeight: phone ? 44 : 32, alignItems: "flex-start", justifyContent: "center" }}>
-          {fallback && <Button theme={theme} compact={phone} kind="secondary" icon="ExternalLink" title={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} />}
-        </View>
+      : failed ? <View testID="follow-up-pr-failed" style={{ paddingHorizontal: phone ? 16 : 20, paddingTop: 14, gap: 10, alignItems: "flex-start" }}>
+        <Text style={[t.body, { color: c.statusDanger }]}>{`Couldn't read ${ref}: ${errorText(description.error)}`}</Text>
+        {description.retry && <Button theme={theme} compact={phone} kind="secondary" icon="RotateCw" title={tr("common.retry")} onPress={description.retry} />}
+      </View>
+      : <View style={{ paddingHorizontal: phone ? 16 : 20, paddingTop: 14 }}>
+        <DescriptionSkeleton theme={theme} compact={phone} wide={!phone && width - 40 >= 680} label={`Reading ${ref} from ${changeNoun([target.repo]).site}`} />
       </View>}
   </View>;
 }

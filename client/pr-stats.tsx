@@ -3,7 +3,8 @@ import { useRoutedRpc } from "./fleet";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
 import { PagedRows } from "./paged-list";
-import { ActivityIndicator, Platform, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import { AfterDelay, Skeleton, SkeletonText, Spinner, skeletonColor } from "./motion";
 import * as PluginClient from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -103,7 +104,7 @@ export function StatsPage({ theme, compact, params, deps, embedded = false, link
   </View>;
 
   const body = (() => {
-    if (query.isPending) return <ActivityIndicator accessibilityLabel="Loading PR stats" color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginTop: 12 }} />;
+    if (query.isPending) return <StatsSkeleton theme={theme} compact={compact} />;
     if (query.error && !out) return <View style={{ gap: 10 }}>
       <Text accessibilityRole="alert" style={[t.body, { color: c.statusDanger }]}>{`Couldn't read PR stats: ${errorText(query.error)}`}</Text>
       <Button theme={theme} compact={compact} title="Try again" onPress={() => void query.refetch()} />
@@ -125,6 +126,27 @@ export function StatsPage({ theme, compact, params, deps, embedded = false, link
 }
 
 /** No repository on: what the page is for, and the switches to turn one on (the opt-in sheet), nothing fake. */
+/**
+ * PR stats loading (invariant 819): the leaderboard's own shape, the period switch, the range line, the team's facts
+ * and the table's head and rows (avatar, name, bars), shown after the shared delay.
+ */
+function StatsSkeleton({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const c = theme.colors; const b = skeletonColor(c);
+  const rows = (["34%", "28%", "40%", "24%", "31%"] as const);
+  return <AfterDelay><View accessible accessibilityLabel="Reading PR stats" style={{ gap: 14 }}>
+    <Skeleton width={compact ? "100%" : 260} height={compact ? 40 : 32} radius={8} color={b} />
+    <View style={{ gap: 8 }}><Skeleton width="48%" height={9} color={b} /><Skeleton width="62%" height={11} color={b} /></View>
+    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
+      <View style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: c.border }}><Skeleton width="70%" height={9} color={b} /></View>
+      {rows.map((w, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 14, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
+        <Skeleton width={22} height={22} radius={11} color={b} />
+        <View style={{ width: compact ? "40%" : 160 }}><Skeleton width={w} height={10} color={b} /></View>
+        {!compact && [0, 1, 2, 3].map(k => <View key={k} style={{ flex: 1 }}><Skeleton width="60%" height={6} radius={3} color={b} /></View>)}
+      </View>)}
+    </View>
+  </View></AfterDelay>;
+}
+
 function NotOnYet({ theme, compact }: { theme: Theme; compact: boolean }) {
   const t = text(theme.colors, compact);
   return <View style={{ gap: 12, maxWidth: 720 }}>
@@ -334,7 +356,7 @@ function PersonLoader({ theme, compact, repo, period, login }: { theme: Theme; c
   const read = useRoutedRpc(prStatsRpc);
   const query = useQuery({ queryKey: prStatsKey(repo, period, login), queryFn: () => read({ repo, period, person: login }), staleTime: 60_000 });
   if (query.error) return <Text accessibilityRole="alert" style={[t.body, { color: c.statusDanger }]}>{errorText(query.error)}</Text>;
-  if (!query.data) return <ActivityIndicator accessibilityLabel={`Loading ${login}'s PRs`} color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} />;
+  if (!query.data) return <AfterDelay><SkeletonText lines={3} lineHeight={compact ? 20 : 18} color={skeletonColor(c)} widths={["54%", "80%", "66%"]} label={`Reading ${login}'s PRs`} /></AfterDelay>;
   return <PersonView theme={theme} compact={compact} out={query.data} login={login} />;
 }
 
@@ -353,7 +375,7 @@ export function PersonView({ theme, compact, out, login }: { theme: Theme; compa
       <Text style={t.meta}>{`Median wait for a first review ${wait!.text === "-" ? tooFew(row.wait.n) : `${wait!.text}, over the ${row.wait.n} first reviews in this period${row.wait.p75 === null ? "" : `; 3 in 4 within ${durationWords(row.wait.p75)}`}`}`}</Text>
       <Text style={t.meta}>{`${row.reviews} review${row.reviews === 1 ? "" : "s"} given · median turnaround ${turn!.text === "-" ? tooFew(row.turnaround.n) : `${turn!.text} from the request, over ${row.turnaround.n}`}`}</Text>
     </View>}
-    {!d && <ActivityIndicator color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} />}
+    {!d && <Spinner color={c.foregroundMuted} size={14} />}
     {d && <>
       <Text style={t.section}>{`Opened by ${login}`}</Text>
       {d.prs.length ? <PagedRows items={d.prs} {...fold} noun="PRs" row={p => <PrLine key={p.number} theme={theme} compact={compact} repo={out.repo ?? ""} number={p.number} url={p.url} title={p.title}

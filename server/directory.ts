@@ -44,8 +44,19 @@ export class DaemonDirectory {
   private loading: Promise<DirectoryRows> | null = null;
   private loadingProjects: Promise<DirectoryRows> | null = null;
   private loadingAgents: Promise<DirectoryRows> | null = null;
-  private dirty = false;
-  private projectsStale = false;
+  // Every write goes through the setters, so the pending state (`pending()`) is reported the moment it changes.
+  private dirtyFlag = false;
+  private staleFlag = false;
+  private get dirty(): boolean { return this.dirtyFlag; }
+  private set dirty(value: boolean) { this.dirtyFlag = value; this.notePending(); }
+  private get projectsStale(): boolean { return this.staleFlag; }
+  private set projectsStale(value: boolean) { this.staleFlag = value; this.notePending(); }
+  private reported: boolean | null = null;
+  /**
+   * Called when `pending()` flips (the worker writes it to heartbeat.json's `directory`), so test:scale's drain can
+   * start its idle window only once no re-read is owed (the-idle-window-starts-with-a-clean-directory).
+   */
+  onPending: ((pending: boolean) => void) | null = null;
   /**
    * Archived agents, remembered across re-reads: Paseo's fetch_agents leaves archived agents out, so without this an
    * archived agent a chat card or task line names would read unknown after the next re-read instead of "archived".
@@ -81,6 +92,15 @@ export class DaemonDirectory {
   /** Something changed that events don't fully describe: re-read on the next read at least a minute after the last. */
   markDirty(): void { this.dirty = true; }
 
+  /** A re-read is owed: never read, dirty (due a minute after the last read) or the project list stale. */
+  pending(): boolean { return !this.rows || this.dirtyFlag || this.staleFlag; }
+  private notePending(): void {
+    const pending = this.pending();
+    if (pending === this.reported) return;
+    this.reported = pending;
+    this.onPending?.(pending);
+  }
+
   /**
    * The cached rows, re-read when due. `fresh: "agents"` re-reads only the agent list (cheap; no paseo.json reads),
    * for a decision that must see current status. `fresh: true` re-reads everything. `force` re-lists agents even when
@@ -110,7 +130,7 @@ export class DaemonDirectory {
       const fresh = await loading;
       this.rememberArchived(this.rows?.agents); this.rememberArchived(fresh.agents);
       const at = this.now();
-      this.rows = { ...fresh, at, agentsAt: at, projectsAt: at }; this.agentsTick = this.tick;
+      this.rows = { ...fresh, at, agentsAt: at, projectsAt: at }; this.agentsTick = this.tick; this.notePending();
       this.onAgentsChanged();
       this.onWorkspacesRead(fresh.workspaces, now);
       if (failedProjects) this.projectsStale = true;

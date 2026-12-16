@@ -232,7 +232,7 @@ function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, on
       {comment ? <Button theme={theme} compact={docked} kind="ghost" icon="Trash2" title="Delete" disabled={busy} onPress={() => void run({ op: "remove", id: comment.id }, "Not deleted")} /> : null}
       <View style={{ flex: 1 }} />
       <Button theme={theme} compact={docked} kind="ghost" title="Cancel" disabled={busy} onPress={cancel} />
-      <Button theme={theme} compact={docked} kind="primary" icon={comment ? undefined : "Plus"} title={busy ? "Saving…" : comment ? "Save" : "Add to review"} shortcut disabled={!words.trim() || busy} onPress={go} />
+      <Button theme={theme} compact={docked} kind="primary" icon={comment ? undefined : "Plus"} title={comment ? "Save" : "Add to review"} loading={busy} shortcut disabled={!words.trim() || busy} onPress={go} />
     </View>
   </SubmitScope>;
 }
@@ -254,7 +254,7 @@ function Composer({ ctx, keep, quote, onAdd, onCancel, trimmable = false }: { ct
   const go = async () => { if (!words.trim() || busy) return; setBusy(true); if (await onAdd({ ...quote, exact: exact.trim() || quote.exact }, words.trim())) setWords(""); setBusy(false); };
   const cancel = () => { setWords(""); onCancel(); };
   const actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 8, ...(compact ? { padding: 16, paddingTop: 8 } : {}) }}>
-    <Button theme={theme} compact={compact} kind="primary" icon="Plus" title={busy ? "Adding…" : "Add to review"} shortcut disabled={!words.trim() || busy} onPress={() => void go()} />
+    <Button theme={theme} compact={compact} kind="primary" icon="Plus" title="Add to review" loading={busy} shortcut disabled={!words.trim() || busy} onPress={() => void go()} />
     <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={busy} onPress={cancel} />
   </View>;
   const body = <>
@@ -396,7 +396,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     </View>
     {event !== "approve" && why(event) && <Text style={[t.meta, { color: c.statusWarning }]}>{why(event)}</Text>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <Button theme={theme} compact={compact} kind="primary" icon="Send" title={busy ? "Submitting…" : "Submit"} shortcut disabled={busy || !!why(event)} onPress={() => void submit()} />
+      <Button theme={theme} compact={compact} kind="primary" icon="Send" title="Submit" loading={busy} shortcut disabled={busy || !!why(event)} onPress={() => void submit()} />
       <View style={{ flex: 1 }} />
       {(comments.length > 0 || !!review?.summary) && (discarding
         ? <><Button theme={theme} compact={compact} kind="ghost" title="Keep" onPress={() => setDiscarding(false)} />

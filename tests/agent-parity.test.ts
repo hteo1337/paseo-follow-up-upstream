@@ -110,6 +110,23 @@ test("set_display: trust bypass and the other Display switches, planned, merged 
   assert.deepEqual(f.writes, [{ revision: "r1", values: { enable_trust_bypass: false, enable_inbox: true } }]);
 });
 
+test("use_sidebar_view: planned, audited, writes Display sidebar_view_request; set_display refuses that key (invariant 801)", async () => {
+  const f = rpcFixture();
+  await assert.rejects(f.agent.run("a", "set_display", { values: { sidebar_view_request: { at: new Date().toISOString(), by: "a" } } }), /use_sidebar_view/);
+  const plan = await f.agent.run("orchestrator", "use_sidebar_view", {}) as { dryRun: boolean; planId: string; next: string };
+  assert.equal(plan.dryRun, true);
+  assert.match(plan.next, /confirm=true/);
+  assert.deepEqual(f.writes, [], "the dry run writes nothing");
+  const before = Date.now();
+  const out = await f.agent.run("orchestrator", "use_sidebar_view", { confirm: true, planId: plan.planId }) as { older: string };
+  const written = (f.writes as { values: { sidebar_view_request: { at: string; by: string }; enable_inbox: boolean } }[])[0].values;
+  assert.equal(written.enable_inbox, true, "merged into the current document");
+  assert.equal(written.sidebar_view_request.by, "orchestrator");
+  assert.ok(Date.parse(written.sidebar_view_request.at) >= before - 1000);
+  assert.match(out.older, /Settings → Sidebar → View → Follow-up: Needs you/, "older Paseo: names the place");
+  assert.deepEqual(f.notes, ["agent:orchestrator>orchestrator:use_sidebar_view"], "audited in the ledger as the agent");
+});
+
 test("question_settings and set_question_mode: the questions document Settings writes, planned and confirmed (invariant 437)", async () => {
   let doc = { revision: "q1", values: { mode: "work-around" } as Record<string, unknown> };
   const writes: unknown[] = [];

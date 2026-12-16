@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { ActivityLink, canOpenActivity } from "./activity-link";
 import { useKept } from "./kept";
 import { openLinkQuietly } from "./open-link";
@@ -219,7 +220,7 @@ export function UpdatesSections({ theme, compact }: { theme: Theme; compact: boo
   // The What's new gate reads the switch from the release notes view, so a change refreshes that too.
   const save = useMutation({ mutationFn: (input: UpdatesChange) => write(input), onSuccess: (v, input) => { cache.setQueryData(updatesKey, v); if (input.enable_whats_new != null) void cache.invalidateQueries({ queryKey: releaseNotesKey }); }, onError: e => toast.error(errorText(e)) });
   const view = query.data;
-  if (query.isLoading) return <Spinner color={c.foregroundMuted} size={16} label="Loading updates" />;
+  if (query.isLoading) return <SettingsSkeleton rows={2} control="select" c={c} label="Loading updates" />;
   if (!view) return <SettingsSection title="Updates"><Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text></SettingsSection>;
   const updatable = selfUpdates(view.installKind);
   return <View style={{ gap: 18 }}>
@@ -264,7 +265,7 @@ export function UpdatesStep({ theme, compact }: { theme: Theme; compact: boolean
   const write = useRpc(setUpdatesRpc); const cache = useQueryClient(); const toast = useToast();
   const save = useMutation({ mutationFn: (input: { mode?: UpdateMode; channel?: Channel }) => write(input), onSuccess: v => cache.setQueryData(updatesKey, v), onError: e => toast.error(errorText(e)) });
   const view = query.data;
-  if (query.isLoading) return <Spinner color={c.foregroundMuted} size={16} label="Loading updates" />;
+  if (query.isLoading) return <SettingsSkeleton rows={1} control="none" c={c} label="Loading updates" />;
   if (!view) return <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text>;
   const updatable = selfUpdates(view.installKind);
   const why = updatable ? null : statusCopy(view, Date.now()).detail;

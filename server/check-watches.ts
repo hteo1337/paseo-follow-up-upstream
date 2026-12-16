@@ -8,7 +8,7 @@ import { WATCHES_PER_AGENT, checkWatchFileSchema, coveredByRepair, watchVerdict,
 
 export const WATCH_FILE = "check-watches.json";
 /** Verdicts about one head: a held one is dropped when the PR's head moved before it went out. */
-const HEAD_VERDICTS = new Set<Verdict["kind"]>(["passed", "failed", "conflict"]);
+const HEAD_VERDICTS = new Set<Verdict["kind"]>(["passed", "failed", "cancelled", "conflict"]);
 export const checksItemId = (w: Pick<CheckWatch, "agentId" | "id">) => `checks:${w.agentId}:${w.id}`;
 
 /** What the channel needs to know about the agent when the message goes: nothing here loads it. */

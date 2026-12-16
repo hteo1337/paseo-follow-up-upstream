@@ -227,13 +227,13 @@ export class PrActions {
     void work.finally(() => { this.reruns.delete(at); this.running.delete(work); }).catch(() => undefined);
     return work;
   }
-  /** A tracked PR's rerun target, from its stored snapshot: required and optional failures alike (any red check reruns). */
+  /** A tracked PR's rerun target, from its stored snapshot: required and optional failures alike (any red check reruns), and required checks cancelled with nothing newer (invariant 855). */
   async rerunTarget(workspaceId: string, key: string): Promise<RerunTarget> {
     const w = findWorkspace(await this.store.snapshot(), workspaceId);
     const p = w.prs.find(x => x.key === key);
     if (!p) throw new Error("This PR is outside the workspace's inventory.");
     const s = p.snapshot;
-    const failedNames = [...s?.failedChecks ?? [], ...s?.otherFailedChecks ?? []];
+    const failedNames = [...s?.failedChecks ?? [], ...s?.otherFailedChecks ?? [], ...s?.cancelledChecks ?? []];
     return { key: p.key, repo: p.repo, number: p.number, head: s?.head ?? "", state: s?.state ?? "UNKNOWN", failed: failedNames.length, failedNames };
   }
   private async executeRerun(t: RerunTarget): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string }> {

@@ -59,7 +59,9 @@ test("the description's one request carries the PR's title, state and list row",
   assert.equal(d.state, "OPEN");
   assert.ok(d.pr, "a list row for a PR the list never read");
   assert.equal(d.pr.number, 418); assert.equal(d.pr.checks.state, "running"); assert.equal(d.pr.checks.passed, 1);
-  assert.deepEqual(d.pr.threads, { resolved: 1, total: 2, fromOthers: true }, "thread facts from the threads the request reads");
+  // The host's account (mira-dev) wrote the open thread's last comment, so it isn't waiting on others (invariant 807:
+  // before the list's first read, the row is built with the gh accounts, as the list will build it).
+  assert.deepEqual(d.pr.threads, { resolved: 1, total: 2, fromOthers: false }, "thread facts from the threads the request reads");
   assert.equal(d.pr.reviewers[0]?.login, "oskar-rev"); assert.deepEqual(d.pr.labels, ["garden"]);
 });
 

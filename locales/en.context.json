@@ -333,6 +333,26 @@
       "text": "Needs you and your workspaces in place of Paseo's workspace list. Only Paseo can switch it: in Paseo, pick ",
       "context": "Instruction below the sidebar switches in Settings and setup; followed by Paseo's picker location in an emphasized span. Keep the trailing space."
     },
+    "app.sidebarRows.needsYouAndYourWorkspaces": {
+      "text": "Needs you and your workspaces in place of Paseo's workspace list.",
+      "context": "On Paseo 0.21 and later, under \"Or make Follow-up the whole sidebar\": what that sidebar shows. \"Needs you\" is Follow-up's list of agents waiting on the person; keep the name the UI uses elsewhere."
+    },
+    "app.sidebarRows.switchBackAnyTime": {
+      "text": "Switch back any time in Paseo's Settings → Sidebar.",
+      "context": "Says the choice is undone in Paseo's own settings. \"Settings → Sidebar\" is Paseo's menu path; use Paseo's own names for it."
+    },
+    "app.sidebarRows.useFollowUpsView": {
+      "text": "Use Follow-up's view",
+      "context": "Button under \"Or make Follow-up the whole sidebar\" (Paseo 0.21 and later): makes Follow-up's view the whole sidebar on this device."
+    },
+    "app.sidebarRows.paseoDidntSwitch": {
+      "text": "Paseo didn't switch. Pick it yourself: ",
+      "context": "Shown when Paseo refused that switch; followed by Paseo's picker location in an emphasized span, then a full stop. Keep the trailing space."
+    },
+    "app.sidebarRows.followUpIsYourSidebarNow": {
+      "text": "Follow-up is your sidebar now.",
+      "context": "Shown after \"Use Follow-up's view\" worked; followed by the line on switching back."
+    },
     "app.sidebarRows.paseoOrder": {
       "text": "To reorder these rows, or hide one on this device only: Paseo Settings → Sidebar.",
       "context": "Instruction below the sidebar rows card in Settings and setup. Paseo’s Sidebar settings reorder or hide a row on this device."
@@ -500,10 +520,6 @@
     "app.recoveryActions.retryRecovery": {
       "text": "Retry recovery",
       "context": "Primary button in the workspace Recovery block after a blocked or uncertain attempt; retries recovery."
-    },
-    "app.recoveryActions.startingRecovery": {
-      "text": "Starting recovery…",
-      "context": "Disabled primary button in the workspace Recovery block while recovery is starting or being sent."
     },
     "app.recoveryActions.runRecovery": {
       "text": "Run recovery",
@@ -1073,6 +1089,58 @@
       "text": "Your dictation finished after its box closed. It's saved in Settings → Dictation.",
       "context": "Toast when dictated words arrive after the box they were for closed."
     },
+    "common.retry": {
+      "text": "Retry",
+      "context": "Button. Reads or sends again what just failed (a pull request that couldn't be read, its description)."
+    },
+    "compass.endpoint.title": {
+      "text": "MCP endpoint",
+      "context": "Fold title in Settings → Sources → Connections for one MCP server address Follow-up reads its sources from first. Keep MCP as is."
+    },
+    "compass.endpoint.off": {
+      "text": "Not set. Sources are read through your MCP servers as usual.",
+      "context": "Line under the MCP endpoint fold when no endpoint is set."
+    },
+    "compass.endpoint.readsThrough_one": {
+      "text": "Reads go through the endpoint · {{count}} read since Follow-up started",
+      "context": "Line when the MCP endpoint served the sources; count is how many reads went through it."
+    },
+    "compass.endpoint.readsThrough_other": {
+      "text": "Reads go through the endpoint · {{count}} reads since Follow-up started",
+      "context": "Plural of the line when the MCP endpoint served the sources."
+    },
+    "compass.endpoint.url": {
+      "text": "Endpoint URL",
+      "context": "Label of the field for the MCP endpoint's address, like http://127.0.0.1:8080/mcp."
+    },
+    "compass.endpoint.keyFile": {
+      "text": "Key file",
+      "context": "Label of the field for the path of a file that holds the endpoint's key. The key itself is never typed here."
+    },
+    "compass.endpoint.keyFileHint": {
+      "text": "A file only you can read (chmod 600) holding the key. Follow-up reads it when it connects and never stores or shows the key.",
+      "context": "Hint under the Key file field."
+    },
+    "compass.endpoint.header": {
+      "text": "Key header",
+      "context": "Label of the field for the HTTP header the key is sent in, like Authorization or X-API-Key."
+    },
+    "compass.endpoint.headerHint": {
+      "text": "Authorization sends Bearer and the key; any other header sends the key as it is.",
+      "context": "Hint under the Key header field."
+    },
+    "compass.endpoint.save": {
+      "text": "Save and check",
+      "context": "Button that saves the MCP endpoint and asks it for its tools at once."
+    },
+    "compass.endpoint.stop": {
+      "text": "Stop using it",
+      "context": "Button that removes the MCP endpoint setting; sources are then read the usual way."
+    },
+    "dispatch.actions.readingThePlan": {
+      "text": "Reading the plan",
+      "context": "Dispatch, the action row. Screen-reader label on the button-shaped placeholders while the plan for the picked work is still being read; the buttons replace them."
+    },
     "home.assistant.onHost": {
       "text": "on {{host}}",
       "context": "The Assistant panel's header, beside the title \"Assistant\", with Follow-up on two hosts or more. {{host}} is the name of the host the one Assistant runs on (for example \"dev-box\"); the model it runs on follows after a dot."
@@ -1180,6 +1248,98 @@
     "commands.laterTomorrow": {
       "text": "Follow-up: Later (tomorrow 09:00)",
       "context": "Command palette (⌘K) item that puts the current agent off until tomorrow 09:00."
+    },
+    "prs.draftMark": {
+      "text": "Draft",
+      "context": "Muted label beside the draft pull request icon, wherever a draft PR shows: its row on the Pull requests page, its page's header, the hover preview of a PR link, and the PR chip on a workspace row. GitHub's own word for a PR not ready for review."
+    },
+    "prs.tipChecksPassed": {
+      "text": "Checks: {{passed}} passed",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: checks icon, every check passed; {{passed}} is how many."
+    },
+    "prs.tipChecksFailed": {
+      "text": "Checks: {{failed}} failed, {{passed}} passed",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: checks icon, some failed; counts of each."
+    },
+    "prs.tipChecksFailedNames": {
+      "text": "Checks: {{failed}} failed ({{names}}), {{passed}} passed",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: checks icon, some failed; {{names}} lists up to three failed check names."
+    },
+    "prs.tipChecksRunning": {
+      "text": "Checks: {{running}} running, {{passed}} passed",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: checks icon, checks still running; counts of each."
+    },
+    "prs.tipChecksNone": {
+      "text": "Checks: none on this pull request",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: checks icon, the PR has no checks."
+    },
+    "prs.tipReviewApproved": {
+      "text": "Review: approved",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon, approved, no approver named."
+    },
+    "prs.tipReviewApprovedBy": {
+      "text": "Review: approved by {{who}}",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon; {{who}} is one or more first names, or the translated 'you'."
+    },
+    "prs.tipReviewChanges": {
+      "text": "Review: changes requested",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon, changes requested, no reviewer named."
+    },
+    "prs.tipReviewChangesBy": {
+      "text": "Review: changes requested by {{who}}",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon; {{who}} as above."
+    },
+    "prs.tipReviewWaiting": {
+      "text": "Review: waiting on {{who}}",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon, review required and these reviewers are asked; {{who}} as above."
+    },
+    "prs.tipReviewNoneYet": {
+      "text": "Review: none yet, nobody asked",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon, review required but nobody is asked."
+    },
+    "prs.tipReviewNotNeeded": {
+      "text": "Review: not required here",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review icon, the repository needs no review."
+    },
+    "prs.tipMergeClean": {
+      "text": "Merge: can merge into {{base}}",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, nothing blocks the merge; {{base}} is the base branch."
+    },
+    "prs.tipMergeConflicts": {
+      "text": "Can't merge: conflicts with {{base}}",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, the branch conflicts with its base branch {{base}}."
+    },
+    "prs.tipMergeBehind": {
+      "text": "Can't merge yet: behind {{base}}, update the branch",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, the branch is behind its base branch {{base}}."
+    },
+    "prs.tipMergeBlocked": {
+      "text": "Can't merge yet: {{why}}",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, GitHub blocks the merge; {{why}} is GitHub's reason."
+    },
+    "prs.tipMergeBlockedPlain": {
+      "text": "Can't merge yet: blocked",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, blocked with no reason given."
+    },
+    "prs.tipMergeDraft": {
+      "text": "Can't merge: still a draft",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon on a draft pull request, which can't merge until marked ready."
+    },
+    "prs.tipMergeQueued": {
+      "text": "Merge: in the merge queue",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, the PR waits in GitHub's merge queue."
+    },
+    "prs.tipMergeAuto": {
+      "text": "Merge: merges by itself when ready (auto-merge on)",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, auto-merge is on."
+    },
+    "prs.tipMerged": {
+      "text": "Merged",
+      "context": "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: review or merge icon on a merged pull request."
+    },
+    "prs.tipYou": {
+      "text": "you",
+      "context": "Stands for the developer in a list of reviewers in a status icon's tooltip (\"Review: approved by you and Dana\")."
     },
     "prs.stack.merged": {
       "text": "{{count}} merged",
@@ -1528,6 +1688,10 @@
     "settings.agents.claudeCodeInBypassAndCodexIn": {
       "text": "Claude Code in Bypass and Codex in Full access still stop on some tool prompts. Follow-up approves those while the agent is in that mode, and logs each one. Agents in any other mode still ask, and questions and plan approvals still come to you.",
       "context": "Settings → Agents. Hint under the automatic-prompt-approval switch explaining eligible modes, logging, and prompts that still reach the developer."
+    },
+    "settings.reviewers.loadingReviewers": {
+      "text": "Loading reviewers",
+      "context": "Settings → Pull requests → Reviewer lists. Screen-reader label on the placeholder card while the reviewer lists load; the lists replace it."
     },
     "settings.reviewers.reviewerLists": {
       "text": "Reviewer lists",
@@ -2127,7 +2291,7 @@
     },
     "settings.stats.loadingPRStatisticsSettings": {
       "text": "Loading PR statistics settings",
-      "context": "Settings → Pull requests → PR statistics. Screen-reader label on the spinner while PR-statistics preferences load."
+      "context": "Settings → Pull requests → PR statistics. Screen-reader label on the placeholder card while PR-statistics preferences load; the real settings replace it."
     },
     "settings.stats.couldnTLoadPRStatistics": {
       "text": "Couldn't load PR statistics",
@@ -2454,8 +2618,8 @@
       "context": "Settings → Pull requests → PR statistics. Primary button label in the consent sheet; pressing enables this repository's PR-statistics reads."
     },
     "settings.stats.countingPRsChangedInTheLast90": {
-      "text": "Counting PRs changed in the last 90 days…",
-      "context": "Settings → Pull requests → PR statistics. Loading sentence in the consent sheet while estimating the initial number of PRs to read."
+      "text": "Counting PRs changed in the last 90 days",
+      "context": "Settings → Pull requests → PR statistics. Screen-reader label on the placeholder lines in the consent sheet while the number of PRs to read is estimated; the estimate replaces them."
     },
     "settings.stats.stillCountingYouCanTurnStatsOn": {
       "text": "Still counting. You can turn stats on now; they show their progress here.",

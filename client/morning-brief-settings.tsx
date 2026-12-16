@@ -1,3 +1,5 @@
+import { SettingsSkeleton } from "./settings-skeleton";
+import { AfterDelay, SkeletonRows, Spinner, skeletonColor } from "./motion";
 import { FeatureBody, FeatureSwitch, useFeatureOn } from "./features";
 import { useRoutedRpc } from "./fleet";
 import { ActivityLink } from "./activity-link";
@@ -7,7 +9,7 @@ import { SetupEntryCard } from "./source-setup";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openLinkQuietly } from "./open-link";
 import { PagedRows } from "./paged-list";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
@@ -22,6 +24,7 @@ import {
   PLAN_MODES, planCard, queueStateLabel, type BriefSettingsView, type PlanChange, type PlanMode, type PlanView, type QueueChange,
 } from "../shared/morning-brief";
 import { Field } from "./field";
+import { EndpointFold } from "./mcp-endpoint";
 
 export const briefSettingsKey = ["follow-up", "brief-settings"];
 export const briefSourcesKey = ["follow-up", "brief-sources"];
@@ -40,7 +43,7 @@ export function MorningBriefCategory({ theme, compact }: { theme: Theme; compact
   const query = useQuery({ queryKey: briefSettingsKey, queryFn: async () => await read({}) as BriefSettingsView, refetchInterval: 15_000 });
   const sources = useSourcesView();
   const overseerOn = useFeatureOn("overseer");
-  if (query.isPending) return <ActivityIndicator accessibilityLabel="Loading Sources settings" color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginVertical: 8 }} />;
+  if (query.isPending) return <SettingsSkeleton rows={2} c={c} label="Loading Sources settings" />;
   if (query.error || !query.data) return <SettingsCard><SettingsAction label="Couldn't load Sources settings" hint={query.error ? errorText(query.error) : undefined} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>;
   // Compass's one switch leads the tab (invariant 242); everything under it is muted while it's off, and kept.
   return <>
@@ -111,7 +114,7 @@ function InputRows({ view, sources, theme, compact }: { view: BriefSettingsView;
     return null;
   };
   return <>
-    {query.isPending && <View style={{ padding: compact ? 14 : 12, borderTopWidth: 1, borderTopColor: c.border }}><ActivityIndicator accessibilityLabel="Checking sources" color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} /></View>}
+    {query.isPending && <View style={{ borderTopWidth: 1, borderTopColor: c.border }}><AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 56 : 44} inset={compact ? 14 : 12} color={skeletonColor(c)} label="Checking sources" /></AfterDelay></View>}
     {query.error && <View style={{ padding: compact ? 14 : 12, borderTopWidth: 1, borderTopColor: c.border }}><Warning text={`Couldn't read the built-in sources: ${errorText(query.error)}`} action={<Button title="Retry" kind="ghost" theme={theme} compact={compact} onPress={() => void query.refetch()} />} theme={theme} compact={compact} /></View>}
     {used.length > 0 && <View style={{ paddingHorizontal: compact ? 14 : 12, paddingTop: 12, paddingBottom: 2, borderTopWidth: 1, borderTopColor: c.border }}>
       <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>Built in</Text>
@@ -158,9 +161,12 @@ function ConnectionsSection({ sources, theme, compact }: { sources: SourcesState
         {row.canToggle && <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${row.label}`} value={row.on} disabled={change.isPending} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
       </View>} />}
     </View>}
+    <EndpointFold data={data} busy={change.isPending && change.variables?.endpoint !== undefined} onChange={input => change.mutate(input)}
+      warn={line => <Warning text={line} theme={theme} compact={compact} />} theme={theme} compact={compact} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
       <Button title="Check sources again" icon="RotateCcw" theme={theme} compact={compact} loading={checking} onPress={() => change.mutate({ check: true })} />
-      {data.checking ? <Text style={t.meta}>{"Checking your MCP servers…"}</Text> : data.checkedAt && <Text style={t.meta}>{`Checked ${clock(data.checkedAt)}`}</Text>}
+      {/* While it checks, the button spins (invariant 819); the time comes back once it's done. */}
+      {!data.checking && data.checkedAt && <Text style={t.meta}>{`Checked ${clock(data.checkedAt)}`}</Text>}
     </View>
   </SettingsSection>;
 }
@@ -210,7 +216,7 @@ function SourceRow({ row, first, busy, checking, previewing, sweepAt, detail, on
   const needsPreview = ask && !row.on && !row.asked && !previewing;
   const action = (title: string, onPress: () => void, loading: boolean, icon = "RotateCcw", label?: string) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={loading} hitSlop={compact ? 0 : 6}
     style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: compact ? 44 : 18, opacity: loading ? 0.6 : 1 }}>
-    {loading ? <ActivityIndicator size="small" color={c.accent} /> : <Icon name={icon} size={12} color={c.accent} />}
+    {loading ? <Spinner size={12} color={c.accent} /> : <Icon name={icon} size={12} color={c.accent} />}
     <Text style={[t.meta, { color: c.accent, fontWeight: "600" }]}>{title}</Text>
   </Pressable>;
   return <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", padding: compact ? 14 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
@@ -270,7 +276,7 @@ function AskPreview({ row, previewing, fresh, sweepAt, onPreview, onToggle, busy
   const n = a?.items.length ?? 0;
   return <View style={{ marginTop: 8, gap: 8, padding: compact ? 12 : 10, borderRadius: 6, backgroundColor: c.surface2 }}>
     {previewing
-      ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><ActivityIndicator size="small" color={c.foregroundMuted} /><Text style={[t.meta, { flexShrink: 1 }]}>{`Asking ${row.label}… a fast model picks up to ${ASK.calls} read-only lookups.`}</Text></View>
+      ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Spinner size={14} color={c.foregroundMuted} /><Text style={[t.meta, { flexShrink: 1 }]}>{`Asking ${row.label}… a fast model picks up to ${ASK.calls} read-only lookups.`}</Text></View>
       : a?.error
         ? <Warning text={`The preview failed: ${a.error}`} theme={theme} compact={compact} />
         : a && <>

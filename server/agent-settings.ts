@@ -82,6 +82,20 @@ export class AgentSettingsStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
+  /** Coordination tips (docs/coordination.md): on unless the developer turned it off. */
+  setCoordinationTips(enabled: boolean): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file), enable_coordination_tips: enabled };
+      // On is the default: absent, like enable_wait.
+      if (enabled) delete copy.enable_coordination_tips;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
   /** Wait for background jobs: on unless the developer turned it off. */
   async waitEnabled(): Promise<boolean> { return (await this.load()).file.enable_wait !== false; }
   setWait(enabled: boolean): Promise<AgentSettingsFile> {

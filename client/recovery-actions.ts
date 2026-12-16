@@ -7,7 +7,7 @@ import type { Batch } from "../shared/model";
  * Retry do the same thing from the user's view, and the block used to offer both, next to each other.
  */
 export type RecoveryPrimary =
-  | { kind: "run"; title: string; disabled: boolean }
+  | { kind: "run"; title: string; disabled: boolean; loading: boolean }
   | { kind: "run-queued"; title: string; disabled: false }
   | { kind: "retry"; title: string; disabled: false };
 
@@ -18,5 +18,6 @@ export function recoveryActions(last: Pick<Batch, "state" | "recipientAgentId"> 
   if (last?.state === "pending") return { primary: { kind: "run-queued", title: tr("app.recoveryActions.runQueuedRecovery"), disabled: false }, openAgent };
   if (last && (last.state === "blocked" || last.state === "uncertain")) return { primary: { kind: "retry", title: tr("app.recoveryActions.retryRecovery"), disabled: false }, openAgent };
   const busy = starting || last?.state === "sending";
-  return { primary: { kind: "run", title: busy ? tr("app.recoveryActions.startingRecovery") : tr("app.recoveryActions.runRecovery"), disabled: busy || archived || last?.state === "sent" }, openAgent };
+  // Starting: the title stays and the button spins (invariant 819), never "Starting recovery…" as its words.
+  return { primary: { kind: "run", title: tr("app.recoveryActions.runRecovery"), disabled: busy || archived || last?.state === "sent", loading: busy }, openAgent };
 }

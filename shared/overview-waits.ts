@@ -62,6 +62,8 @@ function why(p: Pr, w: Workspace, now: number, hold: string | null): Why {
   // Someone else's PR (invariant 381): its fixes are its author's, never "needs a fix" from this workspace's agent.
   if (someoneElses(s)) return { code: "author", words: "waiting for its author" };
   if (s.conflict || s.failedChecks?.length) return { code: "fix", words: "needs a fix" };
+  // A required check cancelled with nothing newer (invariant 855): not a failure, it needs a rerun.
+  if (checks === "cancelled") return { code: "fix", words: "a required check was cancelled" };
   if (reviewAsks(s) || s.otherFailedChecks?.length) return { code: "threads", words: "waits on the agent's reply" };
   if (s.draft) return { code: "draft", words: "its agent marks it ready" };
   // Answered review waits on its reviewer (invariant 383).

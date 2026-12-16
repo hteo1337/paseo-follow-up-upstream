@@ -1,0 +1,1 @@
+- The sidebar shows your last workspaces the moment Paseo opens, on your phone too, then updates them as fresh data arrives. Before, a phone or a new browser tab started with an empty sidebar until the host answered.

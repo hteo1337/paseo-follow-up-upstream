@@ -1,0 +1,22 @@
+485. **A draft sits only in Drafts and reads as one at a glance** (`a-draft-sits-only-in-drafts`,
+   `a-draft-reads-at-a-glance`). On the Pull requests page an open draft is listed in Drafts and in no other built-in
+   section (Needs your review, Returned to you, Ready to merge, No reviewers yet, Waiting on others, Waiting for
+   author, Merging), whatever else is true of it: changes asked, open threads, auto-merge or a merge queue, a review
+   the developer left on someone else's draft, a stack whose base sits elsewhere. One function places every row,
+   `placed` (`shared/pr-inbox.ts`), before any other section rule: `sectionOf`, a stacked PR following its base in
+   `buildInbox`, and the row a link opens (`linkedRow`) all pass through it, so a new section can't let drafts in.
+   Counts read the lists (section headers, the sidebar badge and Home's count via `reviewCount`, `pr_inbox`); Ready for
+   review is offered only on the developer's own drafts. Wherever a PR shows, a draft wears GitHub's convention: the
+   draft pull request glyph in place of the plain one (`prGlyph`, `shared/pr-glyph.ts`, which every PR icon reads) and
+   a muted "Draft" (`DraftMark`, `client/draft-mark.tsx`; `prs.draftMark`) on its row, its page's header, a PR link's
+   hover preview and the PR chip on a workspace row (`PrChip.draft`), with no new colour. 2026-12-15, the developer:
+   "don't show drafts in these sections, only in the Drafts section, in the "Returned to you" there are drafts. Also,
+   make it more clear which PR is a draft from a glance"; `sectionOf` read changes asked, threads and auto-merge before
+   the draft rule, a reviewed colleague's draft went to Waiting for author, and a draft stacked on a ready base
+   followed it into Ready to merge. **A status icon says what it is** (`a-status-icon-says-what-it-is`): each icon in a
+   row's Status column (checks, review, merge) names itself and its state with the PR's counts ("Checks: 11 passed",
+   "Review: none yet, nobody asked", "Can't merge: conflicts with main"; `statusTip`, `shared/pr-status-tip.ts`, every
+   word a `prs.tip*` key), as its hover title, its accessibility label and, on a phone, a tap's toast. React Native Web
+   drops `title` on a View, so the title is set on the DOM node; before, the hover said nothing. 2026-12-15, the
+   developer: "also make it so when hovering on this it says what they are". Guarded by
+   `tests/prs-drafts-only.test.ts`.

@@ -98,6 +98,8 @@ export function updateObligation(w: Workspace, input: Update): Obligation {
   // Who is working on it: set whenever status is working (the named agent, else the caller); kept as history otherwise.
   const worker = status === "working" ? input.workingAgentId ?? input.caller ?? existing?.workingAgentId : input.workingAgentId ?? existing?.workingAgentId;
   if (worker) Object.assign(record, { workingAgentId: worker });
+  // coordination: every write stamps the task, so a quiet hand-off counts from the last word on it.
+  Object.assign(record, { updatedAt: new Date(now).toISOString() });
   if (existing) {
     const reopened = ["done", "waived", "blocked"].includes(existing.status) && ["pending", "waiting"].includes(status);
     if (reopened || existing.title !== title || JSON.stringify(existing.afterPrs) !== JSON.stringify(afterPrs) || existing.dependencyStage !== stage || JSON.stringify(existing.communication) !== JSON.stringify(destination) || JSON.stringify(existing.trigger) !== JSON.stringify(trigger) || existing.enable_follow_up !== followUp || (existing.ask ?? "") !== (ask ?? "") || existing.need !== need || existing.recheckAt !== recheckAt) existing.revision++;

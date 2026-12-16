@@ -1,0 +1,1 @@
+- Pull requests opens the PR you clicked at once, before the list loads, and a PR you previewed draws instantly. Loading shows skeletons and spinners, never static text, and a failed read offers Retry.

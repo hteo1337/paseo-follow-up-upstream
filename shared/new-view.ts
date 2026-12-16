@@ -180,9 +180,12 @@ export type Bar =
  * The bar for a plan. Its order never changes (the first action is always ⌘↵, the green one; the second ⌥↵; the rest
  * under More, the third with ⌥⇧↵); an ambiguous project or any blocker disables every action and says why in one line.
  */
+/** The bar's reason while the plan is still read: ActionRow draws its buttons' shapes instead (invariant 819). */
+export const PLAN_READING = "Reading…";
+
 export function actionBar(plan: Pick<DispatchPlan, "actions" | "where" | "blockers" | "existing"> | null): Bar {
   const buttons = (plan?.actions ?? []).map((a, i): BarButton => ({ id: a.id, name: a.name, icon: actionIcon(a.icon), key: ACTION_KEYS[i] ?? null }));
-  const disabled = !plan ? "Reading…" : plan.where.how === "ambiguous" ? "Pick a project first; the actions start there." : plan.blockers[0] ?? null;
+  const disabled = !plan ? PLAN_READING : plan.where.how === "ambiguous" ? "Pick a project first; the actions start there." : plan.blockers[0] ?? null;
   if (plan?.existing) {
     // Open it takes ⌘↵, so starting another takes the next two chords.
     const others = buttons.map((b, i) => ({ ...b, key: ACTION_KEYS[i + 1] ?? null }));

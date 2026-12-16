@@ -201,7 +201,10 @@ export const displayPreferences = defineSettings({
     // Follow-up's own language (invariant 199, shared/i18n.ts): "app" (Same as Paseo, also what unset means) or a
     // language Follow-up ships. Any string parses, so a language a later version stops shipping never invalidates the
     // document; it reads as English key by key. set_display accepts only shipped ones (isLanguageChoice).
-    language: z.string().min(1).max(35).optional() }),
+    language: z.string().min(1).max(35).optional(),
+    // 2.9 (invariant 801): an agent's use_sidebar_view, when and who. Open clients on Paseo 0.21+ switch Follow-up's
+    // sidebar view on once each (`sidebarRequestDue`, shared/sidebar-setup.ts); set_display refuses it.
+    sidebar_view_request: z.object({ at: z.string().max(40), by: z.string().max(120) }).optional() }),
 });
 
 /**

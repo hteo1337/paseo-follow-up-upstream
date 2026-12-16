@@ -169,6 +169,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `dispatch_sources`, `dispatch_records` | `follow.dispatch-sources` (open Linear issues, or `query` to search, plus the latest starts), `follow.dispatch-records` (the last 50) | read |
 | `mark_important` | `follow.control` `important` (the same mutator as the row menu's Mark important / Not important) | planned. Its Needs-you rows lead Needs you after blocking asks (invariant 319); recorded as `agent:<id>`. |
 | `pin_workspace` | Paseo's `setPinned` on the workspace (the same pin as Paseo's sidebar) | planned. Pin to top or Unpin, as the row menu does |
+| `use_sidebar_view` | Display `sidebar_view_request` (no RPC: Paseo keeps the sidebar view per device, so each open client on Paseo 0.21+ calls `client.sidebarView.select` once) | planned. Use Follow-up's view, as setup and Settings → In the sidebar do (invariant 801); older Paseo can't be switched, and the reply says where to pick it |
 | `dispatch_undo` | `follow.dispatch-undo` | planned. Cancels a start still waiting for Paseo, or archives what it created within 10 minutes. |
 | `dispatch_actions`, `set_dispatch_actions` | `follow.dispatch-actions`, `follow.set-dispatch-actions` (upsert, move, hide, reset, delete, reset-all) | read / planned |
 | `dispatch_settings`, `set_dispatch_settings` | `follow.dispatch-settings`, `follow.set-dispatch-settings` (team rules, bases, the no-team rule) | read / planned |

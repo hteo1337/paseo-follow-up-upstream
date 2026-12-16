@@ -27,6 +27,14 @@ export type Stores = {
   keepLastKnown(now?: number): void;
   clearLastKnown(): void;
   noteLastKnownHost(id: string | null | undefined): void;
+  expectDeviceRecords(on: boolean): void;
+  loadDeviceRecords(records: Record<string, string>): void;
+  setDeviceSaver(save: ((records: Record<string, string>) => void) | null): void;
+  resetDeviceRecords(): void;
+  registerKeptSidebar(): () => void;
+  noteBuiltSidebar(model: unknown): void;
+  resetKeptSidebar(): void;
+  storesFilled(sources: unknown): boolean;
   createPaseoWorkspaces(client: never, hooks?: { onAdd?: (id: string) => void; onRemove?: (id: string) => void }): { stop(): Promise<void>; all(): { id: string; name: string }[] };
 };
 
@@ -49,7 +57,7 @@ const deep = new Proxy(function Stub() { return null; }, { get: (_t, k) => k ===
 for (const name of ${JSON.stringify([...names])}) exports[name] = special[name] ?? deep;`);
     const out = join(dir, "stores.mjs");
     await build({
-      stdin: { contents: `export { createLiveStore, acceptWorkspace } from "./client/live"; export { createInboxStore } from "./client/inbox-store"; export { createHomeExtras } from "./client/home-view"; export { contributeDisplay } from "./client/display"; export { contributeNewRow } from "./client/new-entry"; export { contributeCatchUpRow } from "./client/sidebar-rows"; export { contributePrsRow, prsEntryShown, prsOffered, notePrsOffered } from "./client/prs-entry"; export { resetSharedReads } from "./client/shared-read"; export { startLastKnownClient, keepLastKnown, clearLastKnown, noteLastKnownHost } from "./client/last-known"; export { createPaseoWorkspaces } from "./client/home-data";`, resolveDir: root, loader: "ts" },
+      stdin: { contents: `export { createLiveStore, acceptWorkspace } from "./client/live"; export { createInboxStore } from "./client/inbox-store"; export { createHomeExtras } from "./client/home-view"; export { contributeDisplay } from "./client/display"; export { contributeNewRow } from "./client/new-entry"; export { contributeCatchUpRow } from "./client/sidebar-rows"; export { contributePrsRow, prsEntryShown, prsOffered, notePrsOffered } from "./client/prs-entry"; export { resetSharedReads } from "./client/shared-read"; export { startLastKnownClient, keepLastKnown, clearLastKnown, noteLastKnownHost, expectDeviceRecords, loadDeviceRecords, setDeviceSaver, resetDeviceRecords } from "./client/last-known"; export { createPaseoWorkspaces } from "./client/home-data"; export { registerKeptSidebar, noteBuiltSidebar, resetKeptSidebar, storesFilled } from "./client/kept-sidebar";`, resolveDir: root, loader: "ts" },
       bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent", jsx: "automatic",
       alias: { "react-native": stub, "@getpaseo/plugin/client/ui": stub, "@getpaseo/plugin/client": stub },
       external: ["react", "react/*", "zod", "@tanstack/*", "@getpaseo/plugin", "lucide-react-native"],
