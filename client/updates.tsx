@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { SettingsSkeleton } from "./settings-skeleton";
 import { ActivityLink, canOpenActivity } from "./activity-link";
@@ -108,10 +109,14 @@ export function OutsideRunsNotice({ theme, compact, openSettings }: { theme: The
 }
 
 /** The notice itself, from its words alone (the phone's native stand-in renders it: tests/native-render.test.ts). */
-export function RunNoticeView({ notice: n, theme, compact, onSettings, onGotIt }: { notice: NonNullable<ReturnType<typeof runNotice>>; theme: Theme; compact: boolean; onSettings: () => void; onGotIt: () => void }) {
+/**
+ * `lead`: an action drawn first in the button row (Turn on, tools-turn-on-waits-for-a-person); `leadOnly` hides Settings
+ * and Read while that action asks its own question, so the row holds only its answer.
+ */
+export function RunNoticeView({ notice: n, theme, compact, onSettings, onGotIt, lead, leadOnly, testID }: { notice: NonNullable<ReturnType<typeof runNotice>>; theme: Theme; compact: boolean; onSettings: () => void; onGotIt: () => void; lead?: ReactNode; leadOnly?: boolean; testID?: string }) {
   const c = theme.colors; const t = text(c);
   const warn = n.tone === "warning";
-  return <View accessibilityRole="summary" style={{ marginHorizontal: compact ? space(true).gutter : 24, marginTop: 8, marginBottom: 4, borderRadius: 8, borderWidth: 1,
+  return <View testID={testID} accessibilityRole="summary" style={{ marginHorizontal: compact ? space(true).gutter : 24, marginTop: 8, marginBottom: 4, borderRadius: 8, borderWidth: 1,
     borderColor: warn ? withAlpha(c.statusWarning, 0.6) : c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
       <View style={{ paddingTop: 2 }}><Icon name={warn ? "CircleAlert" : "ListChecks"} size={15} color={warn ? c.statusWarning : c.foregroundMuted} /></View>
@@ -121,11 +126,14 @@ export function RunNoticeView({ notice: n, theme, compact, onSettings, onGotIt }
       </View>
     </View>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingLeft: 25 }}>
+      {lead}
+      {!leadOnly && <>
       {/* The format notice's switch is off and can't be turned on, so it points at the guide instead of Settings. */}
       {n.action === "guide"
         ? <Button title="How it works" theme={theme} compact={compact} accessibilityLabel={`How it works (opens the guide): ${n.title}`} onPress={() => openLinkQuietly(OUTSIDE_RUNS_GUIDE)} />
         : <Button title="Settings" theme={theme} compact={compact} accessibilityLabel={`Open Settings → Agents: ${n.title}`} onPress={onSettings} />}
       <Button title={READ_WORD} kind="ghost" theme={theme} compact={compact} accessibilityLabel={`${READ_WORD}: ${n.title}`} onPress={onGotIt} />
+      </>}
     </View>
   </View>;
 }

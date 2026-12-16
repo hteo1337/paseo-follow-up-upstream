@@ -1,3 +1,5 @@
+import { TurnOn } from "./tools-off";
+import { turnOnWords } from "../shared/tools-off";
 import { View } from "react-native";
 import { SettingsSkeleton } from "./settings-skeleton";
 import { Pressable, Text } from "./text";
@@ -59,6 +61,11 @@ export function AgentSettings({ theme, compact }: Pick<PluginSurfaceProps, "them
     {!!notes?.length && <View style={{ gap: 4, paddingHorizontal: 4, maxWidth: 720 }}>
       {notes.map(line => <Text key={line} style={t.meta}>{line}</Text>)}
     </View>}
+    {/* Turn on beside the reason, for a switch still off in Paseo's settings (tools-turn-on-waits-for-a-person). */}
+    {data?.toolsOff?.filter(r => r.turnOn?.length).map(r => <View key={r.provider} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: 4, maxWidth: 720 }}>
+      <Text style={t.meta}>{turnOnWords(r.turnOn ?? [], r.label, tr).what}</Text>
+      <TurnOn row={r} theme={theme as Theme} compact={compact} />
+    </View>)}
   </SettingsSection>;
 }
 

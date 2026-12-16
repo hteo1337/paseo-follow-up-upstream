@@ -238,6 +238,19 @@ cut and ends in a digest of the whole id), which an agent writes with `set_displ
 key, so it shows again; a session that gets the tools takes its provider off the list. A session Follow-up gave only its
 stdio bridge (Paseo's tools off in the config) counts as none when it takes no MCP servers.
 
+### Turn on
+
+When the reason is a switch turned off in Paseo's settings (the host's Enable tools, or Paseo tools for that provider),
+Home's notice, the agent's card and Settings → Agents show **Turn on** beside it (`TurnOn` in `client/tools-off.tsx`).
+It calls `follow.turn-on-tools`, which flips the switch through Paseo's own config API (the plugin SDK's
+`paseo.config.patch`, the call Paseo's Settings toggle makes), never by writing Paseo's `config.json`
+(`server/tools-turn-on.ts`). It writes only what is still off, reads Paseo's answer back, and says to start a new
+agent: Paseo picks a session's tools when it opens. The provider's switch flips on one press; the host's Enable tools
+reaches every provider on the host, so it shows that in a confirm line first. A provider that can't take tools, or a
+reason Follow-up only guesses, gets no button. Agents ask through `turn_on_paseo_tools`, planned, and its confirm only
+files an Approve/Decline row in Needs you (`OUTSIDE_CODE` in `shared/approvals.ts`, invariant 310; invariant 918): only a person's
+press changes Paseo's settings.
+
 ## Search
 
 One field on top of every settings category ("Search all settings", `client/settings-search.tsx`) searches every

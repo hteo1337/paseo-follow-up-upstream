@@ -1,0 +1,1 @@
+- When Paseo's own settings turned its tools off, the notice, the agent's card and Settings → Agents now show Turn on beside the reason. Agents can only ask you: their request waits for your Approve in Needs you.

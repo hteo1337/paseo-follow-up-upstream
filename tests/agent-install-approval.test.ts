@@ -121,7 +121,7 @@ test("the same request twice is one row, and a looping agent can't flood Needs y
 test("class: every agent tool whose RPC installs or starts outside code is a planned tool behind the gate", async () => {
   const { OUTSIDE_CODE, outsideCode } = await import("../shared/approvals");
   const gated = RPC_TOOLS.filter(t => t.rpc in OUTSIDE_CODE);
-  assert.deepEqual(gated.map(t => t.name).sort(), ["install_update", "retry_move", "set_up_send_to_paseo", "set_updates", "source_connect"]);
+  assert.deepEqual(gated.map(t => t.name).sort(), ["install_update", "retry_move", "set_up_send_to_paseo", "set_updates", "source_connect", "turn_on_paseo_tools"]);
   for (const t of gated) assert.equal(t.kind, "planned", `${t.name} must dry-run so its confirm can become a request`);
   // Settings that install nothing stay the agent's to change.
   assert.equal(outsideCode("follow.set-updates", { mode: "notify" }), null);
