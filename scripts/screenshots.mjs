@@ -8520,10 +8520,12 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
   };
   const bar = page => page.locator('[aria-live="polite"]').filter({ hasText: /Retry twice|Couldn't transcribe/ }).filter({ visible: true }).last();
   /** Start the mic, wait for the live words and two seconds on the clock; for failed, press Done and wait for Retry. */
-  const record = async (page, mic, state, real = false) => {
+  const record = async (page, mic, state, real = false, started = async () => undefined) => {
     DB_ENGINE.mode = state;
     await mic.scrollIntoViewIfNeeded();
     await mic.click();
+    // Whatever the mic's tap changes on the device (the keyboard going away) happens before Done is pressed.
+    await started();
     await bar(page).getByText(DB_SAID).waitFor({ timeout: 30_000 });
     await bar(page).getByText(/^0:0[2-9]$/).waitFor({ timeout: 30_000 });
     if (state === "failed") {
@@ -8572,6 +8574,10 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
       return out;
     }).catch(() => []);
     found.push(...overlap);
+    // The checks' trial clicks scroll their target into view (Playwright does that even on a trial), so the shot would
+    // show a scroll the app never made and the marks would sit off the pixels: put every scroller back after them, so
+    // the safe-area check and the shot see the app's own scroll.
+    await page.evaluate(() => { window.__dbScrolls = [document.scrollingElement, ...document.querySelectorAll("*")].filter(e => e && (e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)).map(e => [e, e.scrollTop, e.scrollLeft]); });
     const presses = [mic, ...await bar(page).locator('[role=button], button').filter({ visible: true }).all()];
     for (const l of presses) {
       const b = await l.boundingBox().catch(() => null); if (!b) continue;
@@ -8581,6 +8587,8 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
       // Nothing drawn over it: a trial click runs Playwright's hit test without pressing.
       if (l !== mic && !await l.click({ trial: true, timeout: 3000 }).then(() => true, () => false)) found.push(`target ${JSON.stringify(what)} can't be clicked (something covers it)`);
     }
+    const moved = await page.evaluate(() => { let n = 0; for (const [e, t, l] of window.__dbScrolls) if (e.scrollTop !== t || e.scrollLeft !== l) { n++; e.scrollTop = t; e.scrollLeft = l; } return n; });
+    if (moved) { found.push("a bar button sat out of view or under something: reaching it scrolled the box"); await page.waitForTimeout(300); }
     if (safe) {
       // Under an on-screen keyboard the home bar is behind the keyboard: only the notch counts.
       const top = DB_SAFE.top, bottom = height - (keyboard ? 0 : DB_SAFE.bottom);
@@ -8606,23 +8614,25 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
         const mic = await micOf(page, field);
         // The on-screen keyboard is up while the box has the caret: the visible height shrinks to the keyboard's top.
         if (s.keyboard) { await page.setViewportSize(s.keyboard); await field.focus().catch(() => undefined); await page.waitForTimeout(300); }
-        await record(page, mic, state, !!s.keyboard);
         // The keyboard stays up only while something editable has focus: if the mic put it away, the screen gets its
         // height back (and the shot says so).
         let kb = null;
-        if (s.keyboard) {
+        const keyboardAfterMic = async () => {
+          if (!s.keyboard) return;
+          await page.waitForTimeout(300);
           const editing = await page.evaluate(() => { const a = document.activeElement; return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable); });
-          if (!editing) {
-            await page.setViewportSize(s.size);
-            // Let the sheet finish sliding (it can start late): the bar's rect unchanged for 1.5 s (at most 6 s).
-            let last = "", since = Date.now();
-            for (const end = Date.now() + 6000; Date.now() < end && Date.now() - since < 1500;) {
-              await page.waitForTimeout(100);
-              const r = JSON.stringify(await bar(page).boundingBox().catch(() => null));
-              if (r !== last) { last = r; since = Date.now(); }
-            }
-          }
+          if (!editing) await page.setViewportSize(s.size);
           kb = editing ? "info: keyboard stayed up (an editable field kept focus)" : "info: keyboard went away when the mic started";
+        };
+        await record(page, mic, state, !!s.keyboard, keyboardAfterMic);
+        if (s.keyboard && kb?.includes("went away")) {
+          // Let the sheet finish sliding (it can start late): the bar's rect unchanged for 1.5 s (at most 6 s).
+          let last = "", since = Date.now();
+          for (const end = Date.now() + 6000; Date.now() < end && Date.now() - since < 1500;) {
+            await page.waitForTimeout(100);
+            const r = JSON.stringify(await bar(page).boundingBox().catch(() => null));
+            if (r !== last) { last = r; since = Date.now(); }
+          }
         }
         await mark(page, `follow-up-${name}`, mic);
         // A blur mid-recording (a tap elsewhere, the keyboard going down): the box must keep its bar and words.
