@@ -69,7 +69,7 @@ export class HeapSettler {
     const window = this.o.quietSamples ?? 12;
     this.recent.push(utilization); if (this.recent.length > window) this.recent.shift();
     if (this.baseline === null || rssMb < this.baseline) { this.baseline = rssMb; this.overSince = null; return null; }
-    if (rssMb < this.baseline + (this.o.growthMb ?? 48)) { this.overSince = null; return null; }
+    if (rssMb < this.baseline + (this.o.growthMb ?? 12)) { this.overSince = null; return null; }
     this.overSince ??= now;
     if (now - this.last < this.gap) return null;
     const q = this.o.quietUtilization ?? 0.01;
