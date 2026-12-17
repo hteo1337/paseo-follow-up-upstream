@@ -502,6 +502,8 @@ try {
     const first = trace.coldPeakMb ?? worker.lifetimePeakRssMb; const later = [];
     for (let k = 1; k < COLD_STARTS; k++) later.push(await laterColdStart());
     worker.coldPeaks = peakVerdict([first, ...later], budget.rssMb);
+    { const hb = JSON.parse(await readFile(join(home, "plugin-data/follow-up/heartbeat.json"), "utf8").catch(() => "{}")).memory ?? null; const xs = worker.idleSamplesMb ?? [];
+      console.log(`scale-idle-diag ${JSON.stringify({ idleMedianMb: worker.idleMedianRssMb, memoryIdle: worker.memory, heartbeat: hb && { at: hb.at, rssMb: hb.rssMb, heapUsedMb: hb.heapUsedMb, heapTotalMb: hb.heapTotalMb, externalMb: hb.externalMb, arrayBuffersMb: hb.arrayBuffersMb, youngMb: hb.youngMb, spacesMb: hb.spacesMb, quietSettles: hb.quietSettles, forcedSettles: hb.forcedSettles, settles: hb.settles }, samples: { first: xs.slice(0, 5), last: xs.slice(-5), min: Math.min(...xs), max: Math.max(...xs) }, rollupMb: worker.runner?.rollupMb, arenas: worker.runner?.arenas, idleWindow: worker.idleWindow, idleWaitS: worker.idleWaitS, drain: worker.drain })}`); }
     console.log(`scale-diag ${JSON.stringify({ peakMb: worker.lifetimePeakRssMb, coldPeaksMb: worker.coldPeaks.peaksMb, judgedPeakMb: worker.coldPeaks.medianMb, idleMedianMb: worker.idleMedianRssMb, cpuPct: worker.cpuPct, idleSettles: worker.idleSettles, idleInPhase: worker.idleInPhase, idleWindows: worker.idleWindows, idleWaitS: worker.idleWaitS, idleWindowS: worker.idleWindowS, peakSplit: trace.peakSplit, heapTotalMb: trace.peakHeapTotalMb, runner: worker.runner, youngCapMb: YOUNG_CAP_MB || null })}`);
   }
   // The peak budget judges the cold starts' median (coldPeaks, below), start-up tick included: 2026-11-12's spike was over before idle began.

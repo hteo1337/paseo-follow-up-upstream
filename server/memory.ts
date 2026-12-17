@@ -91,7 +91,7 @@ export class HeapSettler {
   }
 }
 
-export type MemoryBeat = { at: number; samples: number[]; rssMb: number; heapUsedMb: number; heapTotalMb: number; externalMb: number; arrayBuffersMb: number; youngMb: number | null; utilization: number | null; quietSettles: number; forcedSettles: number; settles: Settle[] };
+export type MemoryBeat = { at: number; samples: number[]; rssMb: number; heapUsedMb: number; heapTotalMb: number; externalMb: number; arrayBuffersMb: number; youngMb: number | null; spacesMb?: Record<string, number[]>; utilization: number | null; quietSettles: number; forcedSettles: number; settles: Settle[] };
 const mb = (n: number) => Math.round(n / 1048576 * 10) / 10;
 const round = (u: number | null) => u === null ? null : Math.round(u * 10000) / 10000;
 /**
@@ -102,7 +102,7 @@ const round = (u: number | null) => u === null ? null : Math.round(u * 10000) / 
 export function memoryBeat(settler: HeapSettler): MemoryBeat {
   const m = process.memoryUsage();
   const young = getHeapSpaceStatistics().find(x => x.space_name === "new_space");
-  return { at: Date.now(), samples: settler.recentSamples().map(u => Math.round(u * 10000) / 10000), rssMb: mb(m.rss), heapUsedMb: mb(m.heapUsed), heapTotalMb: mb(m.heapTotal), externalMb: mb(m.external), arrayBuffersMb: mb(m.arrayBuffers), youngMb: young ? mb(young.space_size) : null, utilization: round(settler.utilization()), quietSettles: settler.quietSettles, forcedSettles: settler.forcedSettles, settles: settler.settles.slice(-5) };
+  return { at: Date.now(), samples: settler.recentSamples().map(u => Math.round(u * 10000) / 10000), rssMb: mb(m.rss), heapUsedMb: mb(m.heapUsed), heapTotalMb: mb(m.heapTotal), externalMb: mb(m.external), arrayBuffersMb: mb(m.arrayBuffers), youngMb: young ? mb(young.space_size) : null, spacesMb: Object.fromEntries(getHeapSpaceStatistics().map(x => [x.space_name, [mb(x.space_size), mb(x.space_used_size), mb(x.physical_space_size)]])), utilization: round(settler.utilization()), quietSettles: settler.quietSettles, forcedSettles: settler.forcedSettles, settles: settler.settles.slice(-5) };
 }
 
 /**
