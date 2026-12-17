@@ -66,8 +66,8 @@ export const PROBE_PAIRS: number;
 export const PROBE_MIN_PAIRS: number;
 export const PROBE_WAIT_MIN: number;
 export type ProbeReading = { idleMb: number; peakMb: number | null; inPhase?: boolean; [key: string]: unknown };
-/** probe-base-per-leg: `peakBase`, when the job read one, is the tree the peak leg is judged against. */
-export type ProbePair = { base: ProbeReading; head: ProbeReading; peakBase?: ProbeReading };
+/** probe-base-per-leg: `peakBase`, when the job ran one, is the tree the peak leg is judged against; null: its read failed (no peak pair). */
+export type ProbePair = { base: ProbeReading; head: ProbeReading; peakBase?: ProbeReading | null };
 export function probePair(logText: string): ProbePair | null;
 export type ProbeVerdict = { state: "confirmed" | "cleared" | "inconclusive"; pairs: number; peakStepMb: number | null; idleStepMb: number | null; peakLimitMb: number; idleLimitMb: number };
 export function probeVerdict(pairs: readonly (ProbePair | null)[], opts?: { minPairs?: number; peakLimitMb?: number; idleLimitMb?: number }): ProbeVerdict;

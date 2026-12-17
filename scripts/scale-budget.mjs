@@ -491,16 +491,17 @@ export const PROBE_WAIT_MIN = 45;
  * printed no line (it failed before judging) is missing, and the job is no pair.
  */
 export function probePair(logText) {
-  const out = {}; let tree = null;
+  const out = {}; let tree = null; let peakBaseRead = false;
   for (const line of logText.split("\n")) {
     const m = /PROBE-TREE (base|peakbase|head)\b/.exec(line);
-    if (m) { tree = m[1]; continue; }
+    if (m) { tree = m[1]; if (tree === "peakbase") peakBaseRead = true; continue; }
     if (!tree || out[tree]) continue;
     const [r] = scaleDiagReadings(line);
     if (r) out[tree] = r;
   }
-  // probe-base-per-leg: a job that read a peak base carries it; the peak leg is judged against it.
-  return out.base && out.head ? { base: out.base, head: out.head, ...(out.peakbase ? { peakBase: out.peakbase } : {}) } : null;
+  // probe-base-per-leg: a job that read a peak base carries it; the peak leg is judged against it. A job that ran one
+  // but got no reading carries null: its peak is dropped, never judged against base (the gap the peak base closes).
+  return out.base && out.head ? { base: out.base, head: out.head, ...(peakBaseRead ? { peakBase: out.peakbase ?? null } : {}) } : null;
 }
 /**
  * The probe's verdict over its jobs' pairs (nulls: jobs without one). `confirmed`: a real step up (median head - base
@@ -508,8 +509,9 @@ export function probePair(logText) {
  */
 export function probeVerdict(pairs, { minPairs = PROBE_MIN_PAIRS, peakLimitMb = PEAK_DRIFT_LIMIT_MB, idleLimitMb = DRIFT_LIMIT_MB } = {}) {
   const got = pairs.filter(Boolean);
-  // probe-base-per-leg: the peak against the peak budget's tree when the job read it, else against base.
-  const peakOf = p => (p.peakBase ?? p.base).peakMb;
+  // probe-base-per-leg: the peak against the peak budget's tree when the job ran one (null: it failed, so no peak pair);
+  // against base only for a probe with no peak base at all (one base for both legs, by hand).
+  const peakOf = p => (p.peakBase === undefined ? p.base : p.peakBase)?.peakMb;
   const peaks = got.filter(p => typeof peakOf(p) === "number" && typeof p.head.peakMb === "number").map(p => p.head.peakMb - peakOf(p));
   // Idle reads in-phase pairs only (idle-reading-waits-out-a-settle): a settle in either window moves it ~40 MB.
   const idles = got.filter(p => p.base.inPhase !== false && p.head.inPhase !== false).map(p => p.head.idleMb - p.base.idleMb);

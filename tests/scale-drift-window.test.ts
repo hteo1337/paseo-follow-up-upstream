@@ -223,3 +223,24 @@ test("probe-base-per-leg: a planted +8 MB peak step on main is refused against t
   assert.equal(r.status, 3, r.stdout + r.stderr);
   assert.match(r.stdout, /refused: the paired probe confirms main stepped up from v[\d.]+-?\w*\.?\d* \(peak from [0-9a-f]{9}\)/);
 });
+
+test("probe-base-per-leg: a job whose peak-base read failed drops out of the peak leg, never judged against base", () => {
+  // A job that ran the peak base but printed no reading for it (its test:scale failed before judging).
+  const failed = (n: number) => [`PROBE-TREE base\n${diag(244, 228)}`, "PROBE-TREE peakbase\nnpm ERR! boom", `PROBE-TREE head\n${diag(240, 228)}`].join("\nnoise line\n");
+  const ok = (n: number, peakBase: number) => [`PROBE-TREE base\n${diag(244, 228)}`, `PROBE-TREE peakbase\n${diag(peakBase, 228)}`, `PROBE-TREE head\n${diag(240, 228)}`].join("\nnoise line\n");
+  const broken = b.probePair(failed(1));
+  assert.equal(broken!.peakBase, null, "the failed peak base is recorded as missing, not left out");
+  // Three jobs read their peak base (+8 over it each); one failed. Against base it would read -4 and pull the median down.
+  const v = b.probeVerdict([b.probePair(ok(1, 232)), b.probePair(ok(2, 232)), b.probePair(ok(3, 232)), broken]);
+  assert.equal(v.peakStepMb, 8, "the failed job's peak is dropped: the median of the three that read it");
+  assert.equal(v.idleStepMb, 0, "its idle pair still counts (base and head both read)");
+  assert.equal(v.state, "confirmed");
+  // Too few peak pairs left: inconclusive, so a release refuses (SKIP_DRIFT_OK) instead of judging against base.
+  const mostlyFailed = b.probeVerdict([b.probePair(ok(1, 232)), b.probePair(failed(2)), b.probePair(failed(3)), b.probePair(failed(4))]);
+  assert.equal(mostlyFailed.state, "inconclusive", JSON.stringify(mostlyFailed));
+  assert.equal(b.releaseDriftDecision({ drift: "failure", probe: mostlyFailed }).allow, false);
+  // A probe with no peak base at all (one base for both legs, by hand) still judges the peak against base.
+  const oneBase = b.probePair(`PROBE-TREE base\n${diag(244, 228)}\nPROBE-TREE head\n${diag(240, 228)}`);
+  assert.equal(oneBase!.peakBase, undefined);
+  assert.equal(b.probeVerdict([oneBase, oneBase, oneBase, oneBase]).peakStepMb, -4);
+});
