@@ -6,8 +6,10 @@ name: Scale probe
 # scripts/scale-probe.mjs starts it (--start, or --release-check when scale-drift is red on main) and judges it
 # (--verdict): the median head - base pair against the drift limits. Never part of a PR's checks, and its runs are
 # not ci.yml's, so scale-readings never counts them as gate readings. #850 and #875 ran the same shape by hand.
-# The title is how scale-probe.mjs finds a probe for one (base, head) again (titleOf).
-run-name: scale probe ${{ inputs.base }} vs ${{ inputs.head }}
+# The title is how scale-probe.mjs finds a probe for one (base, peak base, head) again (titleOf).
+# probe-base-per-leg: when PEAK_BASE is set, each job also reads that tree, and the peak leg is judged against it
+# (the tree the peak budget describes) while idle stays against BASE (the tree the idle budget describes).
+run-name: scale probe ${{ inputs.base }}${{ inputs.peak_base && format(' peak {0}', inputs.peak_base) || '' }} vs ${{ inputs.head }}
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +19,10 @@ on:
       head:
         description: "The tree under test (a sha, usually main's head)"
         required: true
+      peak_base:
+        description: "The peak leg's tree when it differs from base (a sha or tag: SCALE_PROBE_PEAK_BASE); empty: base"
+        required: false
+        default: ""
 
 # Read-only token: the probe reads the repository and nothing else.
 permissions:
@@ -30,8 +36,8 @@ concurrency:
 jobs:
   pair:
     runs-on: ubuntu-latest
-    # Two test:scale runs (~20 min each) and two installs: twice that bounds a hung run.
-    timeout-minutes: 80
+    # Two test:scale runs (~20 min each) and two installs, a third of each with a peak base (~12 min): bounds a hung run.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       # Four pairs: enough for a median of the differences (#875: four pairs read +3 +3 +1 -2).
@@ -55,10 +61,16 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.head }}
           path: head
+      - if: inputs.peak_base != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.peak_base }}
+          path: peakbase
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: (cd base && npm ci) && (cd head && npm ci)
+      - run: (cd base && npm ci) && (cd head && npm ci) && if [ -d peakbase ]; then (cd peakbase && npm ci); fi
       # The same CLIs as verify (ci.yml): the scale check drives a real (isolated) Paseo daemon.
       - run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
       # A tree over its own budget still prints its scale-diag line; the probe reads the line, not the exit code.
@@ -70,7 +82,8 @@ jobs:
           # harness passes NODE_OPTIONS on to the daemon and so to the worker. Keep it equal to CI_YOUNG_CAP_MB.
           NODE_OPTIONS: --max-semi-space-size=8
         run: |
-          if [ $(( N % 2 )) -eq 1 ]; then order="base head"; else order="head base"; fi
+          if [ $(( N % 2 )) -eq 1 ]; then order="base peakbase head"; else order="head peakbase base"; fi
+          [ -d peakbase ] || order="${order/peakbase /}"
           for t in $order; do
             echo "PROBE-TREE $t"
             (cd "$t" && npm run test:scale 2>&1 | grep -E 'scale-diag') || true

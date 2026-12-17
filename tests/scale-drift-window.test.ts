@@ -116,7 +116,7 @@ async function fakeGh(dir: string, logs: string[], status = "completed") {
   await writeFile(path, `#!/usr/bin/env node
 const fs = require("fs"); const a = process.argv.slice(2); const out = x => process.stdout.write(typeof x === "string" ? x : JSON.stringify(x));
 const started = fs.existsSync(${JSON.stringify(state)}); const logs = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, "logs.json"))}, "utf8"));
-const run = { id: 77, status: ${JSON.stringify(status)}, conclusion: ${status === "completed" ? "\"success\"" : "null"}, display_title: "scale probe ${b.SCALE_PROBE_BASE} vs c0ffee0000000000000000000000000000000001", html_url: "https://github.com/acme/app/actions/runs/77" };
+const run = { id: 77, status: ${JSON.stringify(status)}, conclusion: ${status === "completed" ? "\"success\"" : "null"}, display_title: "scale probe ${b.SCALE_PROBE_BASE} peak ${b.SCALE_PROBE_PEAK_BASE} vs c0ffee0000000000000000000000000000000001", html_url: "https://github.com/acme/app/actions/runs/77" };
 if (a[0] === "workflow" && a[1] === "run") { fs.appendFileSync(${JSON.stringify(state)}, a.join(" ") + "\\n"); process.exit(0); }
 const p = a[a.length - 1];
 if (/commits\\?sha=main/.test(p)) out([{ sha: "c0ffee0000000000000000000000000000000001" }]);
@@ -139,7 +139,7 @@ test("scale-probe --release-check: a noise-only red starts the probe, which clea
     const r = spawnSync(process.execPath, ["scripts/scale-probe.mjs", "--release-check"], { encoding: "utf8", timeout: 30_000, env: { ...process.env, GH_TOKEN: "", GITHUB_REPOSITORY: "acme/app", SCALE_PROBE_GH: gh.path, SCALE_PROBE_POLL_MS: "10" } });
     assert.equal(r.status, status, r.stdout + r.stderr);
     assert.match(r.stdout, line);
-    assert.match(await readFile(gh.state, "utf8"), new RegExp(`workflow run scale-probe.yml .*base=${b.SCALE_PROBE_BASE.replace(/\./g, "\\.")} -f head=c0ffee0{33}1`), "it started the probe for the budget's tree against main's head");
+    assert.match(await readFile(gh.state, "utf8"), new RegExp(`workflow run scale-probe.yml .*base=${b.SCALE_PROBE_BASE.replace(/\./g, "\\.")} -f head=c0ffee0{33}1 -f peak_base=${b.SCALE_PROBE_PEAK_BASE}`), "it started the probe for the budgets' trees against main's head");
   }
 });
 
@@ -171,9 +171,55 @@ test("scale-probe.yml: started by hand or by a release only, read-only, pinned, 
   assert.match(wf, /max-parallel: 2\b/);
   assert.equal(/n: \[([^\]]*)\]/.exec(wf)![1]!.split(",").length, b.PROBE_PAIRS);
   assert.match(wf, /timeout-minutes: \d+/);
-  assert.match(wf, /^run-name: scale probe \$\{\{ inputs\.base \}\} vs \$\{\{ inputs\.head \}\}$/m, "the title scale-probe.mjs finds a probe by");
+  assert.match(wf, /^run-name: scale probe \$\{\{ inputs\.base \}\}\$\{\{ inputs\.peak_base && format\(' peak \{0\}', inputs\.peak_base\) \|\| '' \}\} vs \$\{\{ inputs\.head \}\}$/m, "the title scale-probe.mjs finds a probe by (titleOf)");
+  // probe-base-per-leg: a peak base is a third tree on the same runner, read between the other two.
+  assert.match(wf, /peak_base:\n\s+description: .*\n\s+required: false/);
+  assert.match(wf, /if: inputs\.peak_base != ''\n\s+uses: actions\/checkout@[0-9a-f]{40}[\s\S]*?ref: \$\{\{ inputs\.peak_base \}\}\n\s+path: peakbase/);
+  assert.match(wf, /order="base peakbase head"; else order="head peakbase base"/);
   assert.match(wf, /echo "PROBE-TREE \$t"/, "each tree's marker, which probePair reads");
   // Its runs are scale-probe.yml's, never ci.yml's, so scale-readings never counts them as gate readings.
   assert.match(await readFile("scripts/scale-readings.mjs", "utf8"), /actions\/workflows\/ci\.yml\/runs/);
-  assert.match(b.SCALE_PROBE_BASE, /^v\d+\.\d+\.\d+(-[a-z]+\.\d+)?$/, "the base is a release tag");
+  assert.match(b.SCALE_PROBE_BASE, /^v\d+\.\d+\.\d+(-[a-z]+\.\d+)?$/, "the idle base is a release tag");
+  // probe-base-per-leg: the peak base is a release tag, or a full commit sha on main until a release holds it.
+  assert.match(b.SCALE_PROBE_PEAK_BASE, /^(v\d+\.\d+\.\d+(-[a-z]+\.\d+)?|[0-9a-f]{40})$/, "the peak base is a release tag or a full sha");
+});
+
+/**
+ * probe-base-per-leg (2026-12-17, #1022 review): #1022 re-derived the peak budget on its own tree (one cold-start path,
+ * ~12 MB under beta.8's capped peak) while the idle budget still describes beta.8. With one base a release judged main's
+ * peak against beta.8, so a real +8 MB peak step read as no step (+0.5 here) and the probe cleared it. Real readings: base and
+ * idle from beta.8's tree (tests/fixtures/ci-capped-runs.txt, 761939803, two plain runs of each of its first four jobs),
+ * the peak base and main from #1022's tree (scale-probe 50126031806: two plain judged peaks of each of four jobs), main
+ * with a planted +8 MB on its peak and no idle step.
+ */
+test("probe-base-per-leg: a planted +8 MB peak step on main is refused against the peak budget's tree, where one beta.8 base cleared it", async () => {
+  const beta8 = (await readFile("tests/fixtures/ci-capped-runs.txt", "utf8")).split("\n").filter(l => l.trim() && !l.startsWith("#"))
+    .map(l => l.trim().split(/\s+/)).filter(r => r[2] === "plain").map(r => ({ job: r[1]!, idle: Number(r[3]), peak: Number(r[5]) }));
+  const jobs = [...new Set(beta8.map(r => r.job))].slice(0, 4).map(job => beta8.filter(r => r.job === job));
+  const fixTree = [[230, 235], [233, 234], [234, 230], [232, 236]]; // #1022's tree, judged peaks (scale-probe 50126031806)
+  const PLANTED = 8;
+  const logs = jobs.map((runs, i) => {
+    const [peakBase, main] = fixTree[i]!;
+    const base = `PROBE-TREE base\n${diag(runs[0]!.peak, runs[0]!.idle)}`, pb = `PROBE-TREE peakbase\n${diag(peakBase!, 230)}`;
+    const head = `PROBE-TREE head\n${diag(main! + PLANTED, runs[1]!.idle)}`;
+    return (i % 2 ? [head, pb, base] : [base, pb, head]).join("\nnoise line\n");
+  });
+  const pairs = logs.map(b.probePair);
+  assert.ok(pairs.every(p => p?.peakBase), "every job carries its peak base");
+  const perLeg = b.probeVerdict(pairs);
+  assert.equal(perLeg.state, "confirmed", JSON.stringify(perLeg));
+  assert.ok(perLeg.peakStepMb! >= PLANTED - 3 && perLeg.peakStepMb! > b.PEAK_DRIFT_LIMIT_MB, `peak step ${perLeg.peakStepMb} against the peak budget's tree`);
+  assert.ok(Math.abs(perLeg.idleStepMb!) <= b.DRIFT_LIMIT_MB, `no idle step: ${perLeg.idleStepMb}`);
+  const decision = b.releaseDriftDecision({ drift: "failure", probe: perLeg });
+  assert.equal(decision.allow, false); assert.match(decision.line, /^refused: the paired probe confirms main stepped up/);
+  // The same reads judged with one base (beta.8 for both legs, as before): the step reads as a drop and the release went out.
+  const oneBase = b.probeVerdict(pairs.map(p => ({ base: p!.base, head: p!.head })));
+  assert.ok(oneBase.peakStepMb! <= b.PEAK_DRIFT_LIMIT_MB, `against beta.8 the +8 MB step reads ${oneBase.peakStepMb}, under the limit`);
+  assert.equal(b.releaseDriftDecision({ drift: "failure", probe: oneBase }).allow, true, "one base let it through");
+  // And through the script, as a release runs it: exit 3.
+  const dir = await mkdtemp(join(tmpdir(), "scale-probe-perleg-"));
+  const gh = await fakeGh(dir, logs);
+  const r = spawnSync(process.execPath, ["scripts/scale-probe.mjs", "--release-check"], { encoding: "utf8", timeout: 30_000, env: { ...process.env, GH_TOKEN: "", GITHUB_REPOSITORY: "acme/app", SCALE_PROBE_GH: gh.path, SCALE_PROBE_POLL_MS: "10" } });
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stdout, /refused: the paired probe confirms main stepped up from v[\d.]+-?\w*\.?\d* \(peak from [0-9a-f]{9}\)/);
 });

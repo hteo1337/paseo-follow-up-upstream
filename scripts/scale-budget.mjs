@@ -468,6 +468,14 @@ export function peakDriftVerdict(readings, { p50Mb = CI_PEAK_P50_MB, limitMb = P
  */
 // 2026-12-16 later: v2.9.0-beta.8, the release whose tree the re-derived budgets were read on (#919 changed scripts only).
 export const SCALE_PROBE_BASE = "v2.9.0-beta.8";
+/**
+ * probe-base-per-leg (2026-12-17): the peak budget describes #1022's tree (start-up-collects-before-the-first-tick put
+ * every cold start on one path, ~12 MB under beta.8's capped peak), the idle budget still beta.8's. One base for both
+ * legs would let either slip: against beta.8 a real +4 to +16 MB peak step reads as no step; against #1022 beta.9's idle
+ * step would. So the probe reads a third tree and judges the peak leg against it: #1022's fix commit, on main through
+ * its merge commit, a full sha (a commit base, not a release, until the first release cut after #1022 holds it).
+ */
+export const SCALE_PROBE_PEAK_BASE = "26e61285fa827c64feaaff91e2241459b89834bb";
 export const PROBE_PAIRS = 4;
 /** At least this many complete pairs (both trees read on the runner) decide; fewer is inconclusive. */
 export const PROBE_MIN_PAIRS = 3;
@@ -485,13 +493,14 @@ export const PROBE_WAIT_MIN = 45;
 export function probePair(logText) {
   const out = {}; let tree = null;
   for (const line of logText.split("\n")) {
-    const m = /PROBE-TREE (base|head)\b/.exec(line);
+    const m = /PROBE-TREE (base|peakbase|head)\b/.exec(line);
     if (m) { tree = m[1]; continue; }
     if (!tree || out[tree]) continue;
     const [r] = scaleDiagReadings(line);
     if (r) out[tree] = r;
   }
-  return out.base && out.head ? { base: out.base, head: out.head } : null;
+  // probe-base-per-leg: a job that read a peak base carries it; the peak leg is judged against it.
+  return out.base && out.head ? { base: out.base, head: out.head, ...(out.peakbase ? { peakBase: out.peakbase } : {}) } : null;
 }
 /**
  * The probe's verdict over its jobs' pairs (nulls: jobs without one). `confirmed`: a real step up (median head - base
@@ -499,7 +508,9 @@ export function probePair(logText) {
  */
 export function probeVerdict(pairs, { minPairs = PROBE_MIN_PAIRS, peakLimitMb = PEAK_DRIFT_LIMIT_MB, idleLimitMb = DRIFT_LIMIT_MB } = {}) {
   const got = pairs.filter(Boolean);
-  const peaks = got.filter(p => typeof p.base.peakMb === "number" && typeof p.head.peakMb === "number").map(p => p.head.peakMb - p.base.peakMb);
+  // probe-base-per-leg: the peak against the peak budget's tree when the job read it, else against base.
+  const peakOf = p => (p.peakBase ?? p.base).peakMb;
+  const peaks = got.filter(p => typeof peakOf(p) === "number" && typeof p.head.peakMb === "number").map(p => p.head.peakMb - peakOf(p));
   // Idle reads in-phase pairs only (idle-reading-waits-out-a-settle): a settle in either window moves it ~40 MB.
   const idles = got.filter(p => p.base.inPhase !== false && p.head.inPhase !== false).map(p => p.head.idleMb - p.base.idleMb);
   const peakStepMb = peaks.length ? median(peaks) : null; const idleStepMb = idles.length >= minPairs ? median(idles) : null;
@@ -517,8 +528,8 @@ export function releaseDriftDecision({ drift, probe }) {
   if (drift !== "failure") return { allow: true, line: `scale-drift on main: ${drift ?? "no finished run"}` };
   if (!probe) return { allow: false, probe: true, line: "scale-drift is red on main: suspect until a same-runner paired probe confirms it" };
   const steps = `peak ${fmt(probe.peakStepMb)} (limit ${probe.peakLimitMb}), idle ${fmt(probe.idleStepMb)} (limit ${probe.idleLimitMb}) over ${probe.pairs} pairs`;
-  if (probe.state === "cleared") return { allow: true, line: `scale-drift red on main is cross-runner level, not a step: the paired probe read main against ${SCALE_PROBE_BASE} at ${steps}` };
-  if (probe.state === "confirmed") return { allow: false, line: `refused: the paired probe confirms main stepped up from ${SCALE_PROBE_BASE}: ${steps}. Find what grew and fix it.` };
+  if (probe.state === "cleared") return { allow: true, line: `scale-drift red on main is cross-runner level, not a step: the paired probe read main against ${SCALE_PROBE_BASE} (peak against ${SCALE_PROBE_PEAK_BASE.slice(0, 9)}) at ${steps}` };
+  if (probe.state === "confirmed") return { allow: false, line: `refused: the paired probe confirms main stepped up from ${SCALE_PROBE_BASE} (peak from ${SCALE_PROBE_PEAK_BASE.slice(0, 9)}): ${steps}. Find what grew and fix it.` };
   const why = probe.state === "inconclusive" ? `the probe read too few pairs (${probe.pairs} of ${PROBE_MIN_PAIRS} needed)` : probe.why ?? "the probe could not run";
   return { allow: false, line: `refused: scale-drift is red on main and ${why}, so it is unconfirmed. Rerun, or release anyway with SKIP_DRIFT_OK="<why>".` };
 }

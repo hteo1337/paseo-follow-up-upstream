@@ -61,6 +61,7 @@ export const DRIFT_MIN_READINGS: number;
 export function driftWindow<T extends { at: string }>(readings: readonly T[], opts?: { hours?: number; min?: number; max?: number }): T[];
 export function peakDriftVerdict(readings: readonly DriftReading[], opts?: { p50Mb?: number; limitMb?: number; hours?: number; min?: number; max?: number }): { readings: number; medianMb: number; p50Mb: number; shiftMb: number; limitMb: number; over: boolean; from: string | null };
 export const SCALE_PROBE_BASE: string;
+export const SCALE_PROBE_PEAK_BASE: string;
 export const PROBE_PAIRS: number;
 export const PROBE_MIN_PAIRS: number;
 export const PROBE_WAIT_MIN: number;

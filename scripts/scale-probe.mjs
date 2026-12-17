@@ -13,7 +13,7 @@
 // The workflow_dispatch needs a token that may start workflows (the releaser's); the probe itself runs on a read-only token.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { PROBE_PAIRS, PROBE_WAIT_MIN, SCALE_PROBE_BASE, probePair, probeVerdict, releaseDriftDecision } from "./scale-budget.mjs";
+import { PROBE_PAIRS, PROBE_WAIT_MIN, SCALE_PROBE_BASE, SCALE_PROBE_PEAK_BASE, probePair, probeVerdict, releaseDriftDecision } from "./scale-budget.mjs";
 
 const exec = promisify(execFile);
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -29,8 +29,8 @@ const api = async path => JSON.parse(await gh("api", path));
 const repo = process.env.GITHUB_REPOSITORY || JSON.parse(await gh("repo", "view", "--json", "nameWithOwner")).nameWithOwner;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** The run's title (run-name in the workflow): how a probe for one (base, head) is found again. */
-const titleOf = (base, head) => `scale probe ${base} vs ${head}`;
+/** The run's title (run-name in the workflow): how a probe for one (base, peak base, head) is found again. */
+const titleOf = (base, head, peakBase = "") => `scale probe ${base}${peakBase ? ` peak ${peakBase}` : ""} vs ${head}`;
 
 /** main's newest commit with a finished (not skipped) scale-drift, and that run's conclusion (as release-fu read it). */
 async function mainDrift() {
@@ -43,15 +43,15 @@ async function mainDrift() {
 }
 
 /** The newest probe run for this pair that may still decide: in progress, or finished without being cancelled. */
-async function findRun(base, head) {
+async function findRun(base, head, peakBase = "") {
   const runs = (await api(`repos/${repo}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=30`)).workflow_runs ?? [];
-  return runs.find(r => r.display_title === titleOf(base, head) && r.conclusion !== "cancelled") ?? null;
+  return runs.find(r => r.display_title === titleOf(base, head, peakBase) && r.conclusion !== "cancelled") ?? null;
 }
 
-async function start(base, head) {
-  await gh("workflow", "run", WORKFLOW, "--repo", repo, "--ref", "main", "-f", `base=${base}`, "-f", `head=${head}`);
+async function start(base, head, peakBase = "") {
+  await gh("workflow", "run", WORKFLOW, "--repo", repo, "--ref", "main", "-f", `base=${base}`, "-f", `head=${head}`, ...(peakBase ? ["-f", `peak_base=${peakBase}`] : []));
   // workflow_dispatch returns no run id: find it by its title.
-  for (let i = 0; i < 10; i++) { const run = await findRun(base, head); if (run) return run; await sleep(Math.min(POLL_MS, 6_000)); }
+  for (let i = 0; i < 10; i++) { const run = await findRun(base, head, peakBase); if (run) return run; await sleep(Math.min(POLL_MS, 6_000)); }
   return null;
 }
 
@@ -82,9 +82,11 @@ function report(v) {
 
 if (has("start")) {
   const base = arg("base", SCALE_PROBE_BASE);
+  // A hand-picked --base judges both legs against it, unless --peak-base says otherwise; the default pair is the budgets'.
+  const peakBase = arg("peak-base", arg("base", null) ? "" : SCALE_PROBE_PEAK_BASE);
   const head = arg("head", null) ?? (await api(`repos/${repo}/commits/main`)).sha;
-  const run = await start(base, head);
-  console.log(run ? `started ${run.html_url} (${titleOf(base, head)})` : `started ${titleOf(base, head)}; its run hasn't shown yet`);
+  const run = await start(base, head, peakBase);
+  console.log(run ? `started ${run.html_url} (${titleOf(base, head, peakBase)})` : `started ${titleOf(base, head, peakBase)}; its run hasn't shown yet`);
 } else if (has("verdict")) {
   const v = probeVerdict(await pairsOf(arg("run")));
   report(v);
@@ -97,9 +99,9 @@ if (has("start")) {
     const head = (await api(`repos/${repo}/commits/main`)).sha;
     let probe;
     try {
-      let run = await findRun(SCALE_PROBE_BASE, head);
+      let run = await findRun(SCALE_PROBE_BASE, head, SCALE_PROBE_PEAK_BASE);
       if (run) console.log(`reusing the probe ${run.html_url}`);
-      else { run = await start(SCALE_PROBE_BASE, head); if (run) console.log(`started the probe ${run.html_url}; waiting up to ${WAIT_MS / 60_000} min`); }
+      else { run = await start(SCALE_PROBE_BASE, head, SCALE_PROBE_PEAK_BASE); if (run) console.log(`started the probe ${run.html_url}; waiting up to ${WAIT_MS / 60_000} min`); }
       if (!run) probe = { state: "unavailable", why: "the probe's run never showed after starting it" };
       else {
         const { run: done, timedOut } = await waitFor(run);
@@ -114,6 +116,6 @@ if (has("start")) {
   console.log(decision.line);
   process.exitCode = decision.allow ? 0 : 3;
 } else {
-  console.error("usage: scale-probe.mjs --release-check | --start [--base <ref>] [--head <sha>] | --verdict --run <id>");
+  console.error("usage: scale-probe.mjs --release-check | --start [--base <ref>] [--peak-base <ref>] [--head <sha>] | --verdict --run <id>");
   process.exitCode = 2;
 }
