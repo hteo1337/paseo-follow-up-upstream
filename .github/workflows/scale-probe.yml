@@ -31,7 +31,7 @@ jobs:
   pair:
     runs-on: ubuntu-latest
     # Two test:scale runs (~20 min each) and two installs: twice that bounds a hung run.
-    timeout-minutes: 80
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       # Four pairs: enough for a median of the differences (#875: four pairs read +3 +3 +1 -2).
@@ -69,7 +69,7 @@ jobs:
           # A base tree older than test:scale's --young-cap would run uncapped, so both trees get the cap here; the
           # harness passes NODE_OPTIONS on to the daemon and so to the worker. Keep it equal to CI_YOUNG_CAP_MB.
         run: |
-          for t in head head head head; do
+          for t in base head base head base head; do
             echo "PROBE-TREE $t"
             (cd "$t" && npm run test:scale 2>&1 | grep -E 'scale-diag|scale-idle-diag') || true
           done
