@@ -16,16 +16,16 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createRequire } from "node:module";
-import { access, mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath } from "node:fs/promises";
-import { join, dirname, delimiter } from "node:path";
+import { access, mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url";
 import { freePort } from "./free-port.mjs";
 import { harness, onShutdown } from "./harness.mjs";
-import { claudeLoginOrExit, claudeDirFor, harnessLogin, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, runPluginTool } from "./harness-agents.mjs";
+import { claudeLoginOrExit, claudeDirFor, harnessLogin, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, runPluginTool, keepAgentEvidence, agentAuthFailure } from "./harness-agents.mjs";
 import { harnessEnv, applyEnv, harnessConfig, harnessDaemonProviders, assertProviderStubsUnused } from "./harness-env.mjs";
 
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 const exec = promisify(execFile);
 const source = fileURLToPath(new URL("../", import.meta.url));
 // --quick: three cases; --cases a,b: just those (e.g. to re-run one that a provider hiccup broke).
@@ -55,18 +55,7 @@ if (skip) {
   process.exit(0);
 }
 await harness();
-let cli;
-for (const directory of (process.env.PATH ?? "").split(delimiter)) { try { cli = await realpath(join(directory, "paseo")); break; } catch {} }
-if (!cli) throw new Error("The installed Paseo CLI is required");
-const requireInstalled = createRequire(cli);
-const load = async name => import(pathToFileURL(requireInstalled.resolve(name)).href);
-const { createPaseoDaemon } = await load("@getpaseo/server");
-const { BUILTIN_PROVIDER_IDS } = await load("@getpaseo/protocol/provider-manifest");
-const { DaemonClient } = await load("@getpaseo/client/internal/daemon-client");
-const serverRoot = dirname(requireInstalled.resolve("@getpaseo/server"));
-const { ClaudeAgentClient } = await import(pathToFileURL(join(serverRoot, "agent/providers/claude/agent.js")).href);
-const { query } = await load("@anthropic-ai/claude-agent-sdk");
-const { default: pino } = await load("pino");
+const { cli, createPaseoDaemon, BUILTIN_PROVIDER_IDS, DaemonClient, ClaudeAgentClient, query, pino } = await import("./installed-paseo.mjs");
 
 const root = await mkdtemp(join(tmpdir(), "follow-wait-install-"));
 const home = join(root, "paseo"); const userHome = join(root, "user"); const packedDirectory = join(root, "plugin"); const cwd = join(root, "work");
@@ -125,6 +114,7 @@ async function runCase(workspaceId, label, command, maxWait, action) {
   const codex = label === "codex";
   const agent = await client.createAgent({ provider: codex ? "codex" : "claude", ...(codex ? {} : { model: "haiku" }), modeId: codex ? "full-access" : "bypassPermissions", cwd, workspaceId, title: `Wait ${label}` });
   const names = daemon.agentManager.getPluginTools(agent.id).map(t => t.name);
+  (result.tools ??= {})[label] = names;
   for (const name of ["wait_prepare_job", "wait_for_job", "wait_get_job"]) assert.ok(names.includes(name), `${name} attached natively`);
   const prompt = label === "adoption"
     ? `Run this finite command: ${JSON.stringify(command)}. It takes about 12 seconds. Report WAIT_ADOPTION with its actual exit code once it has finished.`
@@ -142,7 +132,7 @@ async function runCase(workspaceId, label, command, maxWait, action) {
     const calls = items(agent.id).filter(i => i.type === "tool_call");
     if (calls.some(i => i.name.endsWith("wait_for_job") && (codex || i.status === "running"))) return true;
     if (lifecycle === "running") ran = true;
-    else if (ran) throw new Error(`${label} agent ended its turn without wait_for_job; its tool calls: ${JSON.stringify(calls.map(i => i.name))}`);
+    else if (ran) throw agentAuthFailure(items(agent.id).filter(i => i.type === "assistant_message").map(i => i.text).join("\n"), codex ? "codex" : "claude") ?? new Error(`${label} agent ended its turn without wait_for_job; its tool calls: ${JSON.stringify(calls.map(i => i.name))}`);
     return false;
   }, `${label} wait starts`);
   const lifecycle = daemon.agentManager.getAgent(agent.id)?.lifecycle;
@@ -200,6 +190,7 @@ try {
   await writeFile(join(home, "plugin-data", pluginId, "state.json"), JSON.stringify({ version: 1, enable_follow_every: false, migrations: ["follow-every-1"], workspaces: [] }));
   const packageInfo = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { cwd: source, timeout: 60000, maxBuffer: 2 ** 22 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packageInfo.filename), "--strip-components=1", "-C", packedDirectory]);
+  await linkRuntimeDeps(packedDirectory);
   result.packedBytes = packageInfo.size;
   const logger = pino({ level: "warn" }, pino.destination(join(root, "daemon.log")));
   const hook = join(home, "plugin-data", pluginId, "agent-hook.mjs");
@@ -278,6 +269,9 @@ try {
   applyEnv(original);
   if (process.argv.includes("--output")) await writeFile(process.argv[process.argv.indexOf("--output") + 1], JSON.stringify(result, null, 2) + "\n");
   if (!result.error) await rm(root, { recursive: true, force: true });
-  else log("failure_evidence", { directory: root });
+  else {
+    try { keepAgentEvidence(root, { configDir: claudeDir(), cwd, tools: result.tools ?? {} }); } catch (error) { result.evidenceError = error.message; }
+    log("failure_evidence", { directory: root });
+  }
   process.exit(process.exitCode ?? 0);
 }

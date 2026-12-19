@@ -37,7 +37,7 @@ test("a hooked stand-in provider gets no turn-end message; one not listed still 
     assert.equal(await t.turnEnded({ id: "a1", provider: "followup-fixture", parentAgentId: null }, { kind: "completed" }, "t1", reply), null);
     assert.deepEqual(sent, [], "no chat message for the stand-in: its check is the hook's");
     t.turnStarted("a2", "pi");
-    assert.ok(await t.turnEnded({ id: "a2", provider: "pi", parentAgentId: null }, { kind: "completed" }, "t2", reply), "a provider not listed keeps its turn-end message");
+    assert.ok(await t.turnEnded({ id: "a2", provider: "pi", parentAgentId: null }, { kind: "completed" }, "t2", [...reply, { type: "tool_call", name: "edit", callId: "e1" }]), "a provider not listed keeps its turn-end message");
   } finally {
     if (before === undefined) delete process.env.FOLLOW_UP_HOOKED_PROVIDERS; else process.env.FOLLOW_UP_HOOKED_PROVIDERS = before;
   }

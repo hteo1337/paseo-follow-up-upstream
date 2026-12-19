@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { checksLine, named } from "../shared/agent-text.mjs";
-import { hasHooks, isAcp } from "../shared/provider-support";
+import { blockedTools, blockedToolsInstruction, hasHooks, isAcp, openCapabilities, toolsOffWhy, type OpenCapabilities } from "../shared/provider-support";
 
 /**
  * Paseo 0.17 (#9781): a plugin's `agent.open.before` result may carry `appendSystemPrompt`, which the provider gets as
@@ -79,7 +79,8 @@ export function hooklessParts(env: Readonly<Record<string, string | undefined>>,
   return env.FOLLOW_UP_ROOT === "1" || tracked ? [...parts, "checks"] : parts;
 }
 
-type OpenRequest = { agentId?: string; provider: string; purpose: string; env: Record<string, string>; appendSystemPrompt?: string[]; tools?: AgentToolDefinition[] };
+/** `capabilities`: what Paseo 0.21+ says this session takes (shared/provider-support.ts openCapabilities); read, never changed. */
+type OpenRequest = { agentId?: string; provider: string; purpose: string; env: Record<string, string>; appendSystemPrompt?: string[]; tools?: AgentToolDefinition[]; readonly capabilities?: unknown };
 
 /** The tool an ACP agent reads Follow-up's instructions through (Paseo doesn't pass a plugin's system prompt to ACP). */
 export const INSTRUCTIONS_TOOL = "follow_session_instructions";
@@ -122,30 +123,59 @@ export type PromptDeps = {
    * only when it searches for them, so a tool can't carry them there.
    */
   pending?(agentId: string, text: string): void;
+  /** Paseo's config (null when it can't be read), for why a session gets no plugin tools (toolsOffWhy). */
+  config?(): Promise<unknown>;
+  /** A provider's name as Paseo shows it ("Pi"), for that line; the id when unknown. */
+  label?(provider: string): string;
 };
+/** The agent's line for what Paseo blocks on this session, with why when it gets none (tools-blocked-says-why). */
+async function blockedLine(request: OpenRequest, deps: PromptDeps, caps: OpenCapabilities | null, ours: readonly string[]): Promise<string | null> {
+  // Follow-up's stdio bridge instead of tools (Paseo's tools off in the config) reaches it only with MCP servers.
+  const stdio = !!(request as { mcpServers?: Record<string, unknown> }).mcpServers?.["follow-up"];
+  const blocked = blockedTools(caps, ours, stdio);
+  if (blocked !== "all") return blockedToolsInstruction(blocked);
+  const config = await (deps.config?.() ?? Promise.resolve(null)).catch(() => null);
+  return blockedToolsInstruction(blocked, { why: toolsOffWhy(request.provider, caps, config), provider: request.provider, label: deps.label?.(request.provider) ?? request.provider });
+}
 
 /**
  * The session-open result with Follow-up's static text as `appendSystemPrompt`, and FOLLOW_UP_SYSTEM_PROMPT naming
  * what moved. Unchanged when the host or provider can't take it, the bridge can't be read, or nothing applies: the
  * hook then adds all of it, as before.
  */
-export async function withSystemPrompt<R extends OpenRequest>(request: R, deps: PromptDeps, options: { background?: boolean } = {}): Promise<R & { appendSystemPrompt?: string[] }> {
+export async function withSystemPrompt<R extends OpenRequest>(request: R, deps: PromptDeps, options: { background?: boolean; ours?: readonly string[] } = {}): Promise<R & { appendSystemPrompt?: string[] }> {
   // Invariant 9: a background agent (another plugin's helper) gets nothing from Follow-up, its system prompt included.
   if (options.background) return request;
   if (request.purpose !== "interactive") return request;
+  const caps = openCapabilities(request);
+  const opened = await sessionText(request, deps, caps, options.ours ?? []);
+  // Paseo 0.21+: the developer's tool policy blocks some of Follow-up's tools here; the agent is told plainly, in the
+  // system prompt, so it says so instead of calling a tool it doesn't have (paseo-says-what-a-session-takes).
+  const line = caps?.appendSystemPrompt ? await blockedLine(request, deps, caps, options.ours ?? []) : null;
+  if (!line || !await promptReaches(request, deps)) return opened;
+  return { ...opened, appendSystemPrompt: [...(opened.appendSystemPrompt ?? []), line] };
+}
+/** Whether a system prompt reaches this session: the host and, for a hook provider, the provider take it. */
+async function promptReaches(request: OpenRequest, deps: PromptDeps): Promise<boolean> {
+  const caps = openCapabilities(request);
+  if (caps && !caps.appendSystemPrompt) return false;
+  return (caps ? true : await deps.hostSupports().catch(() => false)) && (!hasHooks(request.provider) || await deps.providerSupports(request.provider).catch(() => false));
+}
+async function sessionText<R extends OpenRequest>(request: R, deps: PromptDeps, caps: ReturnType<typeof openCapabilities>, ours: readonly string[]): Promise<R & { appendSystemPrompt?: string[] }> {
   const native = request.env.FOLLOW_UP_TOOLS === "native";
   const hookProvider = hasHooks(request.provider);
   // A hook provider that won't run the hook (a-hook-codex-doesnt-run-falls-back) is a provider without it here too.
   const hooked = hookProvider && (deps.hooksRun ? await deps.hooksRun(request).catch(() => null) : null) !== false;
-  // An ACP agent never receives appendSystemPrompt (Paseo 0.17.4): the same text goes in a tool it is told to read
-  // first (instructionsTool), and no env claims a system prompt it never got.
-  const acp = !hookProvider && await (deps.acp?.(request.provider) ?? Promise.resolve(isAcp(request.provider))).catch(() => isAcp(request.provider));
+  // A session whose provider doesn't apply appendSystemPrompt (an ACP agent) gets the same text in a tool it is told to
+  // read first (instructionsTool), and no env claims a system prompt it never got. Paseo 0.21+ says so for each session
+  // (caps.appendSystemPrompt); an older host falls back to Paseo's config and ACP_PROVIDERS (isAcp).
+  const acp = !hookProvider && (caps ? !caps.appendSystemPrompt : await (deps.acp?.(request.provider) ?? Promise.resolve(isAcp(request.provider))).catch(() => isAcp(request.provider)));
   // The workspace instructions go in the system prompt for every provider (one delivery path).
   const workspace = request.env.FOLLOW_UP_RECOVERY === "1" || !request.agentId || !deps.workspace ? null : await deps.workspace(request.agentId, native).catch(() => null);
   const wanted = hooklessParts(request.env, !!workspace);
   if (!wanted.length && !workspace) return request;
   // Whether the system prompt can carry it: Paseo 0.17+, and for a hook provider one that takes it (Codex from 0.121).
-  const promptTakes = !acp && await deps.hostSupports().catch(() => false) && (!hookProvider || await deps.providerSupports(request.provider).catch(() => false));
+  const promptTakes = !acp && await promptReaches(request, deps);
   // Where it can't (Paseo 0.15 and 0.16, an older Codex) and Codex won't run the hook, the first turn-end message
   // carries the text, once (Codex lists MCP tools to a model only when it searches, so a tool can't). With the hook, the
   // hook adds it all, as before.
@@ -162,7 +192,15 @@ export async function withSystemPrompt<R extends OpenRequest>(request: R, deps: 
     if (!bridge) return request;
     const { parts, text } = promptText(wanted, bridge, native);
     if (!parts.length && !workspace) return request;
-    return { ...request, tools: [...request.tools, instructionsTool([...(workspace ? [workspace] : []), ...text].join("\n\n"))] };
+    // The tool carries the policy line too: this session has no system prompt to put it in.
+    const all = [...(workspace ? [workspace] : []), ...text, await blockedLine(request, deps, caps, ours)].filter(Boolean).join("\n\n");
+    // Paseo 0.21+ says the tool can't reach this session either (no plugin tools, or the tool policy blocks the
+    // instructions tool): the first turn-end message carries the text instead, once, like a Codex without its hook.
+    if (caps && blockedTools(caps, [INSTRUCTIONS_TOOL]).length) {
+      if (request.agentId && deps.pending) deps.pending(request.agentId, all);
+      return request;
+    }
+    return { ...request, tools: [...request.tools, instructionsTool(all)] };
   }
   if (!promptTakes) return request;
   const bridge = await deps.bridge().catch(() => null);

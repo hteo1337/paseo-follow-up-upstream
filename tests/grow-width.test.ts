@@ -5,15 +5,10 @@
 // at its maximum when first measured at zero width. All data is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 const { Platform } = await import("./support/native/react-native.mjs" as string) as { Platform: { OS: string } };
 const { useGrowHeight } = await import("../client/grow");
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINE = 20, CHAR = 8;
 /** A textarea stand-in: shrunk to 0px, its scroll height is its words wrapped at its width. */

@@ -1,7 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import * as uiApi from "@getpaseo/plugin/client/ui";
 import { useCallback, useSyncExternalStore, type ComponentType } from "react";
-import { DONE_BADGE, doneBadge, type RowBadge } from "../shared/row-badges";
+import { DONE_BADGE, doneBadge, WAITING_BADGE, waitingBadge, type RowBadge } from "../shared/row-badges";
 import { subscribeClock } from "./home-data";
 import type { LiveStore } from "./live";
 
@@ -32,6 +32,14 @@ export function contributeRowBadges(client: PluginClientContext, store: LiveStor
     return badge ? <Badge {...badge} /> : null;
   }
 
-  const remove = (client as unknown as RowBadgeHost).addWorkspaceRowBadgeItem({ ...DONE_BADGE, Component: DoneRowBadge });
-  return () => { if (typeof remove === "function") remove(); };
+  // Invariant 463: a queued send past its settle minute that still waits, with since when (the label) and why (the tooltip).
+  function WaitingRowBadge({ workspaceId }: RowBadgeItemProps) {
+    const key = useSyncExternalStore(subscribe, useCallback(() => { const b = waitingBadge(store.get(workspaceId), Date.now()); return b ? `${b.tone}|${b.label}|${b.accessibilityLabel}` : ""; }, [workspaceId]));
+    const badge = key ? waitingBadge(store.get(workspaceId), Date.now()) : null;
+    return badge ? <Badge {...badge} /> : null;
+  }
+
+  const host = client as unknown as RowBadgeHost;
+  const removes = [host.addWorkspaceRowBadgeItem({ ...DONE_BADGE, Component: DoneRowBadge }), host.addWorkspaceRowBadgeItem({ ...WAITING_BADGE, Component: WaitingRowBadge })];
+  return () => { for (const remove of removes) if (typeof remove === "function") remove(); };
 }

@@ -70,3 +70,22 @@ test("no script or test picks a port by binding 0 and closing it", () => {
   assert.deepEqual(offenders, [], "pick harness ports with freePort (scripts/free-port.mjs)");
   assert.ok(files.length > 100, `scanned only ${files.length} files; the walk is broken`);
 });
+
+test("no test or script listens on a fixed or random port", () => {
+  // Invariant 950 (a-test-server-takes-the-port-it-is-given): a server that stays open listens on 0 and reads its port
+  // back. Caught shapes: a port computed with Math.random(), and listen() on a number literal of 100 or more.
+  const files: string[] = [];
+  const walk = (dir: string) => { for (const name of readdirSync(dir)) { const path = join(dir, name); if (statSync(path).isDirectory()) { if (name !== "node_modules" && name !== "fixtures") walk(path); } else if (/\.(m?js|ts|cjs)$/.test(name)) files.push(path); } };
+  walk("scripts"); walk("tests");
+  const randomPort = /\b[pP][oO][rR][tT]\w*\s*[:=][^;\n]*Math\.random|\d{4,}\s*\+\s*Math\.(?:floor\(\s*Math\.)?random/;
+  const fixedListen = /\.listen\(\s*[1-9]\d{2,}\b/;
+  const shapes = (source: string) => randomPort.test(source) || fixedListen.test(source);
+  // freePort itself picks inside its range and proves the port bindable before handing it out.
+  const offenders = files.filter(path => path !== join("scripts", "free-port.mjs") && path !== join("tests", "free-port.test.ts") && shapes(readFileSync(path, "utf8")));
+  assert.deepEqual(offenders, [], "listen on port 0 and read server.address().port (invariant 950)");
+  assert.ok(files.length > 100, `scanned only ${files.length} files; the walk is broken`);
+  // The scan sees what it guards against.
+  assert.ok(shapes("const port = 20000 + Math.floor(Math.random() * 20000);"));
+  assert.ok(shapes("server.listen(41234, \"127.0.0.1\");"));
+  assert.ok(!shapes("server.listen(0, \"127.0.0.1\", () => ok((server.address() as { port: number }).port));"));
+});

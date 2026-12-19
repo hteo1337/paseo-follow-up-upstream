@@ -7,14 +7,11 @@
 // from the workspace already held.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { createElement } from "react";
-import * as React from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
+import { bundleClient } from "./support/view-probe";
 import { workspace, pr, snapshot, clock } from "./fixtures";
 import { listEntry, newerReadStamps } from "../shared/list";
 import type { Workspace } from "../shared/model";
@@ -25,37 +22,10 @@ const { create, act } = await import("react-test-renderer" as string) as { creat
 const root = join(import.meta.dirname, "..");
 type Host = { calls: string[]; answers: Record<string, unknown> };
 type ViewModule = { WorkspaceView: (p: Record<string, unknown>) => unknown; useWorkspace: (live: unknown, id: string) => { workspace: Workspace | null } };
-/** The panel's own pieces bundled for Node: React Native's views draw their children, and every RPC is counted. */
-async function bundle(): Promise<ViewModule> {
-  const dir = join(root, "node_modules", ".cache", "follow-panel-open-reads");
-  await mkdir(dir, { recursive: true });
-  const stub = join(dir, "stub.cjs");
-  const names = new Set<string>();
-  for (const f of (await readdir(join(root, "client"))).filter(f => /\.tsx?$/.test(f))) {
-    const src = await readFile(join(root, "client", f), "utf8");
-    for (const m of src.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"(react-native|@getpaseo\/plugin\/client(?:\/ui)?)"/g)) for (const n of m[1]!.split(",")) { const name = n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]; if (name) names.add(name); }
-  }
-  (globalThis as { __panelReadsReact?: unknown }).__panelReadsReact = React;
-  await writeFile(stub, `const R = globalThis.__panelReadsReact;
-const host = () => globalThis.__panelReadsHost;
-const pass = p => R.createElement(R.Fragment, null, typeof p.children === "function" ? p.children({}) : p.children ?? null);
-const statics = new Set(["prototype", "$$typeof", "defaultProps", "displayName", "contextType", "contextTypes", "childContextTypes", "getDerivedStateFromProps", "propTypes", "compare", "render", "type", "then"]);
-const deep = new Proxy(function Stub() {}, { get: (_t, k) => typeof k === "symbol" || statics.has(k) ? undefined : deep, construct: () => deep,
-  apply: (_t, _self, args) => args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args.length <= 2 ? pass(args[0]) : deep });
-const View = R.forwardRef((p, _ref) => pass(p));
-const FlatList = p => R.createElement(R.Fragment, null, ...(p.data ?? []).map((item, index) => R.createElement(R.Fragment, { key: p.keyExtractor ? p.keyExtractor(item, index) : index }, p.renderItem({ item, index }))));
-const special = { View, FlatList, useWindowDimensions: () => ({ width: 1280, height: 800, scale: 1, fontScale: 1 }), Platform: { OS: "web", select: o => o.web ?? o.default }, StyleSheet: { create: s => s, hairlineWidth: 1, flatten: s => s }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
-  useRpc: c => async () => { host().calls.push(c.name); const a = host().answers[c.name]; return typeof a === "function" ? a() : a ?? {}; }, useToast: () => ({ show() {}, error() {} }), useTabState: (_k, init) => R.useState(init), useAgent: () => null, useSubscription: () => undefined };
-for (const name of ${JSON.stringify([...names])}) exports[name] = special[name] ?? deep;`);
-  const out = join(dir, "panel.mjs");
-  await build({
-    stdin: { contents: `export { WorkspaceView } from "./client/panel"; export { useWorkspace } from "./client/workspace-data";`, resolveDir: root, loader: "ts" },
-    bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent", jsx: "automatic",
-    alias: { "react-native": stub, "@getpaseo/plugin/client/ui": stub, "@getpaseo/plugin/client": stub },
-    external: ["react", "react/*", "zod", "@tanstack/*", "@getpaseo/plugin", "lucide-react-native"],
-  });
-  return import(`${pathToFileURL(out).href}?t=${Date.now()}`) as Promise<ViewModule>;
-}
+/** The panel's own pieces bundled for Node (tests/support/view-probe.ts): views draw their children, every RPC is counted. */
+const bundle = () => bundleClient(root, "follow-panel-open-reads", `export { WorkspaceView } from "./client/panel"; export { useWorkspace } from "./client/workspace-data";`, `const host = () => globalThis.__panelReadsHost;
+Object.assign(special, { View: R.forwardRef((p, _ref) => pass(p)), Text: deep, ActivityIndicator: deep, Icon: deep, TextInput: deep, Pressable: deep, usePaseo: deep, useWindowDimensions: () => ({ width: 1280, height: 800, scale: 1, fontScale: 1 }), useTabState: (_k, init) => R.useState(init),
+  useRpc: c => async () => { host().calls.push(c.name); const a = host().answers[c.name]; return typeof a === "function" ? a() : a ?? {}; } });`) as Promise<ViewModule>;
 
 const at = (ms: number) => new Date(clock + ms).toISOString();
 const full = workspace({ id: "w1", prs: [pr({ snapshot: snapshot({ observedAt: at(0) }) })] });
@@ -121,8 +91,7 @@ test("opening-reads-the-workspace-once: the check the open view asks for sends i
   let s = one(at(0));
   const feed = new WorkspacesFeed(new ListCache(), async () => s, () => null, () => now);
   const got: { workspaces: unknown[]; reads: Record<string, [string]> }[] = [];
-  const c = new AbortController();
-  feed.serve(undefined, async e => { got.push(e as never); }, c.signal);
+  const stop = feed.serve(undefined, async e => { got.push(e as never); });
   await wait(10);
   // A background probe moves the stamp: held for the window (invariant 140).
   now = clock + 15_000; s = one(at(15_000)); await feed.changed();
@@ -135,5 +104,5 @@ test("opening-reads-the-workspace-once: the check the open view asks for sends i
   // The window holds again after it.
   now = clock + 35_000; s = one(at(35_000)); await feed.changed();
   assert.equal(got.length, 2);
-  c.abort();
+  stop();
 });

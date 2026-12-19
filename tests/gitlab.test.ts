@@ -12,6 +12,7 @@ import { viaGraphite } from "../shared/pr-actions";
 import { snapshotSchema } from "../shared/model";
 import { rm, tempDir } from "./support/store-temp-dir";
 import { clock, pr, snapshot } from "./fixtures";
+import { checkedApi } from "./support/checked-graphql";
 
 // gitlab-reads-load-on-demand (invariant 335): GitLab merge requests are read through glab into the same Snapshot as
 // GitHub's PRs, by a reader loaded only when a GitLab PR is observed. Fixtures and a fake glab only (FOLLOW_UP_GLAB_BIN).
@@ -57,7 +58,7 @@ test("a settled merge request is read alone; only a change reads approvals, disc
   const lab = new Gitlab(fake({ FAKE_GLAB_LOG: log }), () => now);
   await lab.observe([mr(18)]);
   const first = lab.stats.calls;
-  assert.equal(first, 5, "MR, project, approvals, discussions, jobs");
+  assert.equal(first, 6, "MR, project, approvals, discussions, jobs, and who is signed in (once an hour per host)");
   now += 5 * 60_000; // inside FULL_READ_MS
   const again = await lab.observe([mr(18)], { background: true });
   assert.equal(lab.stats.calls - first, 3, "the MR, its approvals, and its discussions (it has an unresolved thread)");
@@ -211,7 +212,9 @@ test("checks: a pipeline on another commit is nothing reported yet; a fresh pipe
   const running = checksOf({ sha: "h", head_pipeline: { id: 3, sha: "h", status: "running" } }, [{ name: "unit", status: "running" }, { name: "lint", status: "running", allow_failure: true }]);
   assert.equal(running.checksPending, true); assert.equal(running.checksRunning, true);
   assert.deepEqual(checksOf({ sha: "h", head_pipeline: null }, []), { failedChecks: [], otherFailedChecks: [], checksPending: false, checksRunning: false, checksSeen: 0 });
-  assert.deepEqual(checksOf({ sha: "h", head_pipeline: { id: 4, sha: "h", status: "canceled" } }, [{ name: "unit", status: "canceled" }]).failedChecks, ["unit"]);
+  // Invariant 855: a canceled job is never a failure; a required one is its own state, cancelled.
+  const canceled = checksOf({ sha: "h", head_pipeline: { id: 4, sha: "h", status: "canceled" } }, [{ name: "unit", status: "canceled" }]);
+  assert.deepEqual(canceled.failedChecks, []); assert.deepEqual(canceled.cancelledChecks, ["unit"]); assert.equal(canceled.checksPending, false);
 });
 
 test("approvals, merge status and discussions in GitHub's words", () => {
@@ -233,7 +236,7 @@ test("approvals, merge status and discussions in GitHub's words", () => {
 
 test("Github.observe hands GitLab PRs to the GitLab reader, loaded only when one is observed", async () => {
   let graphql = 0;
-  const api: GithubApi = { async graphql() { graphql++; return { data: { repository: null } }; }, async rest() { return []; } } as unknown as GithubApi;
+  const api: GithubApi = checkedApi({ async graphql() { graphql++; return { data: { repository: null } }; }, async rest() { return []; } } as unknown as GithubApi);
   const github = new Github(undefined, undefined, undefined, api, () => clock);
   let loads = 0;
   const handed: string[][] = [];
@@ -269,15 +272,17 @@ test("GitLab PRs never ship through Graphite, and wait_for_checks follows them",
 });
 
 /** Files that may name ./gitlab in a runtime import: only github.ts's dynamic one. */
-test("gitlab-reads-load-on-demand: nothing imports server/gitlab.ts statically", async () => {
+test("gitlab-reads-load-on-demand: nothing imports server/gitlab.ts (or the GitLab review, invariant 410) statically", async () => {
   const walk = async (dir: string): Promise<string[]> => (await Promise.all((await readdir(join(ROOT, dir), { withFileTypes: true })).map(e => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]))).flat();
-  const files = [...await walk("server"), ...await walk("shared"), "index.server.ts"].filter(f => /\.(?:ts|mjs)$/.test(f) && !f.endsWith("gitlab.ts"));
+  // server/gitlab-review.ts is GitLab code itself, loaded only by a dynamic import: it may import the GitLab module.
+  const files = [...await walk("server"), ...await walk("shared"), "index.server.ts"].filter(f => /\.(?:ts|mjs)$/.test(f) && !f.endsWith("gitlab.ts") && !f.endsWith("gitlab-review.ts"));
   const found: string[] = [];
   for (const file of files) {
     const text = await readFile(join(ROOT, file), "utf8");
-    for (const line of text.split("\n")) if (/from\s+["']\.\.?\/(?:server\/)?gitlab["']/.test(line) && !/^\s*import\s+type\b/.test(line)) found.push(`${relative(ROOT, join(ROOT, file))}: ${line.trim()}`);
+    for (const line of text.split("\n")) if (/from\s+["']\.\.?\/(?:server\/)?gitlab(?:-review)?["']/.test(line) && !/^\s*import\s+type\b/.test(line)) found.push(`${relative(ROOT, join(ROOT, file))}: ${line.trim()}`);
   }
   assert.deepEqual(found, []);
+  assert.match(await readFile(join(ROOT, "index.server.ts"), "utf8"), /import\("\.\/server\/gitlab-review"\)/);
   assert.match(await readFile(join(ROOT, "server/github.ts"), "utf8"), /import\("\.\/gitlab"\)/);
 });
 
@@ -386,7 +391,7 @@ test("gitlab-reads-are-paced-per-host: hot MRs get the pace before settled ones"
 });
 
 test("gitlab-reads-are-paced-per-host: GitLab paces share GitHub's budgets map, and GitHub's own budget is untouched", async () => {
-  const api: GithubApi = { async graphql() { return { data: { repository: null } }; }, async rest() { return []; } } as unknown as GithubApi;
+  const api: GithubApi = checkedApi({ async graphql() { return { data: { repository: null } }; }, async rest() { return []; } } as unknown as GithubApi);
   const github = new Github(undefined, undefined, undefined, api, () => clock);
   const h = pacedHost(1);
   github.gitlab = async () => new Gitlab(h.api, () => clock, (github as unknown as { budgets: Map<string, never> }).budgets);

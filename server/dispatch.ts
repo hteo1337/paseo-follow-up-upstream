@@ -1,3 +1,4 @@
+import { paseoNamesFrom, workspaceName } from "../shared/workspace-name";
 import { featureOffMessage } from "../shared/features.mjs";
 import type { Suggestion } from "../shared/nobody";
 import { join } from "node:path";
@@ -10,10 +11,11 @@ import { actorBy } from "../shared/actor";
 import {
   ACTIONS_MAX, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
-  undoable, usesBody, validateAction, builtinAction, BUILTIN_IDS,
-  type ActionAgent, type BuiltinId, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type Where, type WhereProject,
+  undoable, usesBody, validateAction, builtinAction,
+  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
 import type { LinearIssue } from "../shared/linear-issues";
+import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
@@ -52,6 +54,8 @@ export type AgentChoice = { config: Record<string, unknown>; label: string; pick
 export type GithubItem = { title: string; body: string | null; state: string | null };
 
 export type DispatchDeps = {
+  /** Paseo's provider catalog (server/agent-settings.ts): a dispatch's own agent pick is checked against it. Absent or null: passed as given. */
+  catalog?: () => Promise<Catalog | null>;
   /**
    * The Dispatch switch (shared/features.mjs, invariant 242): off, nothing starts (dispatch, preview and sources are
    * refused with the switch's words) and a queued dispatch waits, untouched, until it's on again. Absent: on.
@@ -62,7 +66,7 @@ export type DispatchDeps = {
   /** A GitHub issue or PR, read in process (server/github-api.ts); null when it can't be read. */
   github?: (kind: "issue" | "pr", repo: string, number: number) => Promise<GithubItem | null>;
   projects(): Promise<DispatchProject[]>;
-  /** Team key → project id → tracked workspaces (archived included) with that team's issue linked. */
+  /** Team key -> project id -> tracked workspaces (archived included) with that team's issue linked. */
   learned(): Promise<Record<string, Record<string, number>>>;
   /** An unarchived workspace that already has this source (its linked key, or for a PR its owner). */
   existing(source: DispatchSource): Promise<ExistingWorkspace | null>;
@@ -153,7 +157,7 @@ export class DispatchService {
       o.query ? this.d.linear.search(o.query) : this.d.linear.list({ limit: LIST_SHOWN, fresh: o.fresh }), this.d.store.read(),
       this.d.projects().catch(() => [] as DispatchProject[]), this.d.learned().catch(() => ({})),
     ]);
-    // Each row's "→ project" (or "→ which project?") and its live workspace, so the list says where ↵ would go.
+    // Each row's "-> project" (or "-> which project?") and its live workspace, so the list says where Enter would go.
     // a-taken-issue-is-not-a-suggestion: an issue a live workspace has is listed in `taken`, never offered as new work.
     const routes: Record<string, SourceRoute> = {};
     const taken = this.d.taken ? await this.d.taken().catch(() => null) : null;
@@ -231,14 +235,21 @@ export class DispatchService {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
       team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
     }, input.note) : "";
-    const gate = await this.d.gate?.(actor, source.kind === "linear" ? source.key ?? null : null).catch(() => null);
+    // The source's key of either kind: a Linear key, or a GitHub issue's or PR's owner/repo#N (invariant 417).
+    const gate = await this.d.gate?.(actor, source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null).catch(() => null);
     if (gate) blockers.push(gate);
-    const agent: AgentChoice = action ? await this.d.agent(withAgent(action, input.agent)).catch(() => ({ label: `${NEW_OF} default agent`, config: {} })) : { label: "", config: {} };
+    // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
+    // labels, checked against Paseo's catalog by the one check (invariant 369).
+    // A partial pick keeps the configured rest: it's laid over the agent this action would start without it.
+    const configured = input.agent && action ? (await this.d.agent(action).catch(() => null))?.picked ?? null : null;
+    const own = input.agent ? resolveAgentPick(input.agent, await this.d.catalog?.().catch(() => null), configured) : null;
+    if (own?.refusal) blockers.push(own.refusal);
+    const agent: AgentChoice = action ? await this.d.agent(withAgent(action, own?.pick)).catch(() => ({ label: `${NEW_OF} default agent`, config: {} })) : { label: "", config: {} };
     return {
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,
-      agentPick: { picked: agent.picked ?? null, isDefault: !input.agent && !action?.agent && agent.isDefault !== false }, instructions, hash: textHash(instructions),
+      agentPick: { picked: agent.picked ?? null, isDefault: !input.agent && !action?.agent && agent.isDefault !== false, ...(own ? { own: own.pick } : {}) }, instructions, hash: textHash(instructions),
       existing: existing ? { workspaceId: existing.workspaceId, title: existing.title, state: existing.state } : null, blockers,
     };
   }
@@ -262,7 +273,7 @@ export class DispatchService {
     const record: DispatchRecord = dispatchRecordSchema.parse({
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: plan.source.title.slice(0, 500), url: plan.source.url },
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
-      base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, agentLabel: plan.agent, agent: input.agent ?? null,
+      base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
       promptHash: plan.hash, prompt: plan.instructions, images, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null,
     });
@@ -322,7 +333,8 @@ export class DispatchService {
       const sourceSpec = local ? { kind: "directory", path: project.path, projectId: project.id }
         : r.prNumber ? { kind: "worktree", projectId: project.id, action: "checkout", githubPrNumber: r.prNumber, checkoutSource: { kind: "change_request", forge: "github", number: r.prNumber } }
         : { kind: "worktree", projectId: project.id, action: "branch-off", baseBranch: r.base, branchName: r.branch };
-      workspace = await paseo.workspaces.create({ title: r.title, source: sourceSpec });
+      // Named as Paseo's New workspace names it, unless Dispatch's title is the right name (invariant 458).
+      workspace = await paseo.workspaces.create({ ...workspaceName(r.title, r.nameFrom), source: sourceSpec });
     } catch (error) {
       if (paseoUnreachable(error)) { await this.retryLater({ ...r, attempts: r.attempts + 1 }, "Paseo can't be reached."); return; }
       await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: "Nothing was created.", prompt: null });
@@ -460,7 +472,7 @@ export class DispatchService {
     this.d.onChange?.();
     return { actions: next };
   }
-  /** Rules (team → project), bases (project → branch) and the no-team rule. null removes one. */
+  /** Rules (team -> project), bases (project -> branch) and the no-team rule. null removes one. */
   async setSettings(change: SettingsChange): Promise<Awaited<ReturnType<DispatchService["settings"]>>> {
     const projects = await this.d.projects().catch(() => [] as DispatchProject[]);
     const known = (id: string) => { if (projects.length && !projects.some(p => p.id === id)) throw new Error(`No project ${id}. dispatch_settings lists them.`); };
@@ -484,4 +496,3 @@ export type ActionChange =
   | { op: "delete"; id: string }
   | { op: "reset-all" };
 export type SettingsChange = { rules?: Record<string, string | null>; bases?: Record<string, string | null>; noTeam?: "last" | "ask" };
-export const isBuiltinId = (id: string): id is BuiltinId => (BUILTIN_IDS as readonly string[]).includes(id);

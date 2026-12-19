@@ -35,7 +35,7 @@ test("the desktop row gives its rail and its reserves the red chips' width", () 
   assert.match(rail, /railHolds\(s\)/, "the rail's min-width holds its red chips");
   const row = src.slice(src.indexOf("const Row = memo("));
   // The rail's own reserve (rail: true) is what the row keeps beside it, so it holds nothing for itself.
-  const calls = (row.match(/(rowReserve|titleRoom)\(\{[^}]*\}\)/g) ?? []).filter(c => !/rail: true/.test(c));
+  const calls = (row.match(/(rowReserve|titleRoom)\(\{[^}]*\}, scale\)/g) ?? []).filter(c => !/rail: true/.test(c));
   assert.ok(calls.length >= 3, "the row's reserves");
   for (const c of calls) assert.match(c, /holds: railHolds\(rail\)/, c);
 });
@@ -54,7 +54,7 @@ test("the hold never takes the room the row's title, word and time need: it caps
   const rail = src.slice(src.indexOf("const ChipRail = memo("), src.indexOf("\n}, (a, b)", src.indexOf("const ChipRail = memo(")));
   assert.match(rail, /holdsCss\(holds, reserve\)/, "on the web the rail's hold is capped by the row's reserve");
   const row = src.slice(src.indexOf("const Row = memo("));
-  assert.match(row, /<ChipRail s=\{rail\} c=\{c\} dim=\{older\} reserve=\{rowReserve\(\{[^}]*\}\)\} \/>/, "the row hands its rail the reserve");
+  assert.match(row, /<ChipRail s=\{rail\} c=\{c\} dim=\{older\} reserve=\{rowReserve\(\{[^}]*\}, scale\)\} \/>/, "the row hands its rail the reserve");
 });
 
 test("the rail folds by where its chips are now, not where they last changed size", () => {

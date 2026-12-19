@@ -1,7 +1,9 @@
+import { prUrl } from "./forge";
 import { z } from "zod";
 import { batchSchema, deploymentSchema, obligationSchema, prObjectSchema, snapshotSchema, workspaceSchema, type Workspace } from "./model";
 import { isOpen, questionSchema } from "./questions";
-import { boundHistory } from "./history";
+import { liteHistory, settledCountsSchema, settledPrSchema, settledQuestionSchema, settledTaskSchema, type SettledCounts, type SettledPr, type SettledTask } from "./lite-list";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * What follow.list and the workspaces feed carry: each followed workspace as the list views draw it (Home, the pill,
@@ -19,7 +21,8 @@ import { boundHistory } from "./history";
  */
 const DEPLOYMENT_DETAIL = { evidence: true, commits: true } as const;
 // repoMerge stays: Home's Merge button reads it to say "Add to merge queue" (shared/merge-click.ts mergeScope).
-const SNAPSHOT_DETAIL = { base: true, trunk: true, headBranch: true } as const;
+// files: only the panel (follow.get) and agent tools read them (coordination's hot files).
+const SNAPSHOT_DETAIL = { base: true, trunk: true, headBranch: true, baseIsPr: true, files: true } as const;
 const PR_DETAIL = { discoveredFromSubmission: true } as const;
 const OBLIGATION_DETAIL = { evidence: true, previousTitles: true, createdBy: true } as const;
 const BATCH_DETAIL = { contextPath: true, recoveryHandoffs: true, acknowledgmentError: true } as const;
@@ -31,30 +34,34 @@ const WORKSPACE_DETAIL = { inventory: true, excludedStacks: true, nextMessage: t
  * and its deploy state (stack bars, "N more merged", deploy waits, search), never its checks, threads or reviewers.
  * Optional in the list type, so a list view that reads one must handle a merged PR without it.
  */
-const OPEN_ONLY = { head: true, draft: true, graphiteMergeStatus: true, conflict: true, reviewDecision: true, changesRequested: true, reviewers: true, mergeWhenReady: true, threads: true, failedChecks: true, otherFailedChecks: true, checksPending: true, checksRunning: true, mergeStateStatus: true, inMergeQueue: true } as const;
-export const listSnapshotSchema = snapshotSchema.omit(SNAPSHOT_DETAIL).partial(OPEN_ONLY).extend({
+const OPEN_ONLY = { head: true, draft: true, graphiteMergeStatus: true, conflict: true, reviewDecision: true, changesRequested: true, mine: true, reviewers: true, mergeWhenReady: true, threads: true, failedChecks: true, otherFailedChecks: true, checksPending: true, checksRunning: true, mergeStateStatus: true, inMergeQueue: true, queueEntry: true, labels: true, queueEvents: true, baseMerged: true } as const;
+export const listSnapshotSchema = lazySchema(() => snapshotSchema.omit(SNAPSHOT_DETAIL).partial(OPEN_ONLY).extend({
   // Read stamps travel apart from the entry (splitReadStamps, read-stamps-never-count): optional on the wire, filled
   // back in by the client store before any reader sees the entry.
   observedAt: snapshotSchema.shape.observedAt.optional(),
   deployment: deploymentSchema.omit(DEPLOYMENT_DETAIL).extend({ observedAt: deploymentSchema.shape.observedAt.optional() }).nullable().optional(),
   // Defaulted in the stored schema; a merged PR's list form leaves them out, so parsing mustn't put them back.
   graphiteMergeStatus: z.string().nullable().optional(), mergeWhenReady: z.enum(["on", "off", "unknown"]).optional(),
-});
-export const listPrSchema = prObjectSchema.omit(PR_DETAIL).extend({ snapshot: listSnapshotSchema.nullable() });
-export const listBatchSchema = batchSchema.omit(BATCH_DETAIL).extend({});
+}));
+export const listPrSchema = lazySchema(() => prObjectSchema.omit(PR_DETAIL).extend({ snapshot: listSnapshotSchema.nullable() }));
+export const listBatchSchema = lazySchema(() => batchSchema.omit(BATCH_DETAIL).extend({}));
 // An open question keeps its background and links: Needs you shows it inline (client/questions.tsx QuestionBody).
-export const listQuestionSchema = questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional() });
-export const listWorkspaceSchema = workspaceSchema.omit(WORKSPACE_DETAIL).extend({
+export const listQuestionSchema = lazySchema(() => questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional() }));
+export const listWorkspaceSchema = lazySchema(() => workspaceSchema.omit(WORKSPACE_DETAIL).extend({
   // A task's evidence goes out only while it's blocked: the list line reads "Blocked · waits for Q1" from it (shared/task-status.ts blockedLine).
   prs: z.array(listPrSchema), obligations: z.array(obligationSchema.omit(OBLIGATION_DETAIL).extend({ evidence: obligationSchema.shape.evidence.optional() })), batches: z.array(listBatchSchema),
   questions: z.array(listQuestionSchema).default([]),
-});
+  // a-list-carries-live-work: what the list left out, as counts, and the settled PRs, tasks and questions in link form
+  // (shared/lite-list.ts). Optional: an older worker sends every item and none of these.
+  settled: settledCountsSchema.optional(), settledPrs: z.array(settledPrSchema).optional(),
+  settledTasks: z.array(settledTaskSchema).optional(), settledQuestions: z.array(settledQuestionSchema).optional(),
+}));
 /** An archived workspace, only for search ("Archived" at the bottom of results): its name and its PRs' numbers, titles and stacks. */
-export const archivedListWorkspaceSchema = z.object({
+export const archivedListWorkspaceSchema = lazySchema(() => z.object({
   id: workspaceSchema.shape.id, title: workspaceSchema.shape.title, updatedAt: z.string(), archived: z.literal(true), enable_tracking: z.boolean(),
   prs: z.array(z.object({ key: z.string(), number: z.number(), stack: z.string(), snapshot: z.object({ title: z.string() }).nullable() })),
-});
-export const listEntrySchema = z.union([listWorkspaceSchema, archivedListWorkspaceSchema]);
+}));
+export const listEntrySchema = lazySchema(() => z.union([listWorkspaceSchema, archivedListWorkspaceSchema]));
 
 export type ListWorkspace = z.infer<typeof listWorkspaceSchema>;
 export type ArchivedListWorkspace = z.infer<typeof archivedListWorkspaceSchema>;
@@ -69,8 +76,15 @@ const drop = <T extends object, K extends string>(value: T, keys: Readonly<Recor
 
 /** The list form of one stored workspace. Pure; ListCache keeps one per saved workspace object, so an unchanged workspace isn't projected again. */
 export function listEntry(whole: Workspace): ListEntry {
-  // Settled history beyond the newest few goes out only as follow.activity pages (shared/history.ts).
-  const w = boundHistory(whole);
+  // Settled history goes out only as counts (a-list-carries-live-work, shared/lite-list.ts); follow.get, follow.activity
+  // and follow.log read the rest. An archived workspace is a search hit, with every PR.
+  return listForm(whole.archived ? whole : liteHistory(whole));
+}
+/**
+ * The list form of a workspace with every item it holds: listEntry's projection without the settled cut. What an
+ * older worker sent (with its 30-item history cap, shared/history.ts boundHistory); tests compare the two.
+ */
+export function listForm(w: Workspace & Pick<ListWorkspace, "settled" | "settledPrs" | "settledTasks" | "settledQuestions">): ListEntry {
   if (w.archived) return { id: w.id, title: w.title, updatedAt: w.updatedAt, archived: true, enable_tracking: w.enable_tracking,
     prs: w.prs.map(p => ({ key: p.key, number: p.number, stack: p.stack, snapshot: p.snapshot ? { title: p.snapshot.title } : null })) };
   return {
@@ -100,7 +114,7 @@ export type ListQuestion = ListWorkspace["questions"][number];
  * sends has none, and the stamps ride beside it (`reads`), stamps-only at most once per READS_PUSH_MS. The client
  * store puts them back (withReadStamps), so readers (deployState's freshness, Home's "GitHub" source line) keep them.
  */
-export const readStampsSchema = z.record(z.string(), z.record(z.string(), z.union([z.tuple([z.string()]), z.tuple([z.string(), z.string()])])));
+export const readStampsSchema = lazySchema(() => z.record(z.string(), z.record(z.string(), z.union([z.tuple([z.string()]), z.tuple([z.string(), z.string()])]))));
 export type ReadStamps = Record<string, [observed: string, deployment?: string]>;
 /** How often a feed sends stamps that changed while nothing else did: inside DEPLOY_FRESH_MS (2 min) with a tick to spare. */
 export const READS_PUSH_MS = 60_000;
@@ -149,6 +163,19 @@ export function withReadStamps<E extends ListEntry>(entry: E, stamps: ReadStamps
   }) } as E;
 }
 
+/** A settled PR's link form (shared/lite-list.ts) as a list PR: settled, its read complete, nothing else known. */
+function settledListPr(p: SettledPr): ListPr {
+  return { key: p.key, repo: p.repo, number: p.number, stack: p.stack, parent: p.parent, disposition: null, error: null,
+    ...(p.snapshot ? { snapshot: { title: p.snapshot.title, url: p.snapshot.url ?? prUrl(p.repo, p.number), state: p.state, complete: true, ...(p.snapshot.prWorkflow ? { prWorkflow: p.snapshot.prWorkflow } : {}) } }
+      : { snapshot: null, recordedState: p.state }) } as ListPr;
+}
+
+/** A settled task's link form as a task: finished (or moved), counted and titled, nothing else known. */
+function settledListTask(o: SettledTask): ListObligation {
+  return { id: o.id, title: o.title, status: o.status, afterPrs: [], evidence: "", enable_follow_up: true, revision: 0, category: "follow_up",
+    ...(o.finishedAt ? { finishedAt: o.finishedAt } : {}), ...(o.movedTo ? { movedTo: o.movedTo } : {}) } as ListObligation;
+}
+
 /**
  * The workspace view's first frame (the-view-draws-before-its-read): a full-shaped workspace from the list copy the
  * client already holds, so the view draws at once while `follow.get` reads the detail. Every dropped field gets the
@@ -157,10 +184,17 @@ export function withReadStamps<E extends ListEntry>(entry: E, stamps: ReadStamps
  * row for it until the read lands (client/workspace-data.ts). Pure; no copy of a field the list keeps.
  */
 export function provisionalWorkspace(entry: ListWorkspace): Workspace {
+  // a-list-carries-live-work: the settled PRs the list carries in link form come back as PRs, so the first frame counts,
+  // folds and orders every PR as the read will; their checks, deploy and reviews wait for it (drawn as nothing). The
+  // settled tasks come back too ("N tasks done", the Tasks card's finished and this week). Settled questions don't:
+  // their chat cards read the link form (shared/moments.ts), and the view's question lists wait for the read.
+  // `settled` and `settledQuestions` stay on the frame (in `rest`): they say it is a lite copy, so a brief's question in
+  // neither list is on its way, not settled (shared/ask-ended.ts askEnded); the read replaces the frame whole.
+  const { settledPrs = [], settledTasks = [], ...rest } = entry;
   return {
-    ...entry,
+    ...rest,
     inventory: null, excludedStacks: [], nextMessage: undefined,
-    prs: entry.prs.map(p => {
+    prs: [...entry.prs, ...settledPrs.map(settledListPr)].map(p => {
       const s = p.snapshot;
       if (!s) return { ...p, snapshot: null };
       const { deployment, ...rest } = s;
@@ -170,7 +204,7 @@ export function provisionalWorkspace(entry: ListWorkspace): Workspace {
         ...(deployment !== undefined ? { deployment: deployment && { ...deployment, commits: [], evidence: "", observedAt: deployment.observedAt ?? "" } } : {}),
       } };
     }),
-    obligations: entry.obligations.map(o => ({ ...o, evidence: o.evidence ?? "" })),
+    obligations: [...entry.obligations, ...settledTasks.map(settledListTask)].map(o => ({ ...o, evidence: o.evidence ?? "" })),
     batches: entry.batches.map(b => ({ ...b, contextPath: null, recoveryHandoffs: [], acknowledgmentError: null })),
     questions: entry.questions.map(q => ({ ...q, background: q.background ?? null, links: q.links ?? [] })),
   } satisfies Workspace;
@@ -189,12 +223,12 @@ export function provisionalWorkspace(entry: ListWorkspace): Workspace {
  * applies it only when the revision it holds that entry at is in the range, and otherwise reads the list whole once
  * (client/live.tsx). The result is exactly the entry a whole push would carry (tests/feed-patches.test.ts).
  */
-const itemsPatchSchema = z.object({ set: z.array(z.record(z.string(), z.unknown())).optional(), drop: z.array(z.string()).optional(), order: z.array(z.string()).optional() });
-export const entryPatchSchema = z.object({
+const itemsPatchSchema = lazySchema(() => z.object({ set: z.array(z.record(z.string(), z.unknown())).optional(), drop: z.array(z.string()).optional(), order: z.array(z.string()).optional() }));
+export const entryPatchSchema = lazySchema(() => z.object({
   id: z.string(), from: z.number(), to: z.number(),
   set: z.record(z.string(), z.unknown()).optional(), unset: z.array(z.string()).optional(),
   items: z.record(z.string(), itemsPatchSchema).optional(),
-});
+}));
 export type EntryPatch = z.infer<typeof entryPatchSchema>;
 type Body = Omit<EntryPatch, "id" | "from" | "to">;
 

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { resourcesSchema } from "./resources";
+import { ownWindowSchema } from "./usage-stats";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Provider session limits at a glance (1.3.0-beta.2), read from the Smart Session plugin. One meter per provider
@@ -10,16 +12,20 @@ export const FAMILIES = ["claude", "codex"] as const;
 export type Family = typeof FAMILIES[number];
 export const FAMILY_LABEL: Record<Family, string> = { claude: "Claude", codex: "Codex" };
 
-const windowSchema = z.object({ id: z.string(), label: z.string(), pct: z.number(), resetsAt: z.string().nullable() });
-const accountSchema = z.object({ id: z.string(), name: z.string(), family: z.enum(FAMILIES), isDefault: z.boolean(), windows: z.array(windowSchema), readAt: z.string().nullable() });
-export const usageSchema = z.object({
+const windowSchema = lazySchema(() => z.object({ id: z.string(), label: z.string(), pct: z.number(), resetsAt: z.string().nullable() }));
+const accountSchema = lazySchema(() => z.object({ id: z.string(), name: z.string(), family: z.enum(FAMILIES), isDefault: z.boolean(), windows: z.array(windowSchema), readAt: z.string().nullable() }));
+export const usageSchema = lazySchema(() => z.object({
   /** False when Smart Session isn't installed or has nothing: the meters are hidden, no error. */
   available: z.boolean(),
   source: z.enum(["rpc", "file"]).nullable(),
   accounts: z.array(accountSchema),
   /** 1.3.0-beta.4: the VM's memory and CPU for Home's meter. Absent from older workers. */
   resources: resourcesSchema.optional(),
-});
+  /** Follow-up's own use in the current 5-hour window (docs/usage.md), for the meter line's link. Absent from older workers. */
+  own: ownWindowSchema.optional(),
+  /** Home's Activity button dot (docs/usage.md#activity): a job failing, or background work held (memory, a GitHub limit). */
+  activity: z.enum(["ok", "hold", "failing"]).optional(),
+}));
 export type UsageWindow = z.infer<typeof windowSchema>;
 export type UsageAccount = z.infer<typeof accountSchema>;
 export type Usage = z.infer<typeof usageSchema>;
@@ -114,7 +120,7 @@ export function meters(usage: Usage, now: number): Meter[] {
 export function usageKey(usage: Usage | null): string {
   if (!usage) return "none";
   return JSON.stringify([usage.available, usage.source, usage.accounts.map(a => [a.id, a.family, !!a.isDefault,
-    a.readAt ? Math.floor(Date.parse(a.readAt) / 300_000) : null, a.windows.map(w => [w.id, Math.round(w.pct), w.resetsAt])])]);
+    a.readAt ? Math.floor(Date.parse(a.readAt) / 300_000) : null, a.windows.map(w => [w.id, Math.round(w.pct), w.resetsAt])]), usage.own ? [Math.round(usage.own.tokens / 10_000), usage.own.calls, usage.own.ourPct === null ? null : Math.round(usage.own.ourPct)] : null]);
 }
 
 /** "14:10" today, "Tue 14:10" later this week, else a date. */

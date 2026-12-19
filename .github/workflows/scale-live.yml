@@ -1,0 +1,76 @@
+name: Scale live
+
+# test:scale:live, the live-sized busy window (~25 min), in its own workflow (scale-live-waits-for-ready). It runs on a
+# PR once the PR is ready for review, and again on each push while it stays ready; a draft runs verify only (ci.yml).
+# 2026-12-15: PR runs held ~95 % of the 20-runner pool, and every draft push spent a scale-live runner too.
+#
+# Its own workflow, not a job in ci.yml:
+# - ready_for_review starts only this: verify already ran on that head and doesn't run again (ci.yml has no
+#   ready_for_review), and this workflow's concurrency group can't cancel a verify still running on the same head.
+# - On a draft the job is skipped, and a skipped check counts as passing for a required check. So the skipped job's
+#   name is never the required one: GitHub doesn't evaluate a skipped job's name, so on a draft the check reports under
+#   the expression's own text, and its id isn't "scale-live" either; a job that runs evaluates it to "scale-live".
+#   Nothing skipped ever reports under a required name (tests/scale-live-ready.test.ts; seen on #865).
+#
+# follow-up-leaves-runner-headroom: on a PR it runs only once the PR carries the ready-to-merge label (the merge captain
+# adds it when the PR is next to merge), and on each push while it does. It reports its budgets without failing on them
+# (--budgets-report-only), and main runs it after every merge, so a run on every ready push bought little: 2026-12-16,
+# PR scale-live took 3183 job-min, 26 % of the day's Follow-up runner time, on a pool other repositories share.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  push:
+    branches: [main, "release/**"]
+
+# Read-only token: the check reads the repository and nothing else.
+permissions:
+  contents: read
+
+# The same shape as ci.yml's (invariant 497, superseded-push-runs-never-queue), under this workflow's own name: a
+# newer PR event cancels this workflow's older run on that PR, never ci.yml's verify.
+# An event that skips the job (another label, a PR without ready-to-merge) gets a group of its own, so it never cancels
+# the run that reports scale-live on the PR's head.
+concurrency:
+  group: ${{ github.workflow }}-${{ !(github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge'))) && format('skip-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge'))) }}
+
+jobs:
+  live:
+    name: ${{ (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge'))) && 'scale-live' || 'scale-live (waits for ready-to-merge)' }}
+    if: (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge')))
+    # One of Follow-up's four PR runner slots, shared with ci.yml's verify (follow-up-leaves-runner-headroom).
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('follow-up-pr-runner-{0}', (endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '8')) && 'a' || (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '9')) && 'b' || (endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '6')) && 'c' || 'd') || format('scale-live-{0}', github.run_id) }}
+      queue: max
+    runs-on: ubuntu-latest
+    # About twice a normal run (~21 min, 2026-12-06): a hung test fails in minutes, not after GitHub's 6 h.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The server fingerprint reads the base (the merge ref's first parent, a push's before).
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The same CLIs as verify: the scale check drives a real (isolated) Paseo daemon.
+      - name: Install CLIs for isolated integration checks
+        run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
+      # The live-sized busy window (live's outliers, 20 turns/min). It reports its RSS, CPU and request budgets without
+      # failing until the derived budgets land (scripts/scale-check.mjs --budgets-report-only); wakes and sends still fail.
+      # same-server-skips-memory-gates: as ci.yml's tests job, the memory budgets and burst-return print a note instead of
+      # judging when the worker is byte-identical to the base's (scripts/server-fingerprint.mjs).
+      - name: Server fingerprint against the base
+        timeout-minutes: 5
+        # A crash or the timeout writes no result, which judges as before; it never stops the scale check.
+        continue-on-error: true
+        env:
+          SCALE_SAME_SERVER: ${{ runner.temp }}/same-server.json
+          PAIRED_BEFORE: ${{ github.event.before }}
+        run: node scripts/server-fingerprint.mjs --out "$SCALE_SAME_SERVER"
+      - run: npm run test:scale:live
+        env:
+          SCALE_SAME_SERVER: ${{ runner.temp }}/same-server.json

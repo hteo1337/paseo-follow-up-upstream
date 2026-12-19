@@ -20,13 +20,15 @@ import { parseAgentSettings } from "../shared/agent-settings";
 import { shipped } from "./support/shipped";
 /** Paseo 0.16 requires `metadata` on hook agents and session requests; spread, so 0.15's types accept it too. */
 const withMetadata = { metadata: {} };
+/** Paseo 0.21 reports what each open supports; older hosts leave it out (the plugin then falls back to its provider list). */
+const withCapabilities = { capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true } };
 
 async function dir(t: { after: (f: () => Promise<void>) => void }, prefix = "follow-wait-") {
   const root = await mkdtemp(join(tmpdir(), prefix)); t.after(() => rm(root, { recursive: true, force: true })); return root;
 }
 const request = (cwd: string, patch: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest => ({
   agentId: "synthetic", provider: "claude", cwd, workspaceId: null, title: null, labels: {}, tools: [], mcpServers: { existing: { type: "http", url: "http://127.0.0.1:1/mcp" } },
-  reason: "create", purpose: "interactive", env: { KEEP: "yes" }, ...withMetadata, ...patch,
+  reason: "create", purpose: "interactive", env: { KEEP: "yes" }, background: false, ...withCapabilities, ...withMetadata, ...patch,
 });
 const tool = (wait: Wait, name: string) => wait.tools.find(t => t.name === name)!;
 function context(agentId: string, cwd: string, opts: { signal?: AbortSignal; lastUserMessageAt?: () => string | null } = {}): AgentToolContext {

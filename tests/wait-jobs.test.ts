@@ -299,9 +299,69 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) for (const group 
 }
 
 /**
+ * a-stopped-job-keeps-its-own-exit (2026-12-15): with a time limit, the runner backgrounds timeout(1) and waits on it;
+ * a stop interrupts that wait (128+n) and its trap forwards TERM. The runner then kept waiting only while
+ * `kill -0` found the job, but dash reaps a finished child by itself at the next command boundary, so a job that
+ * exited between the interrupted wait and the check was gone and the runner exited with the wait's 130 instead of
+ * the job's 143 (CI, SIGINT to the process, 102 ms; 1 run in ~150 under load). A preload holds the runner's forwarding
+ * kill() until the job has exited, so the job is always reaped before the runner looks.
+ */
+const holdKill = `#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <sys/types.h>
+int kill(pid_t pid, int sig) {
+  static int (*real)(pid_t, int);
+  if (!real) real = (int (*)(pid_t, int))dlsym(RTLD_NEXT, "kill");
+  int result = real(pid, sig);
+  char name[32] = {0};
+  FILE *comm = fopen("/proc/self/comm", "r");
+  if (comm) { if (!fgets(name, sizeof name, comm)) name[0] = 0; fclose(comm); }
+  if (sig == SIGTERM && pid > 0 && strcmp(name, "sh\\n") == 0) {
+    struct timespec left = { 0, 500000000 };
+    while (nanosleep(&left, &left) != 0) {}
+  }
+  return result;
+}
+`;
+const cc = spawnSync('sh', ['-c', 'command -v cc'], { encoding: 'utf8' }).status === 0;
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  test(`a job stopped by ${signal} reports its own exit after dash reaps it`, { skip: process.platform !== 'linux' || !cc ? 'needs Linux and a C compiler' : false }, async () => {
+    const f = await fixture();
+    let launcher: ReturnType<typeof spawn> | undefined;
+    try {
+      const ready = join(f.directory, 'ready'); const stopped = join(f.directory, 'stopped');
+      const source = join(f.directory, 'hold-kill.c'); const shim = join(f.directory, 'hold-kill.so');
+      await writeFile(source, holdKill);
+      const built = spawnSync('cc', ['-shared', '-fPIC', '-o', shim, source, '-ldl'], { encoding: 'utf8' });
+      assert.equal(built.status, 0, built.stderr);
+      const job = await f.jobs.prepare(f.owner, {
+        description: 'reaped before the check', timeoutSeconds: 15,
+        command: stoppable(ready, stopped),
+      }, 'background-bash');
+      launcher = spawn('bash', ['-c', job.bashCommand], { detached: true, stdio: 'ignore', cwd: f.owner.cwd, env: { ...process.env, LD_PRELOAD: shim } });
+      const exited = new Promise<number | null>((resolve, reject) => { launcher!.once('exit', resolve); launcher!.once('error', reject); });
+      await waitForFile(ready);
+      process.kill(launcher.pid!, signal);
+      const receipt = await settled(f, job.jobId);
+      assert.equal(receipt.exitCode, 143, 'the job exited 143 on the forwarded TERM, and that is what the receipt says');
+      assert.equal(receipt.timedOut, undefined);
+      assert.equal(await exited, 143);
+      assert.equal(await readFile(stopped, 'utf8'), 'stopped');
+    } finally {
+      if (launcher?.pid) { try { process.kill(-launcher.pid, 'SIGKILL'); } catch {} }
+      await f.close();
+    }
+  });
+}
+
+/**
  * a-stop-reaches-a-job-that-just-started (2026-12-04): the native launcher spawned the job's runner (its own session)
  * and only then installed the TERM/INT/HUP handlers that forward a stop to it. A signal in between hit Node's default
- * action: the launcher died and the job, out of reach in its own session, ran on (main's 1f0a4b08 run: SIGHUP, group,
+ * action: the launcher died and the job, out of reach in its own session, ran on (main's 59907aca run: SIGHUP, group,
  * still_pending after 5 s against an 8 s sleep). A preload stalls the launcher right after spawn, so the signal lands in
  * that window every time.
  */

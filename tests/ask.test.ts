@@ -24,7 +24,7 @@ test("ask-is-validated: a proposed read must be one of the server's read tools, 
   assert.deepEqual(validateCall(tracker, { tool: "search_tickets", args: { query: "assigned to me", limit: 5 } }), { ok: true, call: { tool: "search_tickets", args: { query: "assigned to me", limit: 5 } } });
   assert.match((validateCall(tracker, { tool: "delete_ticket", args: { id: "T-1" } }) as { error: string }).error, /isn't one of the server's read tools/, "a tool not in the read list (a write) is refused");
   assert.match((validateCall(tracker, { tool: "search_tickets", args: { query: "x", sql: "drop" } }) as { error: string }).error, /takes no input sql/);
-  assert.match((validateCall(tracker, { tool: "search_tickets", args: { query: "x", limit: "five" } }) as { error: string }).error, /must be a integer/);
+  assert.match((validateCall(tracker, { tool: "search_tickets", args: { query: "x", limit: "five" } }) as { error: string }).error, /limit takes a whole number, not text/);
   assert.match((validateCall(tracker, { tool: "get_ticket", args: {} }) as { error: string }).error, /needs id/);
   assert.match((validateCall(tracker, { tool: "search_tickets", args: { query: "x".repeat(ASK.argChars + 1) } }) as { error: string }).error, /too long/);
   // A plan keeps at most ASK.calls valid calls, drops duplicates, and says why it refused the rest.
@@ -99,7 +99,7 @@ test("askSource: a model that proposes only refused reads, or a failed read, is 
   const bad = await askSource({ tools: dir, jobs: new AiJobs({ runner: fakeModel({ calls: [{ tool: "drop_tables", args: {} }] }, { items: [] }).runner }), role }, FAKE_SERVERS.db, { since: now, now, timeZone: "UTC", plan: null });
   assert.match(bad.error!, /refused: drop_tables isn't one of the server's read tools/);
   const down = await askSource({ tools: dir, jobs: new AiJobs({ runner: fakeModel({ calls: [{ tool: "list_tables", args: {} }] }, { items: [] }).runner }), role }, FAKE_SERVERS.db, { since: now, now, timeZone: "UTC", plan: null });
-  assert.equal(down.error, "mcpproxy couldn't run its reads: dial timeout");
+  assert.equal(down.error, "Its reads didn't run: dial timeout");
 });
 
 test("an Ask source is off by default, turns on only after a preview, and its morning items reach the ranker (fails on main: no Ask)", async () => {

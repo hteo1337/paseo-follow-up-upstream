@@ -1,0 +1,1 @@
+- Source discovery now finds your Pi MCP servers and only asks the coding agents you have turned on in Paseo. Pi's servers are listed with a note on why the brief can't read them yet.

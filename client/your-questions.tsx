@@ -1,10 +1,12 @@
+import { english, type Tr } from "../shared/i18n";
+import { useText, textNow } from "./i18n";
 // Your questions (docs/needs-you.md#your-questions): what the developer asked an agent, and what came of it. One card,
 // the same component in the workspace panel and Home's detail pane, under Needs you: the ask field, unread answers in
 // full with Done · Reply · Make a task · ⋯, questions still asking, and the history. It reads the client's one store of
 // questions (Home's extras, kept current by the home feed; client/more-context.tsx), so nothing polls, and every act is
 // one request (`follow.question-action`, which the agent tool `question_action` also makes).
 import { PagedRows } from "./paged-list";
-import { LayoutNotice } from "./home-chrome";
+import { LayoutNotice } from "./layout-notice";
 import { usePhysicalQuery } from "./layout-capture";
 import { useKept } from "./kept";
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -32,8 +34,8 @@ import type { PaseoWorkspaces } from "./home-data";
 import { Field } from "./field";
 
 /** Behind the ? beside the card's title (client/hint.tsx), never a line under the field. */
-export const ASK_HINT = "The answer lands here. Questions you ask in a chat do too.";
-const FILTER_LABEL: Record<HistoryFilter, string> = { all: "All", open: "Open", tasks: "Tasks" };
+export const ASK_HINT = textNow()("needsYou.yourQuestions.theAnswerLandsHereQuestionsYouAskIn");
+const filterLabels = (): Record<HistoryFilter, string> => ( { all: textNow()("needsYou.yourQuestions.all"), open: textNow()("needsYou.yourQuestions.open"), tasks: textNow()("needsYou.yourQuestions.tasks") });
 
 /** This workspace's questions from the one store: unread answers and asking ones newest first, and the whole history. */
 export function useWorkspaceQuestions(workspaceId: string) {
@@ -51,11 +53,11 @@ export function useQuestionActs() {
   return {
     ready: !!source?.questionAction,
     act: async (id: string, action: QuestionAction, extra: { text?: string; images?: ImageUpload[] } = {}) => {
-      if (!source?.questionAction) throw new Error("Follow-up isn't connected yet.");
+      if (!source?.questionAction) throw new Error(textNow()("needsYou.yourQuestions.followUpIsnTConnectedYet"));
       return source.questionAction({ id, action, ...(extra.text ? { text: extra.text } : {}), ...(extra.images?.length ? { images: extra.images } : {}) });
     },
     ask: async (input: { workspaceId: string | null; agentId?: string | null; ask: string; via: "field" | "slash" | "more"; cardKey?: string | null; card?: string; images?: ImageUpload[] }) => {
-      if (!source) throw new Error("Follow-up isn't connected yet.");
+      if (!source) throw new Error(textNow()("needsYou.yourQuestions.followUpIsnTConnectedYet"));
       const { images, ...rest } = input;
       return (await source.askContext({ ...rest, ...(images?.length ? { images } : {}) })).request;
     },
@@ -63,11 +65,11 @@ export function useQuestionActs() {
 }
 
 /** The answer's state line: "Answered · 4m ago · main agent", "Answered · from its chat", "Couldn't ask". */
-export function answerMeta(r: ContextRequest, now: number, mainAgentId?: string | null): string {
+export function answerMeta(r: ContextRequest, now: number, mainAgentId?: string | null, t: Tr = english): string {
   // A chat question: "Answered · in chat · just now", the asking line's order; who answered is the chat it's from.
-  if (r.via === "chat") return r.state === "chat" && !r.answer ? `Answered in its chat · ${ago(r.settledAt ?? r.askedAt, now)}` : [r.state === "failed" ? "Couldn't ask" : "Answered", "in chat", ago(r.settledAt ?? r.askedAt, now)].join(" · ");
-  const who = !r.askedOf ? "" : r.askedOf === mainAgentId ? "main agent" : "another agent";
-  const how = r.state === "failed" ? "Couldn't ask" : r.state === "chat" ? r.answer ? "Answered · from its chat" : "Answered in its chat" : "Answered";
+  if (r.via === "chat") return r.state === "chat" && !r.answer ? t("needsYou.yourQuestions.answeredInItsChat2", { subject: ago(r.settledAt ?? r.askedAt, now) }) : [r.state === "failed" ? t("needsYou.yourQuestions.couldnTAsk") : t("needsYou.yourQuestions.answered"), t("needsYou.yourQuestions.inChat"), ago(r.settledAt ?? r.askedAt, now)].join(" · ");
+  const who = !r.askedOf ? "" : r.askedOf === mainAgentId ? t("needsYou.yourQuestions.mainAgent") : t("needsYou.yourQuestions.anotherAgent");
+  const how = r.state === "failed" ? t("needsYou.yourQuestions.couldnTAsk") : r.state === "chat" ? r.answer ? t("needsYou.yourQuestions.answeredFromItsChat") : t("needsYou.yourQuestions.answeredInItsChat") : t("needsYou.yourQuestions.answered");
   return [how, ago(r.settledAt ?? r.askedAt, now), who].filter(Boolean).join(" · ");
 }
 
@@ -93,6 +95,7 @@ export function AnswerText({ children, style, theme, lines }: { children: string
  * last line. Show less brings the answer's top back into view on web, so the card doesn't leave you below it.
  */
 function ClampedAnswer({ children, style, theme, compact }: { children: string; style: StyleProp<TextStyle>; theme: Theme; compact: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(0);
@@ -111,9 +114,9 @@ function ClampedAnswer({ children, style, theme, compact }: { children: string; 
         <AnswerText theme={theme} lines={10_000} style={style}>{children}</AnswerText>
       </View>
     </>}
-    {(open || clips) && <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={open ? "Show less of the answer" : "Read all of the answer"}
+    {(open || clips) && <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={open ? tr("needsYou.yourQuestions.showLessOfTheAnswer") : tr("needsYou.yourQuestions.readAllOfTheAnswer")}
       onPress={toggle} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{open ? "Show less" : "Read all"}</Text>
+      <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{open ? tr("needsYou.yourQuestions.showLess") : tr("needsYou.yourQuestions.readAll")}</Text>
       <Icon name={open ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted} />
     </Pressable>}
   </View>;
@@ -121,6 +124,7 @@ function ClampedAnswer({ children, style, theme, compact }: { children: string; 
 
 /** The question, then its answer quoted (or why there's none). The same on the card, Catch up's card and the history. */
 export function AnswerView({ r, theme, compact, now, mainAgentId, meta = true, big = false }: { r: ContextRequest; theme: Theme; compact: boolean; now: number; mainAgentId?: string | null; meta?: boolean; big?: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const dot = r.state === "failed" ? c.statusDanger : c.statusWarning;
   return <View style={{ gap: 8 }}>
@@ -133,8 +137,8 @@ export function AnswerView({ r, theme, compact, now, mainAgentId, meta = true, b
       {clampsAnswer(r) ? <ClampedAnswer theme={theme} compact={compact} style={[t.body, { fontSize: compact ? 15 : 14, lineHeight: compact ? 23 : 21 }]}>{r.answer}</ClampedAnswer>
         : <AnswerText theme={theme} style={[t.body, { fontSize: compact ? 15 : 14, lineHeight: compact ? 23 : 21 }]}>{r.answer}</AnswerText>}
     </View>
-      : r.state === "chat" ? <Text style={t.meta}>The agent ended its turn without answering here. Its answer is in its chat.</Text>
-      : r.state === "failed" ? <Text style={[t.meta, { color: c.statusDanger }]}>{r.error ?? "The question didn't reach the agent."}</Text>
+      : r.state === "chat" ? <Text style={t.meta}>{tr("needsYou.yourQuestions.theAgentEndedItsTurnWithoutAnswering")}</Text>
+      : r.state === "failed" ? <Text style={[t.meta, { color: c.statusDanger }]}>{r.error ?? tr("needsYou.yourQuestions.theQuestionDidnTReachTheAgent")}</Text>
       : null}
   </View>;
 }
@@ -150,6 +154,7 @@ export function AnswerActions({ r, theme, compact, onRead, onReply, onTask, onAs
   r: ContextRequest; theme: Theme; compact: boolean; onRead: () => void; onReply: () => void; onTask: () => void; onAskAgain: () => void; openChat?: () => void;
   busy: QuestionAction | "again" | null; keys?: boolean; bar?: boolean; /** More items for ⋯ (Catch up: Skip). */ extra?: ReactNode;
 }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const [more, setMore] = useState(false);
   // A narrow row can't hold Read · Reply · Make a task · ⋯ on one line: Make a task reads "Task" there (its label stays
@@ -159,10 +164,10 @@ export function AnswerActions({ r, theme, compact, onRead, onReply, onTask, onAs
   const tight = width > 0 && width < (compact ? 340 : 300);
   const failed = r.state === "failed";
   const k = (key: string) => keys && !compact ? ` (${key})` : "";
-  const copy = () => { void copyText(r.answer ? `Q: ${r.ask}\nA: ${r.answer}` : r.ask).then(() => notice("Copied the question and its answer")).catch(() => undefined); setMore(false); };
-  const menu = more && <View accessibilityLabel="More actions" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-    {!!r.answer && <Button theme={theme} compact={compact} kind="ghost" icon="Copy" title="Copy" accessibilityLabel="Copy the question and its answer" onPress={copy} />}
-    {openChat && <Button theme={theme} compact={compact} kind="ghost" icon="MessageSquare" title={`Open in chat${k("O")}`} accessibilityLabel={`Open in chat${k("O")}`} onPress={() => { setMore(false); openChat(); }} />}
+  const copy = () => { void copyText(r.answer ? textNow()("needsYou.yourQuestions.qA", { subject: r.ask, detail: r.answer }) : r.ask).then(() => notice(textNow()("needsYou.yourQuestions.copiedTheQuestionAndItsAnswer"))).catch(() => undefined); setMore(false); };
+  const menu = more && <View accessibilityLabel={tr("needsYou.yourQuestions.moreActions")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    {!!r.answer && <Button theme={theme} compact={compact} kind="ghost" icon={tr("needsYou.yourQuestions.copy")} title={tr("needsYou.yourQuestions.copy")} accessibilityLabel={tr("needsYou.yourQuestions.copyTheQuestionAndItsAnswer")} onPress={copy} />}
+    {openChat && <Button theme={theme} compact={compact} kind="ghost" icon="MessageSquare" title={tr("needsYou.yourQuestions.openInChat", { detail: k("O") })} accessibilityLabel={tr("needsYou.yourQuestions.openInChat", { detail: k("O") })} onPress={() => { setMore(false); openChat(); }} />}
     {extra}
   </View>;
   return <View style={{ gap: 8 }}>
@@ -170,16 +175,16 @@ export function AnswerActions({ r, theme, compact, onRead, onReply, onTask, onAs
     <View onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: bar ? "nowrap" : "wrap", gap: 8, flexShrink: 1, minWidth: 0 }}>
       <Button theme={theme} compact={compact} grow={bar} kind="primary" icon={tight ? undefined : "Check"} title={`${READ_WORD}${k("D")}`} accessibilityLabel={`${READ_WORD}${k("D")}`} accessibilityHint={READ_HINT} disabled={!!busy} onPress={onRead} />
-      {failed ? <Button theme={theme} compact={compact} icon="RotateCcw" title="Ask again" loading={busy === "again"} disabled={!!busy} onPress={onAskAgain} />
-        : <Button theme={theme} compact={compact} icon={tight ? undefined : "Reply"} title={`Reply${k("W")}`} accessibilityLabel={`Reply${k("W")}`} accessibilityHint="Asks a follow-up question in the same thread" disabled={!!busy} onPress={onReply} />}
-      {!!r.answer && !failed && <Button theme={theme} compact={compact} icon={tight ? undefined : "ListTodo"} title={`${bar || narrow ? "Task" : "Make a task"}${k("T")}`} accessibilityLabel={`Make a task${k("T")}`} accessibilityHint="Adds a task for the agent that answered, with this question and answer as its note" loading={busy === "task"} disabled={!!busy} onPress={onTask} />}
-      {!r.answer && r.state === "chat" && openChat && <Button theme={theme} compact={compact} icon="MessageSquare" title={`Open chat${k("O")}`} accessibilityLabel={`Open chat${k("O")}`} onPress={openChat} />}
+      {failed ? <Button theme={theme} compact={compact} icon="RotateCcw" title={tr("needsYou.yourQuestions.askAgain")} loading={busy === "again"} disabled={!!busy} onPress={onAskAgain} />
+        : <Button theme={theme} compact={compact} icon={tight ? undefined : "Reply"} title={tr("needsYou.yourQuestions.reply", { detail: k("W") })} accessibilityLabel={tr("needsYou.yourQuestions.reply", { detail: k("W") })} accessibilityHint={tr("needsYou.yourQuestions.asksAFollowUpQuestionInThe")} disabled={!!busy} onPress={onReply} />}
+      {!!r.answer && !failed && <Button theme={theme} compact={compact} icon={tight ? undefined : "ListTodo"} title={`${bar || narrow ? tr("needsYou.yourQuestions.task") : tr("needsYou.yourQuestions.makeATask")}${k("T")}`} accessibilityLabel={tr("needsYou.yourQuestions.makeATask2", { detail: k("T") })} accessibilityHint={tr("needsYou.yourQuestions.addsATaskForTheAgentThat")} loading={busy === "task"} disabled={!!busy} onPress={onTask} />}
+      {!r.answer && r.state === "chat" && openChat && <Button theme={theme} compact={compact} icon="MessageSquare" title={tr("needsYou.yourQuestions.openChat", { detail: k("O") })} accessibilityLabel={tr("needsYou.yourQuestions.openChat", { detail: k("O") })} onPress={openChat} />}
     </View>
-      <IconButton theme={theme} compact={compact} icon="Ellipsis" label={more ? "Fewer actions" : "More actions"} tooltip={!compact} onPress={() => setMore(v => !v)} />
+      <IconButton theme={theme} compact={compact} icon="Ellipsis" label={more ? tr("needsYou.yourQuestions.fewerActions") : tr("needsYou.yourQuestions.moreActions")} onPress={() => setMore(v => !v)} />
     </View>
     {menu}
     {/* A question asked in the chat was meant to be answered there: no note that it came from the chat. */}
-    {!!r.answer && r.state === "chat" && r.via !== "chat" && <Text style={t.small}>Taken from its chat: the agent ended its turn without answering here.</Text>}
+    {!!r.answer && r.state === "chat" && r.via !== "chat" && <Text style={t.small}>{tr("needsYou.yourQuestions.takenFromItsChatTheAgentEnded")}</Text>}
   </View>;
 }
 
@@ -214,6 +219,7 @@ function AgentField({ theme, compact, label, placeholder, value, onChange, disab
 
 /** Reply: an inline field under the answer. It asks a follow-up in the same thread, of the same agent. */
 export function ReplyForm({ r, theme, compact, onSent, onCancel }: { r: ContextRequest; theme: Theme; compact: boolean; onSent: () => void; onCancel: () => void }) {
+  const tr = useText();
   const c = theme.colors;
   const acts = useQuestionActs();
   const img = useImageAttachments({ target: (r.askedOf ? { kind: "agent", agentId: r.askedOf } : r.workspaceId ? { kind: "workspace", workspaceId: r.workspaceId } : null) as ImageTarget | null });
@@ -226,11 +232,11 @@ export function ReplyForm({ r, theme, compact, onSent, onCancel }: { r: ContextR
     acts.act(r.id, "reply", { text: words.trim(), images: img.uploads() }).then(() => { img.clear(); setWords(""); onSent(); }, e => setError(errorText(e))).finally(() => setBusy(false));
   };
   return <SubmitScope message compact={compact} enabled={!!words.trim() && !busy && !img.blocked} onSubmit={send}><View {...PRIMARY_FORM} style={{ gap: 8 }}>
-    <AgentField theme={theme} compact={compact} label="Your reply" placeholder="Ask a follow-up…" value={words} onChange={setWords} disabled={busy} autoFocus lines={2} img={img} />
+    <AgentField theme={theme} compact={compact} label={tr("needsYou.yourQuestions.yourReply")} placeholder={tr("needsYou.yourQuestions.askAFollowUp")} value={words} onChange={setWords} disabled={busy} autoFocus lines={2} img={img} />
     {!!error && <Text accessibilityRole="alert" style={[text(c, compact).meta, { color: c.statusDanger }]}>{error}</Text>}
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-      <Button theme={theme} compact={compact} kind="ghost" title="Cancel" onPress={onCancel} />
-      <Button theme={theme} compact={compact} grow={compact} kind="primary" icon="Send" title="Send reply" shortcut loading={busy} disabled={!words.trim() || busy || !!img.blocked} onPress={send} />
+      <Button theme={theme} compact={compact} kind="ghost" title={tr("needsYou.yourQuestions.cancel")} onPress={onCancel} />
+      <Button theme={theme} compact={compact} grow={compact} kind="primary" icon="Send" title={tr("needsYou.yourQuestions.sendReply")} shortcut loading={busy} disabled={!words.trim() || busy || !!img.blocked} onPress={send} />
     </View>
   </View></SubmitScope>;
 }
@@ -252,11 +258,11 @@ export function AnswerItem({ r, theme, compact, now, mainAgentId, openAgent, met
   const openChat = openAgent && r.askedOf ? () => openAgent(r.askedOf!) : undefined;
   return <View {...({ dataSet: { yourQuestion: r.id } } as object)} style={{ gap: 10, paddingHorizontal: compact ? 14 : 12, paddingVertical: 12, borderTopWidth: meta ? 1 : 0, borderTopColor: c.border }}>
     <AnswerView r={r} theme={theme} compact={compact} now={now} mainAgentId={mainAgentId} meta={meta} />
-    {replying ? <ReplyForm r={r} theme={theme} compact={compact} onCancel={() => setReplying(false)} onSent={() => { setReplying(false); notice("Reply sent · it shows here while the agent answers"); }} />
+    {replying ? <ReplyForm r={r} theme={theme} compact={compact} onCancel={() => setReplying(false)} onSent={() => { setReplying(false); notice(textNow()("needsYou.yourQuestions.replySentItShowsHereWhileTheAgent")); }} />
       : <AnswerActions r={r} theme={theme} compact={compact} busy={busy} openChat={openChat}
         onRead={() => { readAnswer(r.id); onRead?.(); }}
         onReply={() => setReplying(true)}
-        onTask={() => run("task", () => acts.act(r.id, "task"), "Made a task for the agent that answered")}
+        onTask={() => run("task", () => acts.act(r.id, "task"), textNow()("needsYou.yourQuestions.madeATaskForTheAgentThatAnswered"))}
         onAskAgain={() => run("again", async () => { await acts.ask({ workspaceId: r.workspaceId, agentId: r.cardKey ? r.agentId : r.askedOf, cardKey: r.cardKey, card: r.card || undefined, ask: r.ask, via: r.via === "slash" ? "slash" : r.cardKey ? "more" : "field" }); await acts.act(r.id, "read"); })} />}
     {!!error && <Text accessibilityRole="alert" style={[text(c, compact).meta, { color: c.statusDanger }]}>{error}</Text>}
   </View>;
@@ -273,23 +279,24 @@ export function useReadAnswer(): (id: string) => void {
 
 /** A question still asking: spinner, when it was sent, and Withdraw (never Done: there is nothing to read yet). */
 function AskingItem({ r, theme, compact, now, busyAgent }: { r: ContextRequest; theme: Theme; compact: boolean; now: number; /** The workspace is running (Paseo's directory): the question waits for the turn to end. */ busyAgent: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const acts = useQuestionActs();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const withdraw = () => { setBusy(true); setError(null); acts.act(r.id, "withdraw").then(() => notice(r.via === "chat" ? "Removed · in History" : "Withdrawn · in History"), e => setError(errorText(e))).finally(() => { setBusy(false); setConfirm(false); }); };
+  const withdraw = () => { setBusy(true); setError(null); acts.act(r.id, "withdraw").then(() => notice(r.via === "chat" ? textNow()("needsYou.yourQuestions.removedInHistory") : textNow()("needsYou.yourQuestions.withdrawnInHistory")), e => setError(errorText(e))).finally(() => { setBusy(false); setConfirm(false); }); };
   const line = askingLine(r, now, busyAgent);
   // A chat question is in the agent's own chat: Remove takes it off the board and never stops the turn.
-  const word = r.via === "chat" ? "Remove" : "Withdraw";
+  const word = r.via === "chat" ? textNow()("needsYou.yourQuestions.remove") : textNow()("needsYou.yourQuestions.withdraw");
   return <View {...({ dataSet: { yourQuestion: r.id } } as object)} style={{ gap: 6, paddingHorizontal: compact ? 14 : 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: c.border }}>
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-      <Spinner color={c.foregroundMuted} size={12} label="Asking" />
+      <Spinner color={c.foregroundMuted} size={12} label={tr("needsYou.yourQuestions.asking")} />
       <Text style={[t.meta, { flex: 1 }]}>{line}</Text>
       {/* Two presses, like every other removal in Needs you: Withdraw (Remove), then Withdraw it (Remove it) or Keep. */}
       {confirm ? <View style={{ flexDirection: "row", gap: 6 }}>
-        <Button theme={theme} compact={compact} kind="ghost" title="Keep" disabled={busy} onPress={() => setConfirm(false)} />
-        <Button theme={theme} compact={compact} kind="danger" title={`${word} it`} accessibilityLabel={`${word} it: ${r.ask.slice(0, 60)}`} accessibilityHint={r.via === "chat" ? "Takes it off Your questions; the agent keeps answering in its chat" : "Takes the question back; a message still queued isn't sent"} loading={busy} disabled={busy} onPress={withdraw} />
+        <Button theme={theme} compact={compact} kind="ghost" title={tr("needsYou.yourQuestions.keep")} disabled={busy} onPress={() => setConfirm(false)} />
+        <Button theme={theme} compact={compact} kind="danger" title={tr("needsYou.yourQuestions.it", { word: word })} accessibilityLabel={tr("needsYou.yourQuestions.it2", { word: word, context: r.ask.slice(0, 60) })} accessibilityHint={r.via === "chat" ? tr("needsYou.yourQuestions.takesItOffYourQuestionsTheAgent") : tr("needsYou.yourQuestions.takesTheQuestionBackAMessageStill")} loading={busy} disabled={busy} onPress={withdraw} />
       </View>
         : <Pressable accessibilityRole="button" accessibilityLabel={`${word}: ${r.ask.slice(0, 60)}`} hitSlop={compact ? 12 : 6} onPress={() => setConfirm(true)}
           style={state => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: (state as { hovered?: boolean }).hovered || state.pressed ? c.surface1 : "transparent" })}>
@@ -303,6 +310,7 @@ function AskingItem({ r, theme, compact, now, busyAgent }: { r: ContextRequest; 
 
 /** The ask field and its hint line: a free question to the workspace's main agent (follow.context-ask, no card). */
 function AskField({ workspaceId, theme, compact, folded = false }: { workspaceId: string; theme: Theme; compact: boolean; /** One line until tapped (Home's phone pane, under the dock's reply field). */ folded?: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const [open, setOpen] = useState(!folded);
   const acts = useQuestionActs();
@@ -316,23 +324,24 @@ function AskField({ workspaceId, theme, compact, folded = false }: { workspaceId
     // The words and images stay unless the question is recorded.
     acts.ask({ workspaceId, ask: words.trim(), via: "field", images: img.uploads() }).then(() => { setWords(""); img.clear(); }, e => setError(errorText(e))).finally(() => setBusy(false));
   };
-  const sendButton = (words.trim() || busy) ? <IconButton theme={theme} compact={compact} icon="Send" label="Ask the main agent" tooltip={!compact} spinning={busy} disabled={!words.trim() || busy || !!img.blocked} color={c.foreground} onPress={send} /> : null;
+  const sendButton = (words.trim() || busy) ? <IconButton theme={theme} compact={compact} icon="Send" label={tr("needsYou.yourQuestions.askTheMainAgent")} spinning={busy} disabled={!words.trim() || busy || !!img.blocked} color={c.foreground} onPress={send} /> : null;
   // Folded: one quiet row, so the pane shows one text field (the dock's) until you choose to ask.
   if (!open && !words) return <View style={{ paddingHorizontal: compact ? 14 : 12, paddingBottom: 12 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Ask the main agent" accessibilityHint="Opens a field for a question to the workspace's main agent" onPress={() => setOpen(true)}
+    <Pressable accessibilityRole="button" accessibilityLabel={tr("needsYou.yourQuestions.askTheMainAgent")} accessibilityHint={tr("needsYou.yourQuestions.opensAFieldForAQuestionTo")} onPress={() => setOpen(true)}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 10, borderRadius: 6, backgroundColor: pressed ? c.surface2 : c.surface1 })}>
       <Icon name="MessageSquarePlus" size={16} color={c.foregroundMuted} />
-      <Text style={[t.body, { color: c.foregroundMuted, flex: 1 }]}>Ask the main agent…</Text>
+      <Text style={[t.body, { color: c.foregroundMuted, flex: 1 }]}>{tr("needsYou.yourQuestions.askTheMainAgent2")}</Text>
     </Pressable>
   </View>;
   return <SubmitScope message compact={compact} enabled={!!words.trim() && !busy && !img.blocked} onSubmit={send}><View {...PRIMARY_FORM} style={{ gap: 6, paddingHorizontal: compact ? 14 : 12, paddingBottom: 12 }}>
-    <AgentField theme={theme} compact={compact} label="Ask the main agent" placeholder="Ask the main agent…" value={words} onChange={setWords} disabled={busy} autoFocus={folded} img={img} right={sendButton} />
+    <AgentField theme={theme} compact={compact} label={tr("needsYou.yourQuestions.askTheMainAgent")} placeholder={tr("needsYou.yourQuestions.askTheMainAgent2")} value={words} onChange={setWords} disabled={busy} autoFocus={folded} img={img} right={sendButton} />
     {!!error && <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{error}</Text>}
   </View></SubmitScope>;
 }
 
 /** One history row: how it ended, when, where from; the question; tap to read the answer; its replies under it. */
 function HistoryRow({ r, replies, theme, compact, now, depth = 0 }: { r: ContextRequest; replies: Map<string, ContextRequest[]>; theme: Theme; compact: boolean; now: number; depth?: number }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const [open, setOpen] = useState(false);
   const unread = unreadAnswer(r);
@@ -346,14 +355,14 @@ function HistoryRow({ r, replies, theme, compact, now, depth = 0 }: { r: Context
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {depth > 0 && <Icon name="CornerDownRight" size={12} color={c.foregroundMuted} />}
         <Text style={[t.meta, { flex: 1 }]}>{line}</Text>
-        {unread && <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 999, backgroundColor: tint(c.statusWarning, c) }}><Text style={[t.small, { color: c.statusWarning, fontWeight: "600" }]}>Unread</Text></View>}
+        {unread && <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 999, backgroundColor: tint(c.statusWarning, c) }}><Text style={[t.small, { color: c.statusWarning, fontWeight: "600" }]}>{tr("needsYou.yourQuestions.unread")}</Text></View>}
         {readable && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} />}
       </View>
       <RichText plain style={[t.body, { fontSize: compact ? 15 : 14, lineHeight: compact ? 22 : 20 }]}>{r.ask}</RichText>
     </Pressable>
     {/* The answer sits below the row's tap target, so its links stay links (rich-text.tsx: no link inside a pressable row). */}
     {open && readable && <View style={{ marginLeft: 22 + depth * 14, marginRight: 10, marginBottom: 10, borderLeftWidth: 2, borderLeftColor: withAlpha(c.foregroundMuted, 0.4), paddingLeft: 12 }}>
-      {r.answer ? <AnswerText theme={theme} style={t.body}>{r.answer}</AnswerText> : <Text style={[t.meta, { color: c.statusDanger }]}>{r.error ?? "The question didn't reach the agent."}</Text>}
+      {r.answer ? <AnswerText theme={theme} style={t.body}>{r.answer}</AnswerText> : <Text style={[t.meta, { color: c.statusDanger }]}>{r.error ?? tr("needsYou.yourQuestions.theQuestionDidnTReachTheAgent")}</Text>}
     </View>}
     {kids.map(k => <HistoryRow key={k.id} r={k} replies={replies} theme={theme} compact={compact} now={now} depth={depth + 1} />)}
   </View>;
@@ -361,6 +370,7 @@ function HistoryRow({ r, replies, theme, compact, now, depth = 0 }: { r: Context
 
 /** The history: search over questions and answers, All / Open / Tasks, newest first, replies as a thread. */
 export function QuestionHistory({ workspaceId, theme, compact }: { workspaceId: string; theme: Theme; compact: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const now = useNow(30_000);
   const { all } = useWorkspaceQuestions(workspaceId);
@@ -377,22 +387,22 @@ export function QuestionHistory({ workspaceId, theme, compact }: { workspaceId: 
   return <View style={{ gap: 10 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, minHeight: compact ? 44 : 34, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
       <Icon name="Search" size={14} color={c.foregroundMuted} />
-      <Field accessibilityLabel="Search questions and answers" placeholder="Search questions and answers" placeholderTextColor={c.foregroundMuted} value={query} onChangeText={setQuery} onLayoutQuery={onLayoutQuery}
+      <Field accessibilityLabel={tr("needsYou.yourQuestions.searchQuestionsAndAnswers")} placeholder={tr("needsYou.yourQuestions.searchQuestionsAndAnswers")} placeholderTextColor={c.foregroundMuted} value={query} onChangeText={setQuery} onLayoutQuery={onLayoutQuery}
         style={{ flex: 1, minWidth: 0, paddingVertical: 6, color: c.foreground, fontSize: compact ? 15 : 13, outlineStyle: "none" } as object} />
-      {!!query && <IconButton theme={theme} compact={compact} icon="X" label="Clear the search" onPress={() => setQuery("")} />}
+      {!!query && <IconButton theme={theme} compact={compact} icon="X" label={tr("needsYou.yourQuestions.clearTheSearch")} onPress={() => setQuery("")} />}
     </View>
     {!!query.trim() && <LayoutNotice theme={theme} query={layoutHint} dense={compact} />}
-    <View accessibilityRole="radiogroup" accessibilityLabel="Show" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {HISTORY_FILTERS.map(f => <Pressable key={f} accessibilityRole="radio" accessibilityState={{ checked: filter === f }} accessibilityLabel={`${FILTER_LABEL[f]}, ${counts[f]}`} onPress={() => setFilter(f)}
+    <View accessibilityRole="radiogroup" accessibilityLabel={tr("needsYou.yourQuestions.show")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {HISTORY_FILTERS.map(f => <Pressable key={f} accessibilityRole="radio" accessibilityState={{ checked: filter === f }} accessibilityLabel={`${filterLabels()[f]}, ${counts[f]}`} onPress={() => setFilter(f)}
         style={{ minHeight: compact ? 44 : 26, justifyContent: "center", paddingHorizontal: 10, borderRadius: 999, backgroundColor: filter === f ? c.foreground : c.surface2 }}>
-        <Text style={[t.meta, { color: filter === f ? c.surface0 : c.foregroundMuted, fontWeight: filter === f ? "600" : "400" }]}>{`${FILTER_LABEL[f]} ${counts[f]}`}</Text>
+        <Text style={[t.meta, { color: filter === f ? c.surface0 : c.foregroundMuted, fontWeight: filter === f ? "600" : "400" }]}>{`${filterLabels()[f]} ${counts[f]}`}</Text>
       </Pressable>)}
     </View>
     <View>
       {/* Pages of 25 threads (invariant pr-scale-lists-batch-not-throw, "every list pages"): 30 days of questions never draw at once. */}
       <PagedRows items={roots} searching={!!query} resetKey={`${filter}|${query}`} theme={theme} compact={compact} noun="questions"
         row={r => <HistoryRow key={r.id} r={r} replies={replies} theme={theme} compact={compact} now={now} />} />
-      {!roots.length && <Text style={[t.meta, { paddingVertical: 12 }]}>{query ? "No question or answer has those words." : filter === "open" ? "Nothing open: every question has its answer read." : filter === "tasks" ? "No answer has become a task yet." : "No questions yet. Ask one above."}</Text>}
+      {!roots.length && <Text style={[t.meta, { paddingVertical: 12 }]}>{query ? tr("needsYou.yourQuestions.noQuestionOrAnswerHasThoseWords") : filter === "open" ? tr("needsYou.yourQuestions.nothingOpenEveryQuestionHasItsAnswer") : filter === "tasks" ? tr("needsYou.yourQuestions.noAnswerHasBecomeATaskYet") : tr("needsYou.yourQuestions.noQuestionsYetAskOneAbove")}</Text>}
     </View>
   </View>;
 }
@@ -412,6 +422,7 @@ export function YourQuestionsCard({ workspaceId, mainAgentId, theme, compact, op
   /** The pane has a docked reply field: the ask field stays one line until tapped. */ foldAsk?: boolean;
   /** The workspace panel's section: the header folds it (client/fold.tsx), keeping its counts. */ fold?: boolean;
   /** History starts open on desktop (the new view's reader, opened from its Your questions row: the kept answers are why it was opened). */ historyOpen?: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const now = useNow(30_000);
   const q = useWorkspaceQuestions(workspaceId);
@@ -425,25 +436,25 @@ export function YourQuestionsCard({ workspaceId, mainAgentId, theme, compact, op
   const headStyle = { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: compact ? 14 : 12, paddingTop: 12, paddingBottom: 10, minHeight: compact ? 44 : undefined } as const;
   const headInner = <>
     <Icon name="MessageSquareReply" size={compact ? 16 : 14} color={c.foregroundMuted} />
-    <Text accessibilityRole={fold ? undefined : "header"} numberOfLines={fold ? 1 : undefined} style={[t.label, { flexShrink: 1, minWidth: 0 }]}>Your questions</Text>
-    {open && <HintIcon hint={help} text={ASK_HINT} theme={theme} compact={compact} label="About Your questions" />}
+    <Text accessibilityRole={fold ? undefined : "header"} numberOfLines={fold ? 1 : undefined} style={[t.label, { flexShrink: 1, minWidth: 0 }]}>{tr("needsYou.yourQuestions.yourQuestions")}</Text>
+    {open && <HintIcon hint={help} text={textNow()("needsYou.yourQuestions.theAnswerLandsHereQuestionsYouAskIn")} theme={theme} compact={compact} label={tr("needsYou.yourQuestions.aboutYourQuestions")} />}
     <View style={{ flex: 1 }} />
     {!!counts && <View accessibilityLabel={counts} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      {!!q.unread.length && <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 999, backgroundColor: c.surface2 }}><Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{`${q.unread.length} answer${q.unread.length === 1 ? "" : "s"}`}</Text></View>}
-      {!!q.asking.length && <Text style={t.meta}>{`${q.asking.length} asking`}</Text>}
+      {!!q.unread.length && <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 999, backgroundColor: c.surface2 }}><Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{tr("needsYou.yourQuestions.answer", { count: q.unread.length })}</Text></View>}
+      {!!q.asking.length && <Text style={t.meta}>{tr("needsYou.yourQuestions.asking2", { length: q.asking.length })}</Text>}
     </View>}
   </>;
   const header = fold
-    ? <View accessibilityRole="header"><FoldButton open={open} onToggle={folding.toggle} label={counts ? `Your questions, ${counts}` : "Your questions"} theme={theme} chevron="end"
+    ? <View accessibilityRole="header"><FoldButton open={open} onToggle={folding.toggle} label={counts ? tr("needsYou.yourQuestions.yourQuestions2", { counts: counts }) : tr("needsYou.yourQuestions.yourQuestions")} theme={theme} chevron="end"
         style={(hovered, pressed) => [headStyle, { flexWrap: "nowrap", paddingTop: 10, paddingBottom: open ? 8 : 10, backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent" }]}>{headInner}</FoldButton></View>
     : <View style={headStyle}>{headInner}</View>;
-  const historyRow = total > 0 && <Pressable accessibilityRole="button" aria-expanded={compact ? undefined : history} accessibilityState={compact ? undefined : { expanded: history }} accessibilityLabel={`History, ${total} question${total === 1 ? "" : "s"}`} accessibilityHint="Search every question and answer, kept 30 days" onPress={() => setHistory(v => !v)}
+  const historyRow = total > 0 && <Pressable accessibilityRole="button" aria-expanded={compact ? undefined : history} accessibilityState={compact ? undefined : { expanded: history }} accessibilityLabel={tr("needsYou.yourQuestions.historyQuestion", { count: total })} accessibilityHint={tr("needsYou.yourQuestions.searchEveryQuestionAndAnswerKept30")} onPress={() => setHistory(v => !v)}
     style={state => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 14 : 12, minHeight: compact ? 48 : 38, borderTopWidth: 1, borderTopColor: c.border,
       backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     <Icon name={!compact && history ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} />
-    <Text style={[t.body, { color: c.foregroundMuted }]}>{`History · ${total}`}</Text>
+    <Text style={[t.body, { color: c.foregroundMuted }]}>{tr("needsYou.yourQuestions.history", { total: total })}</Text>
     <View style={{ flex: 1 }} />
-    {!compact && <Text numberOfLines={1} style={t.small}>search, kept 30 days</Text>}
+    {!compact && <Text numberOfLines={1} style={t.small}>{tr("needsYou.yourQuestions.searchKept30Days")}</Text>}
   </Pressable>;
   return <View {...({ dataSet: { yourQuestions: workspaceId } } as object)} style={[{ marginHorizontal: compact ? 16 : 12, marginTop: 12, borderRadius: 8, backgroundColor: c.surface0, overflow: hintOpen ? "visible" : "hidden", zIndex: hintOpen ? 30 : undefined },
     // In the panel it is one of the sections, raised like the others. Amber is Needs you's alone (invariant 135): an
@@ -451,14 +462,14 @@ export function YourQuestionsCard({ workspaceId, mainAgentId, theme, compact, op
     fold ? raised(c) : { borderWidth: 1, borderColor: c.border }, style]}>
     {/* An open hint draws above the header, past the card's top edge, so it never hides the ask field it is about; the
         card stops clipping while it is open. */}
-    <View style={{ zIndex: hintOpen ? 30 : undefined }}>{header}{open && <HintBubble hint={help} text={ASK_HINT} theme={theme} place="above" />}</View>
+    <View style={{ zIndex: hintOpen ? 30 : undefined }}>{header}{open && <HintBubble hint={help} text={textNow()("needsYou.yourQuestions.theAnswerLandsHereQuestionsYouAskIn")} theme={theme} place="above" />}</View>
     {open && <>
     <AskField workspaceId={workspaceId} theme={theme} compact={compact} folded={foldAsk} />
     {q.unread.map(r => <AnswerItem key={r.id} r={r} theme={theme} compact={compact} now={now} mainAgentId={mainAgentId} openAgent={openAgent} />)}
     {q.asking.map(r => <AskingItem key={r.id} r={r} theme={theme} compact={compact} now={now} busyAgent={!!running} />)}
     {historyRow}
     {!compact && history && <View style={{ paddingHorizontal: 12, paddingBottom: 12, paddingTop: 2 }}><QuestionHistory workspaceId={workspaceId} theme={theme} compact={false} /></View>}
-    {compact && <Modal title="Your questions" icon={<Icon name="MessageSquareReply" size={18} color={c.foregroundMuted} />} open={history} onOpenChange={next => { if (!next) setHistory(false); }}>
+    {compact && <Modal title={tr("needsYou.yourQuestions.yourQuestions")} icon={<Icon name="MessageSquareReply" size={18} color={c.foregroundMuted} />} open={history} onOpenChange={next => { if (!next) setHistory(false); }}>
       <Modal.Content contentContainerStyle={{ padding: 16 }}>
         <QuestionHistory workspaceId={workspaceId} theme={theme} compact />
       </Modal.Content>

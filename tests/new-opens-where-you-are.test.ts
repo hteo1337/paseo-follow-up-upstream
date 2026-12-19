@@ -5,21 +5,14 @@
 // Paseo's web DOM would. Fixtures are fictional (ACME).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, o?: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown } };
 const newModule = await import("../client/new");
 const { NewHost, openNew, closeNew, setNewFallback } = newModule;
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const desktop = { compact: false } as never;
 rpc.reply = (name: string) => {
   if (name === "follow.dispatch-sources") return { linear: { status: "ok", issues: [], at: Date.now(), more: false }, routes: {}, recent: [] };

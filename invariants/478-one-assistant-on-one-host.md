@@ -1,0 +1,21 @@
+478. **One Assistant, on one host** (`one-assistant-on-one-host`). With Follow-up on two hosts or more there is one
+   Assistant, and its host alone runs the jobs that exist once for the developer: the Assistant (its periodic
+   recreation included), the morning round (the Linear queue, the brief's sources, Compass), the daily message, the
+   ranker, PR statistics and the Pull requests page's warm read. Workers never reach each other, so the app chooses
+   (`chooseAssistantHost`, `shared/assistant-host.ts`): the newest choice any copy holds stands while its host has
+   Follow-up, online or asleep (nothing takes over on its own; only a host online without a copy, or one Paseo no
+   longer lists, gives it up, with one notice); two Assistants meeting keep the one whose sources are set up, else the
+   one started first; a fresh fleet takes the host with most tracked workspaces; nothing is chosen while an online copy
+   hasn't answered. The app tells every copy (`follow.set-fleet`, `client/assistant-host.ts`); a copy told another host
+   has it archives its own Assistant (its files stay) and gates every one-host job on `oneHost()` (`server/fleet.ts`);
+   a copy never told (one host, an older app) runs everything, as before. Every client call of a one-host RPC goes
+   through `useRoutedRpc`, which sends a contract in `ONE_HOST_RPCS` to the Assistant's host from any route (the
+   choice lives on `globalThis`, shared by every copy), and the merged sources take the Assistant, today's message,
+   priorities, the queue and Compass from that host's copy. While the app is open it carries the other hosts' rows to
+   the Assistant's host on change, at most once a minute and never while hidden (`follow.fleet-rows`), so
+   `workstreams`, `route_candidates` and the ranker read every host, each row naming its host; `send_to_agent` to
+   another host's agent is queued and goes onto that host's own message queue (invariant 36) the next time the app sees
+   both, or is dropped after a day and listed by `assistant_host`. The panel's header names the host ("on dev-box"),
+   Settings' host line says what runs there. No Move (Q287 = A). 2026-12-14, the developer: a teammate with Follow-up
+   on a laptop and a VM had an Assistant, a brief, Compass reads and PR statistics on each. Guarded by
+   `tests/one-assistant-on-one-host.test.ts` and `scripts/check-multi-host.mjs --assistant`.

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Every list that grows with use is drawn and sent in pages (invariant pr-scale-lists-batch-not-throw, "every list
@@ -11,6 +12,8 @@ export const PAGE = {
   size: 25,
   /** Rows a folded list shows before "Show all N". */
   preview: 5,
+  /** A fold hiding this many rows or fewer isn't worth a press: the list shows them (invariant 425). */
+  slack: 2,
   /** Finished items an agent tool returns in full before it says "+N more" (paging or a filter gets the rest). */
   recentDone: 5,
   /** Rows one page of an agent tool's finished items holds when the call names no limit (a page stays under TOOL_BUDGET). */
@@ -18,6 +21,12 @@ export const PAGE = {
   /** The most rows one paged read returns, whatever it asks for. */
   maxLimit: 100,
 } as const;
+
+/**
+ * Whether a folded list of `total` rows hides any behind "Show all N" (invariant 425, `a-fold-hides-more-than-it-costs`):
+ * only when more than `PAGE.slack` would be hidden; "Show all 7" for two more rows costs a press and a row of its own.
+ */
+export const foldHides = (total: number, preview: number = PAGE.preview) => total > preview + PAGE.slack;
 
 export type PageInfo = {
   /** 0-based, clamped to the pages there are. */
@@ -46,15 +55,11 @@ export function pageLabel(p: Pick<PageInfo, "from" | "to" | "total">): string {
 export const pageSpoken = (p: Pick<PageInfo, "from" | "to" | "total">): string =>
   !p.total ? "No rows" : p.to - p.from <= 1 ? `Row ${p.from + 1} of ${p.total}` : `Rows ${p.from + 1} to ${p.to} of ${p.total}`;
 
-export function pageOf<T>(items: readonly T[], page: number, size: number = PAGE.size): { items: T[]; info: PageInfo } {
-  const info = pageInfo(items.length, page, size);
-  return { items: items.slice(info.from, info.to), info };
-}
 
 /** offset/limit as a paged read takes them (agent tools, follow.activity), bounded by PAGE.maxLimit. */
 export const pageInput = {
-  offset: z.number().int().nonnegative().max(1_000_000).optional(),
-  limit: z.number().int().positive().max(PAGE.maxLimit).optional(),
+  offset: lazySchema(() => z.number().int().nonnegative().max(1_000_000).optional()),
+  limit: lazySchema(() => z.number().int().positive().max(PAGE.maxLimit).optional()),
 };
 export function window<T>(items: readonly T[], offset = 0, limit: number = PAGE.size): { items: T[]; offset: number; total: number; more: number } {
   const lim = Math.min(Math.max(1, limit), PAGE.maxLimit);

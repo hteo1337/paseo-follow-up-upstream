@@ -1,0 +1,3 @@
+- Dispatch's project choices and Catch up's cards show each project's own icon, the one Paseo's sidebar shows.
+- An agent can put Paseo's own sidebar back, as well as switch to Follow-up's view.
+- On a phone with Paseo 0.21.2 or later, the sidebar list no longer ends with an empty band above Paseo's buttons.

@@ -7,10 +7,12 @@ import { Store } from "../server/store";
 import { Github } from "../server/github";
 import type { GithubApi } from "../server/github-api";
 import { compactPrStatus, prPresentation, settledForDisplay, orderedStacks } from "../shared/presentation";
-import { liveLine, prTone } from "../shared/attention";
+import { liveLine } from "../shared/attention";
+import { prTone } from "../shared/pr-tone";
 import { prSchema, summary } from "../shared/model";
 import { violations } from "../shared/status-invariants";
 import { clock, pr, snapshot, workspace } from "./fixtures";
+import { checkedApi } from "./support/checked-graphql";
 
 /**
  * 2026-11-12, live 2.0.1-beta.1: 13 merged PRs in three workspaces kept "Unknown" for good. Each had a complete MERGED
@@ -19,7 +21,7 @@ import { clock, pr, snapshot, workspace } from "./fixtures";
  * workspaces were dormant and never observed, so nothing cleared it. Invariant a-github-limit-never-blanks-a-known-pr.
  */
 const ERROR = "GitHub status unavailable; check gh authentication and repository access";
-const live = () => pr({ key: "example/app#1284", number: 1284, snapshot: snapshot({ state: "MERGED", observedAt: "2025-12-29T10:00:00.000Z" }), error: ERROR });
+const live = () => pr({ key: "example/app#118", number: 118, snapshot: snapshot({ state: "MERGED", observedAt: "2025-12-29T10:00:00.000Z" }), error: ERROR });
 
 test("a-github-limit-never-blanks-a-known-pr: a complete snapshot shows its own status whatever error a later read left", () => {
   const merged = live();
@@ -55,7 +57,7 @@ test("a-github-limit-never-blanks-a-known-pr: the error adds at most a quiet 'La
 
 test("a-github-limit-never-blanks-a-known-pr: the merged-is-final skip clears a stored error without a read", async () => {
   let graphql = 0;
-  const api: GithubApi = { graphql: async () => { graphql++; return { data: { repository: null } }; }, rest: async () => [] };
+  const api: GithubApi = checkedApi({ graphql: async () => { graphql++; return { data: { repository: null } }; }, rest: async () => [] });
   const github = new Github(undefined, undefined, undefined, api, () => clock);
   const merged = live();
   for (const o of [{}, { background: true }]) {
@@ -69,7 +71,7 @@ test("a-github-limit-never-blanks-a-known-pr: the merged-is-final skip clears a 
 test("a-github-limit-never-blanks-a-known-pr: loading state.json heals a merged PR's persisted error (no Refresh)", async t => {
   const root = await tempDir(t, "follow-test-");
   // The live shape, on disk as beta.1 wrote it, in a dormant workspace the engine never observes.
-  const open = pr({ key: "example/app#1290", number: 1290, snapshot: snapshot({ state: "OPEN" }), error: ERROR });
+  const open = pr({ key: "example/app#119", number: 119, snapshot: snapshot({ state: "OPEN" }), error: ERROR });
   await writeFile(join(root, "state.json"), JSON.stringify({ version: 1, workspaces: [workspace({ dormant: true, prs: [live(), open] })] }));
   const w = (await testStore(Store, root).snapshot()).workspaces[0];
   assert.equal(w.prs[0].error, null, "a merged PR with a complete snapshot loads without its stale error");
@@ -87,7 +89,7 @@ test("a-github-limit-never-blanks-a-known-pr: the developer's Refresh of a dorma
   const { Engine } = await import("../server/engine");
   const root = await tempDir(t, "follow-test-");
   // An open PR in the same dormant workspace: the error a later read can clear only if Refresh reads it at all.
-  const open = pr({ key: "example/app#1324", number: 1324, snapshot: snapshot({ state: "OPEN" }), error: ERROR });
+  const open = pr({ key: "example/app#120", number: 120, snapshot: snapshot({ state: "OPEN" }), error: ERROR });
   const store = testStore(Store, root); await store.mutate(s => { s.workspaces.push(workspace({ id: "dormant", dormant: true, prs: [live(), open] })); });
   const read: string[][] = []; const runtimes: string[] = [];
   const github = { observe: async (prs: any[]) => { read.push(prs.map(p => p.key)); return new Map(prs.map(p => [p.key, { snapshot: { ...p.snapshot, observedAt: new Date(clock).toISOString() }, error: null }])); } };
@@ -96,7 +98,7 @@ test("a-github-limit-never-blanks-a-known-pr: the developer's Refresh of a dorma
   await engine.tick({ background: true });
   assert.deepEqual(read, [], "a background tick never reads a dormant workspace");
   await engine.tick({ workspaceId: "dormant" });
-  assert.deepEqual(read, [["example/app#1284", "example/app#1324"]], "Refresh reads the dormant workspace's PRs");
+  assert.deepEqual(read, [["example/app#118", "example/app#120"]], "Refresh reads the dormant workspace's PRs");
   assert.deepEqual(runtimes, [], "and only its PRs: the dormant agent isn't observed");
   const w = (await store.snapshot()).workspaces[0];
   assert.deepEqual(w.prs.map(p => p.error), [null, null]);

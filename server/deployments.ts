@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
+import { withGithub } from "./github-usage";
 import { promisify } from "node:util";
 import type { Deployment, Pr } from "../shared/model";
 import type { DeployConfig } from "../shared/pr-workflow";
 import { githubApi, type GithubApi } from "./github-api";
+import { ReadBackoff } from "./read-backoff";
 
 const exec = promisify(execFile);
 const sha = /^[a-f0-9]{40}$/;
@@ -38,6 +40,10 @@ export class Deployments {
   private images = new Map<string, Promise<string>>();
   private revisions = new Map<string, Promise<string>>();
   private ancestry = new Map<string, Promise<boolean>>();
+  /** Failing ancestry and fleet reads rest per key (invariant 438), never retried on every 15 s tick. */
+  private backoff: ReadBackoff;
+  /** The fleet's first retry is the next refresh (15 s), then it doubles: an outage heals fast, a lasting one costs little. */
+  private fleetBackoff: ReadBackoff;
   private token: { value: string; until: number } | null = null;
   constructor(
     /**
@@ -50,7 +56,7 @@ export class Deployments {
     private api: Pick<GithubApi, "rest"> = githubApi(),
     /** Which repositories have a deploy check, and how to read it. None by default: no repository is probed. */
     private configFor: DeployConfigFor = () => undefined,
-  ) {}
+  ) { this.backoff = new ReadBackoff(() => this.now()); this.fleetBackoff = new ReadBackoff(() => this.now(), { firstMs: 15_000 }); }
   /** Whether `repo` has a deploy check on this machine. */
   configured(repo: string): boolean { return !!this.configFor(repo); }
   private async accessToken(): Promise<string> {
@@ -142,23 +148,30 @@ export class Deployments {
     }));
     return { commits: [...new Set(rows.flat().map(r => r.commit))], evidence: `Production serving revisions: ${rows.flat().map(r => `${r.revision}=${r.commit}`).join(", ")}`, observedAt: new Date(this.now()).toISOString() };
   }
+  /**
+   * Whether production's `commit` contains the merge (invariant 438, `the-deploy-check-reads-no-diff`). The compare runs
+   * from production to the merge (`compare/<prod>...<merge>`, one commit a page): its diff is what the merge has that
+   * production lacks, empty once the merge is deployed, so the steady state reads a few hundred bytes. The other way
+   * (`<merge>...<prod>`) diffed everything merged since, which grows with every deploy: 2026-12-13 live, bodies over the
+   * 4 MB read limit. "behind" or "identical": production contains the merge. A failed read rests (ReadBackoff).
+   */
   private contains(repo: string, merge: string, commit: string): Promise<boolean> {
     if (merge === commit) return Promise.resolve(true);
     const key = `${repo}:${merge}:${commit}`; const cached = this.ancestry.get(key); if (cached) return cached;
-    const work = this.api.rest(repo, `repos/${repo}/compare/${merge}...${commit}`).then(body => {
+    const work = this.backoff.guard(`compare:${key}`, () => withGithub({ path: "deploy-check" }, () => this.api.rest(repo, `repos/${repo}/compare/${commit}...${merge}?per_page=1`)).then(body => {
       const value = body as { status?: string };
       if (!["ahead", "identical", "behind", "diverged"].includes(value?.status ?? "")) throw new Error("Commit ancestry unknown");
-      return value.status === "ahead" || value.status === "identical";
-    });
+      return value.status === "behind" || value.status === "identical";
+    }));
     if (this.ancestry.size > 1000) this.ancestry.clear();
     this.ancestry.set(key, work); void work.catch(() => this.ancestry.delete(key)); return work;
   }
   private fleet(config: DeployConfig): Promise<Fleet | { error: string }> {
     const key = JSON.stringify(config); const cached = this.fleets.get(key);
     if (cached && cached.until > this.now()) return cached.value;
-    const entry = { until: this.now() + 60_000, value: this.readFleet(config).then(fleet => { this.lastError = null; return fleet; }, (error: unknown) => {
-      // A failure is retried on the next refresh (15 s), not served from cache for a minute.
-      entry.until = this.now() + 15_000; this.lastError = probeReason(error);
+    const entry = { until: this.now() + 60_000, value: this.readFleet(config).then(fleet => { this.lastError = null; this.fleetBackoff.succeeded(key); return fleet; }, (error: unknown) => {
+      // A failure rests per configuration (invariant 438): the next refresh (15 s), then doubling to 30 minutes.
+      entry.until = this.fleetBackoff.failed(key, error); this.lastError = probeReason(error);
       return { error: this.lastError };
     }) };
     if (this.fleets.size > 20) this.fleets.clear();

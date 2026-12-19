@@ -35,7 +35,10 @@ export class OutsideRuns {
    * the list: read as on, so nothing is dropped on a guess.
    */
   owner: "on" | "off" | "absent" | null = null;
-  /** Reads the owner's row from Paseo's plugin list; the worker sets it. At most once a minute (OWNER_READ_MS). */
+  /**
+   * Reads the owner's row from Paseo's plugin list; the worker sets it to the shared read (server/plugin-list.ts), so
+   * the minute's re-check (OWNER_READ_MS) is a cache hit and Paseo is asked at most once per PLUGIN_LIST_TTL_MS.
+   */
   listPlugins: (() => Promise<readonly { id: string; enabled?: boolean; status?: string }[] | null>) | null = null;
   private ownerReadAt = -Infinity;
   private ownerReading: Promise<void> | null = null;

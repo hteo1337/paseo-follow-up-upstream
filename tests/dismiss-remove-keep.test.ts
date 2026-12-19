@@ -6,20 +6,15 @@
 // strict native stand-in (invariant 51); the keyboard tests switch it to web and track focus through node mocks.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, o?: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { View, Platform } = await import("./support/native/react-native.mjs" as string) as { View: unknown; Platform: { OS: string } };
 const dismiss = await import("../client/dismiss");
 const { DismissX, disarmDismiss } = dismiss;
 const colors = new Proxy({}, { get: () => "#d33c3c" });
 const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 test.afterEach(() => act(() => { disarmDismiss(); }));
 
 const isButton = (n: Node) => typeof n.type === "string" && n.type === "Pressable";

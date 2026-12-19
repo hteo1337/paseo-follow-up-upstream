@@ -1,0 +1,59 @@
+// Invariants 461 (`a-pr-link-previews-its-pr`) and 462 (`a-pr-link-opens-its-page`): every PR link in Follow-up goes
+// through the one wrapper in client/pr-link.tsx, never per-site code, and the wrapper hovers through the DOM (invariant
+// 287), reads through the page's read only once open (invariant 328) and routes a press through `linkPressGoes`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+
+test("RichText's links hand every PR link to PrLinkText", () => {
+  const s = src("client/rich-text.tsx");
+  assert.match(s, /function LinkRun[\s\S]{0,500}prLinkOf\(url\) \? prLinkText\(\)[\s\S]{0,80}if \(PrLinkText\) return <PrLinkText/);
+});
+
+test("each site that draws a PR link uses the wrapper", () => {
+  const sites: [string, RegExp][] = [
+    ["client/kit.tsx", /function PrLinkButton[\s\S]{0,700}usePrLinkSeam\(link\.url/], // Needs you's icon link, PR statistics' rows
+    ["client/needs-you.tsx", /<PrHover url=\{item\.pr\.url\}/], // Open #N on a person part
+    ["client/row-chips.tsx", /chip\.kind === "openpr" \? <PrHover/], // a row's PR chip (Home, the sidebar, the workspace index)
+    ["client/row-chips.tsx", /chip\.kind === "openpr"\) \{ pressLink\(/],
+    ["client/brief.tsx", /<PrHover key=\{`l\$\{i\}`\} url=\{l\.url\}/], // a brief's links
+    ["client/brief.tsx", /m\.kind === "open_pr" && m\.url\) pressLink\(/], // Open PR
+    ["client/view-r.tsx", /usePrLink\(res\?\.url, rowRef/], // a workspace's resource lines
+  ];
+  for (const [file, re] of sites) assert.match(src(file), re, `${file} draws a PR link outside the wrapper`);
+});
+
+test("the wrapper hovers through DOM events, reads through the page's read, and routes a press by linkPressGoes", () => {
+  const s = src("client/pr-link.tsx");
+  assert.doesNotMatch(s, /onHoverIn|onHoverOut/, "a Pressable's hover is contained (invariant 287)");
+  assert.match(s, /addEventListener\("mouseenter"/);
+  assert.match(s, /useDescription\(subject\)/, "the page's one read and cache");
+  assert.match(s, /const preview = !on \|\| !theme \? null/, "nothing previews (or reads) with the feature off");
+  assert.match(s, /linkPressGoes\(pressOf\(e\), featureOnNow\("prs"\)\)/);
+  // The preview body mounts only while open, so its read happens only then.
+  assert.match(s, /open && box \? <PreviewPopover/);
+});
+
+test("the page opens a PR the list doesn't hold, with the forge button from the first frame", () => {
+  const s = src("client/prs.tsx");
+  assert.match(s, /function LinkedPane/);
+  assert.match(s, /!inbox\.rows\.has\(open\)/);
+  assert.match(s, /fallbackShown\(\{ loaded: !!d, failed/);
+  assert.match(src("index.client.tsx"), /bindOpenPrPage\(target => client\.openScreen\(\{ screenId: PRS_SCREEN, params: linkParams\(target/);
+});
+
+test("client/pr-link.tsx binds itself into the seam on import, and index.client.tsx imports it before anything renders", () => {
+  assert.match(src("client/pr-link.tsx"), /\nbindPrLinkSeam\(usePrLink, PrLinkText\);\n/);
+  assert.match(src("index.client.tsx"), /from "\.\/client\/pr-link"/);
+});
+
+test("a held touch on a web phone opens the sheet and swallows the click after it; the preview takes the link's font", () => {
+  const s = src("client/pr-link.tsx");
+  assert.match(s, /addEventListener\("touchstart", start/);
+  assert.match(s, /held\.current = true; dispatch\(\{ type: "close" \}\); setSheet\(true\)/);
+  assert.match(s, /addEventListener\("click", click, true\)/);
+  assert.match(s, /const onPress = useCallback\(\(e\?: unknown\) => \{ if \(held\.current\) \{ held\.current = false; return; \}/);
+  assert.match(s, /passThrough\(n\); withFont\(font\)\(n\);/);
+});

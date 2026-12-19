@@ -1,0 +1,1 @@
+- Opening Paseo is lighter on a big install: Follow-up no longer downloads your whole workspace list on every open.

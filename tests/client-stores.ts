@@ -1,7 +1,7 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { bundleForNode } from "./support/node-bundle.ts";
 
 /**
  * The real client stores (the live list, Needs you, Home's extras, the Display preferences), bundled for Node with
@@ -17,12 +17,27 @@ export type Stores = {
   createHomeExtras(client: never): { stop(): Promise<void>; sort(): string; priorities(): { id: string }[]; usage(): { accounts: unknown[] }; queue(): { needs: { key: string }[]; revision: string }; compass(): Record<string, string> };
   contributeDisplay(client: never, context: never): () => void;
   contributeNewRow(client: never, key: never, enter: never): () => void;
+  contributeCatchUpRow(client: never, sources: never, screenId: string, open: () => void): () => void;
+  contributePrsRow(client: never, enter: never): () => void;
+  prsEntryShown(featureOn: boolean): boolean;
+  prsOffered(): boolean | undefined;
+  notePrsOffered(next: boolean): void;
   resetSharedReads(): void;
   startLastKnownClient(): () => void;
   keepLastKnown(now?: number): void;
   clearLastKnown(): void;
   noteLastKnownHost(id: string | null | undefined): void;
-  createPaseoWorkspaces(client: never, hooks?: { onAdd?: (id: string) => void; onRemove?: (id: string) => void }): { stop(): Promise<void>; all(): { id: string; name: string }[] };
+  noteFleetHost(id: string | null | undefined): void;
+  needsFleetHost(): boolean;
+  expectDeviceRecords(on: boolean): void;
+  loadDeviceRecords(records: Record<string, string>): void;
+  setDeviceSaver(save: ((records: Record<string, string>) => void) | null): void;
+  resetDeviceRecords(): void;
+  registerKeptSidebar(): () => void;
+  noteBuiltSidebar(model: unknown): void;
+  resetKeptSidebar(): void;
+  storesFilled(sources: unknown): boolean;
+  createPaseoWorkspaces(client: never, hooks?: { onAdd?: (id: string) => void; onRemove?: (id: string) => void }): { stop(): Promise<void>; all(): { id: string; name: string; pr?: { title: string } | null }[]; adopt(state: unknown, hostId?: string | null): () => void; details(id: string): void; whole(): void; listed(): boolean };
 };
 
 let bundled: Promise<Stores> | null = null;
@@ -30,7 +45,6 @@ export function bundleStores(): Promise<Stores> {
   return bundled ??= (async () => {
     const dir = join(root, "node_modules", ".cache", "follow-client-stores");
     await mkdir(dir, { recursive: true });
-    const stub = join(dir, "stub.cjs");
     // Anything the UI modules import from React Native or the host's UI kit: inert components and an always-active app.
     // Named exports are listed (esbuild's CommonJS interop copies own keys), read from the client's own imports.
     const names = new Set<string>();
@@ -38,19 +52,29 @@ export function bundleStores(): Promise<Stores> {
       const src = await readFile(join(root, "client", f), "utf8");
       for (const m of src.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"(react-native|@getpaseo\/plugin\/client(?:\/ui)?)"/g)) for (const n of m[1].split(",")) { const name = n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]; if (name) names.add(name); }
     }
-    await writeFile(stub, `const app = { currentState: "active", addEventListener: () => ({ remove() {} }) };
+    const stubSource = `const app = { currentState: "active", addEventListener: () => ({ remove() {} }) };
 const special = { AppState: app, Platform: { OS: "web", select: o => o.web ?? o.default }, StyleSheet: { create: s => s, hairlineWidth: 1 } };
 const deep = new Proxy(function Stub() { return null; }, { get: (_t, k) => k === "then" || k === Symbol.toPrimitive ? undefined : deep, apply: () => deep, construct: () => deep });
-for (const name of ${JSON.stringify([...names])}) exports[name] = special[name] ?? deep;`);
-    const out = join(dir, "stores.mjs");
-    await build({
-      stdin: { contents: `export { createLiveStore, acceptWorkspace } from "./client/live"; export { createInboxStore } from "./client/inbox-store"; export { createHomeExtras } from "./client/home-view"; export { contributeDisplay } from "./client/display"; export { contributeNewRow } from "./client/new-entry"; export { resetSharedReads } from "./client/shared-read"; export { startLastKnownClient, keepLastKnown, clearLastKnown, noteLastKnownHost } from "./client/last-known"; export { createPaseoWorkspaces } from "./client/home-data";`, resolveDir: root, loader: "ts" },
-      bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent", jsx: "automatic",
+for (const name of ${JSON.stringify([...names])}) exports[name] = special[name] ?? deep;`;
+    bundledFile = await bundleForNode({ dir, name: "stores", stub: stubSource, options: stub => ({
+      stdin: { contents: `export { createLiveStore, acceptWorkspace } from "./client/live"; export { createInboxStore } from "./client/inbox-store"; export { createHomeExtras } from "./client/home-view"; export { contributeDisplay } from "./client/display"; export { contributeNewRow } from "./client/new-entry"; export { contributeCatchUpRow } from "./client/sidebar-rows"; export { contributePrsRow, prsEntryShown, prsOffered, notePrsOffered } from "./client/prs-entry"; export { resetSharedReads } from "./client/shared-read"; export { startLastKnownClient, keepLastKnown, clearLastKnown, noteLastKnownHost, noteFleetHost, needsFleetHost, expectDeviceRecords, loadDeviceRecords, setDeviceSaver, resetDeviceRecords } from "./client/last-known"; export { createPaseoWorkspaces } from "./client/home-data"; export { registerKeptSidebar, noteBuiltSidebar, resetKeptSidebar, storesFilled } from "./client/kept-sidebar";`, resolveDir: root, loader: "ts" },
+      bundle: true, format: "esm", platform: "node", logLevel: "silent", jsx: "automatic",
       alias: { "react-native": stub, "@getpaseo/plugin/client/ui": stub, "@getpaseo/plugin/client": stub },
       external: ["react", "react/*", "zod", "@tanstack/*", "@getpaseo/plugin", "lucide-react-native"],
-    });
-    return import(`${pathToFileURL(out).href}?t=${Date.now()}`) as Promise<Stores>;
+    }) });
+    return import(`${pathToFileURL(bundledFile).href}?t=${Date.now()}`) as Promise<Stores>;
   })();
+}
+
+let bundledFile: string | null = null;
+let copies = 0;
+/**
+ * Another host's copy of the same bundle: Paseo evaluates each host's client bundle on its own, so every copy has its
+ * own module state and shares only `globalThis` (one-list-covers-every-host, invariant 356).
+ */
+export async function bundleStoresCopy(): Promise<Stores> {
+  await bundleStores();
+  return import(`${pathToFileURL(bundledFile!).href}?copy=${++copies}&t=${Date.now()}`) as Promise<Stores>;
 }
 
 /** Minimal answers per RPC; the stores tolerate anything else, and every call counts. */
@@ -68,7 +92,7 @@ type Sub = { name: string; push(event: unknown): void; close(error?: Error): voi
 export function fakeHost(withFeeds: boolean, answers: Record<string, unknown> = {}) {
   const calls: { at: number; name: string }[] = [];
   const subscriptions: string[] = [];
-  const subscribed: { at: number; name: string }[] = [];
+  const subscribed: { at: number; name: string; input: unknown; sent: string }[] = [];
   const open: Sub[] = [];
   let mode: (name: string) => SubscribeMode = () => "serve";
   const client: Record<string, unknown> = {
@@ -76,8 +100,8 @@ export function fakeHost(withFeeds: boolean, answers: Record<string, unknown> = 
     paseo: { agents: { subscribe: () => () => undefined, list: async () => ({ entries: [], pageInfo: { nextCursor: null }, subscription: { release: async () => undefined } }) } },
     addSidebarHeaderItem: () => () => undefined,
   };
-  if (withFeeds) client.subscribe = (contract: { name: string }, _input: unknown, onEvent: (e: unknown) => void, options?: { onClosed?: (c: { error?: Error }) => void }) => {
-    subscriptions.push(contract.name); subscribed.push({ at: Date.now(), name: contract.name });
+  if (withFeeds) client.subscribe = (contract: { name: string }, input: unknown, onEvent: (e: unknown) => void, options?: { onClosed?: (c: { error?: Error }) => void }) => {
+    subscriptions.push(contract.name); subscribed.push({ at: Date.now(), name: contract.name, input, sent: JSON.stringify(input ?? null) });
     const m = mode(contract.name);
     if (m === "throw") throw new Error(`no subscription ${contract.name}`);
     let released = false;

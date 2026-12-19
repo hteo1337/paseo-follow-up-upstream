@@ -212,16 +212,32 @@ test("the prompt and report_send carry the workspace id, never its title", async
 test("P3-14: one name, Report an issue, wherever the sheet is opened from", async () => {
   const sources = await Promise.all(["client/settings.tsx", "client/row-actions.ts", "shared/row-menu.ts", "index.client.tsx", "client/report-issue.tsx"].map(f => readFile(f, "utf8")));
   for (const s of sources) assert.doesNotMatch(s, /"[^"]*Report a bug[^"]*"/, "no label says Report a bug");
-  assert.match(sources[0], /<SettingsAction label="Report an issue"/);
-  assert.match(sources[3], /title: "Follow-up: Report an issue/);
-  assert.match(sources[4], /<Modal title="Report an issue"/);
+  assert.match(sources[0], /<SettingsAction label=\{tr\("settings\.help\.reportAnIssue"\)\}/);
+  assert.match(sources[3], /title: textNow\(\)\("app\.index\.followUpReportAnIssueBugIdea"\)/);
+  assert.match(sources[4], /<Modal title=\{tr\("app\.reportIssue\.reportAnIssue"\)\}/);
+
 });
 
 test("P2-6: on a phone the sheet's moves are pinned under the scroll, above the bottom inset", async () => {
   const sheet = await readFile("client/report-issue.tsx", "utf8");
   assert.match(sheet, /<DialogFrame compact=\{compact\} pinOnPhone footer=\{footer\}/, "the frame pins the footer on phones (DialogFrame)");
   const frame = await readFile("client/dialog-frame.tsx", "utf8");
-  assert.match(frame, /if \(compact && pinOnPhone\) return <Modal\.Content scrollable=\{false\}[^>]*>\s*\{scope\(<DockedPane compact dock=\{\(\) => footer\}/, "the phone frame docks the footer");
+  assert.match(frame, /if \(compact && pinOnPhone\) return <Modal\.Content scrollable=\{false\}[^>]*>\s*\{scope\(<DockedPane compact dock=\{moves\}/, "the phone frame docks the footer");
   assert.match(sheet, /flexDirection: "column-reverse"[^\]]*\}, bottomInset\(true\)\]/, "the phone footer clears the gesture bar");
   assert.equal((sheet.match(/<SheetFrame /g) ?? []).length, 2, "the edit and the sent phase both use the frame");
+});
+
+// a-focused-field-and-its-send-stay-in-view (invariant 43): while typing on a phone the sheet's dock is Start report
+// alone; Cancel's second full-width row left the keyboard-up scroll ~165 px, too short to keep the field in view.
+test("Report an issue on a phone: the dock drops Cancel while typing and keeps Start report", async () => {
+  const place = { fromWorkspaceId: WS, project: { projectId: "p1", title: "example/app" }, subject: null };
+  client.rpc.reply = name => name === "follow.report-issue-place" ? place : name === "follow.report-issue-outcomes" ? { outcomes: [], open: 0 } : {};
+  let r!: ReturnType<typeof create>;
+  await act(async () => { r = create(createElement(ReportSheet, { request: { kind: "bug", workspaceId: WS }, theme, layout: { compact: true } as never, onClose: () => {} })); });
+  const pane = r.root.findAll(n => typeof n.props.dock === "function")[0];
+  assert.ok(pane, "the moves are docked (DockedPane)");
+  const titles = (el: unknown): string[] => { const out: string[] = []; const walk = (x: any) => { if (!x || typeof x !== "object") return; if (Array.isArray(x)) return x.forEach(walk); if (typeof x.props?.title === "string") out.push(x.props.title); walk(x.props?.children); }; walk(el); return out; };
+  assert.deepEqual(titles(pane.props.dock({ yields: false, typingInContent: false })), ["Cancel", "Start report"]);
+  assert.deepEqual(titles(pane.props.dock({ yields: true, typingInContent: true })), ["Start report"], "typing: Start report alone");
+  r.unmount();
 });

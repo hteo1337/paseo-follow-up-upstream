@@ -60,9 +60,10 @@ const base = (over: Partial<TurnEndInput> = {}): TurnEndInput => ({
 const prompt = { type: "user_message", text: "Add coupons to checkout." };
 
 test("hookless turn-end check: a turn that asked through another tool gets no needs_you nudge, and nothing else changes", () => {
-  assert.match(turnEndCheck(base({ items: [prompt] })).text!, /follow_needs_you/, "control: a developer's turn is nudged");
+  const work = { type: "tool_call", name: "edit", callId: "w1" };
+  assert.match(turnEndCheck(base({ items: [prompt, work] })).text!, /follow_needs_you/, "control: a developer's turn that changed something is nudged");
   assert.equal(turnEndCheck(base({ items: [prompt, call("board.question_ask", BOARD_ASK)] })).text, null, "asked elsewhere: no second card, and an ask changes nothing to sync");
-  assert.match(turnEndCheck(base({ items: [prompt, call("board.question_lookup", { question: "Which file?" })] })).text!, /follow_needs_you/, "a lookup isn't an ask");
+  assert.match(turnEndCheck(base({ items: [prompt, work, call("board.question_lookup", { question: "Which file?" })] })).text!, /follow_needs_you/, "a lookup isn't an ask");
   // The sync check is unrelated to asking: an edit still needs sync_workspace, without the needs_you nudge.
   const text = turnEndCheck(base({ items: [prompt, { type: "tool_call", name: "edit", callId: "e1" }, call("board.question_ask", BOARD_ASK)] })).text!;
   assert.match(text, /follow_sync_workspace/); assert.doesNotMatch(text, /follow_needs_you/);
@@ -70,9 +71,10 @@ test("hookless turn-end check: a turn that asked through another tool gets no ne
 
 test("the Stop hook's decision: an ask through another tool this turn counts, one from an earlier turn doesn't", () => {
   const b = { provider: "claude", brief: { enable_inbox: true, enable_brief_nudge: true, pending: [] }, agentId: "a1", contributor: false, recovery: false, subagent: false, stopHookActive: false, called: null };
-  assert.equal(hook.shouldNudge({ ...b, turn: { startedAt: 1000, stopped: false } }), true);
-  assert.equal(hook.shouldNudge({ ...b, turn: { startedAt: 1000, stopped: false, askedAt: 2000 } }), false);
-  assert.equal(hook.shouldNudge({ ...b, turn: { startedAt: 1000, stopped: false, askedAt: 500 } }), true);
+  const turn = { startedAt: 1000, workAt: 1500, stopped: false };
+  assert.equal(hook.shouldNudge({ ...b, turn }), true);
+  assert.equal(hook.shouldNudge({ ...b, turn: { ...turn, askedAt: 2000 } }), false);
+  assert.equal(hook.shouldNudge({ ...b, turn: { ...turn, askedAt: 500 } }), true);
 });
 
 async function hookHome(t: { after: (f: () => Promise<void>) => void }, workspaces: object[]) {

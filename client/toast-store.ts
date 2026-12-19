@@ -1,3 +1,4 @@
+import { textNow } from "./i18n";
 import { useEffect, useRef } from "react";
 import type { ToastApi } from "@getpaseo/plugin/client/ui";
 import { errorText, isMoot, sentence } from "../shared/errors";
@@ -10,18 +11,20 @@ import { errorText, isMoot, sentence } from "../shared/errors";
  */
 
 export type ToastTone = "success" | "info" | "warning" | "error";
-export type ToastAction = { label: string; onPress: () => void };
+export type ToastAction = { kind?: "undo" | "open" | "report"; label: string; onPress: () => void };
 export type ToastItem = { id: number; tone: ToastTone; message: string; actions: ToastAction[]; sticky: boolean;
   /** Not dropped to make room while it lasts (an Undo window whose work waits on it). */
   keep?: boolean;
   /** Not drawn: the surface that started it shows its message and Undo itself (a held chip row on a phone). */
-  hidden?: boolean };
+  hidden?: boolean;
+  /** Raised from a card in Paseo's chat: on desktop it sits above the composer, over the chat column, never on the pane's chrome. */
+  near?: boolean };
 /** How long a toast lasts, whether it is kept, and what runs when it times out (not when it's dismissed or acted on). */
 export const REPORT_THIS = "Report this";
 let reportError: ((message: string, at: number) => void) | null = null;
 /** Set once by the client: what an error toast's Report this does (open the Report sheet with the error). */
 export function setReportError(open: ((message: string, at: number) => void) | null): void { reportError = open; }
-export type ToastOptions = { durationMs?: number; keep?: boolean; hidden?: boolean; onExpire?: () => void };
+export type ToastOptions = { durationMs?: number; keep?: boolean; hidden?: boolean; near?: boolean; onExpire?: () => void };
 
 const MAX = 3;
 const DURATION_MS = 4_000;
@@ -51,9 +54,9 @@ function arm(id: number, t: Timer) {
 export function pushToast(tone: ToastTone, message: string, actions: ToastAction[] = [], options: ToastOptions = {}): number {
   const id = nextId++;
   // Every Follow-up error can be reported from where it happened (docs/report-issue.md): Report this opens the sheet with it.
-  if (tone === "error" && reportError && !actions.some(a => a.label === REPORT_THIS)) { const at = Date.now(); actions = [...actions, { label: REPORT_THIS, onPress: () => { dismissToast(id); reportError!(message, at); } }]; }
+  if (tone === "error" && reportError && !actions.some(a => (a.kind === "report" || a.label === REPORT_THIS))) { const at = Date.now(); actions = [...actions, { kind: "report", label: textNow()("app.toastStore.reportThis"), onPress: () => { dismissToast(id); reportError!(message, at); } }]; }
   const sticky = tone === "error";
-  items = [...items, { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(options.hidden ? { hidden: true } : {}) }];
+  items = [...items, { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(options.hidden ? { hidden: true } : {}), ...(options.near ? { near: true } : {}) }];
   // A hidden toast takes no room on screen, so it never pushes a drawn one out.
   while (items.filter(t => !t.hidden).length > MAX) {
     const drop = items.findIndex(t => !t.sticky && !t.keep && !t.hidden);
@@ -74,7 +77,7 @@ export function updateToast(id: number, tone: ToastTone, message: string, action
   if (at < 0) return false;
   const old = timers.get(id); if (old?.handle) clearTimeout(old.handle); timers.delete(id);
   const sticky = tone === "error";
-  items = items.map(x => x.id === id ? { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(x.hidden ? { hidden: true } : {}) } : x);
+  items = items.map(x => x.id === id ? { id, tone, message, actions, sticky, ...(options.keep ? { keep: true } : {}), ...(x.hidden ? { hidden: true } : {}), ...(x.near || options.near ? { near: true } : {}) } : x);
   emit();
   if (!sticky) { const t: Timer = { handle: null, left: options.durationMs ?? DURATION_MS, since: 0, onExpire: options.onExpire }; timers.set(id, t); arm(id, t); }
   return true;
@@ -185,15 +188,15 @@ export async function runAction<T>(opts: ActionSpec<T>, key?: string): Promise<b
   } catch (error) {
     if (opts.reconcile && isMoot(error)) { opts.reconcile(error); return false; }
     opts.onError?.(error);
-    const failure = typeof opts.failure === "function" ? opts.failure(error) : opts.failure ?? `${opts.label} didn't work`;
+    const failure = typeof opts.failure === "function" ? opts.failure(error) : opts.failure ?? textNow()("app.toastStore.didnTWork", { action: opts.label });
     const reason = errorText(error);
     if (opts.shownBy && await onScreen(opts.shownBy)) { opts.reopen?.(); return false; }
     if (hasToastHost()) {
-      const actions: ToastAction[] = [{ label: "Retry", onPress: () => void runAction(opts, key) }];
-      if (opts.open) actions.push({ label: "Open", onPress: opts.open });
+      const actions: ToastAction[] = [{ label: textNow()("app.toastStore.retry"), onPress: () => void runAction(opts, key) }];
+      if (opts.open) actions.push({ kind: "open", label: textNow()("app.toastStore.open"), onPress: opts.open });
       // With Open, the toast is one line, as narrow as Paseo's own: the reason lives on the surface Open returns to.
       pushToast("error", opts.open ? failure : `${sentence(failure)} ${sentence(reason)}`, actions);
-    } else toast?.error(`${sentence(failure)} ${opts.open ? "Retry from Needs you." : sentence(reason)}`);
+    } else toast?.error(`${sentence(failure)} ${opts.open ? textNow()("app.toastStore.retryFromNeedsYou") : sentence(reason)}`);
     opts.reopen?.();
     return false;
   } finally { if (key !== undefined) inflight.delete(key); }
@@ -211,7 +214,7 @@ export function runUndoable<T>(message: string, opts: ActionSpec<T>, onUndo: () 
   // never pushed out by newer toasts, and holds while the pointer or focus is on it. The send runs only when it
   // times out: Undo (or dismissing it) cancels. After the send, the collapsed card is the confirmation; a failure
   // still reports with Retry.
-  return pushToast("info", message, [{ label: "Undo", onPress: () => { onEnd?.(); onUndo(); } }], { durationMs: UNDO_WINDOW_MS, keep: true, hidden: !!opts.inPlace,
+  return pushToast("info", message, [{ kind: "undo", label: textNow()("app.toastStore.undo"), onPress: () => { onEnd?.(); onUndo(); } }], { durationMs: UNDO_WINDOW_MS, keep: true, hidden: !!opts.inPlace,
     onExpire: () => { void runAction({ ...opts, success: null }, key).finally(() => onEnd?.()); } });
 }
 
@@ -228,9 +231,9 @@ export function undoShortcut(e: KeyLike, mac: boolean): boolean {
   if (!z || e.shiftKey || e.altKey || (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey)) return false;
   const t = e.target as { tagName?: string; isContentEditable?: boolean } | null;
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName ?? ""))) return false;
-  const toast = [...items].reverse().find(x => x.actions.some(a => a.label === "Undo"));
+  const toast = [...items].reverse().find(x => x.actions.some(a => (a.kind === "undo" || a.label === "Undo")));
   if (!toast) return false;
-  const undo = toast.actions.find(a => a.label === "Undo")!;
+  const undo = toast.actions.find(a => (a.kind === "undo" || a.label === "Undo"))!;
   dismissToast(toast.id); undo.onPress();
   return true;
 }

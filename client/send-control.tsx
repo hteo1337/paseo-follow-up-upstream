@@ -1,3 +1,4 @@
+import { useText } from "./i18n";
 /**
  * The one Send for a send that waits on the developer (invariant 317, a-send-that-waits-on-you-has-its-send). A send
  * Auto-send won't make (an agent the developer hasn't messaged lately, Auto-send off, the backlog) is a Needs-you item
@@ -6,7 +7,7 @@
  * phones; the new view's page), and a row's Send chip calls the same `useSendBatch` (client/row-chips.tsx).
  */
 import { useCallback, useContext, useState } from "react";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { QueryClientContext } from "@tanstack/react-query";
 import { sendRpc } from "../shared/contracts";
@@ -31,6 +32,7 @@ export function useSendBatch() {
 /** The send's button: filled (it waits on the developer), disabled with its blocker as the hint when the server would refuse. */
 export function SendButton({ w, item, theme, compact, busy = false, after }: { w: Pick<Workspace, "id" | "mainAgentTitle">; item: Extract<NeedItem, { kind: "send" }>; theme: Theme; compact: boolean;
   /** Another action on the same card is running. */ busy?: boolean; after?: () => void }) {
+  const tr = useText();
   const sendBatch = useSendBatch(); const toast = useToast();
   const [sending, setSending] = useState(false);
   const press = async () => {
@@ -42,6 +44,6 @@ export function SendButton({ w, item, theme, compact, busy = false, after }: { w
     } catch (e) { toast.error(errorText(e)); }
     finally { setSending(false); }
   };
-  return <Button theme={theme} compact={compact} kind="primary" icon="Send" title={sendButton(item.what)} accessibilityLabel={`Send ${item.what} to ${agentName(w)}`}
+  return <Button theme={theme} compact={compact} kind="primary" icon="Send" title={sendButton(item.what)} accessibilityLabel={tr("app.sendControl.sendTo", { work: item.what, agent: agentName(w) })}
     accessibilityHint={item.blocker ?? undefined} loading={sending} disabled={busy || sending || !!item.blocker} onPress={() => void press()} />;
 }

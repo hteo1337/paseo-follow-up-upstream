@@ -38,7 +38,7 @@ test("queued: in Sending with when and why, the clock glyph, and Send now where 
 test("main agent busy: in Sending after its turn, and Send now queues it for the turn's end (Q96 = A)", () => {
   const s = row(home([ws("busy", { runtimeBusy: true })]), "busy");
   assert.equal(s.group, "sending");
-  assert.equal(s.line, "2 repairs queued · sends when the main agent's turn ends, so it isn't interrupted");
+  assert.equal(s.line, "2 repairs waiting since 09:58 · sends when the main agent's turn ends, so it isn't interrupted", "past the settle a held send says since when (463)");
   assert.deepEqual(s.sendNow, { batchId: "b-pending", count: 2, what: "2 repairs" });
 });
 
@@ -80,7 +80,7 @@ test("the machine-wide hold: one line above Sending, only while it has rows; que
   const line = "Auto-sends are paused on this machine · Paseo is at 78% of its memory limit. Queued repairs go out when it eases; Send now still sends.";
   const held = home([ws("held"), ws("out", { batches: [batch("sent")] })], { hold: line });
   assert.equal(held.hold, line);
-  assert.equal(row(held, "held").line, `2 repairs queued · ${HELD_REASON}`);
+  assert.equal(row(held, "held").line, `2 repairs waiting since 09:58 · ${HELD_REASON}`, "past the settle a held send says since when (463)");
   assert.deepEqual(row(held, "held").sendNow, { batchId: "b-pending", count: 2, what: "2 repairs" }, "Send now still sends while auto-sends are held");
   assert.equal(row(held, "out").line, "Main agent is working on 2 repairs", "a message already out isn't held");
   const empty = home([ws("calm", { batches: [] })], { hold: line });

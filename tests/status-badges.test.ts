@@ -6,20 +6,14 @@
 // lists exactly those rows.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { createElement } from "react";
 import { arrangeHome, arrangedCounts, DEFAULT_HOME_VIEW, type HomeView } from "../shared/home-arrange";
 import { listEntries } from "../shared/list-entries";
 import { GROUP_TITLE, HOME_GROUPS, type HomeGroupId, type HomeModel, type PaseoWorkspaceLite, type Workstream } from "../shared/home";
+import { act, colors, create } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown> };
-const { create, act } = await import("react-test-renderer" as string) as {
-  create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; update(el: unknown): void };
-  act: (f: () => Promise<void> | void) => Promise<void>;
-};
 const { StatusBadges } = await import("../client/home-chrome");
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const row = (id: string, group: Workstream["group"], project: string, extra: Partial<Workstream> = {}): Workstream =>
   ({ key: `ws:${id}`, agentId: null, workspaceId: id, title: `T ${id}`, agent: null, project, group, tier: null, icon: "Circle", tone: "muted", line: "", word: null, badges: [], pr: null, at: null, readyToArchive: false, sig: id, ...extra }) as Workstream;
@@ -37,7 +31,7 @@ const facts = (id: string): PaseoWorkspaceLite => ({ id, name: id, project: null
   pinnedAt: id === "a" ? "2026-11-02T00:00:00Z" : id === "d" ? "2026-11-01T00:00:00Z" : null, labels: id === "h" ? ["infra"] : [], background: id === "f" } as PaseoWorkspaceLite);
 const view = (patch: Partial<HomeView> = {}) => ({ ...DEFAULT_HOME_VIEW, ...patch });
 const entries = (m: HomeModel, v: HomeView, filter: HomeGroupId | null) =>
-  listEntries({ model: m, closed: new Set(), openProjects: new Set(["acme/app", "acme/api"]), pages: {}, briefLine: undefined, results: null, hits: null, filter, overseer: true, touch: false, afterNeeds: false, arranged: arrangeHome(m, v, facts) });
+  listEntries({ model: m, closed: new Set(), openProjects: new Set(["acme/app", "acme/api"]), pages: {}, results: null, hits: null, filter, overseer: true, touch: false, afterNeeds: false, arranged: arrangeHome(m, v, facts) });
 const shownRows = (es: ReturnType<typeof entries>) => es.filter(e => e.type === "row").map(e => (e as { s: Workstream }).s.workspaceId);
 
 for (const [name, v] of [["no filters", view()], ["Show background on", view({ show_background: true })], ["a Project filter", view({ projects: ["acme/app"] })],
@@ -70,7 +64,7 @@ test("status badges: raised issues count in Needs you, as its list draws them", 
   assert.ok(es.some(e => e.type === "raised"), "the raised rows are drawn under the filter");
 });
 
-test("status badges: clearing the filter brings back the whole list, Pinned and the Overseer on top", () => {
+test("status badges: clearing the filter brings back the whole list, Pinned and the Assistant on top", () => {
   const m = model(rows);
   const filtered = entries(m, view(), "running");
   assert.ok(!filtered.some(e => e.type === "overseer" || (e.type === "section" && e.title === "Pinned")), "filtered: one group only");
@@ -90,7 +84,6 @@ test("status badges: a filtered group that empties says so instead of a blank li
 
 // ---------- the component ----------
 
-const colors = new Proxy({}, { get: () => "#888888" });
 const theme = { colors } as never;
 const counts = (patch: Partial<Record<HomeGroupId, number>>) => ({ ...Object.fromEntries(HOME_GROUPS.map(g => [g, 0])), archivable: 0, ...patch }) as never;
 // The outermost element per badge (Follow-up's Pressable wraps the host one, which carries the same props).

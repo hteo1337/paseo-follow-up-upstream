@@ -1,16 +1,16 @@
 import { useFeatureOn } from "./features";
+import { useRoutedRpc } from "./fleet";
 import { queueMoved } from "../shared/linear-queue";
 import { RichText } from "./rich-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PagedRows } from "./paged-list";
 import { Platform, View } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { dispatchActionsRpc, dispatchRpc, linearQueueRpc, sweepQueueRpc } from "../shared/contracts";
 import { changeChip, openedLine, queueRowMeta, sinceBlock, type SinceChange, type SinceLine } from "../shared/brief-since";
 import { nobodyRow, type CompassSince } from "../shared/nobody";
-import { PriorityLine } from "./home-chrome";
+import { PriorityLine } from "./priority-line";
 import { actionIcon, stateIcon } from "../shared/new-view";
 import type { QueueNeeds } from "./home-view";
 import type { DispatchAction } from "../shared/dispatch";
@@ -19,9 +19,13 @@ import { age } from "../shared/inbox";
 import { BarBtn, focusRing } from "./action-row";
 import { DismissX, RevealScope, useDismiss } from "./dismiss";
 import { Button, text, type Theme } from "./kit";
+import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
 import { openNew } from "./new";
 import { withAlpha, type Colors } from "./theme";
 import { NEW_NAME } from "../shared/new-name";
+import { STABLE_GUTTER } from "./scroll-gutter";
+import { hoverTitle } from "./hover-title";
+import { useText } from "./i18n";
 
 /**
  * The Morning brief's Linear queue on screen (docs/morning-brief.md#in-the-brief): the "Since" block in the brief pane,
@@ -52,7 +56,7 @@ const hhmm = (iso: string, timeZone: string) => new Date(iso).toLocaleTimeString
 
 /** One read of the queue view; `open` marks the developer's read (only the brief pane passes it, once per mount). */
 function useQueueView(input: { open?: boolean; filter?: Filter }) {
-  const read = useRpc(linearQueueRpc);
+  const read = useRoutedRpc(linearQueueRpc);
   const [view, setView] = useState<QueueViewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const opened = useRef(false);
@@ -68,7 +72,7 @@ function useQueueView(input: { open?: boolean; filter?: Filter }) {
 
 /** New's configured actions (Settings → New), read once per mount: the brief's lines show the first two. */
 function useActions() {
-  const read = useRpc(dispatchActionsRpc);
+  const read = useRoutedRpc(dispatchActionsRpc);
   // Dispatch off (invariant 242): no actions on a line, and nothing read for them.
   const on = useFeatureOn("dispatch");
   const [actions, setActions] = useState<DispatchAction[]>([]);
@@ -80,7 +84,8 @@ const ICON_TONE = (l: SinceLine, c: Colors) => l.warn ? c.statusWarning : c.fore
 
 /** A Since line's actions (Q9): New's first two, bordered (Catch up stays the one filled button), and ⋯ for New itself. */
 function LineActions({ source, actions, c, compact, onStarted }: { source: string; actions: DispatchAction[]; c: Colors; compact: boolean; onStarted: () => void }) {
-  const send = useRpc(dispatchRpc);
+  const tr = useText();
+  const send = useRoutedRpc(dispatchRpc);
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const start = async (a: DispatchAction) => {
@@ -99,7 +104,7 @@ function LineActions({ source, actions, c, compact, onStarted }: { source: strin
     {shown.slice(0, -1).map(button)}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {shown.slice(-1).map(button)}
-      <Pressable accessibilityRole="button" accessibilityLabel={`More ways to start ${source} in ${NEW_NAME}`} onPress={() => openNew({ source })}
+      <Pressable {...hoverTitle(tr("home.iconLabel.moreWays", { source, new: NEW_NAME }))} accessibilityRole="button" accessibilityLabel={tr("home.iconLabel.moreWays", { source, new: NEW_NAME })} onPress={() => openNew({ source })}
         style={(s: Hover) => ({ minHeight: compact ? 44 : 32, minWidth: compact ? 44 : 32, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: s.pressed ? c.surface2 : s.hovered ? c.surface1 : "transparent", ...focusRing(c, s.focused) })}>
         <Icon name="Ellipsis" size={16} color={c.foreground} />
       </Pressable>
@@ -174,6 +179,22 @@ function OpenedText({ text: words, tooltip }: { text: string; tooltip: string })
   return <Text ref={ref as never}>{words}</Text>;
 }
 
+/** The queue still being read: a section heading and rows shaped like QueueRow (icon, title line, meta line). */
+function QueueSkeleton({ c, compact }: { c: Colors; compact: boolean }) {
+  const bar = skeletonColor(c);
+  const t = text(c, compact);
+  return <View accessible accessibilityLabel="Reading the queue" style={{ gap: 0 }}>
+    <View style={{ marginTop: 8, height: 22, justifyContent: "center" }}><Skeleton width={96} height={12} color={bar} /></View>
+    {[0, 1, 2, 3].map(i => <View key={i} style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: compact ? 10 : 8, minHeight: compact ? 56 : undefined }}>
+      <View style={{ paddingTop: 2 }}><Skeleton width={15} height={15} radius={8} color={bar} /></View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <SkeletonText lines={1} lineHeight={t.body.lineHeight} color={bar} widths={[(["72%", "58%", "66%", "50%"] as const)[i]]} label="" />
+        <SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={bar} widths={["34%"]} label="" />
+      </View>
+    </View>)}
+  </View>;
+}
+
 function QueueRow({ i, change, c, compact, timeZone, navigation }: { i: QueueIssueRow; change: SinceChange | undefined; c: Colors; compact: boolean; timeZone: string; navigation: Nav }) {
   const t = text(c, compact);
   const now = Date.now();
@@ -233,7 +254,7 @@ export function QueueScreen({ theme, compact, onHome, navigation }: { theme: The
   const c = theme.colors; const t = text(c, compact);
   const [filter, setFilter] = useState<Filter>("all");
   const { view, error, reload } = useQueueView({ filter });
-  const sweep = useRpc(sweepQueueRpc);
+  const sweep = useRoutedRpc(sweepQueueRpc);
   const toast = useToast();
   const [sweeping, setSweeping] = useState(false);
   // Sweep now replies at once (`wait: false`): the screen reads the view every 3 s while the sweep runs (up to 2 min),
@@ -252,12 +273,12 @@ export function QueueScreen({ theme, compact, onHome, navigation }: { theme: The
   const tz = view?.status.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const changes = new Map((view?.changes ?? []).map(ch => [ch.key, ch]));
   const swept = view?.status.sweptAt ? `Swept ${hhmm(view.status.sweptAt, tz)}${view.status.complete === false ? " · partial" : ""}` : "Not swept yet";
-  return <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: compact ? 16 : 28, gap: 12, maxWidth: 880, width: "100%", alignSelf: "center" }}>
+  return <ScrollView style={[STABLE_GUTTER, { flex: 1, backgroundColor: c.surface0 }]} contentContainerStyle={{ padding: compact ? 16 : 28, gap: 12, maxWidth: 880, width: "100%", alignSelf: "center" }}>
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
       {!compact && <Button theme={theme} compact={compact} kind="ghost" icon="ArrowLeft" title="Brief" onPress={onHome} />}
       <Text accessibilityRole="header" style={[t.title, { fontSize: 20, lineHeight: 26, flex: 1 }]}>Your Linear queue</Text>
       {!compact && <Text style={t.meta}>{swept}</Text>}
-      <Button theme={theme} compact={compact} kind="secondary" icon="RefreshCw" title={sweeping || view?.status.running ? "Sweeping…" : "Sweep now"} loading={sweeping} disabled={sweeping} onPress={() => void sweepNow()} />
+      <Button theme={theme} compact={compact} kind="secondary" icon="RefreshCw" title="Sweep now" loading={sweeping || !!view?.status.running} disabled={sweeping} onPress={() => void sweepNow()} />
     </View>
     {compact && <Text style={[t.meta, { marginTop: -6 }]}>{swept}{view ? ` · ${view.counts.all} issue${view.counts.all === 1 ? "" : "s"}` : ""}</Text>}
     {view?.status.last && !view.status.last.ok && <Text style={[t.meta, { color: c.statusWarning }]}>The last sweep failed{view.status.last.error ? `: ${view.status.last.error}` : ""}. This is {view.status.sweptAt ? `${hhmm(view.status.sweptAt, tz)}'s` : "the last"} queue.</Text>}
@@ -271,7 +292,7 @@ export function QueueScreen({ theme, compact, onHome, navigation }: { theme: The
       })}
     </View>
     {error && <Text style={[t.meta, { color: c.statusDanger }]}>{error}</Text>}
-    {!view && !error && <Text style={t.meta}>Reading the queue…</Text>}
+    {!view && !error && <AfterDelay><QueueSkeleton c={c} compact={compact} /></AfterDelay>}
     {view && !view.groups.length && <Text style={t.meta}>{filter === "all" ? "Nothing is assigned to you in the queue's states." : filter === "changed" ? "Nothing changed since you last read the brief." : "Every issue in your queue has a workspace."}</Text>}
     {view?.groups.map(g => <View key={g.priority} style={{ gap: 0 }}>
       <Text accessibilityRole="header" style={[t.section, { marginTop: 8 }]}>{g.name} · {g.count}</Text>
@@ -303,7 +324,7 @@ export function NobodyRows({ theme, compact, data, onDismissed }: { theme: Theme
     const when = age(r.at, now);
     const start = dispatchOn ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: "Start…", icon: "Play", key: null }} onPress={() => openNew({ source: r.key })} /> : null;
     const x = <DismissX theme={theme} compact={compact} label={`Remove ${r.key}`} onPress={() => dismiss({ issue: r.key }, { restore: { need: r, index: data.needs.indexOf(r) } })} />;
-    const glyph = <View style={{ width: compact ? 18 : 16, alignItems: "center", paddingTop: compact ? 2 : 0 }}><Icon name={row.compass ? "Compass" : "ArrowUp"} size={compact ? 17 : 15} color={c.statusWarning} /></View>;
+    const glyph = <View style={{ width: compact ? 18 : 16, alignItems: "center", paddingTop: compact ? 2 : 0 }}><Icon name={row.compass ? "MessagesSquare" : "ArrowUp"} size={compact ? 17 : 15} color={c.statusWarning} /></View>;
     return <RevealScope key={r.key} accessibilityLabel={`Needs you: ${row.label}`}
       style={{ flexDirection: "row", alignItems: compact ? "flex-start" : "center", gap: 10, minHeight: compact ? 56 : 46, paddingLeft: compact ? 14 : 16, paddingRight: compact ? 16 : 16, paddingVertical: compact ? 12 : 5,
         borderLeftWidth: 2, borderLeftColor: withAlpha(c.statusWarning, 0.9), ...(compact ? { borderBottomWidth: 1, borderBottomColor: withAlpha(c.border, 0.6) } : {}) }}>

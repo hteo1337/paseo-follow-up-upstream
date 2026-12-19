@@ -1,7 +1,5 @@
 import type { Obligation, Pr } from "./model";
 import type { Activity } from "./activity";
-import type { RepairRow } from "./task-rows";
-import { shortTitle } from "./task-rows";
 import { answerLabel, answerStatus, closedLine, type Question } from "./questions";
 import type { ItemField } from "./search";
 import { refOf } from "./forge";
@@ -35,10 +33,6 @@ export function prFields(pr: Pr): ItemField[] {
 /** A task: its title (shown) and its evidence (hidden). */
 export function taskFields(o: Pick<Obligation, "title" | "evidence">): ItemField[] {
   return [{ label: "Title", text: o.title, shown: true }, ...(o.evidence.trim() ? [{ label: "Evidence", text: o.evidence, shown: false }] : [])];
-}
-/** A task Follow-up found on a PR: its short title and the PR chip, both on the row. */
-export function repairFields(r: RepairRow): ItemField[] {
-  return [{ label: "Title", text: shortTitle(r.task), shown: true }, { label: "PR", text: r.pr, shown: true }];
 }
 
 /** A timeline entry: its line, its detail and a question's number, all on the row (the number last, so the detail keeps index 1). */

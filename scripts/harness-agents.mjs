@@ -1,10 +1,10 @@
-import { existsSync, realpathSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
+import { existsSync, realpathSync, openSync, readSync, fstatSync, closeSync, mkdirSync, readdirSync, copyFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 
 /**
- * Shared pieces of the opt-in real-agent checks (check-agent-guidance, check-progress-proof, check-tool-text,
+ * Shared pieces of the opt-in real-agent checks (measure-tokens, check-progress-proof, check-tool-text,
  * check-wait, check-wait-for-checks): the harness-only logins their agents run on, and reading an agent's timeline.
  *
  * Logins (`harness-never-uses-a-live-login`). 2026-12-05: these checks gave the real claude CLI the developer's live
@@ -44,6 +44,32 @@ export function harnessLogin(provider, { env = process.env, home = homedir(), re
 
 /** The project dir Claude keeps a cwd's transcripts in, under a config dir. */
 export const claudeProjectDir = (configDir, cwd) => join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+
+/**
+ * A failed real-agent check keeps what explains it (`a-failed-agent-check-explains-itself`): each Claude transcript of
+ * the check's cwd (they live in the harness login's config dir, outside the evidence directory) and the tools each agent
+ * was given, under <root>/evidence. 2026-12-16: check-wait's adoption case failed with "its tool calls: []" on every
+ * local run, and the reason ("OAuth access token has been revoked") was only in a transcript the evidence didn't keep.
+ * Returns the evidence directory.
+ */
+export function keepAgentEvidence(root, { configDir, cwd, tools = {} }) {
+  const into = join(root, "evidence");
+  mkdirSync(join(into, "transcripts"), { recursive: true });
+  const from = configDir && cwd ? claudeProjectDir(configDir, cwd) : null;
+  if (from && existsSync(from)) for (const name of readdirSync(from)) if (name.endsWith(".jsonl")) copyFileSync(join(from, name), join(into, "transcripts", name));
+  writeFileSync(join(into, "tools.json"), JSON.stringify(tools, null, 2) + "\n");
+  return into;
+}
+/**
+ * The agent's own reply that says its provider refused the login (`a-dead-harness-login-is-named`), as an error that
+ * names the fix, or null. Claude answers such a turn with a plain message ("Failed to authenticate. API Error: 401 OAuth
+ * access token has been revoked.") and no tool calls, which a check otherwise reports as the agent ignoring its tools.
+ */
+export const AGENT_AUTH_FAILURE = /Failed to authenticate|OAuth (?:access )?token (?:has been revoked|has expired|is invalid)|API Error: 401\b|Invalid API key|Please run \/login/i;
+export function agentAuthFailure(text, provider = "claude") {
+  const line = String(text ?? "").split("\n").find(l => AGENT_AUTH_FAILURE.test(l));
+  return line ? new Error(`the harness ${provider} login was refused (${line.trim().slice(0, 160)}): sign it in again with ${LOGIN_SCRIPT[provider] ?? "its login script"}`) : null;
+}
 
 /**
  * An agent timeline that reads on any Paseo (`timeline-reads-await`). Paseo 0.19 made AgentManager.getTimeline async:

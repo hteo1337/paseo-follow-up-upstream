@@ -1,0 +1,1 @@
+- A question an agent asks just before it stops now shows as its question card in the chat, instead of a one-line "Waiting on your answer" with nothing to answer.

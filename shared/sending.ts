@@ -3,8 +3,10 @@ import { z } from "zod";
 import type { ListWorkspace as Workspace } from "./list";
 import { summary } from "./model";
 import { batchView } from "./status";
-import { sendDecision } from "./send-decision";
+import { sendDecision, SETTLE_MS } from "./send-decision";
+import { clockLabel } from "./task-trigger";
 import { MEMORY_CONSTRAINED, MEMORY_PRESSURE_CONSTRAINED, RESOURCES_STALE_MS, type Resources } from "./resources";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Home's "Sending" group (Q51, 2026-11-13; it replaces "Follow-up is fixing"): a message that is out with the agent,
@@ -27,7 +29,23 @@ export type Sending = {
   canSendNow: boolean;
   /** The row's line: count, then why. Said once: never the workspace's or the agent's title. */
   line: string;
+  /**
+   * Queued past its settle minute and still not going out (invariant 463, a-held-send-says-since-when): when it was
+   * queued (ISO), and the line says "waiting since 16:09". Null while it settles, goes, or is out.
+   */
+  since?: string | null;
 };
+
+/**
+ * invariant 463 (a-held-send-says-since-when): a queued message that should have gone by now (its settle minute is over)
+ * but waits, for any reason, says since when: its queue time. Null while it settles or when it goes on this pass.
+ */
+export function waitingSince(b: { createdAt: string }, going: boolean, now: number, settleMs = SETTLE_MS): string | null {
+  const at = Date.parse(b.createdAt);
+  return !going && Number.isFinite(at) && now >= at + settleMs ? b.createdAt : null;
+}
+/** "waiting since 16:09" (the developer's clock; `timeZone` pins it in tests). */
+export const sinceWords = (since: string, now: number, timeZone?: string) => `waiting since ${clockLabel(since, now, timeZone)}`;
 
 /** The queued reason while the machine holds auto-sends (Home shows the hold itself once, above the group). */
 export const HELD_REASON = "next when auto-sends resume";
@@ -58,8 +76,9 @@ export function sendingOf(w: Workspace, now: number, o: { held?: boolean } = {})
   const why = held ? HELD_REASON : d.reason;
   const n = view.batch.tasks.length;
   const again = lastUnacknowledged(w) ? ` · ${UNACKNOWLEDGED_NOTE}` : "";
-  return { batchId: view.batch.id, state: "queued", count: n, what: sendItems(view.batch.tasks), why, when: held ? null : d.eta, canSendNow: d.canSendNow,
-    line: `${sendItems(view.batch.tasks)} queued${again} · ${why}` };
+  const since = waitingSince(view.batch, d.send && !held, now);
+  return { batchId: view.batch.id, state: "queued", count: n, what: sendItems(view.batch.tasks), why, when: held ? null : d.eta, canSendNow: d.canSendNow, since,
+    line: `${sendItems(view.batch.tasks)} ${since ? sinceWords(since, now) : "queued"}${again} · ${why}` };
 }
 
 /**
@@ -78,9 +97,9 @@ export function autoSendHold(r: Resources | null | undefined, now: number): stri
 }
 
 /** What agents read about a Sending row (workspace_status, inbox_list, workstreams): the same answer Home shows. */
-export const sendingSchema = z.object({
-  batchId: z.string(), state: z.enum(["queued", "sent"]), count: z.number(), what: z.string(), why: z.string(), when: z.string().nullable(), canSendNow: z.boolean(), line: z.string(),
-});
+export const sendingSchema = lazySchema(() => z.object({
+  batchId: z.string(), state: z.enum(["queued", "sent"]), count: z.number(), what: z.string(), why: z.string(), when: z.string().nullable(), canSendNow: z.boolean(), line: z.string(), since: z.string().nullable().optional(),
+}));
 
 /**
  * What the developer's Send did, in one sentence (invariant 317): delivery can be deferred or unconfirmed without an

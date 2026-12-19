@@ -5,6 +5,7 @@ import { SCALE, truncated } from "./scale";
 import { zoned, type Clock } from "./linear-queue";
 import type { RankCompassNote } from "./compass";
 import { refOf, prRef, fullRefOf, prKeyOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The ranker (1.4.0-beta.0, slice 3): one bounded model job that orders Tom's workstreams by what matters today and
@@ -20,9 +21,9 @@ export type SourceHealth = "ok" | "failed" | "off";
 
 /** `row`: the Home row it was read from. Not in the prompt or the stable inputs; the reply's priority keeps it. */
 export type RankWorkstream = { id: string; row?: string; title: string; branch: string | null; group: string; ask: string | null; prs: string[]; keys: string[]; dormant: boolean };
-/** `change`: what moved since the last workday's sweep ("raised Low → High", "new"), from the Morning brief's queue. */
+/** `change`: what moved since the last workday's sweep ("raised Low -> High", "new"), from the Morning brief's queue. */
 export type RankIssue = { key: string; title: string; priority: string | null; status: string | null; due: string | null; project: string | null; milestone: string | null; url: string | null; change?: string | null };
-export type RankMessage = { where: string; who: string | null; text: string; at: string | null };
+export type RankMessage = { where: string; who: string | null; text: string; at: string | null; url?: string | null };
 export type RankReview = { repo: string; number: number; title: string; url: string | null; author: string | null };
 export type RankPlanItem = { level: string; title: string; keys: string[] };
 export type RankPlanning = { title: string | null; url: string | null; items: RankPlanItem[] };
@@ -33,7 +34,32 @@ export type RankEvent = { title: string; start: string | null; url: string | nul
 /** `calendar` and `mail`: only when those sources are on and connected (mail is off until turned on). */
 export type RankInputs = { workstreams: RankWorkstream[]; linear: RankIssue[]; slack: RankMessage[]; github: RankReview[]; planning: RankPlanning | null; calendar?: RankEvent[]; mail?: RankMessage[]; chatHours?: number; asks?: RankAsked[]; /** Compass: live notes from the developer's sources (shared/compass.ts), soonest first. */ compass?: RankCompassNote[] };
 
-export const RANK_LIMITS = { workstreams: 150, issues: 60, messages: 40, reviews: 30, planItems: 60, events: 20, asked: 20, textChars: 220, titleChars: 120 };
+export const RANK_LIMITS = { workstreams: 150, issues: 100, messages: 100, reviews: 30, planItems: 60, events: 20, asked: 20, textChars: 220, titleChars: 120 };
+/** What one ranker read asks a source for: each of the two chat searches (DMs, mentions), and unread mail. */
+export const RANK_READS = { chatPerSearch: 50, mail: 50 };
+
+/** The furthest back the ranker reads chat and mail. */
+export const RANK_CHAT_MAX_DAYS = 7;
+/**
+ * Where the ranker's chat and mail read starts: the start of the last workday before today in the developer's zone
+ * (a Monday reads back to Friday's asks), or the brief's chat setting when that reaches further, never more than
+ * RANK_CHAT_MAX_DAYS. A week with no workday reads the setting.
+ */
+export function rankChatSince(now: number, clock: Clock, chatHours: number): number {
+  const setting = now - chatHours * 3_600_000;
+  const floor = now - RANK_CHAT_MAX_DAYS * 86_400_000;
+  const today = zoned(now, clock.timeZone);
+  const todayStart = now - (today.hour * 60 + today.minute) * 60_000 - (now % 60_000);
+  for (let back = 1; back <= RANK_CHAT_MAX_DAYS; back++) {
+    // Noon of the day `back` days ago names that day whatever a clock change did; its local midnight is the start.
+    const noon = todayStart - back * 86_400_000 + 12 * 3_600_000;
+    const z = zoned(noon, clock.timeZone);
+    if (!clock.workdays.includes(z.weekday)) continue;
+    const start = noon - (z.hour * 60 + z.minute) * 60_000 - (noon % 60_000);
+    return Math.max(floor, Math.min(setting, start));
+  }
+  return Math.max(floor, setting);
+}
 const clip = (s: string | null | undefined, n: number) => { const t = (s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 /** The ranker's view of a workstream. Follow-up's own priority is left out, so a ranking never feeds itself. */
@@ -109,12 +135,30 @@ export function rankPrompt(inputs: RankInputs, today: string, maxChars: number, 
   return head + body;
 }
 
-const sourceOut = z.object({ kind: z.enum(PRIORITY_SOURCES), label: z.string().trim().min(1).max(60), url: z.string().url().max(2000).optional().catch(undefined) });
-export const rankReplySchema = z.object({
-  priorities: truncated(z.object({ workspace: z.string().trim().min(1).max(200), score: z.number().min(0).max(100), reason: z.string().trim().max(300).catch(""), sources: z.array(sourceOut).max(5).catch([]).default([]) }), SCALE.workspaces),
+const sourceOut = lazySchema(() => z.object({ kind: z.enum(PRIORITY_SOURCES), label: z.string().trim().min(1).max(60), url: z.string().url().max(2000).optional().catch(undefined) }));
+/**
+ * One ranked workspace. The required fields are the id and a score: a number, or a number written as text, held to
+ * 0-100. Everything else is lenient (a bad reason reads as empty and gets the reasons retry; bad sources are dropped).
+ */
+const rankItem = lazySchema(() => z.object({
+  workspace: z.string().trim().min(1).max(200),
+  score: z.union([z.number(), z.string().trim().regex(/^-?\d+(\.\d+)?$/).transform(Number)]).refine(Number.isFinite).transform(n => Math.min(100, Math.max(0, n))),
+  reason: z.string().trim().max(300).catch(""), sources: z.array(sourceOut).max(5).catch([]).default([]),
+}));
+/**
+ * The ranker's reply, kept item by item (ranker-reply-kept-item-by-item): an item without a usable id or score is
+ * dropped and counted in `invalid`, and the rest stand. Only a reply with no `priorities` list fails as a whole.
+ */
+export const rankReplySchema = lazySchema(() => z.object({
+  priorities: z.array(z.unknown()).transform(items => items.slice(0, SCALE.workspaces)),
   notStarted: z.array(z.object({ key: z.string().trim().min(1).max(30), title: z.string().trim().min(1).max(200), url: z.string().url().max(2000).optional().catch(undefined), reason: z.string().trim().max(300).catch("") })).max(20).catch([]).default([]),
-});
-export type RankReply = z.infer<typeof rankReplySchema>;
+}).transform(({ priorities, ...rest }) => {
+  const kept: z.infer<typeof rankItem>[] = []; let invalid = 0;
+  for (const item of priorities) { const p = rankItem.safeParse(item); if (p.success) kept.push(p.data); else invalid++; }
+  return { ...rest, priorities: kept, invalid };
+}));
+/** `invalid`: items the reply had that were dropped (set by the schema; replies built in code may leave it out). */
+export type RankReply = Omit<z.infer<typeof rankReplySchema>, "invalid"> & { invalid?: number };
 /** Ranked workspaces whose reason is missing or a placeholder: the ranker asks once more, naming them. */
 export function emptyReasons(reply: RankReply, inputs: RankInputs): string[] {
   const known = new Set(inputs.workstreams.map(w => w.id));
@@ -128,9 +172,11 @@ Rules:
 - The reason is the concrete fact, fact first: "ACME-1312 · Urgent · due today", "Dana asked twice, demo tomorrow", "Review requested by Avi". Never start it with the source's name.
 - When no outside input names it, use its strongest Paseo fact (its open ask, PR state or checks, "agent stopped") with sources [{"kind":"paseo","label":"Paseo"}].
 - Use only facts in the material. An empty reason is invalid.`;
-export const reasonReplySchema = z.object({
-  reasons: truncated(z.object({ workspace: z.string().trim().min(1).max(200), reason: z.string().trim().max(300).catch(""), sources: z.array(sourceOut).max(5).catch([]).default([]) }), SCALE.workspaces),
-});
+export const reasonReplySchema = lazySchema(() => z.object({
+  // Kept item by item too: an entry without a workspace id is dropped, the rest stand.
+  reasons: truncated(z.object({ workspace: z.string().trim().min(1).max(200), reason: z.string().trim().max(300).catch(""), sources: z.array(sourceOut).max(5).catch([]).default([]) }).nullable().catch(null), SCALE.workspaces)
+    .transform(items => items.filter((r): r is NonNullable<typeof r> => !!r)),
+}));
 export type ReasonReply = z.infer<typeof reasonReplySchema>;
 
 /**
@@ -151,7 +197,7 @@ export function reasonInputs(inputs: RankInputs, ids: readonly string[]): RankIn
   };
 }
 /** The first reply with the retry's reasons filled in where it had none; scores and order stay the model's first answer. */
-export function fillReasons(reply: RankReply, more: ReasonReply): RankReply {
+export function fillReasons<R extends RankReply>(reply: R, more: ReasonReply): R {
   const by = new Map(more.reasons.filter(r => meaningful(r.reason)).map(r => [r.workspace, r]));
   return { ...reply, priorities: reply.priorities.map(p => meaningful(p.reason) || !by.has(p.workspace) ? p : { ...p, reason: by.get(p.workspace)!.reason, sources: by.get(p.workspace)!.sources }) };
 }
@@ -165,7 +211,7 @@ export function paseoReason(w: RankWorkstream): string {
   return w.group === "running" ? "Agent working" : "Recent activity in Paseo";
 }
 
-/** "Slack: ", "Plan: "…: the source chip already says it. */
+/** "Slack: ", "Plan: "...: the source chip already says it. */
 const SOURCE_PREFIX = /^(slack|plan|planning|linear|github|paseo)\s*[:·-]\s*/i;
 export type NotStarted = { key: string; title: string; url: string | null; reason: string };
 
@@ -200,7 +246,7 @@ export function toPriorities(reply: RankReply, inputs: RankInputs, at: string): 
  */
 export function notStartedFrom(inputs: Pick<RankInputs, "workstreams" | "linear">): NotStarted[] {
   const covered = new Set(inputs.workstreams.flatMap(w => w.keys.map(k => k.toUpperCase())));
-  const raised = (i: RankIssue) => /(^|, )raised [^,]*→ (Urgent|High)(,|$)/.test(i.change ?? "");
+  const raised = (i: RankIssue) => /(^|, )raised [^,]*\u2192 (Urgent|High)(,|$)/.test(i.change ?? "");
   return inputs.linear.filter(i => !covered.has(i.key.toUpperCase()) && (i.priority === "Urgent" || raised(i))).slice(0, 10)
     .map(i => ({ key: i.key, title: i.title, url: i.url, reason: [i.priority, i.change, i.due ? `due ${i.due}` : null].filter(Boolean).join(" · ") }));
 }
@@ -208,7 +254,7 @@ export function notStartedFrom(inputs: Pick<RankInputs, "workstreams" | "linear"
 // ---------- when it runs ----------
 
 /**
- * The automatic runs: the developer's workdays, 08:00–20:00, in their zone (the brief's clock: its setting, else the
+ * The automatic runs: the developer's workdays, 08:00-20:00, in their zone (the brief's clock: its setting, else the
  * device's zone, else the host's; workdays from the zone's usual week). "Re-rank now" works any time.
  */
 export function inRankWindow(now: number, clock: Clock): boolean {
@@ -228,7 +274,7 @@ const FOOTER_MAX = 80;
  * The sort menu's footer (Home and the sidebar view): only when the ranking last ran, "Ranked 1h ago". It never says
  * what a run cost; agents read that from `rank_status`. Never ran: "Not ranked yet" (nothing when the ranker is off, the
  * Priority row's hint already says "By urgency"). A run in flight keeps the standing ranking's age (the menu item says
- * "Ranking…"), or "Ranking now" before the first one. A failed last run adds its short reason, which the developer can
+ * "Ranking..."), or "Ranking now" before the first one. A failed last run adds its short reason, which the developer can
  * act on. Null: no footer.
  */
 export function rankFooter(input: { rankedAt: string | null; now: number; rank: { enabled: boolean; running: boolean; error: string | null } | null }): string | null {

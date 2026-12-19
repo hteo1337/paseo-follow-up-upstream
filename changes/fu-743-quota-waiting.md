@@ -1,0 +1,1 @@
+- A turn stopped by a Claude or Codex usage limit now waits under Waiting on others with its reset time, instead of a Needs you and Catch up card. Without Smart Session's Pause at the limit, a single quiet line points to it.

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildHome, briefPane, homeCounts, prLabelText, followUpLog, lastWorkdayEnd, nextNeeds, paneButtons, quietFolds, tailSteps, type PaseoWorkspaceLite } from "../shared/home";
+import { buildHome, homeCounts, prLabelText, followUpLog, lastWorkdayEnd, nextNeeds, paneButtons, quietFolds, tailSteps, type PaseoWorkspaceLite } from "../shared/home";
 import type { InboxRow, Reason } from "../shared/inbox";
 import type { Batch, Workspace } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
@@ -157,17 +157,6 @@ test("news-is-not-an-ask (281): a workspace with a live Needs-you item is never 
   assert.deepEqual(paneButtons({ permissions: 0, decisions: false, items: ["alert"], flagged: true, news: false, hasAgent: true }).buttons.slice(0, 2), ["sign_off", "sign_off_next"], "an ask flag keeps its sign-off");
 });
 
-test("the brief pane names the first move and what Follow-up did since the last workday", () => {
-  const tracked = [ws("f", { batches: [batch({ state: "completed", sentAt: at(600), settledAt: at(500), result: "Lint fixed" })] })];
-  const rows = [flagged("perm", "permission", 3, { workspaceTitle: "Vendor risk export" }), row("s", { signedOffAt: at(30) })];
-  const model = buildHome({ now: NOW, rows, tracked, paseo: [] });
-  const pane = briefPane({ model, rows, tracked, now: NOW });
-  assert.match(pane.headline, /^Start with Vendor risk export\. It's waiting on a permission\./);
-  assert.equal(pane.first!.key, "agent:perm");
-  assert.equal(pane.away.count, 2); // sent, then finished
-  assert.match(pane.cleared ?? "", /1 marked read/);
-});
-
 test("the log lists only Follow-up's own actions, not merges or questions", () => {
   const w = ws("l", { batches: [batch({ sentAt: at(60) })], prs: [pr({ snapshot: snapshot({ state: "MERGED", mergedAt: at(30) }) })] });
   const lines = followUpLog([w], NOW - 86_400_000);
@@ -217,4 +206,29 @@ test("a PR summary reads \"#2143 +5\" wherever a row draws it", () => {
   const src = readFileSync(new URL("../client/home-list.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(src, /\{s\.pr\.label\}/, "every row draws the label through prLabelText");
   assert.doesNotMatch(src, /s\.pr\.label\.replace/, "one spacing rule, in shared/home.ts");
+});
+
+test("a-reason-never-predates-its-update: an update after the ranking drops the reason; one ranked after it keeps it", async () => {
+  const rankedAt = at(30);
+  const w = ws("m", { updatedAt: at(10), prs: [pr({ snapshot: snapshot({ state: "MERGED", mergedAt: at(5) }) })] });
+  const r = flagged("m1", "pr_merged", 5, { workspaceId: "m", brief: { kind: "done", source: "agent", state: "open", ask: "Nothing needed. Merged", at: at(5) }, needs: { reasons: [{ reason: "pr_merged", at: at(5), detail: "#1 merged", dedupeKey: "pr_merged" }], since: at(5) } });
+  const model = buildHome({
+    now: NOW,
+    rows: [r],
+    tracked: [w],
+    paseo: [paseo("m")],
+    priorities: [{ workspaceId: "m", score: 80, reason: "Needs your OK to run checks", sources: [{ kind: "paseo", label: "Paseo" }], at: rankedAt }],
+  });
+  const merged = model.groups.find(g => g.id === "updates")?.items.find(s => s.workspaceId === "m");
+  assert.ok(merged, "merged row is in Updates");
+  assert.equal(merged!.priority, null, "settled update row suppresses stale AI priority reason");
+  // Ranked after the merge: the reason was written about the update itself, so it stays.
+  const later = buildHome({ now: NOW, rows: [r], tracked: [w], paseo: [paseo("m")],
+    priorities: [{ workspaceId: "m", score: 80, reason: "Merged; tell the team", sources: [{ kind: "paseo", label: "Paseo" }], at: at(2) }] });
+  assert.equal(later.groups.find(g => g.id === "updates")?.items.find(s => s.workspaceId === "m")?.priority?.reason, "Merged; tell the team");
+});
+
+test("a turn that stated nothing keeps its fallback line (no blank reason)", async () => {
+  const { briefLine, NO_ASK_LINE } = await import("../shared/brief");
+  assert.equal(briefLine({ source: "none", ask: "", state: "open" }), NO_ASK_LINE);
 });

@@ -68,6 +68,17 @@ const COPY_ON_ACCESS: Record<string, Collected> = {
  * not listed here or above fails the walk.
  */
 const EXEMPT: Record<string, string> = {
+  "server/secret-requests.ts": "secret-requests.json (invariant 930): a few hundred small rows, no secret values, written whole on each ask, Write or Remove; no mutation copies a collection",
+  "server/secret-core/store.ts": "the vendored secret store (paseo-plugin-kit): one 0600 file per secret plus its small index, written atomically; no collection in memory to copy",
+  "server/secret-core/guard-service.ts": "the vendored secrets guard (paseo-plugin-kit): the hook script and the list of folders it went into, rewritten whole when the hook goes in or out",
+  "server/secret-core/claude-hooks.ts": "the vendored hook installer (paseo-plugin-kit): Claude Code's own settings.json, edited in place with a backup; not Follow-up's store",
+  "server/fleet.ts": "fleet.json (one-assistant-on-one-host, invariant 478): the app's choice (at most FLEET_HOSTS_MAX hosts), the retired note, at most OUTBOX_MAX queued sends and 20 expired ones, saved whole on the app's tell, a send or an ack; fleet-rows.json: other hosts' rows, rewritten only when they change or every 10 minutes; no mutation copies a large collection",
+  "server/github-usage.ts": "GitHub request counts (invariant 439): rows appended per minute, pruned to 24 h, saved whole at most once a minute by a debounced timer; no mutation copies a collection",
+  "server/job-runs.ts": "the job register (invariant 440): one small record per background job (about ten), saved whole at most once a minute by a debounced timer, like github-usage.json; no mutation copies a collection",
+  "server/tools-off-cards.ts": "the agents whose chat has the tools-off card (invariant 913): a list of ids capped at 500, replaced whole on each card (a new array, never mutated in place), one write at a time; at most one write per agent ever",
+  "server/session-capabilities.ts": "what the last session on each provider said it takes (invariant 484): one small record per provider (a handful), written only when a provider's answer changes (an unchanged answer writes nothing), one write at a time; no mutation copies a collection",
+  "server/report-local.ts": "a report delivered to a workspace (invariant 470): one Markdown file per task, written once and appended per occurrence; no collection in memory to copy",
+  "server/report-issue/session.ts": "the kit's default reports file store (vendored from paseo-plugin-kit), which Follow-up never builds: server/report-send.ts passes its own JsonFileStore for reports.json",
   "server/replied-open.ts": "the turn-end note (invariant 280): a few ids for one agent, written only when the developer's free text leaves a linked question open, deleted once none is",
   "server/client-drops.ts": "an append-only capped log of client drop reports (invariant 266); it holds no collection in memory to copy",
   "server/agent-hooks.ts": "the provider's settings.json/hooks.json, written on install and lease renewals only",
@@ -76,11 +87,14 @@ const EXEMPT: Record<string, string> = {
   "server/daemon.ts": "a recovery context file, written once per recovery batch",
   "server/cards.ts": "media a card shows, one content-addressed file written once (never mutated), not a JSON store; cards.json is a JsonFileStore (row above)",
   "server/image-store.ts": "pasted images, one file written once per image (write-once, never mutated), not a JSON store",
+  "server/gitlab-review.ts": "one temporary SVG per boxed image, written for glab's upload and removed right after; not a store",
   "server/history-cache.ts": "one write per discovery pass that found new history (tens of KB), not per mutation",
   "server/job-agent.ts": "an AI job's prompt file, once per job",
   "server/memory.ts": "heartbeat.json's memory field (under 1 KB), once a minute",
   "server/onboarding.ts": "onboarding flags (bytes), on the developer's click",
   "server/overseer.ts": "overseer.json (bytes) on lifecycle changes; the digest is derived output written on change",
+  "server/hosts-seen.ts": "hosts-seen.json (invariant 493): the Hosts card's small summary of at most HOSTS_CARD_MAX hosts, saved whole only when what it says changes; no mutation copies a collection",
+  "server/settings-sync.ts": "settings-sync.json (invariant 481): one small stamp per synced setting (a hash, a time, a host), saved whole when a stamp changes, which is when a setting changed; no mutation copies a collection",
   "server/plugin-move.ts": "the one-time 1.x move record",
   "server/pr-workflow.ts": "Settings → PR workflow (bytes), on the developer's change",
   "server/priorities.ts": "the ranker's output (≈12 KB), once per ranking run",
@@ -88,12 +102,14 @@ const EXEMPT: Record<string, string> = {
   "server/release-notes.ts": "What's new seen markers, on the developer's click",
   "server/reviewer-config.ts": "Settings → Reviewers (bytes), on the developer's change",
   "server/context-requests.ts": "Catch up's More context asks: at most 50 small records, replaced one at a time on the developer's ask or an agent's reply",
+  "server/session-tools.ts": "hook-state/swept-native.json: one number (how many native session records the sweep removed), rewritten only at worker start when the sweep removed some; no collection",
   "server/scopes.ts": "derived per-agent scopes for hooks (≈14 KB), rewritten only when they change",
   "server/trust-bypass.ts": "a JSONL audit line per decision",
   "server/updates.ts": "update records, on an install",
   "server/wait-jobs.ts": "one Wait job's record, per job",
   "server/write-behind.ts": "the write-behind writer agents.json, pr-workflow.json, reviewers.json and inbox.json save through (no JSON of its own)",
   "server/write-through.ts": "the user-config writer the files above call (no JSON of its own)",
+  "server/atomic-write.ts": "the atomic temp-file writer its callers use (no JSON or store of its own)",
 };
 
 async function writers(): Promise<string[]> {

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CHIP_CAP, chipSpoken, fitChips, labelPx, rowChips, visibleChips, type FitOpts, type RowChip } from "../shared/row-chips";
+import { chipSpoken, fitChips, labelPx, rowChips, type FitOpts, type RowChip } from "../shared/row-chips";
 import { PEEK_CLOSED, peekStep, questionOfPeek, questionPeekAllowed, questionPeekId } from "../shared/peek";
 
 // Invariant 200 (needs-you-chips-read-before-you-pick): a question row's chips always end with Read, which opens the
@@ -39,14 +39,6 @@ test("finished and review rows; other kinds draw no chip line", () => {
 
 test("answered or closed questions give no chips", () => {
   assert.equal(rowChips({ key: "question", agentId: "a1", workspaceId: "w1", questions: [q("Q1", "AB", "A", { answer: { choice: "A" } })] }), null);
-});
-
-test("before the line is measured: letter order up to the cap, the recommended one always shown, the rest counted on Read", () => {
-  const six = rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [q("Q1", "ABCDEF", "E")] })!.chips;
-  assert.deepEqual(label(visibleChips(six, CHIP_CAP.wide)), ["A", "B", "C", "E*", "read+2"]);
-  assert.deepEqual(label(visibleChips(six, CHIP_CAP.dense)), ["A", "E*", "read+4"]);
-  const two = rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [q("Q1", "AB")] })!.chips;
-  assert.deepEqual(label(visibleChips(two, CHIP_CAP.dense)), ["A*", "B", "read"]);
 });
 
 /** A line's drawn width under fitChips: every chip at its max (Read at its own width), with the gaps. */

@@ -1,10 +1,13 @@
 import { finishedTask } from "../shared/finished";
+import { foldedAsk } from "../shared/needs-block";
+import { askedPointLine } from "../shared/agent-text.mjs";
+import type { NeedsYouRecord } from "../shared/brief";
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
-import { DISMISS_REASON, OTHER, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
+import { DISMISS_REASON, OTHER, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
 const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].includes(choice.trim().toLowerCase()) ? OTHER : choice.trim();
@@ -83,7 +86,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const rule = QUESTION_MODE_RULES[mode].rule({ recommend, big: question.big });
   const instruction = [
     `Asked ${question.id}${replace ? ` (it replaces ${replace.id}, now closed as superseded)` : ""}. Question mode: ${QUESTION_MODE_RULES[mode].label}. ${rule}`,
-    `The developer answers in Follow-up and the answer arrives in this chat as "Follow-up answer ${question.id} …"; it is already recorded. When one card asks several decisions, they are answered together in one message: a summary line, then one line per decision ("Q<n> (<question>): <letter> — <label>"), and any decision the developer skipped says "skipped" and stays open. If they answer in chat instead, call record_answer. Call withdraw_question if it stops mattering.`,
+    `The developer answers in Follow-up and the answer arrives in this chat as "Follow-up answer ${question.id} …"; it is already recorded. When one card asks several decisions, they are answered together in one message: a summary line, then one line per decision ("Q<n> (<question>): <letter> — <label>"), and any decision the developer skipped says "skipped" and stays open. If they answer in chat instead, call record_answer. Call withdraw_question if it stops mattering. ${askedPointLine(question.id)}`,
   ].join("\n");
   return { question, instruction, outcome: replace ? "superseded" : "asked", of: replace?.id ?? null };
 }
@@ -206,6 +209,12 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
       if (need === "action") { open.options = [{ ...TASK_DONE }]; open.need = need; } else { open.options = []; delete open.need; }
       changed = true;
     }
+    // ask-to-run-shows-the-command: the card carries its task's command, kept in step in place (same card, same id).
+    const command = need === "action" ? o.command : undefined;
+    if (open && !cover && open.question === ask && open.command !== command) {
+      if (command) open.command = command; else delete open.command;
+      changed = true;
+    }
     if (open && (cover || open.question !== ask)) {
       open.closed = { at, by: null, reason: cover ? `Already ${cover.answer ? "answered" : "asked"} as ${cover.id}.`
         : finishedTask(o) ? `The task was ${o.status === "done" ? "completed" : "waived"}.`
@@ -215,7 +224,7 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
     if (ask && !cover && !open && !linked.some(q => q.taskRevision === o.revision && q.question === ask)) {
       w.questions.push({ id: nextQuestionId(w.questions), title: questionTitle(o.title.slice(0, 120)), question: ask, options: need === "action" ? [{ ...TASK_DONE }] : [], recommend: null, big: null,
         background: null, links: [], prKey: null, taskId: o.id, taskRevision: o.revision, askedBy: w.mainAgentId, askedAt: askedTime(o.blockedAt, now) ?? at, mode: "work-around", answer: null, closed: null, via: "task",
-        ...(need === "action" ? { need } : {}) });
+        ...(need === "action" ? { need } : {}), ...(command ? { command } : {}) });
       changed = true;
     }
   }
@@ -265,6 +274,21 @@ export function decisionOf(q: Question): NeedsYouDecision {
 }
 
 /**
+ * invariant 905 (a-turn-s-questions-are-its-ask): the brief a turn makes when it ended without needs_you but asked
+ * questions that are still open. Those questions are the turn's ask, recorded as needs_you questions=[...] would be:
+ * kind decision, one decision per question, named by the question (foldedAsk). Only this agent's questions asked at or
+ * after `since` (the turn's start) and at or before `until` (its end) count; an older open question already has its own
+ * brief, and a later turn's is that turn's ask. Null when there are none.
+ */
+export function turnQuestionsRecord(w: Workspace, agentId: string, since: number, until: number, now: number, turnId: string | null): NeedsYouRecord | null {
+  const asked = turnQuestions(w.questions, agentId, since, until);
+  if (!asked.length) return null;
+  const questionIds = asked.map(q => q.id);
+  const ask = foldedAsk(`Waiting on your answer to ${questionIds.join(", ")}`, questionIds, w.questions);
+  return { at: now, turnId, call: { kind: "decision", ask, decisions: asked.map(decisionOf) }, questionIds, createdIds: [] };
+}
+
+/**
  * The questions behind one needs_you call (1.4.0-beta.25). `questions` point at open questions; each decision goes
  * through askQuestion, so one already open (asked with ask_question, or restated from an earlier turn) is linked, not
  * asked again. `decisions` comes back aligned with `questionIds`, which is how the brief maps its decisions to
@@ -283,7 +307,9 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   }
   for (const d of call.decisions ?? []) {
     const options = (d.options ?? []).map((o, i) => ({ letter: String.fromCharCode(65 + i), label: o.label, ...(o.consequence ? { consequence: o.consequence } : {}) }));
-    const r = askQuestion(w, agentId, { title: d.question.slice(0, 120), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}) }, mode, now, { via: "needs_you" });
+    // The call's context is this decision's background, on its own card (one-needs-you-item-per-ask): a question card
+    // shows only its own fields, so what the developer needs to decide lives on the question itself.
+    const r = askQuestion(w, agentId, { title: d.question.slice(0, 120), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...(call.context?.trim() ? { background: call.context.trim() } : {}) }, mode, now, { via: "needs_you" });
     // A decision the developer dismissed doesn't come back on the card.
     if (r.outcome === "dismissed") { dismissed.push(r.question.id); continue; }
     if (questionIds.includes(r.question.id)) continue;

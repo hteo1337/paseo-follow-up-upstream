@@ -8,7 +8,8 @@ import { randomUUID } from "node:crypto";
 import { AUTO_BASELINE_MAX, AUTO_BASELINE_SETTLE_MS, completionBlockers, completionCheck, completionGate, DONE_CHECK_DECLARED, revokesDone, type CompletionGate, type Workspace, type State, type Batch, type Task } from "../shared/model";
 import { Store } from "./store";
 import { Github } from "./github";
-import { forgeOf } from "../shared/forge";
+import { forgeOf, sameRepo } from "../shared/forge";
+import { prRoutes } from "../shared/coordination";
 import { batchPrompt, messageText, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
 import { answerRecipients, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOpen as isOpenQuestion, type Question } from "../shared/questions";
@@ -16,7 +17,6 @@ import { reconcileSubmittedStacks } from "./submissions";
 import { applyDiscovery, interruptionHold, startsWithAutoSend, type DiscoveredWorkspace } from "./discovery";
 import { ACTIVE_SCOPE_MIGRATION, followsByDefault, migrateActiveScope, turnAutoSendOn } from "../shared/settings";
 import { replyRecorded } from "../shared/communication";
-import { DeliveryDeferred, ConversationGone } from "./delivery";
 import type { CheckWatches } from "./check-watches";
 import type { ScheduledTasks } from "./scheduled-tasks";
 import type { MessageQueue, Resolution, Target } from "./message-queue";
@@ -26,7 +26,7 @@ import { recordSnapshot } from "./deployment-anchor";
 import { askRefusal } from "../shared/reopen";
 import { pruneUnsent } from "./batch-archive";
 import { holdSuperseded, liftHold } from "../shared/status";
-import { agentAnswered, autoSentLastHour, changeRequestOnly, noProgressSends, autoTurnsPerHour, DEFAULT_MAX_AUTO_SENDS, runningAutoTurns, changedNotGone, conditionId, holdsQueue, inProgressHolds, IN_PROGRESS_MAX_MS, isCapped, MAIN_WAIT, movedOnReason, personHeld, personPart, QUIET_WAIT, readSince, repairWait, sendDecision, settleGoneParts, settleUnacknowledged, stillApplies, stuckRepair, UNACKNOWLEDGED_MS, type MainWait } from "../shared/send-decision";
+import { agentAnswered, autoSentLastHour, changeRequestOnly, noProgressSends, paceExempt, autoTurnsPerHour, DEFAULT_MAX_AUTO_SENDS, runningAutoTurns, changedNotGone, conditionId, holdsQueue, inProgressHolds, IN_PROGRESS_MAX_MS, isCapped, MAIN_WAIT, movedOnReason, personHeld, personPart, QUIET_WAIT, readSince, repairWait, sendDecision, settleGoneParts, settleUnacknowledged, stillApplies, stuckRepair, UNACKNOWLEDGED_MS, type MainWait } from "../shared/send-decision";
 import { isRepair } from "../shared/task-rows";
 import { outsideQuestions, parseOutsideId, type OutsideRun } from "../shared/outside-run";
 import { dismissItem, undoDismissItem } from "./dismiss";
@@ -96,7 +96,7 @@ export function inferBaseChains(w: Workspace): void {
   for (const pr of w.prs) {
     const s = pr.snapshot;
     if (pr.parent || s?.prWorkflow !== "github" || s.state !== "OPEN" || !s.base || s.base === s.trunk) continue;
-    const parent = w.prs.find(p => p !== pr && p.repo === pr.repo && p.snapshot?.headBranch === s.base);
+    const parent = w.prs.find(p => p !== pr && sameRepo(p.repo, pr.repo) && p.snapshot?.headBranch === s.base);
     if (!parent) continue;
     // No cycles: the parent must not already sit on this PR.
     let up: string | null = parent.key; const seen = new Set<string>();
@@ -169,7 +169,7 @@ export class Engine {
         // have since merged or changed, settles at start-up, dormant workspaces included (no tick observes those).
         if (w.enable_tracking && !w.archived) { settleMoot(w, eligible, this.now()); settleGoneParts(w); }
         const healed = healBatches(w);
-        if (healed.restored || healed.relabelled || healed.duplicates) console.warn(`[follow-up] healed batches in ${w.id}: ${healed.restored} answered restored, ${healed.relabelled} relabelled as updated, ${healed.duplicates} duplicates set aside`);
+        if (healed.restored || healed.relabelled || healed.duplicates || healed.answered) console.warn(`[follow-up] healed batches in ${w.id}: ${healed.restored} answered restored, ${healed.relabelled} relabelled as updated, ${healed.duplicates} duplicates set aside, ${healed.answered} Done checks answered`);
         for (const b of w.batches) if (isRecovery(b) && b.state === "pending" && !b.enable_manual_recovery) { b.state = "cancelled"; b.result = "Recovery is now optional. Run recovery when needed; registered work continues independently."; }
         if (["Recovery stopped or failed. Check the recovery agent before retrying.", "Recovery acknowledgment was refused. Check the identity error on this batch."].includes(w.hold ?? "")) w.hold = null;
       }
@@ -294,6 +294,8 @@ export class Engine {
     let current = await this.store.snapshot();
     if (this.gateway.reopenable && current.workspaces.some(w => w.enable_tracking && w.archived) && await this.reopenArchived(current)) current = await this.store.snapshot();
     const active = current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant);
+    // pr-events-go-to-the-pr-owner: which open PRs a coordinator owns, from this pass's starting state (no read).
+    const routes = prRoutes(current.workspaces);
     // The developer's Refresh of a dormant workspace still reads its PRs (only its PRs: no agent observation, repairs or
     // sends). Before 2.0.1-beta.2 it read nothing, so a stale PR error there outlived every Refresh.
     const asleep = o.workspaceId ? current.workspaces.find(w => w.id === o.workspaceId && w.enable_tracking && !w.archived && w.dormant) : undefined;
@@ -320,13 +322,17 @@ export class Engine {
       const githubOff = original.prs.some(p => forgeOf(p.repo) === "github") ? off : null;
       const last = this.observedPass.get(original.id);
       // A scheduled task due since the last pass makes it a full pass, so a trigger fires at its time, not up to a minute late.
-      const untouched = (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
+      const routed = routes.get(original.id);
+      // Nothing routed before or now (every workspace without a coordinator): no compare at all on the tick.
+      const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
+      const untouched = !rerouted && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
         original.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, !isHot(original) && !awaitsRead(original)); });
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents;
         w.backgroundBusy = runtime.backgroundBusy ?? false;
         w.mainBusy = repairWait(runtime);
+        if (rerouted) { if (routed) w.prRoutes = routed; else delete w.prRoutes; }
         if ((w.githubWait?.until ?? null) !== githubWait) w.githubWait = githubWait ? { until: githubWait } : null;
         if ((w.githubOff ?? null) !== githubOff) w.githubOff = githubOff;
         if (runtime.mainTitle !== undefined && (w.mainAgentTitle ?? null) !== runtime.mainTitle) w.mainAgentTitle = runtime.mainTitle;
@@ -401,9 +407,10 @@ export class Engine {
       let sendWait: Workspace["sendWait"] = this.autoSendsHeld() ? "setup" : runtime.mainRecent === false ? "stale" : null;
       const pending = current.batches.find(b => b.state === "pending" && !isRecovery(b));
       const sendable = !sendWait && pending && !pending.automatic && sendDecision({ ...current, sendWait: null }, this.now(), { settleMs: this.settleMs, batch: pending }).send;
-      // Invariant 203: Auto-send's hourly pace, then invariant 133's turns at once.
-      if (sendable && await this.pacedOut()) sendWait = "paced";
-      else if (sendable && !await this.turnFree(current.id, pending)) sendWait = "limit";
+      // Invariant 203: Auto-send's hourly pace, then invariant 133's turns at once. A restack counts toward both but
+      // neither holds it (invariant 463, paceExempt).
+      if (sendable && !paceExempt(pending) && await this.pacedOut()) sendWait = "paced";
+      else if (sendable && !paceExempt(pending) && !await this.turnFree(current.id, pending)) sendWait = "limit";
       if ((current.sendWait ?? null) !== sendWait) { await this.store.mutateWorkspace(original.id, w => { w.sendWait = sendWait; }); current = findWorkspace(await this.store.snapshot(), original.id); }
       // The refresh's runtime state is persisted above, so this reads the same inputs as every surface's line
       // (shared/send-decision.ts). It never sends past the active window or the limit, or sends the Done check.
@@ -1037,8 +1044,11 @@ export class Engine {
       if (restated) { b.result = result; if (waitingOn!.trim()) b.waitingOn = waitingOn!.trim(); else delete b.waitingOn; return w; }
       // in_progress: the agent (or its own subagent) is already on it. Not a failure and not finished: the batch settles
       // completed and its unchanged conditions wait for that work (inProgressHolds), never sent again meanwhile.
-      b.state = humanOnly || outcome === "in_progress" ? "completed" : outcome; b.result = result; b.acknowledgmentError = null; b.settledAt = new Date(this.now()).toISOString();
-      if (completionCheck(b) && outcome === "completed") b.doneCheckOutcome = "acknowledged";
+      // Invariant 367 (an-answered-done-check-is-never-a-failed-delivery): any answer to the Done check, blocked included,
+      // is "checked, Done not declared" with its reason, never a stuck batch with Retry (#659).
+      const answeredCheck = completionCheck(b);
+      b.state = humanOnly || outcome === "in_progress" || answeredCheck ? "completed" : outcome; b.result = result; b.acknowledgmentError = null; b.settledAt = new Date(this.now()).toISOString();
+      if (answeredCheck) b.doneCheckOutcome = "acknowledged";
       if (humanOnly) b.humanOnly = true; else delete b.humanOnly;
       // The person part is this answer's: a later answer without one says nothing waits on a person any more.
       // An in_progress answer that leaves waitingOn out carries the last one over: "already on it" isn't "nothing waits on
@@ -1102,7 +1112,7 @@ function settleMoot(w: Workspace, open: readonly Task[], now: number): void {
 }
 
 /** What healBatches changed in one workspace, in counts only (logged, never titles or results). */
-export type HealCounts = { restored: number; relabelled: number; duplicates: number };
+export type HealCounts = { restored: number; relabelled: number; duplicates: number; answered: number };
 /**
  * Heals records an earlier release left (invariant a-changed-review-updates-never-cancels), idempotently:
  * - a sent batch cancelled "No longer needed" although a later batch carried the same task (it changed, it wasn't
@@ -1112,11 +1122,13 @@ export type HealCounts = { restored: number; relabelled: number; duplicates: num
  *   newest answer stands in Needs you and holds the queue.
  */
 export function healBatches(w: Workspace): HealCounts {
-  const counts: HealCounts = { restored: 0, relabelled: 0, duplicates: 0 };
+  const counts: HealCounts = { restored: 0, relabelled: 0, duplicates: 0, answered: 0 };
   const conditions = (b: Batch) => b.tasks.map(conditionId).sort().join("|");
   const engineWords = (r: string) => !r || r.startsWith("Delivery wasn't confirmed") || r.startsWith("Follow-up couldn't confirm") || r.startsWith("No longer needed") || r === "Conditions resolved before delivery";
   w.batches.forEach((b, i) => {
     if (b.movedOn || isRecovery(b) || !b.sentAt) return;
+    // Invariant 367: a Done check the agent answered blocked (before 2.8.0) is an answered check, not a stuck one.
+    if (completionCheck(b) && agentAnswered(b)) { b.state = "completed"; b.doneCheckOutcome = "acknowledged"; counts.answered++; return; }
     const later = w.batches.slice(i + 1);
     if (b.state === "cancelled" && b.result === "No longer needed: GitHub no longer shows what it asked for." && later.some(x => x.tasks.some(t => b.tasks.some(y => y.key === t.key)))) {
       b.result = movedOnReason(w, b, "changed"); b.movedOn = { at: b.settledAt ?? b.sentAt, why: "changed", reason: b.result }; counts.relabelled++;

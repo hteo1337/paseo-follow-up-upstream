@@ -1,0 +1,113 @@
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { useRoutedRpc } from "./fleet";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
+import { prKey } from "../shared/pr-inbox";
+import type { PrInboxView } from "../shared/pr-inbox";
+
+/**
+ * one-pull-requests-page-over-every-host. With Follow-up on two hosts or more the Pull requests page reads every host's
+ * copy and draws one merged view (shared/prs-fleet.ts); each action and each of the pane's reads goes to the PR's owner
+ * (the host whose workspace tracks it, else the Assistant's host). One host: `createPrsFleet` returns null and the page
+ * calls its own copy exactly as before.
+ */
+export type PrsCopy = { hostId: string; rpc: PluginClientContext["rpc"] };
+type Call = <I, O>(contract: unknown, input: I) => Promise<O>;
+const call = (c: PrsCopy) => c.rpc as unknown as Call;
+
+type BatchInput = { action: string; keys: string[]; reviewers?: string[]; ack?: boolean };
+type BatchReply = { results: { key: string; state: string; result: string; reviewers?: string[] }[]; refused: { key: string; why: string }[]; batch: string; boot: string };
+
+export type PrsFleet = {
+  /** The hosts it merges (sorted ids): part of the page's query key, so a merged read never shares a cache entry with one host's. */
+  hosts: string;
+  read(input: { fresh?: boolean; wait?: boolean }): Promise<PrInboxView>;
+  batch(input: BatchInput): Promise<BatchReply>;
+  seen(input: { key: string; updatedAt: number }): Promise<{ ok: boolean }>;
+  saveSections(input: unknown): Promise<unknown>;
+  /** The client of the host a PR's actions and pane reads go to. */
+  rpcForKey(key: string): PluginClientContext["rpc"];
+  /** The host whose workspace tracks a PR, by that workspace's id (Open workspace opens it there); null when unknown. */
+  hostOfWorkspace(workspaceId: string): string | null;
+};
+
+/** Page batch ids start past any worker's own sequence, so a page batch reads as newer than what a worker ran before. */
+let pageSeq = 1_000_000;
+
+export function createPrsFleet(copies: readonly PrsCopy[], lead: () => string | null): PrsFleet | null {
+  if (copies.length < 2) return null;
+  let owners: Readonly<Record<string, string>> = {};
+  let workspaceHosts = new Map<string, string>();
+  const boots = new Map<string, string | undefined>();
+  /** A host's batch id → the page's batch it was part of. */
+  const aliases = new Map<string, string>();
+  const leadId = () => { const l = lead(); return copies.some(c => c.hostId === l) ? l! : copies[0]!.hostId; };
+  const copyOf = (hostId: string) => copies.find(c => c.hostId === hostId) ?? copies.find(c => c.hostId === leadId())!;
+  return {
+    hosts: copies.map(c => c.hostId).sort().join("|"),
+    async read(input) {
+      const replies = await Promise.allSettled(copies.map(c => call(c)<typeof input, PrInboxView>(prInboxRpc, input)));
+      const views = copies.flatMap((c, i) => { const r = replies[i]!; return r.status === "fulfilled" ? [{ hostId: c.hostId, view: r.value }] : []; });
+      if (!views.length) throw (replies[0] as PromiseRejectedResult).reason;
+      for (const v of views) boots.set(v.hostId, v.view.boot);
+      const merged = mergeInboxViews(views, leadId(), (h, b) => aliases.get(`${h}:${b}`) ?? b);
+      owners = merged.owners;
+      workspaceHosts = new Map(merged.view.prs.flatMap(p => p.workspace ? [[p.workspace, merged.owners[prKey(p)]!] as const] : []));
+      return merged.view;
+    },
+    async batch(input) {
+      const groups = [...splitByOwner(input.keys, owners, leadId())];
+      const replies = await Promise.all(groups.map(([hostId, keys]) => call(copyOf(hostId))<BatchInput, BatchReply>(prBatchRpc, { ...input, keys }).then(r => ({ hostId, r }))));
+      const id = `b${++pageSeq}-${Date.now()}`;
+      for (const { hostId, r } of replies) { if (r.batch) aliases.set(`${hostId}:${r.batch}`, id); boots.set(hostId, r.boot); }
+      return {
+        results: replies.flatMap(x => x.r.results), refused: replies.flatMap(x => x.r.refused), batch: id,
+        boot: mergedBoot([...boots].map(([hostId, boot]) => ({ hostId, boot }))),
+      };
+    },
+    // Read marks go to every host, so whichever host's row is drawn next reads the same.
+    async seen(input) {
+      const r = await Promise.allSettled(copies.map(c => call(c)<typeof input, { ok: boolean }>(prSeenRpc, input)));
+      return { ok: r.some(x => x.status === "fulfilled" && x.value.ok) };
+    },
+    // The page's sections are the Assistant's host's (one-host since invariant 481's table).
+    saveSections: input => call(copyOf(leadId()))(setPrSectionsRpc, input),
+    rpcForKey: key => copyOf(owners[key] ?? leadId()).rpc,
+    hostOfWorkspace: id => workspaceHosts.get(id) ?? null,
+  };
+}
+
+export function usePrsFleet(copies: readonly PrsCopy[], lead: string | null): PrsFleet | null {
+  const sig = copies.map(c => c.hostId).join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => createPrsFleet(copies, () => lead), [sig, lead]);
+}
+
+/**
+ * The page's query key: PRS_KEY with one host, its own key while merged. The first read can run before another host's
+ * copy has registered (one host's view); under one key that read stayed cached as fresh when the merge began, and the
+ * Assistant's PR cards (one host's read) wrote the same key, so the page lost the other host's workspaces.
+ */
+export const prsPageKey = (base: readonly unknown[], fleet: PrsFleet | null): readonly unknown[] => fleet ? [...base, "fleet", fleet.hosts] : base;
+
+const RouterContext = createContext<PrsFleet | null>(null);
+export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; children: ReactNode }) {
+  return <RouterContext.Provider value={fleet}>{children}</RouterContext.Provider>;
+}
+
+/**
+ * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
+ * over several hosts (inputs that name a PR `key`).
+ */
+export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
+  const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
+  const fleet = useContext(RouterContext);
+  return useCallback((input: unknown) => {
+    const key = (input as { key?: unknown } | null)?.key;
+    if (!fleet || typeof key !== "string") return plain(input);
+    return (fleet.rpcForKey(key) as unknown as Call)(contract, input);
+  }, [fleet, plain, contract]) as never;
+}
+type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
+type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;

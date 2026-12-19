@@ -1,15 +1,16 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The reply box's `/` list (docs/client.md#slash-commands): the agent's own slash commands and skills, as its provider
  * reports them through Paseo (`list_commands`). Pure logic shared by the worker's cache and the client's list.
  */
-export const agentCommandSchema = z.object({
+export const agentCommandSchema = lazySchema(() => z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(2000).catch(""),
   argumentHint: z.string().max(400).catch(""),
   kind: z.enum(["command", "skill"]).optional().catch(undefined),
-});
+}));
 export type AgentCommand = z.infer<typeof agentCommandSchema>;
 
 /**

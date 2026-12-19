@@ -1,12 +1,13 @@
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
-import { prTone, type PrTone } from "./attention";
+import { prTone, type PrTone } from "./pr-tone";
 import { checksState, compactPrStatus } from "./pr-status";
 import { whoMerges } from "./pr-workflow";
 import { taskSchedule } from "./task-trigger";
 import { finishedPr, finishedTask } from "./finished";
 import { lowerLead } from "./now";
-import { HELD_REASON, sendingOf } from "./sending";
+import { HELD_REASON, sendingOf, sinceWords } from "./sending";
 import { reviewAsks } from "./send-decision";
+import { someoneElses, waitingOnWords, waitsOnReviewer } from "./pr-ownership";
 import { refIn } from "./forge";
 
 /**
@@ -20,14 +21,16 @@ import { refIn } from "./forge";
  */
 export const GROUP_MIN = 3;
 
-type Why = { code: "agent" | "queued" | "task" | "maintainers-checks" | "maintainers" | "running" | "fix" | "threads" | "draft" | "reviewers" | "not-started"; words: string };
+type Why = { code: "agent" | "queued" | "task" | "maintainers-checks" | "maintainers" | "running" | "fix" | "threads" | "draft" | "reviewers" | "not-started" | "author"; words: string };
 export type PrWait = { key: string; number: number; repo: string; title: string; state: string; why: Why; words: string; tone: PrTone };
 export type WaitRow = ({ kind: "pr" } & PrWait) | { kind: "group"; key: string; repo: string; words: string; tone: PrTone; prs: PrWait[] };
 
 const LIVE = new Set(["pending", "sending", "sent", "uncertain"]);
 
 /** What a workspace's queued fix waits on: the hold (or not) and Send now, from what Home's Sending group reads. */
-export type QueuedFix = { batchId: string; line: string; why: string; what: string; hold: string | null; canSendNow: boolean };
+export type QueuedFix = { batchId: string; line: string; why: string; what: string; hold: string | null; canSendNow: boolean;
+  /** Invariant 463: queued past its settle minute and still waiting: since when (ISO), else null. */
+  since: string | null };
 
 /**
  * The workspace's queued repairs, said as Home's Sending row says them (sendingOf): "1 repair queued · next when
@@ -38,7 +41,7 @@ export type QueuedFix = { batchId: string; line: string; why: string; what: stri
 export function queuedFix(w: Workspace, now: number, hold: string | null): QueuedFix | null {
   const s = sendingOf(w, now, { held: !!hold });
   if (!s || s.state !== "queued") return null;
-  return { batchId: s.batchId, line: s.line, why: s.why, what: s.what, hold: hold && s.why === HELD_REASON ? hold : null, canSendNow: s.canSendNow };
+  return { batchId: s.batchId, line: s.line, why: s.why, what: s.what, hold: hold && s.why === HELD_REASON ? hold : null, canSendNow: s.canSendNow, since: s.since ?? null };
 }
 
 function why(p: Pr, w: Workspace, now: number, hold: string | null): Why {
@@ -47,7 +50,7 @@ function why(p: Pr, w: Workspace, now: number, hold: string | null): Why {
   if (batch?.state === "sent") return { code: "agent", words: "the agent is fixing it" };
   if (batch) {
     const fix = queuedFix(w, now, hold);
-    return { code: "queued", words: fix?.batchId === batch.id ? `repair queued, ${fix.why}` : "queued, goes with your Send" };
+    return { code: "queued", words: fix?.batchId === batch.id ? `repair ${fix.since ? sinceWords(fix.since, now) : "queued"}, ${fix.why}` : "queued, goes with your Send" };
   }
   const task = (w.obligations ?? []).find(o => !finishedTask(o) && refIn(o.title, p.repo, p.number));
   if (task) return { code: "task", words: `held by a task: ${lowerLead(taskSchedule(task, w, now).label)}` };
@@ -56,9 +59,16 @@ function why(p: Pr, w: Workspace, now: number, hold: string | null): Why {
     ? { code: "maintainers-checks", words: `waiting for ${p.repo}'s maintainers to start its checks` }
     : { code: "maintainers", words: `waiting for ${p.repo}'s maintainers to merge it` };
   if (checks === "running") return { code: "running", words: "checks running" };
+  // Someone else's PR (invariant 381): its fixes are its author's, never "needs a fix" from this workspace's agent.
+  if (someoneElses(s)) return { code: "author", words: "waiting for its author" };
   if (s.conflict || s.failedChecks?.length) return { code: "fix", words: "needs a fix" };
+  // A required check cancelled with nothing newer (invariant 855): not a failure, it needs a rerun.
+  if (checks === "cancelled") return { code: "fix", words: "a required check was cancelled" };
   if (reviewAsks(s) || s.otherFailedChecks?.length) return { code: "threads", words: "waits on the agent's reply" };
   if (s.draft) return { code: "draft", words: "its agent marks it ready" };
+  // Answered review waits on its reviewer (invariant 383).
+  const reviewer = waitsOnReviewer(s);
+  if (reviewer !== null) return { code: "reviewers", words: lowerLead(waitingOnWords(reviewer)) };
   if (checks === "not-started") return { code: "not-started", words: "checks not started" };
   return { code: "reviewers", words: "waiting for reviewers" };
 }
@@ -96,7 +106,7 @@ const GROUP_WORDS: Partial<Record<Why["code"], string>> = {
   "maintainers-checks": "waiting for its maintainers to start their checks",
   maintainers: "waiting for its maintainers to merge them",
 };
-const RANK: Record<Why["code"], number> = { fix: 0, threads: 1, queued: 2, agent: 3, running: 4, draft: 5, task: 6, reviewers: 7, "not-started": 8, maintainers: 9, "maintainers-checks": 10 };
+const RANK: Record<Why["code"], number> = { fix: 0, threads: 1, queued: 2, agent: 3, running: 4, draft: 5, task: 6, reviewers: 7, "not-started": 8, maintainers: 9, "maintainers-checks": 10, author: 11 };
 
 /**
  * The Overview's PR tile (invariant 343, a count lists what it counts): every open PR (prTally's open, finishedPr) as a

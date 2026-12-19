@@ -26,25 +26,74 @@ if (process.env.NODE_TEST_CONTEXT?.startsWith("child")) {
 // every remaining file. In a normal run every launcher above (npm, sh, tsx, the runner for a file) outlives what it
 // started, so an ancestor that is gone means this run was killed: the runner stops through its own SIGTERM path, which
 // ends its files, and a file exits. The walk stops below the session leader (an agent's shell, a terminal) and pid 1,
-// and a pid is matched with its start time, so a reused pid is still gone. Linux /proc only; elsewhere nothing runs.
+// and a pid is matched with its start time, so a reused pid is still gone. Linux reads /proc; without it (macOS) `ps`
+// says the same (the session leader is the process whose state has "s"), one call a second for every ancestor.
 {
   const { readFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  // HERMETIC_PROBE=ps takes the macOS path on Linux too (tests/test-run-ends.test.ts runs it there).
+  const proc = process.env.HERMETIC_PROBE !== "ps" && (() => { try { readFileSync("/proc/self/stat"); return true; } catch { return false; } })();
+  const ps = (fields, pids) => {
+    const r = spawnSync("ps", ["-o", fields, "-p", pids.join(",")], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 5_000 });
+    if (r.error || r.signal || (r.status !== 0 && r.status !== 1)) return null;
+    if (r.status === 1 && (r.stderr ?? "").trim() !== "") return null;
+    return (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean);
+  };
+  /** { ppid, leader, start } for a live pid; null if it's gone or can't be read. */
   const stat = pid => {
-    try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); const f = s.slice(s.lastIndexOf(")") + 2).split(" "); return { ppid: Number(f[1]), session: Number(f[3]), start: f[19] }; }
-    catch { return null; }
+    if (proc) {
+      try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); const f = s.slice(s.lastIndexOf(")") + 2).split(" "); return { ppid: Number(f[1]), leader: Number(f[3]) === pid, start: f[19] }; }
+      catch { return null; }
+    }
+    const lines = ps("ppid=,state=,lstart=", [pid]);
+    const m = lines ? /^(\d+)\s+(\S+)\s+(.+)$/.exec(lines[0] ?? "") : null;
+    return m ? { ppid: Number(m[1]), leader: m[2].includes("s"), start: m[3] } : null;
+  };
+  /** Each listed pid's start, by pid; a gone one is missing. Returns null if the probe itself failed. */
+  const starts = pids => {
+    if (proc) return new Map(pids.flatMap(pid => { const s = stat(pid); return s ? [[pid, s.start]] : []; }));
+    const lines = ps("pid=,lstart=", pids);
+    if (!lines) return null;
+    return new Map(lines.flatMap(l => { const m = /^(\d+)\s+(.+)$/.exec(l); return m ? [[Number(m[1]), m[2]]] : []; }));
   };
   const ancestors = [];
-  const self = stat(process.pid);
-  for (let pid = process.ppid; self && pid > 1 && pid !== self.session && ancestors.length < 16;) {
-    const s = stat(pid); if (!s) break;
+  for (let pid = process.ppid; pid > 1 && ancestors.length < 16;) {
+    const s = stat(pid); if (!s || s.leader) break;
     ancestors.push({ pid, start: s.start }); pid = s.ppid;
   }
   if (ancestors.length) setInterval(() => {
-    const gone = ancestors.find(a => stat(a.pid)?.start !== a.start);
+    const now = starts(ancestors.map(a => a.pid));
+    if (!now) return;
+    const gone = ancestors.find(a => now.get(a.pid) !== a.start);
     if (!gone) return;
     process.stderr.write(`[tests] the process that started this run (pid ${gone.pid}) is gone, so this run was killed: stopping instead of running on as an orphan.\n`);
     if (process.env.NODE_TEST_CONTEXT?.startsWith("child")) process.exit(1);
     process.kill(process.pid, "SIGTERM");
     setTimeout(() => process.exit(1), 5_000).unref();
   }, 1_000).unref();
+}
+// server/*-source.ts are built, not committed (AGENTS.md, Hard rules): build them when one is missing or older than a
+// source. Test files start in parallel, so the first takes a lock (a directory) and builds; the rest wait for it. A
+// worktree that links another checkout's node_modules never ran npm install's prepare, so this is where it gets them.
+{
+  const { existsSync, mkdirSync, readdirSync, rmSync, statSync } = await import("node:fs");
+  const root = new URL("../", import.meta.url);
+  const mtime = path => statSync(new URL(path, root)).mtimeMs;
+  const outputs = ["server/mcp-source.ts", "server/hook-source.ts", "server/overseer-prompt-source.ts", "server/wait-runner-source.ts", "server/update-watchdog-source.ts"];
+  const inputs = ["server/mcp.mjs", "server/agent-hook.mjs", "server/overseer-prompt.md", "server/wait-runner.sh", "server/update-watchdog.mjs", "scripts/build.mjs", "scripts/inline.mjs",
+    ...readdirSync(new URL("shared/", root)).filter(f => f.endsWith(".mjs")).map(f => `shared/${f}`)];
+  const stale = () => { const newest = Math.max(...inputs.filter(p => existsSync(new URL(p, root))).map(mtime)); return outputs.some(p => !existsSync(new URL(p, root)) || mtime(p) < newest); };
+  const lock = new URL("server/.generated-build.lock", root);
+  const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  for (let tries = 0; stale() && tries < 600; tries++) {
+    let mine = false;
+    try { mkdirSync(lock); mine = true; } catch { if (Date.now() - statSync(lock, { throwIfNoEntry: false })?.mtimeMs > 60_000) rmSync(lock, { recursive: true, force: true }); }
+    if (!mine) { sleep(100); continue; }
+    try {
+      if (stale()) {
+        const { execFileSync } = await import("node:child_process");
+        execFileSync(process.execPath, ["scripts/build.mjs"], { cwd: new URL(".", root), stdio: "inherit" });
+      }
+    } finally { rmSync(lock, { recursive: true, force: true }); }
+  }
 }

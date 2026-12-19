@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Github } from "../server/github";
 import { httpApi, type GithubApi } from "../server/github-api";
 import { clock, pr, snapshot } from "./fixtures";
+import { checkedApi } from "./support/checked-graphql";
 
 /**
  * 2026-11-12 08:48-09:02, live 2.0.1-beta.0: tomgrin10's GraphQL budget (5000/h per user, shared with gh, Graphite and
@@ -22,14 +23,16 @@ test("a-github-limit-never-blanks-a-known-pr: GitHub's RATE_LIMIT answer is a ra
   assert.match(logs.join("\n"), /example\/app.*HTTP 200.*rate limit/i, "the failure is logged with the repo and status");
   // Same token (another owner on the same account): no request until the reset.
   await assert.rejects(api.graphql("example/other", "{x}", {}), (e: { rateLimited?: boolean }) => !!e.rateLimited);
-  await assert.rejects(api.rest("example/app", "repos/example/app"), (e: { rateLimited?: boolean }) => !!e.rateLimited);
-  assert.equal(calls, 1, "a resting token isn't used");
+  assert.equal(calls, 1, "a resting token isn't used for GraphQL");
+  // REST core is its own bucket (invariant 438): a spent GraphQL budget doesn't stop it.
+  await assert.rejects(api.rest("example/app", "repos/example/app"));
+  assert.equal(calls, 2, "REST still reads on the same token");
   // Another account's token is unaffected; after the reset the first one is used again.
   await assert.rejects(api.graphql("acme/site", "{x}", {}));
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   now = RESET * 1000 + 1;
   await assert.rejects(api.graphql("example/app", "{x}", {}));
-  assert.equal(calls, 3, "after the reset it asks again");
+  assert.equal(calls, 4, "after the reset it asks again");
 });
 
 test("GitHub reads keep at most 4 requests in flight per token", async () => {
@@ -45,10 +48,10 @@ test("GitHub reads keep at most 4 requests in flight per token", async () => {
 test("a-github-limit-never-blanks-a-known-pr: a limited or failed read keeps every PR's last known status", async () => {
   for (const failure of ["limit", "error"] as const) {
     let graphql = 0;
-    const api: GithubApi = {
+    const api: GithubApi = checkedApi({
       graphql: async () => { graphql++; if (failure === "limit") return { errors: [{ type: "RATE_LIMIT", message: "API rate limit already exceeded" }] }; throw Object.assign(new Error("GitHub HTTP 502"), { status: 502 }); },
       rest: async () => [],
-    };
+    });
     const github = new Github(undefined, undefined, undefined, api, () => clock);
     // After a worker restart nothing is in memory: the last status is the stored snapshot.
     const open = pr({ key: "example/app#1", number: 1, snapshot: snapshot({ state: "OPEN", reviewDecision: "APPROVED" }) });
@@ -64,7 +67,7 @@ test("a-github-limit-never-blanks-a-known-pr: a limited or failed read keeps eve
 
 test("a merged PR whose status is known is never read again", async () => {
   let graphql = 0;
-  const api: GithubApi = { graphql: async () => { graphql++; return { data: { repository: null } }; }, rest: async () => [] };
+  const api: GithubApi = checkedApi({ graphql: async () => { graphql++; return { data: { repository: null } }; }, rest: async () => [] });
   const github = new Github(undefined, undefined, undefined, api, () => clock);
   const merged = pr({ key: "example/app#2", number: 2, snapshot: snapshot({ state: "MERGED" }) });
   const result = await github.observe([merged]);
@@ -72,5 +75,5 @@ test("a merged PR whose status is known is never read again", async () => {
   assert.equal(result.get(merged.key)!.snapshot?.state, "MERGED");
   assert.equal(result.get(merged.key)!.error, null);
   await github.observe([merged], { background: true, fresh: new Set([merged.key]) });
-  assert.equal(graphql, 1, "the developer's Refresh of its workspace still reads it");
+  assert.equal(graphql, 0, "a Refresh doesn't read it either (a-full-read-never-bursts)");
 });

@@ -3,6 +3,8 @@ import { type Clock, BRIEF_SETTINGS_DEFAULT, QUEUE_STATE_TYPES, SINCE_MODES, WEE
 import { ASK, askCallSchema, askItemSchema } from "./ask";
 import { COMPASS, compassChangeSchema, compassSettingsSchema, emptyCompass, type CompassSettings, type CompassSource, type Place } from "./compass";
 import { sourcesChangeSchema } from "./brief-sources";
+import { mcpEndpointSchema } from "./http-mcp";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Settings → Compass (docs/morning-brief.md#settings, docs/compass.md): the brief's own settings (sweep time, since,
@@ -21,13 +23,13 @@ export type PlanMode = typeof PLAN_MODES[number];
 export const PLAN_CHANNELS_MAX = 5;
 
 /** A chat person or channel: its id when known (from a picker or the import), else its name (searched by name). */
-export const chatRefSchema = z.object({
+export const chatRefSchema = lazySchema(() => z.object({
   id: z.string().trim().regex(/^[A-Z0-9]{6,20}$/).nullable().default(null),
   name: z.string().trim().min(1).max(100),
-});
+}));
 export type ChatRef = z.infer<typeof chatRefSchema>;
 
-export const planSettingsSchema = z.object({
+export const planSettingsSchema = lazySchema(() => z.object({
   /** "auto" (Find it for me, before Compass) reads as "compass". */
   mode: z.preprocess(v => v === "auto" ? "compass" : v, z.enum(PLAN_MODES)).default("compass"),
   /** The pasted link (canonical: no share key), and when it was pasted. */
@@ -44,28 +46,28 @@ export const planSettingsSchema = z.object({
   unmoved: z.array(z.string().max(100)).max(PLAN_CHANNELS_MAX + 1).default([]),
   /** With a pasted link: a plan Compass finds after the paste replaces it. */
   replaceWhenNewer: z.boolean().default(false),
-});
+}));
 export type PlanSettings = z.infer<typeof planSettingsSchema>;
 
 /** A plan link Compass found: which source shared it, where and when, and when Follow-up found it. */
-export const foundPlanSchema = z.object({
+export const foundPlanSchema = lazySchema(() => z.object({
   url: z.string().max(300),
   postedAt: z.string().max(40).nullable(),
   where: z.string().max(100).nullable(),
   foundAt: z.string(),
   /** The Compass source whose message linked it (null: found by Find it for me, before Compass). */
   source: z.string().max(40).nullable().default(null),
-});
+}));
 export type FoundPlan = z.infer<typeof foundPlanSchema>;
 
-export const morningBriefFileSchema = z.object({
+export const morningBriefFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   queue: briefSettingsSchema,
   plan: planSettingsSchema,
   /** The newest plan Compass found, and the one before it (last week's, kept while this week's isn't found). */
   found: foundPlanSchema.nullable(),
   previous: foundPlanSchema.nullable(),
-  /** When the one-time import from the morning-brief skill's registry ran (it runs once, found or not). */
+  /** When an older install ran its one-time import of another tool's plan settings (kept as read; nothing sets it now). */
   importedAt: z.string().nullable(),
   /**
    * Sources (shared/brief-sources.ts): the developer's switches by source id (a recipe's default otherwise), when
@@ -79,13 +81,15 @@ export const morningBriefFileSchema = z.object({
     plans: z.record(z.string(), z.object({ at: z.string(), hash: z.string(), calls: z.array(askCallSchema).max(ASK.calls) })).default({}),
     /** Ask: each source's last ask, a preview or a morning's: its items, the reads it ran, or why it failed. */
     asked: z.record(z.string(), z.object({ at: z.string(), preview: z.boolean(), items: z.array(askItemSchema).max(ASK.items), calls: z.array(askCallSchema).max(ASK.calls), error: z.string().max(300).nullable() })).default({}),
-  }).default({ on: {}, checkedAt: null, reads: {}, plans: {}, asked: {} }),
+    /** The MCP endpoint sources are read from first (shared/http-mcp.ts): a URL, a key file path (never the key) and the key's header. */
+    endpoint: mcpEndpointSchema.nullable().default(null),
+  }).default({ on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }),
   /** Compass (shared/compass.ts): the sources that set the developer's priorities, their reading notes, the glossary. */
   compass: compassSettingsSchema.default(emptyCompass),
-});
+}));
 export type MorningBriefFile = z.infer<typeof morningBriefFileSchema>;
 export const emptyMorningBrief = (): MorningBriefFile => ({
-  version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, plans: {}, asked: {} }, compass: emptyCompass(),
+  version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }, compass: emptyCompass(),
 });
 
 /** A claude.ai artifact link without a query string or fragment, so no share key travels. */
@@ -126,7 +130,7 @@ export function recordFound(file: Pick<MorningBriefFile, "found" | "previous">, 
 
 // ---------- changes (the Settings screen and the agent tools send the same shapes) ----------
 
-export const queueChangeSchema = z.strictObject({
+export const queueChangeSchema = lazySchema(() => z.strictObject({
   states: z.array(z.enum(QUEUE_STATE_TYPES)).min(1).max(4).optional(),
   sweepAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour.").optional(),
   timeZone: z.string().min(1).max(64).refine(isZone, "Use an IANA time zone, like Europe/Paris.").nullable().optional(),
@@ -134,7 +138,7 @@ export const queueChangeSchema = z.strictObject({
   since: z.enum(SINCE_MODES).optional(),
   chatHours: briefSettingsSchema.shape.chatHours.removeDefault().optional(),
   calendarDays: briefSettingsSchema.shape.calendarDays.removeDefault().optional(),
-});
+}));
 export type QueueChange = z.infer<typeof queueChangeSchema>;
 export function applyQueueChange(s: BriefSettings, c: QueueChange): BriefSettings {
   const next = { ...s };
@@ -148,8 +152,8 @@ export function applyQueueChange(s: BriefSettings, c: QueueChange): BriefSetting
   return next;
 }
 
-const refInput = z.strictObject({ id: z.string().trim().regex(/^[A-Z0-9]{6,20}$/).nullable().optional(), name: z.string().trim().min(1).max(100) });
-export const planChangeSchema = z.strictObject({
+const refInput = lazySchema(() => z.strictObject({ id: z.string().trim().regex(/^[A-Z0-9]{6,20}$/).nullable().optional(), name: z.string().trim().min(1).max(100) }));
+export const planChangeSchema = lazySchema(() => z.strictObject({
   mode: z.enum(PLAN_MODES).optional(),
   link: z.string().trim().max(2000).nullable().optional(),
   person: refInput.nullable().optional(),
@@ -157,7 +161,7 @@ export const planChangeSchema = z.strictObject({
   replaceWhenNewer: z.boolean().optional(),
   /** Read the plan's sources now (Compass's Read now, for the sources that post the plan). */
   find: z.boolean().optional(),
-});
+}));
 /** Who posts the plan is a Compass source now; a change naming a person or channels is refused with this line. */
 export const PLAN_WHO_MOVED = "Who posts the plan is a Compass source now: give a source the role \"Posts the plan\" (set_compass, or Settings → Compass).";
 export type PlanChange = z.infer<typeof planChangeSchema>;
@@ -168,12 +172,11 @@ export type PlanChange = z.infer<typeof planChangeSchema>;
  * mcpproxy inputs: on/off, Retry, check, an Ask preview) and `queue` (the Linear queue's states and the chat and
  * calendar windows). The brief's own fields (sweep time, since, zone, workdays) stay with `set_brief_settings`.
  */
-export const compassSetSchema = compassChangeSchema.extend({
+export const compassSetSchema = lazySchema(() => compassChangeSchema.extend({
   plan: planChangeSchema.optional(),
   inputs: sourcesChangeSchema.optional(),
   queue: queueChangeSchema.pick({ states: true, chatHours: true, calendarDays: true }).optional(),
-});
-export type CompassSet = z.infer<typeof compassSetSchema>;
+}));
 
 /** The plan settings after a change, or why the change is refused. A pasted link must be a claude.ai artifact. */
 export function applyPlanChange(p: PlanSettings, c: PlanChange, now: number): { ok: true; plan: PlanSettings } | { ok: false; error: string } {
@@ -195,41 +198,6 @@ export function applyPlanChange(p: PlanSettings, c: PlanChange, now: number): { 
   return { ok: true, plan: next };
 }
 
-// ---------- the one-time import from the morning-brief skill's registry ----------
-
-/**
- * The plan settings the morning-brief skill's registry implies (its `sources[]` entry read by `claude_artifact`): its
- * discovery block (the author and channels it searches) becomes Find it for me, and its verified link the first find.
- * Values are read, never logged; the file is never copied or edited. Null: nothing usable in it.
- */
-export function importFromRegistry(json: string, now: number): { plan: PlanSettings; found: FoundPlan | null } | null {
-  let j: unknown;
-  try { j = JSON.parse(json); } catch { return null; }
-  const sources = (j as { sources?: unknown })?.sources;
-  if (!Array.isArray(sources)) return null;
-  const src = sources.find(s => s && typeof s === "object" && (s as { reader?: unknown }).reader === "claude_artifact") as Record<string, unknown> | undefined;
-  if (!src) return null;
-  const d = (src.discovery && typeof src.discovery === "object" ? src.discovery : {}) as Record<string, unknown>;
-  const str = (v: unknown, n = 100) => typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null;
-  const id = (v: unknown) => { const s = str(v, 20); return s && /^[A-Z0-9]{6,20}$/.test(s) ? s : null; };
-  const personName = str(d.author_name);
-  const person = personName ? { id: id(d.author_id), name: personName.replace(/^@/, "") } : null;
-  const channels = (Array.isArray(d.channels) ? d.channels : []).flatMap(c => {
-    const name = str((c as { label?: unknown; name?: unknown })?.label ?? (c as { name?: unknown })?.name);
-    return name ? [{ id: id((c as { id?: unknown }).id), name: name.replace(/^#/, "") }] : [];
-  }).slice(0, PLAN_CHANNELS_MAX);
-  const url = canonicalArtifactUrl(str(src.url, 2000));
-  const at = new Date(now).toISOString();
-  const plan = planSettingsSchema.parse({});
-  // Its person and channels move into a Compass source on the next read (moveToCompass).
-  if (person && channels.length) { plan.mode = "compass"; plan.person = person; plan.channels = channels; }
-  else if (url) { plan.mode = "link"; plan.link = url; plan.linkAt = at; }
-  else return null;
-  const posted = str(d.selected_shared_at, 40);
-  const found = url && plan.mode === "compass" ? { url, postedAt: posted && !Number.isNaN(Date.parse(posted)) ? new Date(posted).toISOString() : null, where: str(d.selected_shared_in), foundAt: at, source: null } : null;
-  return { plan, found };
-}
-
 // ---------- chat replies (search results come back as text, sometimes inside {"results": "..."}) ----------
 
 function replyText(text: string): string {
@@ -237,26 +205,7 @@ function replyText(text: string): string {
   return text;
 }
 const ARTIFACT = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[\w-]+(?:[?#][^\s)>\]|]*)?/;
-const WHEN = /(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?/;
 
-/**
- * The newest message in a search reply (sorted newest first) that links a claude.ai artifact: the link (canonical),
- * when it was posted and in which channel, when the reply says. Null: none links one.
- */
-export function findArtifactLink(text: string): { url: string; postedAt: string | null; where: string | null } | null {
-  const body = replyText(text);
-  const entries = body.split(/\n(?=\s*(?:\d+\.|#{1,4}\s|[-*]\s))/);
-  for (const e of entries) {
-    const m = ARTIFACT.exec(e);
-    const url = m && canonicalArtifactUrl(m[0]);
-    if (!url) continue;
-    const w = WHEN.exec(e);
-    const at = w ? Date.parse(`${w[1]}T${w[2]}:00Z`) : NaN;
-    const where = /(?:^|\s)#([\w][\w.-]{0,79})/.exec(e)?.[1] ?? null;
-    return { url, postedAt: Number.isNaN(at) ? null : new Date(at).toISOString(), where };
-  }
-  return null;
-}
 
 /** People or channels from a chat search reply: id and name, at most 10. Ids look like U…/W… (people) and C…/G… (channels). */
 export function parseChatRefs(text: string, kind: "people" | "channels"): ChatRef[] {
@@ -373,7 +322,7 @@ export type BriefSettingsView = {
   plan: PlanView;
 };
 
-export const briefPlanInputSchema = z.strictObject({ link: z.string().trim().min(1).max(2000).optional() });
+export const briefPlanInputSchema = lazySchema(() => z.strictObject({ link: z.string().trim().min(1).max(2000).optional() }));
 /** `brief_plan` with a link: that link's title, read first (the dry run of `set_brief_plan`). */
 export type PlanPreview = { url: string; title: string | null; items: number } | { url: string | null; error: string };
 
@@ -414,7 +363,7 @@ export function planCard(v: Pick<PlanView, "mode" | "url" | "source" | "found" |
   if (v.mode === "off") return { tone: "quiet", title: "No plan", line: "The brief and AI priority read no weekly plan." };
   if (v.mode === "link") {
     if (!v.url) return null;
-    if (v.source === "found") return { tone: "ok", title, line: `A newer one from ${from(v.found) || "Compass"}${when(v.found?.postedAt ?? null) ? `, ${when(v.found!.postedAt)}` : ""} · ${readLine}`, url: v.url, actions: ["open", "another"] };
+    if (v.source === "found") return { tone: "ok", title, line: `A newer one from ${from(v.found) || "your sources"}${when(v.found?.postedAt ?? null) ? `, ${when(v.found!.postedAt)}` : ""} · ${readLine}`, url: v.url, actions: ["open", "another"] };
     const rest = v.replaceWhenNewer && v.sources.length ? ` · replaced by a newer one from ${names(v)}` : "";
     return { tone: "ok", title, line: `Pasted ${when(v.linkAt) ?? ""} · ${readLine}${rest}`.replace("Pasted  ·", "Pasted ·"), url: v.url, actions: ["open"] };
   }
@@ -422,9 +371,9 @@ export function planCard(v: Pick<PlanView, "mode" | "url" | "source" | "found" |
   if (!v.sources.length) return { tone: "quiet", title: "No source posts the plan", line: "Give a source the role Posts the plan, like your product lead's DM. The newest claude.ai artifact they share becomes this week's plan." };
   const kept = v.found ?? v.previous;
   if (!v.found && v.previous) return { tone: "warn", title: "No plan this week yet", line: `Nothing new from ${names(v)} links an artifact. The brief uses last week's until one shows up.`, paste: true, inUse: { line: `In use: last week's, posted ${when(v.previous.postedAt) ?? "earlier"}`, url: v.previous.url } };
-  if (!kept || !v.url) return { tone: "quiet", title: "Waiting for a plan", line: `The newest claude.ai artifact ${names(v)} shares becomes this week's plan, as Compass reads it.` };
+  if (!kept || !v.url) return { tone: "quiet", title: "Waiting for a plan", line: `The newest claude.ai artifact ${names(v)} shares becomes this week's plan.` };
   const where = from(v.found);
-  return { tone: "ok", title, line: `${where ? `From ${where}` : "From Compass"}${when(v.found!.postedAt) ? `, ${when(v.found!.postedAt)}` : ""} · ${readLine}`, url: v.url, actions: ["open", "another"] };
+  return { tone: "ok", title, line: `${where ? `From ${where}` : "From your sources"}${when(v.found!.postedAt) ? `, ${when(v.found!.postedAt)}` : ""} · ${readLine}`, url: v.url, actions: ["open", "another"] };
 }
 
 /**
@@ -434,7 +383,7 @@ export function planCard(v: Pick<PlanView, "mode" | "url" | "source" | "found" |
 export function briefSummary(v: BriefSettingsView, now = Date.now(), sources?: { tone: "muted" | "warn"; text: string }): string {
   const card = planCard(v.plan, now, v.clock.timeZone);
   const plan = v.plan.source === "env" ? "plan set by the environment" : v.plan.mode === "off" ? "no plan"
-    : v.plan.mode === "link" ? (v.plan.source === "found" ? "a newer plan from Compass" : "plan from a link")
+    : v.plan.mode === "link" ? (v.plan.source === "found" ? "a newer plan from your sources" : "plan from a link")
     : !card || card.tone === "quiet" ? (card?.title.startsWith("No source") ? "no source posts the plan" : "waiting for the plan")
     : card.tone === "ok" ? "this week's plan is in" : "using last week's plan";
   // A source that failed or needs a sign-in leads the line (the source list says which).

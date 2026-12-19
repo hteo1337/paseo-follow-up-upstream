@@ -3,15 +3,28 @@ import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { OnboardingStore, ReadinessChecks, nativeAgentCount, type CheckDeps } from "../server/onboarding";
-import { CHOICE_WRITES, autoSendWrites, checksSummary, classifyInstall, followWrites, offerVisible, providerChecks, initialOnboarding, LEGACY_STEPS, onboardingFileSchema, stepSchema, OFFER_MS, sentenceStart, type Check, type GhResult } from "../shared/onboarding";
+import { CHOICE_WRITES, GLAB_CLI_URL, GLAB_LOGIN_COMMAND, finishSavesUpdates, autoSendWrites, checksSummary, classifyInstall, offerVisible, providerChecks, initialOnboarding, LEGACY_STEPS, onboardingFileSchema, stepSchema, OFFER_MS, sentenceStart, type Check, type GhResult } from "../shared/onboarding";
 import { setFollowSettingsRpc, followSettingsRpc, setUpdatesRpc } from "../shared/contracts";
 import { displayPreferences } from "../shared/display";
-import { rm, tempDir } from "./support/store-temp-dir";
+import { questionPreferences } from "../shared/questions";
+import { updatesViewSchema } from "../shared/updates";
+import { tempDir } from "./support/store-temp-dir";
 
 const tmp = async (t: TestContext) => { const d = await tempDir(t, "follow-onboarding-"); return d; };
 const at = (iso: string) => () => new Date(iso);
 
 // ---------- first-run detection ----------
+
+test("first run: callers that ask at once share one decision (one-init-for-concurrent-callers)", async t => {
+  // 2026-12-09 (the overseer-panel render): the worker's start asks for the install kind from several places at once
+  // (ready, the Sources default, updates, the ranker). Each init wrote the same temp file and renamed it, so all but
+  // one rejected, and a fresh install's Sources default read the kind as unknown and never ran.
+  const dir = await tmp(t);
+  const store = new OnboardingStore(dir, at("2026-11-09T10:00:00Z"));
+  const all = await Promise.all(Array.from({ length: 6 }, () => store.init()));
+  assert.deepEqual(all.map(f => f.install), Array(6).fill("fresh"));
+  assert.equal(onboardingFileSchema.parse(JSON.parse(await readFile(join(dir, "onboarding.json"), "utf8"))).install, "fresh");
+});
 
 test("first run: an empty data folder is a fresh install and Home shows the flow", async t => {
   const dir = await tmp(t);
@@ -95,7 +108,7 @@ test("Set up Follow-up again starts from the beginning on any install, and finis
   await store.init();
   let view = await store.act("restart");
   assert.deepEqual([view.show, view.step, view.offer], [true, "intro", false]);
-  view = await store.act("step", "setup");
+  view = await store.act("step", "connect");
   view = await store.act("finish");
   assert.deepEqual([view.show, view.status], [false, "done"]);
   view = await store.act("restart");
@@ -111,22 +124,22 @@ test("resume: the step survives a reload (a new store over the same folder) and 
   const first = new OnboardingStore(dir);
   await first.init();
   await first.act("start");
-  await first.act("step", "setup");
+  await first.act("step", "choose");
   const saved = JSON.parse(await readFile(join(dir, "onboarding.json"), "utf8"));
-  assert.equal(saved.step, "setup");
+  assert.equal(saved.step, "choose");
   const reloaded = new OnboardingStore(dir);
   const view = await reloaded.view();
-  assert.deepEqual([view.show, view.status, view.step], [true, "active", "setup"]);
+  assert.deepEqual([view.show, view.status, view.step], [true, "active", "choose"]);
   // Start again on an active flow keeps the place (e.g. Home and the setup screen both open it).
-  assert.equal((await reloaded.act("start")).step, "setup");
+  assert.equal((await reloaded.act("start")).step, "choose");
 });
 
 test("resume: going to a step on a fresh install marks it in progress", async t => {
   const dir = await tmp(t);
   const store = new OnboardingStore(dir);
   await store.init();
-  const view = await store.act("step", "setup");
-  assert.deepEqual([view.status, view.step, view.show], ["active", "setup", true]);
+  const view = await store.act("step", "connect");
+  assert.deepEqual([view.status, view.step, view.show], ["active", "connect", true]);
 });
 
 // ---------- readiness checks ----------
@@ -138,7 +151,7 @@ const catalog = (claude: boolean | string, codex: boolean | string) => ({ error:
 const deps = (patch: Partial<CheckDeps> = {}): CheckDeps => ({
   gh: async () => ({ login: "demo-dev" }),
   catalog: async () => catalog(true, true),
-  use: async () => ({ claude: ["the Overseer", "Summaries", "AI priority"] }),
+  use: async () => ({ claude: ["the Assistant", "Summaries", "AI priority"] }),
   tools: async () => ({ config: { daemon: { mcp: { enabled: true } } }, nativeAgents: 3, hookError: null }),
   ...patch,
 });
@@ -147,15 +160,15 @@ const byId = (checks: Check[], id: string) => { const c = checks.find(x => x.id 
 test("checks: everything ready", async () => {
   const { checks } = await new ReadinessChecks(deps()).run();
   assert.equal(byId(checks, "gh").state, "ok"); assert.match(byId(checks, "gh").detail, /Signed in as demo-dev/);
-  assert.equal(byId(checks, "provider-claude").state, "ok"); assert.match(byId(checks, "provider-claude").detail, /Overseer/);
-  assert.equal(byId(checks, "provider-codex").state, "ok"); assert.match(byId(checks, "provider-codex").detail, /Not used by any helper/);
+  assert.equal(byId(checks, "provider-claude").state, "ok"); assert.match(byId(checks, "provider-claude").detail, /Assistant/);
+  assert.equal(byId(checks, "provider-codex").state, "ok"); assert.match(byId(checks, "provider-codex").detail, /Follow-up's own jobs don't use it right now/);
   assert.equal(byId(checks, "tools").state, "ok"); assert.match(byId(checks, "tools").detail, /3 agents/);
   assert.equal(checksSummary(checks).line, "All set");
 });
 
 test("checks: GitHub is optional (works-without-github): missing or signed out is off, never a failure, and says how to turn it on", async () => {
   let gh = byId((await new ReadinessChecks(deps({ gh: async () => ({ error: "missing", message: "" }) })).run()).checks, "gh");
-  assert.equal(gh.state, "off"); assert.match(gh.detail, /isn't installed/); assert.match(gh.detail, /Optional/); assert.match(gh.detail, /everything else works without it/); assert.match(gh.detail, /PR status/);
+  assert.equal(gh.state, "off"); assert.match(gh.detail, /isn't installed/); assert.match(gh.detail, /Needed for pull requests on GitHub/); assert.match(gh.detail, /Everything else works without it/); assert.match(gh.detail, /PR status/);
   assert.equal(gh.fix?.command, "gh auth login"); assert.equal(gh.fix?.url, "https://cli.github.com"); assert.match(gh.fix!.text, /picks it up on its own/);
 
   gh = byId((await new ReadinessChecks(deps({ gh: async () => ({ error: "signed-out", message: "" }) })).run()).checks, "gh");
@@ -173,17 +186,33 @@ test("checks: GitHub is optional (works-without-github): missing or signed out i
   assert.equal(checksSummary(off).state, "ok", "no GitHub alone leaves setup all set");
 });
 
+test("checks: GitLab only says what glab adds; missing or signed out is a quiet off row, never a failure (invariant 435)", async () => {
+  const run = async (glab?: CheckDeps["glab"]) => (await new ReadinessChecks(deps(glab ? { glab } : {})).run()).checks;
+  assert.equal((await run()).find(c => c.id === "glab"), undefined, "no glab probe, no row");
+  const ok = byId(await run(async () => ({ signedIn: true })), "glab");
+  assert.equal(ok.state, "ok"); assert.match(ok.detail, /merge requests on GitLab/);
+  const missing = byId(await run(async () => ({ error: "missing" })), "glab");
+  assert.equal(missing.state, "off"); assert.match(missing.detail, /isn't installed\. Only for merge requests on GitLab/); assert.equal(missing.fix?.url, GLAB_CLI_URL);
+  const out = byId(await run(async () => ({ error: "signed-out" })), "glab");
+  assert.equal(out.state, "off"); assert.equal(out.fix?.command, GLAB_LOGIN_COMMAND);
+  const broken = byId(await run(async () => { throw new Error("spawn failed"); }), "glab");
+  assert.equal(broken.state, "off", "a probe that throws reads as not installed");
+  const checks = await run(async () => ({ error: "missing" }));
+  assert.deepEqual(checks.slice(0, 2).map(c => c.id), ["gh", "glab"], "GitHub, then GitLab, then the providers");
+  assert.equal(checksSummary(checks).state, "ok", "no GitLab leaves setup all set");
+});
+
 test("checks: a provider a helper uses is a failure; an unused one is optional; none at all says what to set up", async () => {
   let checks = (await new ReadinessChecks(deps({ catalog: async () => catalog(false, true) })).run()).checks;
   const claude = byId(checks, "provider-claude");
-  assert.equal(claude.state, "fail"); assert.match(claude.detail, /\. The Overseer, Summaries and AI priority won't run/);
+  assert.equal(claude.state, "fail"); assert.match(claude.detail, /\. The Assistant, Summaries and AI priority won't run/);
   assert.equal(claude.fix?.settings, "agents", "Codex works, so offer to switch the helpers"); assert.equal(claude.fix?.command, "claude");
 
   checks = (await new ReadinessChecks(deps({ catalog: async () => catalog(true, false) })).run()).checks;
   // A provider no helper uses and that isn't there gets no row (an-agent-on-any-provider-gets-follow-up).
   assert.equal(checks.find(c => c.id === "provider-codex"), undefined, "an unused missing provider is not listed");
 
-  checks = (await new ReadinessChecks(deps({ catalog: async () => catalog(false, false), use: async () => ({ claude: ["the Overseer"], codex: ["AI priority"] }) })).run()).checks;
+  checks = (await new ReadinessChecks(deps({ catalog: async () => catalog(false, false), use: async () => ({ claude: ["the Assistant"], codex: ["AI priority"] }) })).run()).checks;
   // No provider at all is Paseo's next step, not Follow-up failing: a note that says what to set up.
   assert.equal(byId(checks, "providers").state, "warn"); assert.match(byId(checks, "providers").fix?.text ?? "", /Set one up in Paseo's settings/);
   // The one Agents row says what to set up; each provider row only says what it is, never a second alarm.
@@ -201,10 +230,10 @@ test("checks: a provider a helper uses is a failure; an unused one is optional; 
 test("checks: every sentence a check writes starts capitalised, a joined list of helpers included", async () => {
   // 2026-11-25 (the gh-optional renders): "Not available (Turned off in Paseo). the Overseer, Summaries and AI priority
   // won't run until it is." A list that starts a sentence goes through sentenceStart.
-  assert.equal(sentenceStart("the Overseer and Summaries"), "The Overseer and Summaries");
+  assert.equal(sentenceStart("the Assistant and Summaries"), "The Assistant and Summaries");
   const ghs: Array<() => Promise<GhResult>> = [async () => ({ login: "demo-dev" }), async () => ({ error: "missing", message: "" }), async () => ({ error: "signed-out", message: "" }), async () => ({ error: "network", message: "" })];
   const catalogs = [catalog(true, true), catalog(false, true), catalog("Turned off in Paseo", true), catalog(false, false), catalog("Still loading", "Turned off in Paseo")];
-  const uses: Array<Record<string, string[]>> = [{ claude: ["the Overseer", "Summaries", "AI priority"] }, { claude: ["the Overseer"], codex: ["AI priority"] }, { codex: ["the Overseer", "Summaries"] }, {}];
+  const uses: Array<Record<string, string[]>> = [{ claude: ["the Assistant", "Summaries", "AI priority"] }, { claude: ["the Assistant"], codex: ["AI priority"] }, { codex: ["the Assistant", "Summaries"] }, {}];
   const tools = [{ config: { daemon: { mcp: { enabled: true } } }, nativeAgents: 3, hookError: null }, { config: { daemon: { mcp: { enabled: false } } }, nativeAgents: 0, hookError: "x" }];
   let seen = 0;
   for (const gh of ghs) for (const c of catalogs) for (const use of uses) for (const t of tools) {
@@ -254,11 +283,11 @@ test("nativeAgentCount counts native-<agent>.json only", async t => {
 // ---------- choices write what Settings writes ----------
 
 test("choices: every write is a Settings RPC or display-settings field, never a parallel config", () => {
-  const settingsRpcs = new Set([setFollowSettingsRpc.name]);
-  const displayFields = new Set(Object.keys(displayPreferences.schema.shape));
+  const settingsRpcs = new Set([setFollowSettingsRpc.name, setUpdatesRpc.name]);
+  const docs = new Map([[displayPreferences.id, new Set(Object.keys(displayPreferences.schema.shape))], [questionPreferences.id, new Set(Object.keys(questionPreferences.schema.shape))]]);
   for (const [choice, target] of Object.entries(CHOICE_WRITES)) {
     if ("rpc" in target) assert.ok(settingsRpcs.has(target.rpc), `${choice} → ${target.rpc}`);
-    else { assert.equal(target.settings, displayPreferences.id, choice); assert.ok(displayFields.has(target.field), `${choice} → display.${target.field}`); }
+    else assert.ok(docs.get(target.settings)?.has(target.field), `${choice} → ${target.settings}.${target.field}`);
   }
   // The RPC inputs accept exactly what the flow sends.
   assert.ok(setFollowSettingsRpc.input.safeParse({ enable_follow_every: true }).success);
@@ -267,36 +296,40 @@ test("choices: every write is a Settings RPC or display-settings field, never a 
   assert.ok(setFollowSettingsRpc.input.safeParse({ workspace: { workspaceId: "w1", enable_auto_sends: false } }).success);
   assert.ok(followSettingsRpc);
   // What changes chats or spends model usage is asked; nothing else is (setup-asks-only-what-must-be-chosen).
-  assert.deepEqual(Object.keys(CHOICE_WRITES).sort(), ["autoSendDefault", "autoSendWorkspace", "briefNudge", "chatCards", "composerPill", "followEvery", "ranker", "summaries", "trustBypass"]);
+  assert.deepEqual(Object.keys(CHOICE_WRITES).sort(), ["autoSendDefault", "autoSendWorkspace", "briefNudge", "followEvery", "questionMode", "summaries", "trustBypass", "updates"]);
 });
 
-test("setup is the welcome page and one step; a step saved by an older version resumes on it", async t => {
+test("setup is the welcome page, Connect, Choose, In your sidebar and Send to Paseo; a step saved by an older version resumes on Connect (invariants 435, 451)", async t => {
   const { ONBOARDING_STEPS } = await import("../shared/onboarding");
-  assert.deepEqual([...ONBOARDING_STEPS], ["intro", "setup"]);
-  for (const old of LEGACY_STEPS) assert.equal(stepSchema.parse(old), "setup", old);
+  assert.deepEqual([...ONBOARDING_STEPS], ["intro", "connect", "choose", "sidebar", "send", "works"]);
+  assert.ok(LEGACY_STEPS.includes("setup"), "2.7-2.8's one step");
+  for (const old of LEGACY_STEPS) assert.equal(stepSchema.parse(old), "connect", old);
+  for (const now of ONBOARDING_STEPS) assert.equal(stepSchema.parse(now), now);
   assert.equal(stepSchema.safeParse("nowhere").success, false);
   // An agent's set_onboarding with an old step name, and a file 2.6 saved mid-way, both land on the one step.
   const { setOnboardingRpc } = await import("../shared/contracts");
-  assert.equal(setOnboardingRpc.input.parse({ action: "step", step: "reviewers" }).step, "setup");
+  assert.equal(setOnboardingRpc.input.parse({ action: "step", step: "reviewers" }).step, "connect");
+  assert.equal(setOnboardingRpc.input.parse({ action: "step", step: "setup" }).step, "connect");
   const dir = await tmp(t);
   await writeFile(join(dir, "onboarding.json"), JSON.stringify({ ...initialOnboarding("fresh", new Date("2026-11-09T10:00:00Z")), status: "active", step: "helpers" }));
   const view = await new OnboardingStore(dir).view();
-  assert.deepEqual([view.show, view.step], [true, "setup"]);
-  assert.equal(onboardingFileSchema.parse({ ...initialOnboarding("fresh", new Date()), step: "tour" }).step, "setup");
+  assert.deepEqual([view.show, view.step], [true, "connect"]);
+  assert.equal(onboardingFileSchema.parse({ ...initialOnboarding("fresh", new Date()), step: "tour" }).step, "connect");
+  assert.equal(onboardingFileSchema.parse({ ...initialOnboarding("fresh", new Date()), step: "setup" }).step, "connect");
 });
 
-test("a fresh install's setup consents to automatic updates when it finishes or is skipped", async () => {
-  const { updatesConsent } = await import("../shared/onboarding");
+test("the Updates choice is explicit (invariant 436): Finish saves the mode shown only when none is saved; Skip, Close and moving pages save nothing", async () => {
   assert.ok(setUpdatesRpc.input.safeParse({ mode: "auto" }).success);
-  const fresh = { install: "fresh" as const, settled: false };
-  assert.equal(updatesConsent({ ...fresh, action: "step" }), false, "moving between pages");
-  assert.equal(updatesConsent({ ...fresh, action: "skip" }), true, "Skip setup");
-  assert.equal(updatesConsent({ ...fresh, action: "finish" }), true);
-  assert.equal(updatesConsent({ install: "existing", settled: false, action: "skip" }), false, "existing installs never");
-  assert.equal(updatesConsent({ install: "fresh", settled: true, action: "skip" }), false, "a restarted setup never");
-  // The step says so, with the way to change it.
+  assert.equal(finishSavesUpdates({ modeChosen: false }), true, "nothing saved yet: Finish puts the shown choice on record");
+  assert.equal(finishSavesUpdates({ modeChosen: true }), false, "a saved choice is never rewritten");
+  assert.equal(finishSavesUpdates(null), false, "unknown: write nothing");
+  assert.equal(updatesViewSchema.shape.modeChosen.parse(undefined), false, "an older host reads as not chosen");
   const flow = await readFile(new URL("../client/onboarding.tsx", import.meta.url), "utf8");
-  assert.match(flow, /Updates install on their own when no agent is busy: " label="Settings → General"/);
+  // Only Finish writes the mode, through set-updates' RPC; the host's onboarding action writes no other setting.
+  assert.match(flow, /finishSavesUpdates\(/);
+  assert.match(flow, /label: "Install automatically"[\s\S]{0,200}label: "Tell me first"/);
+  const server = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(server, /updatesConsent/, "skip and finish no longer write the update mode");
 });
 
 test("choices: the setup client calls the same contracts and settings document as the Settings screen", async () => {
@@ -304,7 +337,9 @@ test("choices: the setup client calls the same contracts and settings document a
   const settings = await readFile(new URL("../client/settings.tsx", import.meta.url), "utf8");
   const display = await readFile(new URL("../client/display.tsx", import.meta.url), "utf8");
   for (const name of ["followSettingsRpc", "setFollowSettingsRpc"]) { assert.match(settings, new RegExp(`\\b${name}\\b`)); assert.match(flow, new RegExp(`\\b${name}\\b`), name); }
-  assert.match(flow, /\bJobRows\b/, "the jobs reuse Settings → Agents' own rows");
+  assert.match(flow, /useFeature\("summaries"\)/, "Summaries writes through the feature switch Settings uses");
+  assert.match(flow, /useSettings\(questionPreferences\)/, "the question mode is the questions document Settings writes");
+  assert.match(flow, /useRpc\(setUpdatesRpc\)/, "updates through set-updates, as Settings → General");
   assert.match(display, /useSettings\(displayPreferences\)/); assert.match(flow, /useSettings\(displayPreferences\)/);
   assert.doesNotMatch(flow, /writeFile|localStorage\.setItem\(["'`]follow-up\.onboarding/, "no parallel config");
 });
@@ -318,17 +353,13 @@ test("choices: auto-send sets the default and each followed workspace that diffe
   assert.deepEqual(autoSendWrites(false, rows), [{ enable_auto_sends_default: false }, { workspace: { workspaceId: "a", enable_auto_sends: false } }]);
   assert.deepEqual(autoSendWrites(true, rows), [{ enable_auto_sends_default: true }, { workspace: { workspaceId: "b", enable_auto_sends: true } }]);
 });
-test("choices: picking workspaces only writes the ones that change", () => {
-  assert.deepEqual(followWrites(new Set(["a", "c"]), rows), [{ workspace: { workspaceId: "b", follow: false } }, { workspace: { workspaceId: "c", follow: true } }]);
-  assert.deepEqual(followWrites(new Set(["a", "b"]), rows), []);
-});
 
 // ---------- auto-send hold ----------
 
 test("auto-send hold: a fresh install holds until setup is finished or skipped; existing installs never hold", async t => {
   const fresh = new OnboardingStore(await tmp(t), at("2026-11-09T10:00:00Z"));
   await fresh.init(); assert.equal(fresh.holdsAutoSends(), true);
-  await fresh.act("step", "setup"); assert.equal(fresh.holdsAutoSends(), true, "still mid-setup");
+  await fresh.act("step", "connect"); assert.equal(fresh.holdsAutoSends(), true, "still mid-setup");
   await fresh.act("finish"); assert.equal(fresh.holdsAutoSends(), false);
   await fresh.act("restart"); assert.equal(fresh.holdsAutoSends(), false, "setting up again later doesn't hold");
 
@@ -343,7 +374,7 @@ test("auto-send hold: a fresh install holds until setup is finished or skipped; 
 test("auto-send hold: survives a reload mid-setup and lifts after it", async t => {
   const dir = await tmp(t);
   const first = new OnboardingStore(dir, at("2026-11-09T10:00:00Z"));
-  await first.init(); await first.act("step", "setup");
+  await first.init(); await first.act("step", "connect");
   const reloaded = new OnboardingStore(dir, at("2026-11-09T10:05:00Z"));
   await reloaded.init(); assert.equal(reloaded.holdsAutoSends(), true);
   await reloaded.act("finish");
@@ -363,29 +394,65 @@ test("auto-send hold: the worker wires the engine to the onboarding store", asyn
 });
 
 test("checks: a provider Paseo is still loading, or lists but can't reach yet, is never \"no provider\"", () => {
-  const slow = providerChecks({ providers: [{ id: "codex", label: "Codex", available: false, reason: "Timed out initializing Codex app-server" }, { id: "claude", label: "Claude", available: false, reason: "Not installed" }], error: null }, { claude: ["the Overseer"] });
+  const slow = providerChecks({ providers: [{ id: "codex", label: "Codex", available: false, reason: "Timed out initializing Codex app-server" }, { id: "claude", label: "Claude", available: false, reason: "Not installed" }], error: null }, { claude: ["the Assistant"] });
   assert.equal(slow.find(r => r.id === "providers"), undefined);
   assert.equal(slow.find(r => r.id === "provider-codex")?.state, "pending");
-  const rows = providerChecks({ providers: [{ id: "claude", label: "Claude", available: false, reason: "Still loading" }, { id: "codex", label: "Codex", available: false, reason: "Not installed" }], error: null }, { claude: ["the Overseer"] });
+  const rows = providerChecks({ providers: [{ id: "claude", label: "Claude", available: false, reason: "Still loading" }, { id: "codex", label: "Codex", available: false, reason: "Not installed" }], error: null }, { claude: ["the Assistant"] });
   assert.equal(rows.find(r => r.id === "providers"), undefined);
   assert.equal(rows.find(r => r.id === "provider-claude")?.state, "pending");
   assert.notEqual(checksSummary(rows).state, "fail");
 });
 
 test("checks: with no provider at all, the Agents row stands alone, even for providers no helper uses", () => {
-  const rows = providerChecks({ providers: [{ id: "claude", label: "Claude", available: false, reason: "Not installed" }, { id: "codex", label: "Codex", available: false, reason: "Not installed" }], error: null }, { claude: ["the Overseer"] });
+  const rows = providerChecks({ providers: [{ id: "claude", label: "Claude", available: false, reason: "Not installed" }, { id: "codex", label: "Codex", available: false, reason: "Not installed" }], error: null }, { claude: ["the Assistant"] });
   assert.deepEqual(rows.map(r => r.id), ["providers"]);
 });
 
 test("checks: another provider runs the helpers, so a missing Claude only costs AI priority and never reads as broken", () => {
   const catalog = { providers: [{ id: "claude", label: "Claude", available: false, reason: "Not installed" }, { id: "codex", label: "Codex", available: false, reason: "Not installed" }, { id: "acme", label: "Acme agent", available: true, reason: null }], error: null };
-  const rows = providerChecks(catalog, { claude: ["AI priority"], acme: ["the Overseer", "Summaries"] });
+  const rows = providerChecks(catalog, { claude: ["AI priority"], acme: ["the Assistant", "Summaries"] });
   // Only AI priority is left on Claude and it can't run on Acme: the helpers step says so, so setup lists no Claude
   // row (an-agent-on-any-provider-gets-follow-up: never a provider the developer lacks named as missing).
   assert.equal(rows.find(r => r.id === "provider-claude"), undefined);
   assert.equal(checksSummary(rows).state, "ok");
   // A helper that can move still makes it a thing to fix, and only that helper is offered the switch.
-  const mixed = providerChecks(catalog, { claude: ["the Overseer", "AI priority"], acme: ["Summaries"] }).find(r => r.id === "provider-claude")!;
+  const mixed = providerChecks(catalog, { claude: ["the Assistant", "AI priority"], acme: ["Summaries"] }).find(r => r.id === "provider-claude")!;
   assert.equal(mixed.state, "fail");
-  assert.match(mixed.fix?.text ?? "", /Or switch the Overseer to Acme agent in Settings → Agents\./);
+  assert.match(mixed.fix?.text ?? "", /Or switch the Assistant to Acme agent in Settings → Agents\./);
+});
+
+test("Connect shows the agent tools row only when the tools fail; the working fallback is no note there (invariant 435)", async () => {
+  const { setupChecks, toolsCheck } = await import("../shared/onboarding");
+  const fallback = toolsCheck({ config: { daemon: { mcp: { enabled: false } } }, nativeAgents: 2, hookError: null });
+  assert.equal(fallback[0]!.state, "warn", "Settings and agents still read the note");
+  const gh: Check = { id: "gh", label: "GitHub", state: "ok", detail: "Signed in as demo-dev.", fix: null };
+  const shown = setupChecks([gh, ...fallback]);
+  assert.deepEqual(shown.map(c => c.id), ["gh"]);
+  assert.equal(checksSummary(shown).line, "All set", "no 'with 1 note' for something that works");
+  const failed: Check = { id: "tools", label: "Agent tools", state: "fail", detail: "Agents can't reach Follow-up's tools.", fix: null };
+  assert.deepEqual(setupChecks([gh, failed]).map(c => c.id), ["gh", "tools"], "a real failure still shows");
+  const flow = await readFile(new URL("../client/onboarding.tsx", import.meta.url), "utf8");
+  assert.match(flow, /const rows = checks\.data \? setupChecks\(checks\.data\.checks\) : null;/);
+  // Done says the same as Connect: without GitHub, pull requests aren't followed.
+  assert.match(flow, /"GitHub not signed in: pull requests aren't followed until you sign in"/);
+  assert.doesNotMatch(flow, /Follow-up works without it/);
+});
+
+test("Choose's nudge hint is one sentence with its cost; the provider detail stays in Settings", async () => {
+  const { BRIEF_NUDGE_SETUP_HINT, BRIEF_NUDGE_HINT } = await import("../shared/display");
+  assert.equal(BRIEF_NUDGE_SETUP_HINT.split(". ").length, 1);
+  assert.match(BRIEF_NUDGE_SETUP_HINT, /one extra short turn/);
+  assert.doesNotMatch(BRIEF_NUDGE_SETUP_HINT, /Claude Code|Codex/);
+  assert.match(BRIEF_NUDGE_HINT, /Claude Code and Codex/);
+});
+
+test("Connect's summary never says All set while GitHub isn't signed in; it says what that means, and stays no failure", () => {
+  const off: Check = { id: "gh", label: "GitHub", state: "off", detail: "The GitHub CLI isn't signed in.", fix: null };
+  const agent: Check = { id: "provider-claude", label: "Claude", state: "ok", detail: "Ready.", fix: null };
+  const s = checksSummary([off, agent]);
+  assert.equal(s.state, "ok", "Continue stays plain");
+  assert.equal(s.line, "GitHub isn't signed in: pull requests won't be followed");
+  const note: Check = { id: "hooks", label: "Agent instructions", state: "warn", detail: "x", fix: null };
+  assert.equal(checksSummary([off, agent, note]).line, "Ready, with 1 note. GitHub isn't signed in: pull requests won't be followed");
+  assert.equal(checksSummary([{ ...off, state: "ok" }, agent]).line, "All set");
 });

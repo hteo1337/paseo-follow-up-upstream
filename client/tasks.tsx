@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Obligation, Workspace } from "../shared/model";
 import { atChoices, atProblem, clockLabel, DIDNT_GO_OUT, localTimeText, parseLocalTime, TRIGGER_HELP, type TaskTrigger } from "../shared/task-trigger";
@@ -11,7 +11,7 @@ import { linkedQuestion, type TaskStatus } from "../shared/task-status";
 import { finishedParts, summaryParts, taskSummary, taskViewRows, type TaskViewRow } from "../shared/task-view";
 import { Button, Card, text, type Theme, SubmitScope } from "./kit";
 import { usePagedList } from "./paged-list";
-import { SkeletonText, Spinner } from "./motion";
+import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { useDetailPending } from "./workspace-data";
 import type { Colors } from "./theme";
 import { RichText } from "./rich-text";
@@ -20,6 +20,8 @@ import { DeliveryGlyph } from "./messages";
 import { Field } from "./field";
 import { DialogFrame } from "./dialog-frame";
 import { numberOfKey, prRef } from "../shared/forge";
+import { DictatedField } from "./dictation";
+import { hotFilesLine, lanesOf } from "../shared/coordination";
 
 // The agent's tasks, as the developer sees them (invariant tasks-are-the-agent-s, shared/task-view.ts): one collapsed
 // line by default, a row per open task saying what moves it, stale and due first, finished tasks in Activity.
@@ -144,7 +146,7 @@ function MetaLine({ row, theme }: { row: TaskViewRow; theme: Theme }) {
 function NoteSkeleton({ theme }: { theme: Theme }) {
   const c = theme.colors;
   return <View style={{ marginTop: 3, paddingLeft: 8, borderLeftWidth: 2, borderLeftColor: c.border }}>
-    <SkeletonText lines={2} lineHeight={17} color={c.surface2} label="Loading the agent's note" />
+    <SkeletonText lines={2} lineHeight={17} color={skeletonColor(c)} label="Loading the agent's note" />
   </View>;
 }
 
@@ -265,7 +267,7 @@ function NotNeededBody({ o, w, theme, compact, onClose }: { o: Obligation; w: Wo
       : changedSince ? <Text style={[t.meta, { color: c.foreground }]}>The agent updated this task while this was open. Your reason is kept, and Mark not needed applies to the task as it is now.</Text> : null}
     <View style={{ gap: 6 }}>
       <Text style={t.label}>Why isn't it needed?</Text>
-      <Field accessibilityLabel={`Why ${o.title} isn't needed`} value={reason} onChangeText={setReason} placeholder="Done another way" maxLength={500} autoFocus
+      <DictatedField theme={theme} compact={compact} accessibilityLabel={`Why ${o.title} isn't needed`} value={reason} onChangeText={setReason} placeholder="Done another way" maxLength={500} autoFocus
         style={{ minHeight: compact ? 44 : 36, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, backgroundColor: c.surface1, fontSize: 13 }} />
       <Text style={t.meta}>Kept in Activity.</Text>
     </View>
@@ -282,6 +284,8 @@ export function TasksCard({ workspace: w, theme, compact, open, toggle, onOpenQu
   const sum = taskSummary(w, now, rows);
   // Opened, the card pages its rows (client/paged-list.tsx): due and stale sort first, so page 1 holds what moves.
   const page = usePagedList({ items: rows, theme, compact, noun: "tasks" });
+  // Files several open PRs or tasks touch (coordination-lanes-follow-files): a fact, shown with Coordination tips off too.
+  const hot = useMemo(() => rows.length ? hotFilesLine(lanesOf(w).hot) : null, [w, rows.length]);
   if (!rows.length && !sum.finished) return null;
   // Collapsed by default, in every state: the tasks are the agent's, and the line says whether it keeps up. The line
   // shows open or folded.
@@ -290,6 +294,9 @@ export function TasksCard({ workspace: w, theme, compact, open, toggle, onOpenQu
   const label = `${parts.neutral}${parts.stale ? ` · ${parts.stale}` : ""}`;
   const line = <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17, fontVariant: ["tabular-nums"] }}>{parts.neutral}{parts.stale ? <Text style={{ color: c.foreground, fontWeight: "600" }}>{` · ${parts.stale}`}</Text> : null}</Text>;
   return <Card theme={theme} compact={compact} icon="ListTodo" title="Agent's tasks" fold={{ id: "tasks", defaultOpen: false, summary: line, openSummary: line, label }}>
+    {hot && <View style={{ paddingHorizontal: compact ? 14 : 12, paddingVertical: 9, borderTopWidth: 1, borderTopColor: c.border }}>
+      <Text numberOfLines={2} style={[t.meta, { fontVariant: ["tabular-nums"] }]}>{hot}</Text>
+    </View>}
     {page.shown.map(r => {
       const q = linkedQuestion(r.o, w);
       return <TaskRow key={r.o.id} row={r} w={w} theme={theme} compact={compact} open={open(`task:${r.o.id}`)} openAgent={openAgent} onSchedule={() => setSchedule(r.o.id)} onNotNeeded={() => setWaive(r.o.id)}

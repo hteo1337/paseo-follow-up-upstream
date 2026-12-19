@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { timelineOnScreen } from "../shared/peek";
 
 /**
  * Which agents' turns are already drawn on screen, so nothing peeks at them again (shared/peek.ts `timelineOnScreen`,
@@ -13,7 +12,6 @@ const listeners = new Set<() => void>();
 const changed = () => { marked = new Set(marks.keys()); for (const f of listeners) f(); };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const snapshot = () => marked;
-const NONE: ReadonlySet<string> = new Set();
 
 /** Mark `agentId`'s turn as drawn by this surface while mounted (null marks nothing). */
 export function useMarkTimelineOnScreen(agentId: string | null | undefined): void {
@@ -33,11 +31,3 @@ export function useMarked(agentId: string | null | undefined): boolean {
   return useSyncExternalStore(subscribe, get, get);
 }
 
-/**
- * Whether `agentId`'s turn is already on screen: marked by a surface, or the chat beside the caller (`chatBeside`: the
- * host's active agent where the surface knows it, e.g. a sidebar view's `active.agent`; a workspace panel isn't told).
- */
-export function useTimelineOnScreen(agentId: string | null | undefined, chatBeside: string | null = null): boolean {
-  const on = useMarked(agentId);
-  return timelineOnScreen(agentId, { marked: on && agentId ? new Set([agentId]) : NONE, chatBeside });
-}

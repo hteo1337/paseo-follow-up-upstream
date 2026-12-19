@@ -126,7 +126,7 @@ import type { State } from "../shared/model";
 
 const noOne = { author: "dev", requested: [], teams: [], reviewed: [], complete: true };
 const asked = { author: "dev", requested: ["reviewer-1"], teams: [], reviewed: [], complete: true };
-const red = (w: Parameters<typeof workspace>[0] = {}) => workspace({ prs: [pr({ number: 1499, key: "example/app#1499", snapshot: snapshot({ failedChecks: ["unit"], threads: [{ id: "t1", updatedAt: since }], reviewers: asked }) })], ...w });
+const red = (w: Parameters<typeof workspace>[0] = {}) => workspace({ prs: [pr({ number: 111, key: "example/app#111", snapshot: snapshot({ failedChecks: ["unit"], threads: [{ id: "t1", updatedAt: since }], reviewers: asked }) })], ...w });
 const flagsFrom = (w: ReturnType<typeof workspace>) => {
   const events = followUpEvents({ version: 1, workspaces: [w] } as unknown as State, true);
   const e = events.reduce((acc, { event }) => reduce(acc, event as InboxEvent, since), newEntry("main-agent"));
@@ -143,9 +143,9 @@ test("(2) they flag only when the developer has to act: auto-send off, a hold, o
   const stuck = { id: "b1", tasks: [], state: "blocked" as const, createdAt: since, sentAt: since, settledAt: null, messageId: "m", attempts: 3, result: "Needs credentials", recipientAgentId: null, contextPath: null, activityAt: null, acknowledgmentError: null, recoveryHandoffs: [] };
   assert.deepEqual(flagsFrom(red({ enable_auto_sends: true, batches: [stuck] })).reasons, ["ci", "review"]);
 });
-test("(4) review wording names the work, never 'Review on 1 thread on #1499'", () => {
+test("(4) review wording names the work, never 'Review on 1 thread on #111'", () => {
   const detail = flagsFrom(red()).events.find(e => e.event.type === "review")!.event as { detail: string };
-  assert.equal(detail.detail, "1 review thread to fix on #1499");
+  assert.equal(detail.detail, "1 review thread to fix on #111");
   assert.doesNotMatch(detail.detail, /^Review on/);
 });
 test("(1) a workspace tracked for the first time sends repairs on its own; one tracked before keeps its choice", () => {
@@ -157,13 +157,13 @@ test("(3) 'Add reviewers' is a Needs-you reason that doesn't wait for open threa
   // Only in a repository someone is set up to review (asksForReviewers, tests/in-flight-status.test.ts).
   setReviewerConfig({ ...emptyReviewerConfig(), repos: { "example/app": [{ login: "reviewer", name: "Reviewer" }] } });
   t.after(() => setReviewerConfig(emptyReviewerConfig()));
-  const w = workspace({ enable_auto_sends: true, prs: [pr({ number: 1499, key: "example/app#1499", snapshot: snapshot({ failedChecks: ["unit"], threads: [{ id: "t1", updatedAt: since }], reviewers: noOne }) })] });
+  const w = workspace({ enable_auto_sends: true, prs: [pr({ number: 111, key: "example/app#111", snapshot: snapshot({ failedChecks: ["unit"], threads: [{ id: "t1", updatedAt: since }], reviewers: noOne }) })] });
   const { events, reasons } = flagsFrom(w);
   assert.deepEqual(reasons, ["reviewers"], "threads and CI go to the agent; reviewers flag the developer");
   const ev = events.find(e => e.event.type === "reviewers")!.event as Extract<InboxEvent, { type: "reviewers" }>;
-  assert.equal(ev.detail, "#1499");
-  const h = flagHeadline(row({ needs: { reasons: [reason("reviewers", "#1499")], since } }), NOW);
-  assert.equal(h?.label, "Add reviewers #1499");
+  assert.equal(ev.detail, "#111");
+  const h = flagHeadline(row({ needs: { reasons: [reason("reviewers", "#111")], since } }), NOW);
+  assert.equal(h?.label, "Add reviewers #111");
   assert.equal(cardWord("reviewers"), "Add reviewers", "the card agrees with the pill");
   // Not for drafts, PRs that already have reviewers, or while a reviewer request is in flight.
   assert.deepEqual(flagsFrom(workspace({ prs: [pr({ snapshot: snapshot({ draft: true, reviewers: noOne }) })] })).reasons, []);
@@ -172,13 +172,13 @@ test("(3) 'Add reviewers' is a Needs-you reason that doesn't wait for open threa
   assert.deepEqual(flagsFrom(inFlight).reasons, []);
 });
 test("(3) the reviewers brief offers Add reviewers with saved reviewers, and without them says none are set and opens the picker", () => {
-  const withDefaults = pickBrief({ reviewers: { prKey: "acme/acme-poc#1499", number: 1499, url: "https://example.invalid/pr/1499", names: ["Reviewer A", "Reviewer B"] } });
+  const withDefaults = pickBrief({ reviewers: { prKey: "acme/acme-poc#111", number: 111, url: "https://example.invalid/pr/111", names: ["Reviewer A", "Reviewer B"] } });
   assert.equal(withDefaults.kind, "reviewers");
   assert.deepEqual(withDefaults.moves.map(m => m.kind), ["add_reviewers", "open_pr"]);
-  assert.match(withDefaults.ask, /^Add reviewers to #1499/);
-  const none = pickBrief({ reviewers: { prKey: "example/app#1499", repo: "example/app", number: 1499, url: "https://example.invalid/pr/1499", names: [] } });
+  assert.match(withDefaults.ask, /^Add reviewers to #111/);
+  const none = pickBrief({ reviewers: { prKey: "example/app#111", repo: "example/app", number: 111, url: "https://example.invalid/pr/111", names: [] } });
   assert.deepEqual(none.moves.map(m => m.kind), ["add_reviewers", "open_pr"]);
-  assert.equal(none.ask, "#1499 has no reviewers yet");
+  assert.equal(none.ask, "#111 has no reviewers yet");
   assert.equal(none.sourceLine, "No reviewers set for example/app; Add reviewers lets you pick.");
 });
 

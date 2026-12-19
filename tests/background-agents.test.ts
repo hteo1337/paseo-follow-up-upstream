@@ -110,7 +110,7 @@ test("session open asks about background before giving any root treatment", asyn
   for (const later of ["FOLLOW_UP_OVERSEER", "isWorkspaceRoot(", "withTools("]) assert.ok(guard < open.indexOf(later), `before ${later}`);
   assert.match(source, /const background = await isBackground\(input\.request\.agentId/, "the wrapper asks once");
   assert.match(source, /wait\.open\(.*\{ background \}\)/, "and Wait is told too");
-  assert.match(source, /withSystemPrompt\(opened, promptDeps, \{ background \}\)/, "and the system prompt (Paseo 0.17)");
+  assert.match(source, /withSystemPrompt\(\{ \.\.\.opened, capabilities: input\.request\.capabilities \}, promptDeps, \{ background, ours \}\)/, "and the system prompt (Paseo 0.17)");
 });
 
 test("the hook stays silent for a listed background agent: no context, no Stop-hook nudge", async t => {
@@ -129,7 +129,9 @@ test("the hook stays silent for a listed background agent: no context, no Stop-h
   const save = backgroundAgentsFile(directory, () => agents.ids);
   await agents.check("helper", async () => ({ background: true })); await save();
   await fire("helper", { hook_event_name: "UserPromptSubmit", prompt: "classify this" });
+  await fire("helper", { hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: "labels.txt" } });
   assert.equal(await fire("helper", { hook_event_name: "Stop" }), "", "no needs_you nudge, so no extra model turn");
   await fire("root", { hook_event_name: "UserPromptSubmit", prompt: "do it" });
+  await fire("root", { hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: "notes.txt" } });
   assert.ok(stopSaid(await fire("root", { hook_event_name: "Stop" })), "a root agent still gets it");
 });

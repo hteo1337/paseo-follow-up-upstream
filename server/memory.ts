@@ -30,9 +30,9 @@ export function compactHeap(): boolean {
   return true;
 }
 
-/** One settle: `forced` when the 10-minute fallback ran it, not a quiet minute. */
-export type Settle = { at: number; beforeMb: number; afterMb: number; ms: number; cpuMs: number; forced: boolean };
-export type SettlerOptions = { growthMb?: number; minGapMs?: number; quietSamples?: number; quietUtilization?: number; maxWaitMs?: number; now?: () => number; rssMb?: () => number; compact?: () => boolean; cpuMs?: () => number };
+/** One settle: `forced` when the 10-minute fallback ran it, not a quiet minute; `burst` when the first quiet minute after a burst ran it short of the growth trigger (settle-after-a-burst). */
+export type Settle = { at: number; beforeMb: number; afterMb: number; ms: number; cpuMs: number; forced: boolean; burst?: true };
+export type SettlerOptions = { growthMb?: number; burstMb?: number; busyUtilization?: number; minGapMs?: number; quietSamples?: number; quietUtilization?: number; maxWaitMs?: number; now?: () => number; rssMb?: () => number; compact?: () => boolean; cpuMs?: () => number };
 /**
  * Memory a burst grows comes back when the burst ends (memory-returns-after-a-burst). Under a burst of work V8 grows its
  * young generation to its cap (128 MB on Node 24) and keeps it, or its pages pooled, for as long as anything
@@ -47,6 +47,17 @@ export type SettlerOptions = { growthMb?: number; minGapMs?: number; quietSample
  * 0.2 %). The median opens about 35 s into a gap. A median lags a burst's start by half a minute, so the latest sample
  * has to be under 1 % too (a burst's are 1.2 % and up). Busy for `maxWaitMs` past the threshold, it runs anyway. A collection that gives back under 8 MB (a runtime that ignores the memory-reducing flavor,
  * or growth outside V8) doubles the gap, up to an hour, so a futile one doesn't repeat.
+ *
+ * The first quiet minute after a busy one (a minute whose median sample was 2 % or more) also settles when RSS is
+ * `burstMb` (8, the futility margin) over the floor, short of `growthMb` (`settle-after-a-burst`). V8 often gives most of
+ * a burst back on its own and the quiet worker then regrows short of the trigger: 2026-12-18 scale-live (#978) held
+ * 255-272 MB through its last gap over a 225 MB floor, 45 MB a burst grew that nothing returned. It costs one
+ * collection per busy period at most, and `minGapMs` and the futility doubling still apply.
+ *
+ * Busy is 2 %, not the quiet gate's 1 %: the worker's own periodic spikes (2-18 %, 4-6 samples a minute) lift a quiet
+ * minute's median to 1.1 % now and then (CI 2026-12-18), so at 1 % the rule fired through idle: every ~125 s in a
+ * harness idle tail, and twice before each idle window in #1050's own same-runner round, whose head then read
+ * +5/+18 MB over a base that never settled (the window waits 150 s past a settle, into the regrowth). Bursts read 3-10 %.
  */
 const medianOf = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 export class HeapSettler {
@@ -55,6 +66,8 @@ export class HeapSettler {
   private gap: number;
   private recent: number[] = [];
   private overSince: number | null = null;
+  /** A minute's median sample was busy since the last settle (or since RSS fell to a new floor). */
+  private busy = false;
   readonly settles: Settle[] = [];
   /** Settles since start, by what let them run: a quiet minute, or the fallback (live verification, heartbeat.json). */
   quietSettles = 0;
@@ -63,26 +76,35 @@ export class HeapSettler {
   recentSamples(): number[] { return [...this.recent]; }
   /** The last minute's typical event-loop utilization (its median sample: the quiet gate's reading), or null before the first. */
   utilization(): number | null { return this.recent.length ? medianOf(this.recent) : null; }
+  /** Where growth is measured from: the last settle's `after`, or the lowest RSS observed since it (since start-up's
+   * compaction before the first; null before the first sample). heartbeat.json's `floorMb`. */
+  floor(): number | null { return this.baseline; }
   constructor(private o: SettlerOptions = {}) { this.gap = o.minGapMs ?? 120_000; }
   observe(rssMb: number, utilization = 0): Settle | null {
     const now = (this.o.now ?? Date.now)();
     const window = this.o.quietSamples ?? 12;
     this.recent.push(utilization); if (this.recent.length > window) this.recent.shift();
-    if (this.baseline === null || rssMb < this.baseline) { this.baseline = rssMb; this.overSince = null; return null; }
-    if (rssMb < this.baseline + (this.o.growthMb ?? 48)) { this.overSince = null; return null; }
+    const q = this.o.quietUtilization ?? 0.01;
+    const full = this.recent.length >= window;
+    if (full && medianOf(this.recent) >= (this.o.busyUtilization ?? 0.02)) this.busy = true;
+    if (this.baseline === null || rssMb < this.baseline) { this.baseline = rssMb; this.overSince = null; this.busy = false; return null; }
+    const quiet = full && medianOf(this.recent) < q && utilization < q;
+    // settle-after-a-burst: the first quiet minute after a busy one settles what the burst left over the floor, even
+    // short of the growth trigger (only on a quiet minute: the 10-minute fallback is for growth).
+    const afterBurst = this.busy && quiet && rssMb >= this.baseline + (this.o.burstMb ?? 8);
+    const byBurst = rssMb < this.baseline + (this.o.growthMb ?? 48);
+    if (byBurst && !afterBurst) { this.overSince = null; return null; }
     this.overSince ??= now;
     if (now - this.last < this.gap) return null;
-    const q = this.o.quietUtilization ?? 0.01;
-    const quiet = this.recent.length >= window && medianOf(this.recent) < q && utilization < q;
     if (!quiet && now - this.overSince < (this.o.maxWaitMs ?? 600_000)) return null;
     const cpu = this.o.cpuMs ?? (() => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; });
     const t0 = performance.now(); const c0 = cpu();
     const ran = (this.o.compact ?? compactHeap)();
     const ms = Math.round(performance.now() - t0); const cpuMs = Math.round(cpu() - c0);
-    this.last = now; this.overSince = null;
+    this.last = now; this.overSince = null; this.busy = false;
     if (!ran) return null;
     const after = (this.o.rssMb ?? (() => process.memoryUsage().rss / 1048576))();
-    const settle = { at: now, beforeMb: Math.round(rssMb), afterMb: Math.round(after), ms, cpuMs, forced: !quiet };
+    const settle: Settle = { at: now, beforeMb: Math.round(rssMb), afterMb: Math.round(after), ms, cpuMs, forced: !quiet, ...(byBurst ? { burst: true as const } : {}) };
     if (quiet) this.quietSettles++; else this.forcedSettles++;
     this.gap = rssMb - after < 8 ? Math.min(this.gap * 2, 3_600_000) : (this.o.minGapMs ?? 120_000);
     this.baseline = after; this.settles.push(settle); if (this.settles.length > 20) this.settles.shift();
@@ -91,7 +113,7 @@ export class HeapSettler {
   }
 }
 
-export type MemoryBeat = { at: number; samples: number[]; rssMb: number; heapUsedMb: number; heapTotalMb: number; externalMb: number; arrayBuffersMb: number; youngMb: number | null; utilization: number | null; quietSettles: number; forcedSettles: number; settles: Settle[] };
+export type MemoryBeat = { at: number; samples: number[]; rssMb: number; heapUsedMb: number; heapTotalMb: number; externalMb: number; arrayBuffersMb: number; youngMb: number | null; utilization: number | null; quietSettles: number; forcedSettles: number; floorMb: number | null; settles: Settle[] };
 const mb = (n: number) => Math.round(n / 1048576 * 10) / 10;
 const round = (u: number | null) => u === null ? null : Math.round(u * 10000) / 10000;
 /**
@@ -100,9 +122,9 @@ const round = (u: number | null) => u === null ? null : Math.round(u * 10000) / 
  * and forced counted.
  */
 export function memoryBeat(settler: HeapSettler): MemoryBeat {
-  const m = process.memoryUsage();
+  const m = process.memoryUsage(); const floor = settler.floor();
   const young = getHeapSpaceStatistics().find(x => x.space_name === "new_space");
-  return { at: Date.now(), samples: settler.recentSamples().map(u => Math.round(u * 10000) / 10000), rssMb: mb(m.rss), heapUsedMb: mb(m.heapUsed), heapTotalMb: mb(m.heapTotal), externalMb: mb(m.external), arrayBuffersMb: mb(m.arrayBuffers), youngMb: young ? mb(young.space_size) : null, utilization: round(settler.utilization()), quietSettles: settler.quietSettles, forcedSettles: settler.forcedSettles, settles: settler.settles.slice(-5) };
+  return { at: Date.now(), samples: settler.recentSamples().map(u => Math.round(u * 10000) / 10000), rssMb: mb(m.rss), heapUsedMb: mb(m.heapUsed), heapTotalMb: mb(m.heapTotal), externalMb: mb(m.external), arrayBuffersMb: mb(m.arrayBuffers), youngMb: young ? mb(young.space_size) : null, utilization: round(settler.utilization()), quietSettles: settler.quietSettles, forcedSettles: settler.forcedSettles, floorMb: floor === null ? null : Math.round(floor), settles: settler.settles.slice(-5) };
 }
 
 /**

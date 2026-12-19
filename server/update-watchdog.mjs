@@ -9,7 +9,8 @@
 import { appendFile, cp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { daemonAuth, daemonSocketFactory, socketBesideClient } from "./daemon-url.mjs";
 
@@ -38,6 +39,21 @@ export function probation({ now, appliedAt, to, plugin, heartbeat, probationMs =
   return elapsed >= probationMs ? { verdict: "ok" } : { verdict: "wait" };
 }
 
+/**
+ * updates-replace-only-npm-installs: the installer replaces only an install that came from npm (directly, or a plugin
+ * registry's npm pin). A local folder, a linked checkout, a dev build or a Git checkout is the developer's, and stays.
+ * Paseo's row is read again before every step that changes the install, because the developer can swap it at any time.
+ * @param {{ installation?: { identity?: { kind?: string } } } | null | undefined} row
+ */
+export const fromNpm = row => row?.installation?.identity?.kind === "npm";
+/** @param {{ source?: string; installation?: { identity?: { kind?: string } } }} row */
+const installedFrom = row => {
+  const kind = row?.installation?.identity?.kind ?? row?.source;
+  return kind === "git" ? "a Git checkout" : kind === "directory" ? "a local folder" : "a source Follow-up can't tell";
+};
+/** The terminal reason when the installer finds someone else's install. */
+export const leftAlone = row => `Follow-up is now installed from ${installedFrom(row)}, so the installer left it alone.`;
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // The `ws` package beside Paseo's client, so a socket listener is reached too (daemon-clients-reach-every-listener).
 function socketOptions(clientEntry) {
@@ -53,12 +69,20 @@ const clip = (text, n = 300) => String(text ?? "").replace(/\s+/g, " ").trim().s
 /**
  * One install. `job`: { directory, pluginId, from, to, integrity, tarball, clientEntry, daemon, rollbackOnly? }.
  * `job.timing` ({ probationMs, loadTimeoutMs, watchEveryMs }) shortens the watch for the isolated update harness only.
- * `io` is injectable for tests: { connect(), now(), sleep(ms) }.
+ * `io` is injectable for tests: { connect(), now(), sleep(ms), integrityOf(row) }.
+ *
+ * A registry install (Paseo's plugin list; `job.registry` is present, `{ url, id }` or null) can't take a version Paseo's
+ * list hasn't pinned: Paseo refuses an update target for it. So the update switches it to npm under the same id
+ * (`switchInstall`): save its plugin settings (Paseo deletes them on remove), remove it, put the settings back, install
+ * `npm:<packageName>@<to>`, check the installed artifact is the one Follow-up checked, then the same probation. Going
+ * back reinstalls from the same registry (owner/slug, then host/owner/slug), else `npm:<packageName>@<from>`.
+ * plugin-data is never touched, so tracked work stays. Invariant 468.
  */
 export async function run(job, io = {}) {
   const now = io.now ?? Date.now;
   const timing = job.timing ?? {};
   const wait = io.sleep ?? sleep;
+  const switching = job.registry !== undefined;
   const log = event => appendFile(join(job.directory, "updates.jsonl"), `${JSON.stringify({ at: now(), from: job.from, to: job.to, ...event })}\n`, { mode: 0o600 });
   const connect = io.connect ?? (async () => {
     const { DaemonClient } = createRequire(import.meta.url)(job.clientEntry);
@@ -73,6 +97,9 @@ export async function run(job, io = {}) {
     return client;
   };
   const drop = async () => { const c = client; client = null; await c?.close?.().catch?.(() => undefined); };
+  // Removing or installing reloads plugins, which can drop this connection: reconnect once. Any other error is the answer.
+  const dropped = e => /clos|connect|socket|ECONN|EPIPE|timed? ?out|not open/i.test(String(e?.message ?? e));
+  const retry = async action => { try { return await action(await daemon()); } catch (e) { if (!dropped(e)) throw e; await drop(); return action(await daemon()); } };
   /** preview + apply to `version`; `expect` pins the reviewed artifact. Returns null or the reason it failed. */
   const install = async (version, expect) => {
     const c = await daemon();
@@ -88,11 +115,63 @@ export async function run(job, io = {}) {
     if (!result || result.outcome !== "updated") return clip(result?.error) || "Paseo couldn't install it.";
     return null;
   };
+
+  // ── The switch from a registry install to npm ──
+  const settingsDir = job.settingsRoot ? join(job.settingsRoot, job.pluginId) : null;
+  const settingsCopy = join(job.directory, "plugin-settings.before-switch");
+  const saveSettings = io.saveSettings ?? (async () => {
+    if (!settingsDir || !await stat(settingsDir).then(() => true, () => false)) return;
+    await rm(settingsCopy, { recursive: true, force: true });
+    await cp(settingsDir, settingsCopy, { recursive: true, preserveTimestamps: true });
+  });
+  const restoreSettings = io.restoreSettings ?? (async () => {
+    if (!settingsDir || !await stat(settingsCopy).then(() => true, () => false)) return;
+    await cp(settingsCopy, settingsDir, { recursive: true, preserveTimestamps: true, force: true });
+  });
+  /** The installed package's integrity, from Paseo's lockfile beside it (`<version root>/package-lock.json`). */
+  const integrityOf = io.integrityOf ?? (async row => {
+    const i = row?.path?.lastIndexOf("/node_modules/") ?? -1;
+    if (i < 0) return null;
+    const lock = await readFile(join(row.path.slice(0, i), "package-lock.json"), "utf8").then(JSON.parse, () => null);
+    return lock?.packages?.[`node_modules/${job.packageName}`]?.integrity ?? null;
+  });
+  const ownRow = async () => (await retry(c => c.listPlugins())).find(p => p.id === job.pluginId) ?? null;
+  /** Remove whatever runs under the id (if anything), with its settings put back for the next install. */
+  const clear = async () => {
+    const row = await ownRow().catch(() => null);
+    if (row && !fromNpm(row)) throw new Error(leftAlone(row));
+    if (row) await retry(c => c.removePlugin(job.pluginId));
+    await restoreSettings();
+  };
+  const installSource = source => retry(c => c.installPluginSource({ source }));
+  /** The switch itself. Returns null, or why it failed; `removed` tells the caller the old install is gone. */
+  const switchInstall = async state => {
+    await saveSettings();
+    await retry(c => c.removePlugin(job.pluginId));
+    state.removed = true;
+    await restoreSettings();
+    await installSource(`npm:${job.packageName}@${job.to}`);
+    const installed = await integrityOf(await ownRow());
+    if (installed !== job.integrity) return { rollback: "npm now serves a different file than the one Follow-up checked." };
+    return null;
+  };
+  /** Back to how it was installed: the same registry, else the old version from npm. Null, or why that failed too. */
+  const switchBack = async () => {
+    try { await clear(); } catch (e) { return clip(e?.message ?? e); }
+    const sources = [...(job.registry ? registrySources(job.registry) : []), `npm:${job.packageName}@${job.from}`];
+    let last = null;
+    for (const source of sources) {
+      try { await installSource(source); return null; } catch (e) { last = clip(e?.message ?? e); await clear().catch(() => undefined); }
+    }
+    return last ?? "Nothing to reinstall from.";
+  };
+
   const observe = async () => {
     let plugin;
     try {
       const rows = await (await daemon()).listPlugins();
       const row = rows.find(p => p.id === job.pluginId);
+      if (row && !fromNpm(row)) return { local: row };
       plugin = row ? { status: row.status, version: row.installation?.currentRevision ?? null, error: row.error ?? null } : { status: "missing", version: null, error: null };
     } catch {
       await drop();
@@ -101,29 +180,52 @@ export async function run(job, io = {}) {
     const heartbeat = await readFile(join(job.directory, "heartbeat.json"), "utf8").then(JSON.parse, () => null);
     return { plugin, heartbeat };
   };
+  /** Someone else's install under the id: log it as the end and touch nothing. */
+  const leave = async row => { await log({ event: "failed", reason: leftAlone(row) }); return "failed"; };
   const rollback = async reason => {
+    const row = await ownRow().catch(() => null);
+    if (row && !fromNpm(row)) return leave(row);
     await log({ event: "rolling-back", reason });
     let failed = null;
-    try { failed = await install(job.from, null); } catch (e) { failed = clip(e?.message ?? e); await drop(); }
+    if (switching) failed = await switchBack();
+    else { try { failed = await install(job.from, null); } catch (e) { failed = clip(e?.message ?? e); await drop(); } }
     if (failed) await log({ event: "rollback-failed", reason: `${reason} Going back to ${job.from} failed too: ${failed}` });
     else await log({ event: "rolled-back", reason });
+    return "rolled-back";
   };
 
   try {
-    await log({ event: "installing", pid: process.pid });
+    // The job was decided on an earlier look at Paseo's list: look again before changing anything.
+    const before = await ownRow().catch(() => null);
+    if (before && !fromNpm(before)) return await leave(before);
+    await log({ event: "installing", pid: process.pid, ...(switching ? { switch: "registry-to-npm" } : {}) });
     // The new worker can report in before apply returns, so probation counts from before the install started.
     const appliedAt = now();
-    let failed;
-    try { failed = await install(job.to, { integrity: job.integrity, tarball: job.tarball }); } catch (e) { failed = clip(e?.message ?? e) || "Paseo couldn't install it."; await drop(); }
-    if (failed) { await log({ event: "failed", reason: failed }); return "failed"; }
+    if (switching) {
+      const state = { removed: false };
+      let outcome;
+      try { outcome = await switchInstall(state); } catch (e) { outcome = { failed: clip(e?.message ?? e) || "Paseo couldn't install it." }; await drop(); }
+      if (outcome?.rollback) return rollback(outcome.rollback);
+      if (outcome?.failed) {
+        // Nothing went in. If the old install was already removed, put it back before saying so.
+        const back = state.removed ? await switchBack() : null;
+        await log(back ? { event: "rollback-failed", reason: `${outcome.failed} Going back to ${job.from} failed too: ${back}` } : { event: "failed", reason: outcome.failed });
+        return back ? "rolled-back" : "failed";
+      }
+    } else {
+      let failed;
+      try { failed = await install(job.to, { integrity: job.integrity, tarball: job.tarball }); } catch (e) { failed = clip(e?.message ?? e) || "Paseo couldn't install it."; await drop(); }
+      if (failed) { await log({ event: "failed", reason: failed }); return "failed"; }
+    }
     await log({ event: "applied", pid: process.pid });
     for (;;) {
       await wait(timing.watchEveryMs ?? WATCH_EVERY_MS);
       const seen = await observe();
-      if (!seen) { if (now() - appliedAt >= (timing.loadTimeoutMs ?? LOAD_TIMEOUT_MS) * 2) { await rollback("Paseo stopped answering after the update."); return "rolled-back"; } continue; }
+      if (!seen) { if (now() - appliedAt >= (timing.loadTimeoutMs ?? LOAD_TIMEOUT_MS) * 2) return rollback("Paseo stopped answering after the update."); continue; }
+      if (seen.local) return leave(seen.local);
       const verdict = probation({ now: now(), appliedAt, to: job.to, ...seen, ...timing });
-      if (verdict.verdict === "ok") { await log({ event: "updated" }); return "updated"; }
-      if (verdict.verdict === "rollback") { await rollback(verdict.reason); return "rolled-back"; }
+      if (verdict.verdict === "ok") { await log({ event: "updated", ...(switching ? { reason: "Now installed from npm, so updates come straight from npm. Settings and data kept." } : {}) }); return "updated"; }
+      if (verdict.verdict === "rollback") return rollback(verdict.reason);
     }
   } finally {
     await drop();
@@ -176,20 +278,31 @@ export async function runMove(job, io = {}) {
     try {
       const rows = await (await daemon()).listPlugins();
       const row = rows.find(p => p.id === job.newId);
+      if (row && !fromNpm(row)) return { local: row };
       plugin = row ? { status: row.status, version: row.installation?.currentRevision ?? null, error: row.error ?? null } : { status: "missing", version: null, error: null };
     } catch { await drop(); return null; }
     const heartbeat = await readFile(join(job.directory, "heartbeat.json"), "utf8").then(JSON.parse, () => null);
     return { plugin, heartbeat };
   };
+  const rowOf = async id => (await retry(c => c.listPlugins())).find(p => p.id === id) ?? null;
+  /** The developer's own install under either id: stop, touch nothing (no second worker next to it either). */
+  const leave = async row => { await log({ event: "move-failed", reason: leftAlone(row) }); return "move-failed"; };
   const rollback = async reason => {
+    const mine = await rowOf(job.newId).catch(() => null);
+    if (mine && !fromNpm(mine)) return leave(mine);
     await log({ event: "move-rolling-back", reason });
     let failed = null;
     try { await retry(c => c.removePlugin(job.newId)).catch(() => undefined); await retry(c => c.enablePlugin(job.oldId)); }
     catch (e) { failed = clip(e?.message ?? e); }
+    // a-rollback-is-judged-by-the-plugin-list: a dropped connection retries an enable that already landed, which then
+    // answers "already running". Whether the old id runs decides, never the enable's reply.
+    if (failed && await retry(async c => (await c.listPlugins()).some(p => p.id === job.oldId && p.status === "running")).catch(() => false)) failed = null;
     await log(failed ? { event: "move-rollback-failed", reason: `${reason} Enabling ${job.oldId} again failed too: ${failed}` } : { event: "move-rolled-back", reason });
     return failed ? "move-rollback-failed" : "move-rolled-back";
   };
   try {
+    const old = await rowOf(job.oldId).catch(() => null);
+    if (old && !fromNpm(old)) return await leave(old);
     await log({ event: "moving", pid: process.pid, oldId: job.oldId, newId: job.newId });
     try { await copySettings(); } catch (e) { await log({ event: "move-failed", reason: `Couldn't copy Follow-up's settings: ${clip(e?.message ?? e)}` }); return "move-failed"; }
     try { await retry(c => c.disablePlugin(job.oldId)); } catch (e) { await log({ event: "move-failed", reason: `Couldn't disable ${job.oldId}: ${clip(e?.message ?? e)}` }); return "move-failed"; }
@@ -217,6 +330,7 @@ export async function runMove(job, io = {}) {
       await wait(timing.watchEveryMs ?? WATCH_EVERY_MS);
       const seen = await observe();
       if (!seen) { if (now() - appliedAt >= (timing.loadTimeoutMs ?? LOAD_TIMEOUT_MS) * 2) return await rollback("Paseo stopped answering after the move."); continue; }
+      if (seen.local) return await leave(seen.local);
       const verdict = probation({ now: now(), appliedAt, to, ...seen, ...timing });
       if (verdict.verdict === "rollback") return await rollback(verdict.reason);
       if (verdict.verdict === "ok") break;
@@ -232,7 +346,9 @@ export async function runMove(job, io = {}) {
 }
 
 // Run as a script: the job comes in the environment (it carries the daemon password, so never on the command line).
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) void (async () => {
+// Resolved on both sides: import.meta.url is the real path, argv[1] the path as typed. Under a symlinked Paseo home
+// they differed and the watchdog never ran.
+if ((() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })()) void (async () => {
   const job = JSON.parse(process.env.FOLLOW_UP_UPDATE_JOB ?? "null");
   delete process.env.FOLLOW_UP_UPDATE_JOB;
   if (!job) process.exit(2);

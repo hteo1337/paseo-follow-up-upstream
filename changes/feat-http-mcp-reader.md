@@ -1,0 +1,1 @@
+- Sources can come from one MCP endpoint you set in Settings → Sources → Connections, with its key in a file only you can read. It is tried first; when it can't be reached, Connections says why and sources are read the usual way.

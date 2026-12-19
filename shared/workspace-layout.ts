@@ -7,11 +7,11 @@
  * - `TWO_MIN` to `THREE_MIN` (1400): two columns, the left at `AGENT_SHARE`; 8 the Chat section
  * - from `THREE_MIN`: three columns; 10 the Chat section
  *
- * The left column is Needs you's while anything waits on the developer (it reads first, as in one column), else the
- * agent card's (client/panel.tsx).
+ * The left column holds Needs you on top and the agent card under it (client/panel.tsx); neither moves when something
+ * starts or stops waiting.
  *
  * The head spans every column, and nothing is centred in a max-width box. Cards outside the agent's column go, in
- * priority order, to the shorter column (`placeCards`), so no column ends at half height beside a long one.
+ * priority order, to the shorter column when they first appear (`placeCards`), and then stay there (invariant 415).
  */
 export const ROOMY_MIN = 560;
 export const TWO_MIN = 760;
@@ -34,29 +34,39 @@ export function layoutFor(width: number): Layout {
 export type Placeable = { key: string; column?: number };
 
 /**
- * Which column each card goes to, in order. Pinned cards keep theirs. Each unpinned card goes to the column whose
- * cards so far are shortest, among the columns it may use (every column but the agent's, unless there is only one
- * other). `heights` are the cards' measured heights (0 before the first layout). `previous` keeps a card where it was
- * unless the move gains more than `HYSTERESIS` px, so a card whose height changes with its column's width never
- * flips back and forth.
+ * Which column each card goes to (invariant 415, cards-stay-in-their-column). Pinned cards keep theirs. A card in
+ * `previous` keeps the column it had while it may still use it: a height change (a section folded, a question
+ * answered) never moves a card. Only a card new to the placement goes, in order, to the column whose cards are
+ * shortest, among the columns it may use (every column but the agent's, unless there is only one other), counting
+ * every card already placed. `heights` are the cards' measured heights (0 before the first layout); a card removed
+ * moves nothing. The caller keeps `previous` per workspace and tier, so a tier change places everything again.
  */
-export const HYSTERESIS = 32;
 export function placeCards(cards: readonly Placeable[], columns: number, heights: Readonly<Record<string, number>>, previous: Readonly<Record<string, number>> = {}): Record<string, number> {
   const out: Record<string, number> = {};
   if (columns <= 1) { for (const c of cards) out[c.key] = 0; return out; }
   const total = new Array<number>(columns).fill(0);
   const free = columns === 2 ? [0, 1] : Array.from({ length: columns - 1 }, (_, i) => i + 1);
+  const fresh: Placeable[] = [];
   for (const card of cards) {
-    const h = heights[card.key] ?? 0;
-    let col: number;
-    if (card.column !== undefined) col = Math.min(card.column, columns - 1);
-    else {
-      const best = free.reduce((a, b) => total[b]! < total[a]! ? b : a, free[0]!);
-      const was = previous[card.key];
-      col = was !== undefined && free.includes(was) && total[was]! - total[best]! <= HYSTERESIS ? was : best;
-    }
+    const was = previous[card.key];
+    const col = card.column !== undefined ? Math.min(card.column, columns - 1) : was !== undefined && free.includes(was) ? was : undefined;
+    if (col === undefined) { fresh.push(card); continue; }
     out[card.key] = col;
-    total[col]! += h;
+    total[col]! += heights[card.key] ?? 0;
   }
-  return out;
+  for (const card of fresh) {
+    const col = free.reduce((a, b) => total[b]! < total[a]! ? b : a, free[0]!);
+    out[card.key] = col;
+    total[col]! += heights[card.key] ?? 0;
+  }
+  // Keep the cards' order as given.
+  return Object.fromEntries(cards.map(c => [c.key, out[c.key]!]));
+}
+
+/**
+ * Whether the columns may show (invariant 415): every card is either in the kept placement or measured. Before that
+ * a placement is a guess by order that jumps once the heights arrive, so the first frame is held instead.
+ */
+export function placementReady(cards: readonly Placeable[], heights: Readonly<Record<string, number>>, kept: Readonly<Record<string, number>>): boolean {
+  return cards.every(c => c.column !== undefined || kept[c.key] !== undefined || heights[c.key] !== undefined);
 }

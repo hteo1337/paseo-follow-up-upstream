@@ -1,0 +1,1 @@
+- Loading states across Follow-up (Home, Catch up, Dispatch, Activity, Settings, the workspace panel) now show soft placeholders shaped like the content, or a spinner, instead of "Loading…" text.

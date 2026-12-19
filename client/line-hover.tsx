@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef } from "react";
 import { Platform } from "react-native";
 import type { Theme } from "./kit";
 import { floating, isLight } from "./theme";
+import { scaleSize, useTypeScale } from "./type-scale";
 import { PEEK_CLOSED, peekStep, peekWait } from "../shared/peek";
 import { isCut, LINE_CARD, lineCardPlace } from "../shared/line-hover";
 
@@ -86,6 +87,8 @@ export function useLineHover({ on, row, text, beside, skip, word, line, note, re
   }, [state]);
   const open = state.open === ID && enabled;
   const c = theme.colors;
+  // Drawn on document.body, outside Follow-up's Text: its sizes follow Paseo's Interface size here (invariant 479).
+  const ratio = useTypeScale();
   // Opening: close any other card, build this one on document.body, place it beside its row, and take it down on close.
   useEffect(() => {
     if (!open) return;
@@ -96,7 +99,7 @@ export function useLineHover({ on, row, text, beside, skip, word, line, note, re
     const own = (row.current as Node | null)?.getBoundingClientRect?.();
     const by = beside ? (beside.current as Node | null)?.getBoundingClientRect?.() : own;
     if (!doc || !own || !by || !g.innerWidth || !g.innerHeight) { close(); return; }
-    const el = buildCard(doc, { word, line, note, recommended, color, colors: c, font: g.getComputedStyle?.(row.current)?.fontFamily ?? "" });
+    const el = buildCard(doc, { word, line, note, recommended, color, colors: c, font: g.getComputedStyle?.(row.current)?.fontFamily ?? "", ratio });
     doc.body.appendChild(el);
     const at = lineCardPlace({ x: by.left, y: own.top, width: by.width, height: own.height }, { width: LINE_CARD.width, height: el.offsetHeight }, { x: 0, y: 0, width: g.innerWidth, height: g.innerHeight });
     // A short line gets a card its own size (up to the reading width); a card placed left of its row keeps its right edge there.
@@ -109,7 +112,7 @@ export function useLineHover({ on, row, text, beside, skip, word, line, note, re
     const leave = () => dispatch({ type: "peekLeave", t: clock() });
     el.addEventListener("mouseenter", enter); el.addEventListener("mouseleave", leave);
     return () => { el.removeEventListener("mouseenter", enter); el.removeEventListener("mouseleave", leave); el.remove(); if (card.current === el) card.current = null; if (closeOpen === close) closeOpen = null; };
-  }, [open, row, beside, word, line, note, recommended, color, c]);
+  }, [open, row, beside, word, line, note, recommended, color, c, ratio]);
   // Esc, a press elsewhere, or a scroll that moves the row closes it.
   useEffect(() => {
     if (!open) return;
@@ -136,25 +139,26 @@ const THUMB = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" vi
  * rest on a row would steal the caret), and `position: fixed` inside the sidebar is caught by Paseo's transformed
  * container, which offsets and clips it. Words go in as text, never markup; colours are the host's theme tokens.
  */
-function buildCard(doc: Dom, o: { word?: string | null; line: string; note?: string | null; recommended: boolean; color: string; colors: Theme["colors"]; font: string }): El {
+function buildCard(doc: Dom, o: { word?: string | null; line: string; note?: string | null; recommended: boolean; color: string; colors: Theme["colors"]; font: string; ratio?: number }): El {
+  const px = (n: number) => `${scaleSize(n, o.ratio ?? 1)}px`;
   const c = o.colors;
   const el = doc.createElement("div");
   el.setAttribute("data-follow-line-card", "");
   el.setAttribute("aria-hidden", "true");
   Object.assign(el.style, { position: "fixed", left: "0px", top: "0px", width: "max-content", maxWidth: `${LINE_CARD.width}px`, zIndex: "2147483000", visibility: "hidden", boxSizing: "border-box", overflow: "hidden",
     borderRadius: "10px", padding: "9px 12px", background: isLight(c) ? c.surface0 : c.surface1, boxShadow: String((floating(c) as { boxShadow?: string }).boxShadow ?? ""),
-    color: c.foreground, fontFamily: o.font, fontSize: "13px", lineHeight: "19px", userSelect: "text", cursor: "auto", overflowWrap: "anywhere", whiteSpace: "pre-wrap", textAlign: "left" });
+    color: c.foreground, fontFamily: o.font, fontSize: px(13), lineHeight: px(19), userSelect: "text", cursor: "auto", overflowWrap: "anywhere", whiteSpace: "pre-wrap", textAlign: "left" });
   const main = doc.createElement("div");
   if (o.word) { const w = doc.createElement("span"); w.textContent = o.word; Object.assign(w.style, { color: o.color, fontWeight: "600" }); main.appendChild(w); const dot = doc.createElement("span"); dot.textContent = " · "; main.appendChild(dot); }
   const words = doc.createElement("span"); words.textContent = o.line; main.appendChild(words);
   el.appendChild(main);
   if (o.recommended) {
     const r = doc.createElement("div");
-    Object.assign(r.style, { display: "flex", alignItems: "center", gap: "5px", marginTop: "4px", color: c.foregroundMuted, fontSize: "12px", lineHeight: "17px" });
+    Object.assign(r.style, { display: "flex", alignItems: "center", gap: "5px", marginTop: "4px", color: c.foregroundMuted, fontSize: px(12), lineHeight: px(17) });
     const icon = doc.createElement("span"); icon.innerHTML = THUMB; Object.assign(icon.style, { display: "inline-flex" });
     const t = doc.createElement("span"); t.textContent = "Recommended";
     r.appendChild(icon); r.appendChild(t); el.appendChild(r);
   }
-  if (o.note) { const n = doc.createElement("div"); n.textContent = o.note; Object.assign(n.style, { marginTop: "4px", color: c.foregroundMuted, fontSize: "12px", lineHeight: "17px" }); el.appendChild(n); }
+  if (o.note) { const n = doc.createElement("div"); n.textContent = o.note; Object.assign(n.style, { marginTop: "4px", color: c.foregroundMuted, fontSize: px(12), lineHeight: px(17) }); el.appendChild(n); }
   return el;
 }

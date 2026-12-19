@@ -1,0 +1,1 @@
+- Past eight repositories, the Pull requests page's repository menu has a search field: type part of a name, then pick with the arrows and Enter. Dispatch's project and model lists search the same way.

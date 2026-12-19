@@ -27,6 +27,16 @@ export function authStatus(host: string, env: NodeJS.ProcessEnv): { args: string
   return host.includes(":") ? { args: ["auth", "status"], env: { ...base, GITLAB_HOST: host } } : { args: ["auth", "status", "--hostname", host], env: base };
 }
 
+/**
+ * Setup's GitLab row (invariant 435): is glab there, and signed in to any host. `glab auth status` with no host checks
+ * every host glab knows; ENOENT is "not installed". Asked only when setup's checks run (on demand, cached a minute).
+ */
+export function glabSetupStatus(env: NodeJS.ProcessEnv = process.env): Promise<{ signedIn: true } | { error: "missing" | "signed-out" }> {
+  const bin = env.FOLLOW_UP_GLAB_BIN || "glab";
+  return new Promise(resolve => execFile(bin, ["auth", "status"], { env: { ...env, GLAB_CHECK_UPDATE: "false", GLAB_SEND_TELEMETRY: "false" }, cwd: tmpdir(), timeout: CHECK_TIMEOUT_MS, windowsHide: true },
+    error => resolve(!error ? { signedIn: true } : (error as NodeJS.ErrnoException).code === "ENOENT" ? { error: "missing" } : { error: "signed-out" })));
+}
+
 export class GitlabHosts {
   private readonly known = new Map<string, { gitlab: boolean; at: number }>();
   private readonly queued = new Set<string>();

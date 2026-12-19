@@ -1,3 +1,4 @@
+import { english, type Tr } from "./i18n";
 /**
  * One-click chips on a Needs-you row (#397, Q193 = A): one line under the row that answers its headline ask without
  * opening it. Pure, so Home, the sidebar view and the tests agree on what a row offers.
@@ -65,7 +66,7 @@ type Input = {
 
 const SIGN_OFF_KEYS: ReadonlySet<HeadlineKey> = new Set(["finished", "pr_merged", "pr_closed"]);
 
-export function rowChips(i: Input): RowChips | null {
+export function rowChips(i: Input, t: Tr = english): RowChips | null {
   const open = i.questions.filter(q => isOpen(q as never));
   const linked = (i.brief?.questionIds ?? []).map(id => open.find(q => q.id === id)).find(Boolean) ?? null;
   if (i.key === "question" || i.key === "decision" || i.key === "action") {
@@ -84,7 +85,7 @@ export function rowChips(i: Input): RowChips | null {
   if (i.key === "repairs") return i.send && i.workspaceId
     ? { target: { kind: "send", workspaceId: i.workspaceId, batchId: i.send.batchId, what: i.send.what }, chips: [{ kind: "send", label: sendButton(i.send.what) }] } : null;
   if (SIGN_OFF_KEYS.has(i.key) && i.agentId && isNewsOnly(i, i.liveItems ?? [])) return { target: { kind: "agent", agentId: i.agentId }, chips: [{ kind: "signoff" }] };
-  if (i.key === "review" && i.pr?.url) return { target: { kind: "link" }, chips: [{ kind: "openpr", label: `Open ${i.pr.label.replace(/\+.*$/, "")}`, url: i.pr.url }] };
+  if (i.key === "review" && i.pr?.url) return { target: { kind: "link" }, chips: [{ kind: "openpr", label: t("needsYou.rowChips.open2", { reference: i.pr.label.replace(/\+.*$/, "") }), url: i.pr.url }] };
   return null;
 }
 
@@ -163,8 +164,6 @@ export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): 
   return out;
 }
 
-/** How many lettered chips a layout shows before the rest fold onto Read, until the line's width is known. */
-export const CHIP_CAP = { wide: 4, touch: 3, dense: 2 } as const;
 /** How wide one option's label may get before it ends in "…" (the full label is in the card, one step away on Read). */
 /**
  * The space between a chip line's two lines (`chip-lines-read-as-one-block`), one value for every surface that draws
@@ -200,25 +199,17 @@ export function chipLineTop(layout: keyof typeof CHIP_HEIGHT, above: number, bas
 }
 export const CHIP_LABEL_MAX = { wide: 168, touch: 150, dense: 104 } as const;
 
-/** Before the line is measured: every pick up to the cap in letter order, the recommended one always among them, then Read. */
-export function visibleChips(chips: readonly RowChip[], cap: number): RowChip[] {
-  const picks = chips.filter((c): c is Pick => c.kind === "pick");
-  if (picks.length <= cap) return [...chips];
-  const rec = picks.findIndex(p => p.recommended);
-  const shown = rec >= cap ? [...picks.slice(0, cap - 1), picks[rec]!] : picks.slice(0, cap);
-  return [...shown, ...(chips.some(c => c.kind === "read") ? [{ kind: "read" as const, hidden: picks.length - shown.length }] : [])];
-}
 
 /** The spoken name of a chip, and the toast's words for what it does. */
-export function chipSpoken(c: RowChip, target: RowChips["target"]): string {
+export function chipSpoken(c: RowChip, target: RowChips["target"], t: Tr = english): string {
   const q = target.kind === "question" ? `${target.questionId}` : "";
   switch (c.kind) {
-    case "pick": return `Answer ${q} with ${c.letter}, ${c.label}${c.recommended ? ", recommended" : ""}`;
-    case "read": return `Read ${q} in full${target.kind === "question" ? `: ${target.title}` : ""}${c.hidden ? `. ${c.hidden} more option${c.hidden === 1 ? "" : "s"} there` : ""}`;
-    case "done": return target.kind === "question" ? `Done: answer ${q} with ${TASK_DONE.label}` : "Done: tell the agent it's done";
-    case "signoff": return "Mark read";
+    case "pick": return t("needsYou.rowChips.answerWith", { q: q, letter: c.letter, label: c.label, value3: c.recommended ? t("needsYou.rowChips.recommended") : "" });
+    case "read": return t("needsYou.rowChips.readInFull", { q: q, context: target.kind === "question" ? `: ${target.title}` : "", extra: c.hidden ? t("needsYou.rowChips.moreOptions", { count: c.hidden }) : "" });
+    case "done": return target.kind === "question" ? t("needsYou.rowChips.doneAnswerWith", { question: q, answer: TASK_DONE.label }) : t("needsYou.rowChips.doneTellTheAgentItSDone");
+    case "signoff": return t("needsYou.rowChips.markRead");
     case "openpr": return c.label.replace("Open #", "Open pull request #");
-    case "send": return `${c.label} to the main agent`;
+    case "send": return t("needsYou.rowChips.toTheMainAgent", { label: c.label });
   }
 }
 

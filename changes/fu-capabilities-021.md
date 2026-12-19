@@ -1,0 +1,2 @@
+- On Paseo 0.21 and later, Follow-up asks Paseo how each new agent session takes its instructions, instead of guessing from the agent's provider.
+- When your Paseo tool settings block some of Follow-up's tools for a provider, Settings → Agents says which ones and where to allow them, and the agent is told too, so it says so instead of trying a tool it can't use.

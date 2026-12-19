@@ -1,8 +1,12 @@
 import { defineSettings, settingsRpc } from "@getpaseo/plugin";
+import { triageSettingsSchema } from "./issue-triage";
 import { z } from "zod";
 import { DEFAULT_SORT, isSortMode, SORT_MODES, type SortMode } from "./sort";
 import { ACTIVE_WINDOWS, activeWindows, homeViewSchema, parseHomeView, type ActiveWindow, type HomeView, type Surface } from "./home-arrange";
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "./search-key";
+import { FILES_VIEWS } from "./file-tree";
+import { viewChoicesSchema } from "./view-choices";
+import { lazySchema } from "./lazy-schema";
 
 /** Home's right pane as a share of Home's width: the default and the range set_display and the divider accept. */
 /**
@@ -10,6 +14,26 @@ import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "./sear
  * install starts with it off, since with only GitHub signed in it would run hourly on workdays with little to rank,
  * and an upgrade keeps what it had (on). An unknown install counts as an upgrade (invariant 7).
  */
+/**
+ * Trust bypass on or off (2.9, like AI priority): unset means the install's default. A fresh install starts off and
+ * setup asks; an upgrade keeps it on, as it always was; an unknown install counts as an upgrade (invariant 7).
+ */
+export const trustBypassEnabled = (values: { enable_trust_bypass?: boolean } | null | undefined, install: "fresh" | "existing" | null | undefined): boolean =>
+  values?.enable_trust_bypass ?? install !== "fresh";
+
+/** The Follow-up sidebar row's switch: the 2.9 field, else its 2.8 name `showSidebar`, else on. */
+export const followUpRowOn = (values: { enable_follow_up_sidebar_row?: boolean; showSidebar?: boolean } | null | undefined): boolean =>
+  values?.enable_follow_up_sidebar_row ?? values?.showSidebar ?? true;
+/**
+ * The one-time move of `showSidebar` to `enable_follow_up_sidebar_row`: the patch to write, or null when there's nothing
+ * to move. The value carries over; the old key is dropped on the write.
+ */
+export function followUpRowMigration<T extends { enable_follow_up_sidebar_row?: boolean; showSidebar?: boolean }>(values: T): T | null {
+  if (values.showSidebar === undefined) return null;
+  const { showSidebar, ...rest } = values;
+  return { ...rest, enable_follow_up_sidebar_row: values.enable_follow_up_sidebar_row ?? showSidebar } as T;
+}
+
 export const rankerEnabled = (values: { enable_ranker?: boolean } | null | undefined, install: "fresh" | "existing" | null | undefined): boolean =>
   values?.enable_ranker ?? install !== "fresh";
 
@@ -25,6 +49,17 @@ export const CATCH_UP_RAIL_MAX = 0.5;
 export const OPEN_WORKSPACE_ON = ["view", "chat"] as const;
 export type OpenWorkspaceOn = typeof OPEN_WORKSPACE_ON[number];
 export const DEFAULT_OPEN_WORKSPACE_ON: OpenWorkspaceOn = "view";
+
+/**
+ * What Follow-up's button in a workspace's header opens (Display `header_button_opens`, invariant 352): the workspace
+ * view as a tab in the main area ("view", the default when absent) or docked in the side panel beside the chat ("side").
+ */
+export const HEADER_BUTTON_OPENS = ["view", "side"] as const;
+export type HeaderButtonOpens = typeof HEADER_BUTTON_OPENS[number];
+export const DEFAULT_HEADER_BUTTON_OPENS: HeaderButtonOpens = "view";
+/** The saved choice, or the default for unset or unknown (invariant 7). */
+export const headerButtonOpens = (values: { header_button_opens?: unknown } | null | undefined): HeaderButtonOpens =>
+  values?.header_button_opens === "side" ? "side" : DEFAULT_HEADER_BUTTON_OPENS;
 
 /**
  * Where a picked row opens (Display `open_workspace_on`, invariant 135): a row with a workspace opens it on its
@@ -65,7 +100,9 @@ export const displayPreferences = defineSettings({
   scope: "host",
   version: 1,
   // Fields only ever gain defaults, so documents saved by older versions keep parsing unchanged.
-  schema: z.object({ enable_header_button: z.boolean().default(true), showSidebar: z.boolean().default(true), enable_composer_pill: z.boolean().default(true),
+  // 2.9: the Follow-up sidebar row's switch is `enable_follow_up_sidebar_row` (unset: on). `showSidebar` is its 2.8 name,
+  // read once (`followUpRowOn`, `followUpRowMigration`) and still accepted by set_display for a release.
+  schema: lazySchema(() => z.object({ enable_header_button: z.boolean().default(true), enable_follow_up_sidebar_row: z.boolean().optional(), showSidebar: z.boolean().optional(), enable_composer_pill: z.boolean().default(true),
     // Needs-you inbox (beta). Off means nothing flags and no pill or header item shows.
     enable_inbox: z.boolean().default(true),
     // 1.2.0-beta.1 removed "Show the sidebar item at zero" (enable_inbox_header_when_empty): the one Follow-up
@@ -80,9 +117,10 @@ export const displayPreferences = defineSettings({
     // 2.7: no default here. Unset reads off on a fresh install and on for an upgrade (`rankerEnabled`); a value the
     // developer or an agent saved always wins.
     enable_ranker: z.boolean().optional(),
-    // Trust bypass agents: a plain tool permission from an agent whose current mode is bypassPermissions (Claude) or
-    // full-access (Codex) is approved automatically. Off restores the prompt.
-    enable_trust_bypass: z.boolean().default(true),
+    // Approve prompts for agents in Bypass or Full access (trust bypass): a plain tool permission from an agent whose
+    // current mode is bypassPermissions (Claude) or full-access (Codex) is approved automatically. Off restores the
+    // prompt. 2.9: no default here. Unset reads off on a fresh install and on for an upgrade (`trustBypassEnabled`).
+    enable_trust_bypass: z.boolean().optional(),
     // 2.1: Home's order (the sidebar view's too until 2.6, which gave it sidebar_sort), on the host so it follows the developer across
     // devices and set_display covers it. Absent until first chosen: the first client to load writes the order it kept
     // per device before (client/home-view.ts), then everyone reads it from here.
@@ -96,7 +134,7 @@ export const displayPreferences = defineSettings({
     home_active: z.enum(ACTIVE_WINDOWS).optional(),
     sidebar_active: z.enum(ACTIVE_WINDOWS).optional(),
     // 2.6: one-time notices closed with Got it, once per host (Home's notice slot, shared/outside-run.ts runNotice):
-    // notice key → when. set_display merges it, so an agent's Got it keeps the others.
+    // notice key -> when. set_display merges it, so an agent's Got it keeps the others.
     notices_seen: z.record(z.string().min(1).max(60), z.string().max(40)).optional(),
     // 2.5: how Home and the sidebar view arrange their rows (shared/home-arrange.ts): Grouping, Title, Show, the Project
     // and Labels filters and Show background, the choices of Paseo's own sidebar menu. One value for both lists.
@@ -108,22 +146,47 @@ export const displayPreferences = defineSettings({
     // Absent means CATCH_UP_RAIL_DEFAULT.
     catch_up_rail_fraction: z.number().min(CATCH_UP_RAIL_MIN).max(CATCH_UP_RAIL_MAX).optional(),
     // 2.1: the key that opens Home with the cursor in its search from anywhere in Paseo (shared/search-key.ts).
-    // Absent means DEFAULT_SEARCH_SHORTCUT (⌘⇧K or Ctrl+Shift+K); "none" turns it off.
+    // Absent means DEFAULT_SEARCH_SHORTCUT (CmdShiftK or Ctrl+Shift+K); "none" turns it off.
     // The retired preset must not invalidate the entire saved Display document.
     search_shortcut: z.preprocess(value => value === "mod-slash" ? DEFAULT_SEARCH_SHORTCUT : value, z.enum(SEARCH_SHORTCUTS).optional()),
-    /** New from anywhere (docs/dispatch.md); absent: ⌘⇧N in Paseo's desktop app, ⌘⇧O in a browser tab. */
+    /** New from anywhere (docs/dispatch.md); absent: CmdShiftN in Paseo's desktop app, CmdShiftO in a browser tab. */
     new_shortcut: z.enum(NEW_SHORTCUTS).optional(),
-    // 2.4: the sidebar's New row (client/new-entry.tsx). Off removes the row; New stays on Home, in ⌘K and on its key
-    // (new-row-is-optional). Settings → New work and setup's tour show it; set_display sets it.
+    // 2.4: the sidebar's New row (client/new-entry.tsx). Off removes the row; New stays on Home, in CmdK and on its key
+    // (new-row-is-optional). Settings -> New work and setup's tour show it; set_display sets it.
     enable_new_sidebar_row: z.boolean().default(true),
+    // 2.8 (invariant 332): the sidebar's Catch up row (client/sidebar-rows.tsx). Off removes only the row, and the
+    // Needs-you count moves back to Follow-up's row (invariant 333). Settings -> Chats & display -> In the sidebar.
+    enable_catch_up_sidebar_row: z.boolean().default(true),
     // 2.7 (invariant 242, one-switch-per-big-feature, shared/features.mjs): Dispatch and Compass each have one switch,
     // at the top of their Settings tab. Off: none of the feature's background work, surfaces or tools; its settings and
     // records are kept. Set through follow.set-feature / set_feature (set_display takes them too).
     enable_dispatch: z.boolean().default(true),
     enable_compass: z.boolean().default(true),
+    // 2.8 (docs/prs.md#where-it-lives): the Pull requests page is a feature with one switch (shared/features.mjs `prs`),
+    // and its sidebar row has its own, like Dispatch's (enable_new_sidebar_row). Both default on.
+    enable_prs: z.boolean().default(true),
+    enable_prs_sidebar_row: z.boolean().default(true),
+    // 2.9 (invariant 1012): Issue triage, the Pull requests page's Issues tab, is off by default (shared/features.mjs
+    // `issues`), and its settings (repositories, what the queue holds, labels, which decisions show, look-alikes) are
+    // the developer's own, saved here so every device and agent reads the same (set_display takes them).
+    enable_issues: z.boolean().default(false),
+    issue_triage: triageSettingsSchema.optional(),
+    // 2.9 (one-sidebar-row): one sidebar row instead of four. Follow-up's own row carries a button for each other row
+    // that is on (Dispatch, Catch up, Pull requests) and Settings; the other rows are not registered. Off by default.
+    enable_one_sidebar_row: z.boolean().default(false),
+    // 2.8 (invariant 434): how the Pull requests pane lists a PR's changed files, "list" (the default when absent) or
+    // "tree" (folders that fold). Its List / Tree switch writes it; set_display sets it.
+    prs_files_view: z.enum(FILES_VIEWS).optional(),
+    // 2.9 (invariant 500): the view choices made on Follow-up's pages (the Pull requests page's repository and tab, PR
+    // stats' period and sort, Follow-up activity's period), so a reload, an update or another device keeps them
+    // (shared/view-choices.ts). A link's params never write here. set_display merges it; null forgets one.
+    view_choices: viewChoicesSchema.optional(),
     // 2.x (invariant 135): what opening a workspace from Follow-up's sidebar list (and Home's Open) shows: its
     // workspace view as a tab in the main area ("view", the default when absent) or its main agent's chat ("chat").
     open_workspace_on: z.enum(OPEN_WORKSPACE_ON).optional(),
+    // 2.8 (invariant 352): what the workspace header's Follow-up button opens: the workspace view's tab ("view", the
+    // default when absent) or the side panel ("side"). A second press toggles it (shared/header-press.ts).
+    header_button_opens: z.enum(HEADER_BUTTON_OPENS).optional(),
     // 2.6 (settings-turn-features-off): every chat Follow-up opens (a row, Home's Enter, Open chat) docks Follow-up in
     // the side panel beside it; off opens the chat alone.
     enable_dock_beside_chat: z.boolean().default(true),
@@ -148,7 +211,11 @@ export const displayPreferences = defineSettings({
     // Follow-up's own language (invariant 199, shared/i18n.ts): "app" (Same as Paseo, also what unset means) or a
     // language Follow-up ships. Any string parses, so a language a later version stops shipping never invalidates the
     // document; it reads as English key by key. set_display accepts only shipped ones (isLanguageChoice).
-    language: z.string().min(1).max(35).optional() }),
+    language: z.string().min(1).max(35).optional(),
+    // 2.9 (invariant 801): an agent's use_sidebar_view, when and who. Open clients on Paseo 0.21+ switch Follow-up's
+    // sidebar view on once each (`sidebarRequestDue`, shared/sidebar-setup.ts); set_display refuses it.
+    // `view: "default"` asks for Paseo's own sidebar instead; absent is Follow-up's view, as before.
+    sidebar_view_request: z.object({ at: z.string().max(40), by: z.string().max(120), view: z.enum(["follow-up", "default"]).optional() }).optional() })),
 });
 
 /**
@@ -159,8 +226,18 @@ export const displayPreferences = defineSettings({
 export const newViewOn = (values: { enable_workspace_view_beta?: unknown } | null | undefined): boolean =>
   values?.enable_workspace_view_beta === true;
 
-/** Every Display key, set or not: what set_display accepts. */
-export const DISPLAY_KEYS = Object.keys(displayPreferences.schema.shape);
+/** Every Display key, set or not: what set_display accepts. The schema's keys, written out so importing builds no
+ * schema (invariant 894; a test checks they match). */
+export const DISPLAY_KEYS: readonly string[] = [
+  "enable_header_button", "enable_follow_up_sidebar_row", "showSidebar", "enable_composer_pill", "enable_inbox",
+  "enable_inbox_pr_closed", "enable_brief_nudge", "enable_overseer", "enable_ranker", "enable_trust_bypass",
+  "home_sort", "sidebar_sort", "home_active", "sidebar_active", "notices_seen", "home_view", "home_detail_fraction",
+  "catch_up_rail_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
+  "enable_catch_up_sidebar_row", "enable_dispatch", "enable_compass", "enable_prs", "enable_prs_sidebar_row", "enable_issues", "issue_triage",
+  "enable_one_sidebar_row",   "prs_files_view", "view_choices", "open_workspace_on", "header_button_opens", "enable_dock_beside_chat",
+  "enable_cards", "enable_chat_questions", "enable_summaries", "enable_chat_cards", "enable_workspace_view_beta",
+  "language", "sidebar_view_request",
+];
 
 export const displayRpc = settingsRpc(displayPreferences.id);
 
@@ -193,11 +270,6 @@ export async function writeDisplay(client: DisplayClient, patch: Record<string, 
   }
   return false;
 }
-/** Each surface's saved order: Home's `home_sort`, the sidebar view's `sidebar_sort` (until set, Home's). */
-export function surfaceSorts(values: { home_sort?: unknown; sidebar_sort?: unknown }): { home: SortMode | null; sidebar: SortMode | null } {
-  const home = isSortMode(values.home_sort) ? values.home_sort : null;
-  return { home, sidebar: isSortMode(values.sidebar_sort) ? values.sidebar_sort : home };
-}
 
 /**
  * The patch that saves one surface's order and leaves the other's where the developer sees it: the other key is
@@ -229,7 +301,7 @@ export function homeSortSync(client: DisplayClient, current: () => SortMode, ado
     const values = doc.values as { home_sort?: unknown; sidebar_sort?: unknown; home_view?: unknown };
     let stored = values.home_sort, storedSidebar = values.sidebar_sort;
     let storedView = values.home_view === undefined ? undefined : parseHomeView(values.home_view);
-    // "By project" was a sort until 2.5; it is Grouping › Project now, with Priority inside each project.
+    // "By project" was a sort until 2.5; it is Grouping > Project now, with Priority inside each project.
     const legacy = legacyProjectSort(values);
     if (legacy) { stored = legacy.home_sort; storedSidebar = legacy.sidebar_sort ?? storedSidebar; storedView = legacy.home_view; await writeDisplay(client, legacy); }
     let changed = false;
@@ -251,7 +323,7 @@ export function homeSortSync(client: DisplayClient, current: () => SortMode, ado
   return { read, write, writeSidebar, apply };
 }
 
-/** A saved `home_sort: "project"` (before 2.5) as the patch that replaces it: Grouping › Project, Priority inside. */
+/** A saved `home_sort: "project"` (before 2.5) as the patch that replaces it: Grouping > Project, Priority inside. */
 export function legacyProjectSort(values: { home_sort?: unknown; sidebar_sort?: unknown; home_view?: unknown }): { home_sort: SortMode; sidebar_sort?: SortMode; home_view: HomeView } | null {
   if (values.home_sort !== "project") return null;
   return { home_sort: DEFAULT_SORT, ...(values.sidebar_sort === "project" ? { sidebar_sort: DEFAULT_SORT } : {}), home_view: { ...parseHomeView(values.home_view), grouping: "project" } };
@@ -263,4 +335,6 @@ export function legacyProjectSort(values: { home_sort?: unknown; sidebar_sort?: 
  * once. Claude Code continues that turn (a reminder, never an error row), Codex's Stop hook asks before it stops, and
  * other providers get one queued message after a turn the developer started (server/turn-end.ts).
  */
+/** Setup's one-sentence version: the cost, without the per-provider detail Settings gives (BRIEF_NUDGE_HINT). */
+export const BRIEF_NUDGE_SETUP_HINT = "When an agent ends a turn without saying what it needs from you, Follow-up asks it once: one extra short turn, only then.";
 export const BRIEF_NUDGE_HINT = "An agent that ends a turn without saying what you need is asked once to state it: one short extra turn, only when it skipped that. Claude Code and Codex are asked as the turn ends; other providers get one message after a turn you started.";

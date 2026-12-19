@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The one place that knows what a repository and a PR key look like, and where they live (invariant 334,
@@ -20,8 +21,6 @@ export const GITLAB_REPO = new RegExp(`^${HOST}(?:/${SEG}){2,21}$`, "i");
 export const REPO = new RegExp(`^(?:${SEG}/${SEG}|${HOST}(?:/${SEG}){2,21})$`, "i");
 /** A PR key, `<repo>#<number>`. */
 export const PR_KEY = new RegExp(`^(${REPO.source.slice(1, -1)})#(\\d+)$`, "i");
-/** A GitHub PR key, `owner/name#number`. */
-export const GITHUB_PR_KEY = new RegExp(`^(${SEG}/${SEG})#(\\d+)$`);
 const REPO_MAX = 300;
 
 const noDotSegments = (repo: string) => repo.split("/").every(p => p !== "." && p !== "..");
@@ -30,7 +29,7 @@ export const isRepo = (repo: string) => repo.length <= REPO_MAX && REPO.test(rep
 /** Whether a string is a GitHub `owner/name`. */
 export const isGithubRepo = (repo: string) => repo.length <= REPO_MAX && GITHUB_REPO.test(repo) && noDotSegments(repo);
 /** A repository of either forge. */
-export const repoSchema = z.string().max(REPO_MAX).regex(REPO, "Use owner/repo, or host/group/project for GitLab.").refine(noDotSegments, "Use owner/repo, or host/group/project for GitLab.");
+export const repoSchema = lazySchema(() => z.string().max(REPO_MAX).regex(REPO, "Use owner/repo, or host/group/project for GitLab.").refine(noDotSegments, "Use owner/repo, or host/group/project for GitLab."));
 /** A GitHub repository, for the features only GitHub has. */
 export const githubRepoSchema = (message = "Use owner/repo.") => z.string().max(REPO_MAX).regex(GITHUB_REPO, message).refine(noDotSegments, message);
 /** A PR key of either forge. */
@@ -43,6 +42,13 @@ export function forgeOf(repo: string): Forge {
 
 /** The key of PR `number` in `repo`. */
 export const prKeyOf = (repo: string, number: number | string) => `${repo}#${number}`;
+/** Whether two PR keys name the same PR. Owner and repo names are case-insensitive on both forges, and Paseo reports a
+ * project's repository in lower case while links keep the real case, so keys are compared without case (invariant 418). */
+export const samePrKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** Whether two repository names are one repository: case-blind, as `samePrKey` (invariant 418). */
+export const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** The PR in `prs` that `key` names, whatever the case it was written in. */
+export const findPr = <T extends { key: string }>(prs: readonly T[], key: string): T | undefined => prs.find(p => p.key === key) ?? prs.find(p => samePrKey(p.key, key));
 /** A key's repository and number, split at the last `#`; null for anything that isn't a key. */
 export function parsePrKey(key: string): { repo: string; number: number } | null {
   const m = PR_KEY.exec(key.trim());
@@ -96,6 +102,19 @@ export const hasRef = (text: string, ref: string) => refsIn(text).some(r => r.re
 export const refIn = (text: string, repo: string, number: number | string) => refsIn(text).some(r => r.number === String(number) && (r.ref[0] === "#" || forgeOf(repo) === "gitlab"));
 /** A key-shaped ref's repo dropped: "acme/app#4" or "gitlab.acme.dev/g/app!49" reads "#4" / "!49" (one-repo workspaces). */
 export const dropRepoFromRefs = (text: string, repo: string) => text.replace(new RegExp(`${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([#!])(?=\\d)`, "g"), "$1");
+/**
+ * The GitHub issues and pull requests some texts name, as lower-case keys: a github.com issue or PR link, an
+ * `owner/repo#N`, or a bare `#N` (kept as `#N`; any repository). The Assistant's start gate reads them (invariant 417).
+ */
+export function githubRefsIn(texts: readonly (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  const named = /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)|(?<![\w/.:-])([\w.-]+)\/([\w.-]+)#(\d+)\b/gi;
+  for (const text of texts) {
+    const rest = (text ?? "").replace(named, (_, o1, n1, d1, o2, n2, d2) => { out.push(prKeyOf(`${o1 ?? o2}/${n1 ?? n2}`, d1 ?? d2).toLowerCase()); return " "; });
+    for (const r of refsIn(rest)) if (r.ref[0] === "#") out.push(r.ref);
+  }
+  return [...new Set(out)];
+}
 /** A PR key's "repo#N" at the start of a dedupe key ("owner/repo#7:<head>:checks"): keys keep "#" (prKeyOf). */
 export const KEY_PREFIX_SOURCE = "[^:\\s]+#\\d+";
 
@@ -110,6 +129,31 @@ export const gitlabProjectId = (repo: string) => encodeURIComponent(gitlabParts(
 export const gitlabProjectApi = (repo: string, rest = "") => `projects/${gitlabProjectId(repo)}${rest}`;
 /** A merge request's GitLab REST path, for `glab api` (`projects/<id>/merge_requests/<iid>` then `rest`). */
 export const gitlabMrApi = (repo: string, iid: number, rest = "") => gitlabProjectApi(repo, `/merge_requests/${iid}${rest}`);
+
+/**
+ * A file uploaded to a GitLab project (a description's image), as the description writes it: `/uploads/<secret>/<name>`
+ * relative to the project, or absolute (`https://<host>/<project>/uploads/…`, `https://<host>/-/project/<id>/uploads/…`).
+ * `api`: the REST path that reads its bytes (`projects/<id>/uploads/<secret>/<name>`, GitLab's "download an uploaded file
+ * by secret and filename"); `url`: the web address the pane hands follow.pr-image (invariant 411). Null: not an upload of
+ * this project's host.
+ */
+export function gitlabUpload(repo: string, src: string): { api: string; url: string } | null {
+  const { host, path } = gitlabParts(repo);
+  const tail = /^\/uploads\/([0-9a-f]{32})\/([^/?#\s]+)$/i;
+  const m = tail.exec(src);
+  if (m) return { api: gitlabProjectApi(repo, `/uploads/${m[1]}/${m[2]}`), url: `https://${host}/${path}/uploads/${m[1]}/${m[2]}` };
+  return gitlabUploadOfUrl(src, h => h.toLowerCase() === host.toLowerCase());
+}
+/** An absolute GitLab upload link read back (the pane's image read): its host, the REST path and the link itself. */
+export function gitlabUploadOfUrl(url: string, knownHost: (host: string) => boolean): { api: string; url: string; host: string } | null {
+  let u: URL; try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== "https:" || u.search || u.hash || !knownHost(u.host)) return null;
+  const byId = /^\/-\/project\/(\d+)\/uploads\/([0-9a-f]{32})\/([^/]+)$/i.exec(u.pathname);
+  if (byId) return { api: `projects/${byId[1]}/uploads/${byId[2]}/${byId[3]}`, url: u.toString(), host: u.host };
+  const byPath = /^\/(.+?)\/(?:-\/)?uploads\/([0-9a-f]{32})\/([^/]+)$/i.exec(u.pathname);
+  if (!byPath || !GITLAB_REPO.test(`${u.host}/${byPath[1]}`)) return null;
+  return { api: `projects/${encodeURIComponent(byPath[1]!)}/uploads/${byPath[2]}/${byPath[3]}`, url: u.toString(), host: u.host };
+}
 
 /** A repository's web page. */
 export function repoUrl(repo: string): string {
@@ -214,8 +258,6 @@ export function repoOfRemote(remote: string, isGitlab: (host: string) => boolean
 /** `owner/name#123` inside text (a GitHub key a person typed): not inside a URL or a path, not followed by more word characters. */
 export const GITHUB_KEY_IN_TEXT = /(?<![\w./#-])([A-Za-z0-9][\w.-]*)\/([\w.-]+)#(\d+)(?![\w#])/g;
 const KEY_TEXT = `(?:${HOST}/)?${SEG}(?:/${SEG})+`;
-/** Any PR key inside text, either forge's. */
-export const PR_KEY_IN_TEXT = new RegExp(`${KEY_TEXT}#\\d+`, "gi");
 /** A GitHub issue or PR key inside text, `owner/name#123`. */
 export const GITHUB_REF_IN_TEXT = new RegExp(`${SEG}/${SEG}#\\d+`, "g");
 /** The text with a trailing " on|for <key>" dropped and every other PR key shortened to `#N`. */
@@ -234,8 +276,8 @@ export const SUBMITTED_PR_URL = /https:\/\/(?:github\.com\/([\w.-]+)\/([\w.-]+)\
 export const PR_URLS_IN_TEXT = /https:\/\/(?:github\.com|app\.graphite\.(?:com|dev)\/github\/pr)\/([\w.-]+)\/([\w.-]+)\/(?:pull\/)?(\d+)(?=[/?#\s)\]"'.,;:<>}]|$)/g;
 
 /** What a change is called, in each form a sentence needs. */
-export type ChangeNoun = { one: string; many: string; One: string; Many: string; short: string; shorts: string };
-const GITHUB_NOUN: ChangeNoun = { one: "pull request", many: "pull requests", One: "Pull request", Many: "Pull requests", short: "PR", shorts: "PRs" };
-const GITLAB_NOUN: ChangeNoun = { one: "merge request", many: "merge requests", One: "Merge request", Many: "Merge requests", short: "MR", shorts: "MRs" };
+export type ChangeNoun = { one: string; many: string; One: string; Many: string; short: string; shorts: string; site: string };
+const GITHUB_NOUN: ChangeNoun = { one: "pull request", many: "pull requests", One: "Pull request", Many: "Pull requests", short: "PR", shorts: "PRs", site: "GitHub" };
+const GITLAB_NOUN: ChangeNoun = { one: "merge request", many: "merge requests", One: "Merge request", Many: "Merge requests", short: "MR", shorts: "MRs", site: "GitLab" };
 /** "merge request" only when there are repositories and every one is on GitLab; "pull request" otherwise (none or mixed). */
 export const changeNoun = (repos: readonly string[]): ChangeNoun => repos.length && repos.every(r => forgeOf(r) === "gitlab") ? GITLAB_NOUN : GITHUB_NOUN;

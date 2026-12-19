@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { filterKeeps, filterOn } from "./filters";
 import { GROUP_TITLE, HOME_GROUPS, groupLines, homeCounts, type HomeCounts, type HomeGroup, type HomeGroupId, type HomeModel, type PaseoWorkspaceLite, type Workstream } from "./home";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * How Home's list and the sidebar view arrange their rows: one model for both, saved in Settings → Display
@@ -31,6 +33,9 @@ export type ActiveWindow = typeof ACTIVE_WINDOWS[number];
 export const ACTIVE_LABEL: Record<ActiveWindow, string> = { any: "Any time", "1": "Last day", "7": "Last week", "30": "Last month" };
 /** The line's words: "Active in the last week". */
 export const ACTIVE_SHORT: Record<ActiveWindow, string> = { any: "any time", "1": "the last day", "7": "the last week", "30": "the last month" };
+/** This surface's part of the filter line: "Active in the last week · 19 hidden", or null with Any time. */
+export const activeLine = (within: ActiveWindow, hidden: number): string | null =>
+  within === "any" ? null : `Active in ${ACTIVE_SHORT[within]}${hidden ? ` · ${hidden} hidden` : ""}`;
 export const isActiveWindow = (v: unknown): v is ActiveWindow => typeof v === "string" && (ACTIVE_WINDOWS as readonly string[]).includes(v);
 export type Surface = "home" | "sidebar";
 /** Each surface's Active window from the Display values; unset or unreadable reads Any time (invariant 7). */
@@ -61,22 +66,36 @@ const ALWAYS_SHOWN = new Set<HomeGroupId>(["needs", "older", "sending", "running
 /** A row Active never hides: it asks something of the developer, runs, sends, was snoozed, or is pinned. */
 export const keepsAnyway = (s: Workstream, pinned: boolean) => pinned || ALWAYS_SHOWN.has(s.group) || !!s.running;
 
-export const homeViewSchema = z.object({
+/** The Display menu's sections, in order (invariant 414): plain words for what each group of rows decides. */
+export const DISPLAY_SECTIONS = ["Which workspaces", "Arrange", "Each row"] as const;
+/** Details' short names, so its value fits the menu's row ("PR, Labels, Time"). */
+const DETAIL_SHORT: Record<ShowItem, string> = { branch: "Branch", project: "Project", pr: "PR", labels: "Labels", time: "Time" };
+/** Details' value: what each row shows, named ("PR, Labels, Time"); "All" with everything on, "None" with nothing. */
+export const detailsValue = (on: readonly ShowItem[]): string =>
+  on.length === SHOW_ITEMS.length ? "All" : on.length ? on.map(k => DETAIL_SHORT[k]).join(", ") : "None";
+
+export const homeViewSchema = lazySchema(() => z.object({
   grouping: z.enum(GROUPINGS).default("status"),
   title: z.enum(TITLE_SOURCES).default("title"),
   show: z.object(Object.fromEntries(SHOW_ITEMS.map(k => [k, z.boolean().default(DEFAULT_SHOW[k])])) as Record<ShowItem, z.ZodDefault<z.ZodBoolean>>).default(DEFAULT_SHOW),
+  /** Empty: every host. Otherwise only rows on these hosts (by their label in the app; invariant 414). */
+  hosts: z.array(z.string().min(1).max(200)).max(50).default([]),
   /** Empty: every project. Otherwise only rows of these projects (by display name). */
   projects: z.array(z.string().min(1).max(200)).max(200).default([]),
   /** Empty: every label. Otherwise rows whose workspace carries any of these labels. */
   labels: z.array(z.string().min(1).max(100)).max(100).default([]),
   /** Background workspaces (ones an agent or plugin started in the background) are hidden unless on, as in Paseo. */
   show_background: z.boolean().default(false),
-});
+}));
 export type HomeView = z.infer<typeof homeViewSchema>;
-export const DEFAULT_HOME_VIEW: HomeView = homeViewSchema.parse({});
+/** `homeViewSchema.parse({})`, written out so importing builds no schema (invariant 894; a test checks they match). */
+export const DEFAULT_HOME_VIEW: HomeView = { grouping: "status", title: "title", show: { branch: false, project: false, pr: true, labels: true, time: true }, hosts: [], projects: [], labels: [], show_background: false };
 export const parseHomeView = (v: unknown): HomeView => { const r = homeViewSchema.safeParse(v ?? {}); return r.success ? r.data : DEFAULT_HOME_VIEW; };
-/** A filter is narrowing the list (the options button's dot, the line above the list). */
-export const homeViewFiltered = (v: HomeView) => v.projects.length > 0 || v.labels.length > 0;
+/**
+ * A filter is narrowing the list (the options button's dot, the line above the list, search's "past your filters").
+ * Today that is Project, Host and Labels (shared/filters.ts, each named); a later filter joins here, not in a second test.
+ */
+export const homeViewFiltered = (v: HomeView) => filterOn(v);
 
 /** A section the list draws: a status group, a project, or the whole list (Grouping › None). */
 export type HomeSection = { key: string; kind: "group" | "project" | "all"; group: HomeGroupId | null; title: string; items: Workstream[]; count: number };
@@ -86,10 +105,17 @@ export type ArrangedHome = {
   sections: HomeSection[];
   /** Every project and label the unfiltered list holds, for the Project and Labels pages. */
   projects: string[]; labels: string[];
+  /** Every host label the unfiltered list holds (empty with one host): the Host row shows only with two or more. */
+  hosts: string[];
   /** Rows the filters hid, so an empty list can say why. */
   hidden: number;
   /** Of those, rows only the Active filter hid (the line's count). */
   inactive: number;
+  /**
+   * Needs-you lines the filters hid (counted as Home counts Needs you), for "N need you elsewhere" on the line, Catch
+   * up's end and the agent tools' `outsideFilter`. Rows Show background hides aren't the filters' and don't count.
+   */
+  outsideFilter: number;
   /**
    * Every status group's rows the filters kept, pinned ones included, in Home's group order: what a status filter
    * (the sidebar's status badges, Home's strip) lists and counts, so a count is always the rows it shows.
@@ -97,7 +123,7 @@ export type ArrangedHome = {
   byGroup: HomeGroup[];
 };
 
-type Facts = Pick<PaseoWorkspaceLite, "pinnedAt" | "labels" | "background" | "branch">;
+type Facts = Pick<PaseoWorkspaceLite, "pinnedAt" | "labels" | "background" | "branch" | "host" | "hostName" | "offline">;
 
 /**
  * Arranges Home's model for drawing: drops what the filters and Show background hide, lifts rows of pinned workspaces
@@ -107,22 +133,26 @@ type Facts = Pick<PaseoWorkspaceLite, "pinnedAt" | "labels" | "background" | "br
  */
 export function arrangeHome(model: HomeModel, view: HomeView, workspaces: (id: string) => Facts | undefined, active: { within: ActiveWindow; now: number } = { within: "any", now: 0 }): ArrangedHome {
   const facts = (s: Workstream) => s.workspaceId ? workspaces(s.workspaceId) : undefined;
-  const projects = new Set<string>(), labels = new Set<string>();
+  const projects = new Set<string>(), labels = new Set<string>(), hosts = new Set<string>();
   let hidden = 0, inactive = 0;
+  const outside: Workstream[] = [];
   // Fail open (invariant 7): without the agents' activity map nothing is known to be old, so nothing hides.
   const cutoff = active.within === "any" || model.activityKnown === false ? null : new Date(active.now - Number(active.within) * 86_400_000).toISOString();
-  const keep = (s: Workstream) => {
+  const keep = (s: Workstream, group: HomeGroupId) => {
     const f = facts(s);
     if (s.project) projects.add(s.project);
     for (const l of f?.labels ?? []) labels.add(l);
-    const ok = (view.show_background || !f?.background)
-      && (!view.projects.length || (!!s.project && view.projects.includes(s.project)))
-      && (!view.labels.length || (f?.labels ?? []).some(l => view.labels.includes(l)));
+    if (f?.hostName) hosts.add(f.hostName);
+    const shown = view.show_background || !f?.background;
+    // The filter test is filterKeeps, the one a notification path calls (filter-is-one-test, invariant 354).
+    const kept = filterKeeps(view, { project: s.project, labels: f?.labels, hostName: f?.hostName });
+    if (shown && !kept && group === "needs") outside.push(s);
+    const ok = shown && kept;
     if (!ok) { hidden++; return false; }
     if (cutoff && !keepsAnyway(s, !!f?.pinnedAt) && (s.activeAt ?? "") < cutoff) { hidden++; inactive++; return false; }
     return true;
   };
-  const groups = model.groups.map(g => ({ ...g, items: g.items.filter(keep) }));
+  const groups = model.groups.map(g => ({ ...g, items: g.items.filter(s => keep(s, g.id)) }));
   const hostHasPins = [...model.byKey.values()].some(s => facts(s)?.pinnedAt !== undefined);
   const pinnedAt = (s: Workstream) => facts(s)?.pinnedAt ?? null;
   const pinned = hostHasPins ? groups.flatMap(g => g.items.filter(s => pinnedAt(s)))
@@ -149,7 +179,7 @@ export function arrangeHome(model: HomeModel, view: HomeView, workspaces: (id: s
     .concat(groups.some(g => g.id === "running") || !working.length ? [] : [{ id: "running" as const, title: GROUP_TITLE.running, items: working }])
     .filter(g => g.items.length).sort((a, b) => HOME_GROUPS.indexOf(a.id) - HOME_GROUPS.indexOf(b.id))
     .map(g => ({ id: g.id, title: g.title, items: g.items }));
-  return { byGroup, pinned, sections, projects: [...projects].sort((a, b) => a.localeCompare(b)), labels: [...labels].sort((a, b) => a.localeCompare(b)), hidden, inactive };
+  return { byGroup, pinned, sections, projects: [...projects].sort((a, b) => a.localeCompare(b)), labels: [...labels].sort((a, b) => a.localeCompare(b)), hosts: [...hosts].sort((a, b) => a.localeCompare(b)), hidden, inactive, outsideFilter: groupLines(outside) };
 }
 
 /** The title a row shows: the workspace's title, or its branch under Title › Branch name (the title when it has none). */
@@ -157,7 +187,35 @@ export const rowTitle = (s: Workstream, view: HomeView, workspaces: (id: string)
   view.title === "branch" && s.workspaceId ? workspaces(s.workspaceId)?.branch || s.title : s.title;
 
 /**
+ * What a row draws beside Follow-up's line, from Display's Title and Show: the title (or the branch), and Paseo's
+ * detail line (branch, project, labels) under it, as Paseo's sidebar rows have. Every layout draws what Show turns on
+ * (show-means-shown, invariant 368): narrow rows (the sidebar view, phones) put the PR on that line too; wide Home rows
+ * keep the PR chip on their rail and draw the rest on the detail line. Under Grouping › Project the section head
+ * already names the project, so no row repeats it.
+ */
+/** `host`: another host's label in the merged sidebar list (a-host-label-names-only-the-others); `offline`: its host is unreachable. */
+export type RowDetail = { title: string; branch: string | null; project: string | null; pr: boolean; labels: string[]; time: boolean; meta: boolean; sig: string; host: string | null; offline: boolean };
+export function rowDetail(s: Workstream, view: HomeView, facts: ((id: string) => Facts | undefined) | undefined, narrow: boolean): RowDetail {
+  const f = s.workspaceId ? facts?.(s.workspaceId) : undefined;
+  const title = rowTitle(s, view, id => facts?.(id));
+  const branch = view.show.branch ? f?.branch ?? null : null;
+  const project = view.show.project && view.grouping !== "project" ? s.project : null;
+  const labels = view.show.labels ? f?.labels ?? [] : [];
+  const pr = view.show.pr;
+  // The host's label shows whatever Show says: with two hosts it says where the row lives (never set with one host).
+  const host = f?.host ?? null, offline = !!f?.offline;
+  const meta = !!branch || !!project || labels.length > 0 || (narrow && pr && !!s.pr) || !!host;
+  return { title, branch, project, pr, labels, time: view.show.time, meta, host, offline, sig: [title, branch, project, pr, labels.join(","), view.show.time, narrow, host, offline].join("|") };
+}
+
+/**
  * Each status group's count as the list shows it under Display's filters (pinned rows counted in their group, raised
  * issues in Needs you): what the sidebar's status badges and Home's strip read, so a count equals the rows its tap lists.
  */
 export const arrangedCounts = (model: Pick<HomeModel, "raised">, arranged: Pick<ArrangedHome, "byGroup">): HomeCounts => homeCounts({ groups: arranged.byGroup, raised: model.raised });
+/**
+ * The one Needs-you number for a model under Display's arrangement: what `useHomeCounts(...).needs` reads in the app (the
+ * pill, the sidebar badge, Home's strip), for a caller with no hook, such as the worker answering `daily_message`
+ * (#884). The Active window thins only rows that ask nothing, so it never moves this number.
+ */
+export const needsNow = (model: HomeModel, view: HomeView, workspaces: Parameters<typeof arrangeHome>[2]): number => arrangedCounts(model, arrangeHome(model, view, workspaces)).needs;

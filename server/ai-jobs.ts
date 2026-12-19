@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import type { z } from "zod";
 import { guardFor, refusedCalls, type ToolGrant } from "./job-guard";
 import { guardedProvider } from "../shared/agent-settings";
-import { GUARDED_PHRASE } from "../shared/provider-support";
+import { GUARDED_PHRASE, baseProvider, providerKind } from "../shared/provider-support";
 import { isBackground, MODEL_CEILING, type UsageRow, type UsageTrigger } from "../shared/usage-record";
 import { UsageRecord } from "./usage-record";
 
@@ -101,7 +101,7 @@ export class AiJobs {
   async run<T>(spec: JobSpec<T>): Promise<JobResult<T>> {
     const now = this.opts.now ?? Date.now;
     const provider = spec.provider ?? "claude";
-    const model = spec.model ?? DEFAULT_MODEL[provider] ?? "";
+    const model = spec.model ?? DEFAULT_MODEL[baseProvider(provider)] ?? "";
     const started = now();
     let entry: JobLog | null = null;
     const done = (r: JobResult<T>, out?: RunOutput | null) => {
@@ -175,7 +175,40 @@ export function parseJsonReply(text: string): unknown {
   const start = trimmed.indexOf("{"), end = trimmed.lastIndexOf("}");
   if (start >= 0 && end > start) candidates.push(trimmed.slice(start, end + 1));
   for (const c of candidates) { try { return JSON.parse(c); } catch { /* next */ } }
+  // Almost JSON (ranker-reply-kept-item-by-item): a stray closer, a trailing comma, a reply cut off mid-item.
+  if (start >= 0) { const fixed = repairJson(trimmed.slice(start)); if (fixed !== null) try { return JSON.parse(fixed); } catch { /* not repairable */ } }
   return undefined;
+}
+
+/**
+ * One pass over an object that is almost JSON, outside strings: a closer that doesn't match the open bracket is
+ * dropped, a comma before a closer is dropped, and at the end a cut-off value is cut back to the last whole one and
+ * the open brackets are closed. Null when there was no object to repair.
+ */
+export function repairJson(text: string): string | null {
+  let out = ""; const open: string[] = []; let inString = false; let escaped = false;
+  let lastWhole = -1; // out's length after the last closed object or array: a cut-off reply keeps whole items only
+  for (const ch of text) {
+    if (inString) { out += ch; if (escaped) escaped = false; else if (ch === "\\") escaped = true; else if (ch === '"') inString = false; continue; }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if (ch === "{" || ch === "[") { open.push(ch === "{" ? "}" : "]"); out += ch; continue; }
+    if (ch === "}" || ch === "]") {
+      if (open[open.length - 1] !== ch) continue; // stray closer
+      out = out.replace(/,\s*$/, ""); open.pop(); out += ch;
+      if (!open.length) return out;
+      lastWhole = out.length; continue;
+    }
+    out += ch;
+  }
+  if (!open.length) return null;
+  // Cut off: keep what ended at the last whole value, then close what is still open there.
+  const kept = (lastWhole >= 0 ? out.slice(0, lastWhole) : out).replace(/,\s*$/, "");
+  const stack: string[] = []; let s = false, e = false;
+  for (const ch of kept) {
+    if (s) { if (e) e = false; else if (ch === "\\") e = true; else if (ch === '"') s = false; continue; }
+    if (ch === '"') s = true; else if (ch === "{") stack.push("}"); else if (ch === "[") stack.push("]"); else if (ch === "}" || ch === "]") stack.pop();
+  }
+  return kept + stack.reverse().join("");
 }
 
 /** The `claude -p --output-format json` envelope: the reply text, its cost and token counts. */
@@ -235,15 +268,27 @@ export function parsePiOutput(stdout: string): RunOutput {
   return { text: stdout, costUsd: null, inputTokens: null, outputTokens: null };
 }
 /** Spawns `pi` the same way as the other CLIs: an argument array, the prompt on stdin, from the temp dir. */
-export function piRunner(command = "pi"): Runner {
-  return input => spawnJob(command, piArgs(input), input.prompt, parsePiOutput, input, childEnv({}, {}));
+export function piRunner(command = "pi", prefix: string[] = [], env: Record<string, string> = {}): Runner {
+  return input => spawnJob(command, [...prefix, ...piArgs(input)], input.prompt, parsePiOutput, input, childEnv(env, {}));
 }
 
 /** Claude's own default for jobs; Codex and Pi use their CLI default when no model is set. */
 export const DEFAULT_MODEL: Record<string, string> = { claude: "haiku" };
-/** The providers whose own CLI runs a job with no tools (shared/provider-support.ts CLI_GUARD_PROVIDERS). */
+/**
+ * The providers whose own CLI runs a job with no tools (shared/provider-support.ts CLI_GUARD_PROVIDERS). A custom
+ * provider that extends one (provider-kind-from-extends) runs the command and env Paseo launches it with, under the
+ * same guard: its own account and config, never the built-in CLI's.
+ */
 export function defaultRunner(provider: string): Runner | null {
-  return provider === "claude" ? claudeRunner() : provider === "codex" ? codexRunner() : provider === "pi" ? piRunner() : null;
+  const kind = providerKind(provider);
+  const [command, ...prefix] = kind?.command ?? [];
+  const env = kind?.env ?? {};
+  switch (kind?.base ?? provider) {
+    case "claude": return claudeRunner(command ?? "claude", prefix.length ? input => [...prefix, ...claudeArgs(input)] : claudeArgs, env);
+    case "codex": return codexRunner(command ?? "codex", prefix, env);
+    case "pi": return piRunner(command ?? "pi", prefix, env);
+    default: return null;
+  }
 }
 
 /** The envelope of a one-turn reply is a few KB; anything near this is runaway output. */
@@ -265,23 +310,29 @@ export function claudeRunner(command = "claude", args: (input: RunInput) => stri
 }
 
 /** Spawns `codex exec` the same way, from an empty private temp directory that is removed afterwards. */
-export function codexRunner(command = "codex"): Runner {
+export function codexRunner(command = "codex", prefix: string[] = [], env: Record<string, string> = {}): Runner {
   return async input => {
     const cwd = await mkdtemp(join(tmpdir(), "follow-up-job-"));
-    try { return await spawnJob(command, codexArgs({ ...input, cwd }), codexPrompt(input), parseCodexEvents, input, childEnv({}, {})); }
+    try { return await spawnJob(command, [...prefix, ...codexArgs({ ...input, cwd })], codexPrompt(input), parseCodexEvents, input, childEnv(env, {})); }
     finally { await rm(cwd, { recursive: true, force: true }).catch(() => undefined); }
   };
 }
 
-function spawnJob(command: string, args: string[], stdin: string, parse: (stdout: string) => RunOutput, input: RunInput, env: NodeJS.ProcessEnv): Promise<RunOutput> {
+/**
+ * Spawns one job's CLI: an argument array (no shell), the prompt on stdin, from the temp dir (or `opts.cwd`), its
+ * stdout capped at `opts.maxStdout` (MAX_STDOUT). Exported for the source reader (server/source-hosts.ts), whose
+ * event stream carries whole tool results.
+ */
+export function spawnJob(command: string, args: string[], stdin: string, parse: (stdout: string) => RunOutput, input: RunInput, env: NodeJS.ProcessEnv, opts: { cwd?: string; maxStdout?: number } = {}): Promise<RunOutput> {
+  const cap = opts.maxStdout ?? MAX_STDOUT;
   return new Promise((resolve, reject) => {
     const name = basename(command);
     // Its own process group, so a timeout kills the CLI and anything it started.
-    const child = spawn(command, args, { cwd: tmpdir(), detached: true, stdio: ["pipe", "pipe", "pipe"], env });
+    const child = spawn(command, args, { cwd: opts.cwd ?? tmpdir(), detached: true, stdio: ["pipe", "pipe", "pipe"], env });
     let stdout = "", stderr = "", capped = false;
     const kill = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } };
     input.signal.addEventListener("abort", kill, { once: true });
-    child.stdout.on("data", d => { if (capped) return; stdout += d; if (stdout.length > MAX_STDOUT) { capped = true; kill(); } });
+    child.stdout.on("data", d => { if (capped) return; stdout += d; if (stdout.length > cap) { capped = true; kill(); } });
     child.stderr.on("data", d => { stderr = (stderr + d).slice(-2000); });
     child.on("error", reject);
     child.on("close", code => {

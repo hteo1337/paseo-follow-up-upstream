@@ -1,12 +1,16 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useText } from "./i18n";
+import { useSyncExternalStore, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { SettingsCard, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { featuresRpc, setFeatureRpc } from "../shared/contracts";
 import { featureById, featureOn, type FeatureId, type FeatureState } from "../shared/features.mjs";
-import { displayValues, subscribeDisplay } from "./display";
+import { displayValues } from "./display-store";
+import { subscribeDisplay } from "./display-store";
 import { errorText } from "./kit";
+import { LiveInside, useLiveCount } from "./live-inside";
+import { hoverWithinHandlers } from "../shared/hover-within";
 
 /**
  * The screens' side of the feature registry (shared/features.mjs, invariant 242 one-switch-per-big-feature).
@@ -38,6 +42,7 @@ export function followFeature(id: FeatureId, on: (value: boolean) => void): () =
 
 /** Every switch's state (follow.features), re-read when the Display document changes. */
 export function useFeatures() {
+  const tr = useText();
   const read = useRpc(featuresRpc); const write = useRpc(setFeatureRpc); const cache = useQueryClient(); const toast = useToast();
   // The Display feed's version: a push re-keys the query, so a switch flipped elsewhere reads back here.
   const version = useSyncExternalStore(subscribeDisplay, () => JSON.stringify(displayValues() ?? null), () => "null");
@@ -48,7 +53,7 @@ export function useFeatures() {
       cache.setQueryData([...featuresKey, version], value);
       void cache.invalidateQueries({ queryKey: featuresKey });
       const f = value.features.find(x => x.id === input.id);
-      if (f) toast.show(`${f.label} ${input.on ? "on" : "off"}`, { variant: "success" });
+      if (f) toast.show(tr(input.on ? "app.features.enabled" : "app.features.disabled", { feature: f.label }), { variant: "success" });
     },
     onError: error => toast.error(errorText(error)),
   });
@@ -76,9 +81,18 @@ export function FeatureSwitch({ id, label }: { id: FeatureId; label?: string }) 
   </SettingsCard>;
 }
 
-/** A feature's other settings, muted while it's off (still editable: they apply when it's on again). */
+/**
+ * A feature's other settings, muted while it's off (still editable: they apply when it's on again). While anything
+ * inside is live (a recording's bar, a focused field) the mute lifts, so a live control never looks disabled
+ * (live-inside-lifts-the-mute, client/live-inside.ts); it comes back once that ends.
+ */
 export function FeatureBody({ id, children }: { id: FeatureId; children: ReactNode }) {
+  const tr = useText();
   const on = useFeature(id).on;
-  return <View testID={`feature-body-${id}`} accessibilityHint={on ? undefined : `${featureById(id)!.label} is off. These settings apply when it's on.`}
-    style={on ? { gap: 18 } : { gap: 18, opacity: 0.5 }}>{children}</View>;
+  const inside = useLiveCount();
+  const [focused, setFocused] = useState(false);
+  const { onFocus, onBlur } = hoverWithinHandlers(() => undefined, setFocused);
+  const muted = !on && !inside.live && !focused;
+  return <View testID={`feature-body-${id}`} accessibilityHint={on ? undefined : tr("app.features.isOffTheseSettingsApplyWhenIt", { feature: featureById(id)!.label })}
+    {...({ onFocus, onBlur } as object)} style={muted ? { gap: 18, opacity: 0.5 } : { gap: 18 }}><LiveInside.Provider value={inside.raise}>{children}</LiveInside.Provider></View>;
 }

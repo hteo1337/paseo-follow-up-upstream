@@ -35,3 +35,6 @@ updates:
       # Major TypeScript releases change type checking; bumped by hand.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # Babel 8 changes the transforms the client build runs; it moves by hand, all @babel packages together.
+      - dependency-name: "@babel/*"
+        update-types: ["version-update:semver-major"]

@@ -3,8 +3,10 @@ import type { Obligation, Workspace } from "./model";
 import type { ListObligation, ListWorkspace } from "./list";
 import { deployState } from "./follow-up";
 import { blockedOnDeveloper, taskQuestion, waitsOnDeveloper } from "./questions";
-import { pendingAt } from "./task-trigger";
 import { refOf } from "./forge";
+import { quietHandoffs } from "./coordination";
+// Type only: task-trigger reads dueLabel from here, so a value import back would make a cycle (invariant 357).
+import type { TaskTrigger } from "./task-trigger";
 
 // ---------- due by fact (invariant due-by-fact) ----------
 //
@@ -21,10 +23,6 @@ export const RECHECK_DAYS = 3;
 export const PRUNE_FINISHED_DAYS = 30;
 /** The agent hears about one due fact at most this many times; then the task is stale. */
 export const NUDGE_CAP = 2;
-/** At most this many due tasks per turn end, oldest first. */
-export const NUDGES_PER_TURN = 3;
-/** And at most once a day per task. */
-export const NUDGE_GAP_MS = DAY;
 
 export type TaskDue = {
   /** What makes it due, stable while that fact holds: a new key starts the nudge count again. */
@@ -108,6 +106,19 @@ export function taskDue(o: ListObligation, w: Pick<ListWorkspace, "prs" | "quest
   return at(deployedAt || null, `deployed:${o.afterPrs.join(",")}`, `${refs(w, o.afterPrs)} deployed`);
 }
 
+/**
+ * a-merged-dependency-reaches-its-agent (invariant 433): a task its workspace's main agent recorded itself as waiting on
+ * PRs (`afterPrs`, no trigger) whose PRs reached `dependencyStage` (merged, or deployed; see taskDue). Such a task goes
+ * to the agent as a message, the way a merge or deploy trigger does (server/tasks.ts), because an idle agent ends no
+ * turn for the turn-end reminder to ride on. Null otherwise: a task someone else recorded, a task with a trigger (the
+ * trigger already sends it), a PR closed unmerged, a later re-check that holds it.
+ */
+export function reachedDependency(o: ListObligation & { createdBy?: string }, w: Pick<ListWorkspace, "prs" | "questions" | "mainAgentId">, now: number): TaskDue | null {
+  if (o.status !== "waiting" || !o.afterPrs.length || o.trigger || !o.createdBy || o.createdBy !== w.mainAgentId) return null;
+  const d = taskDue(o, w, now);
+  return d?.due && /^(merged|deployed):/.test(d.key) ? d : null;
+}
+
 /** Due, and the agent was told twice about this very fact with no change to the task since. */
 export function isStale(o: Pick<Obligation, "nudged" | "revision">, d: TaskDue | null): boolean {
   return !!d?.due && !!o.nudged && o.nudged.key === d.key && o.nudged.revision === o.revision && o.nudged.count >= NUDGE_CAP;
@@ -140,16 +151,25 @@ export function nudgeLine(o: Pick<Obligation, "id" | "title" | "afterPrs">, d: T
 }
 
 export type DueEntry = { id: string; key: string; revision: number; dueAt: string; line: string };
-/** Due entries per agent for scopes.json: each task goes to the agent working on it (a contributor) and the main agent. */
+/**
+ * Due entries per agent for scopes.json: each task goes to the main agent and to the agent recorded on it
+ * (`workingAgentId`), wherever that agent works: a contributor here, or a coordinator in another workspace
+ * (coordination, docs/coordination.md; server/scopes.ts files the second kind under `owners`). The main agent also gets
+ * its quiet hand-offs (shared/coordination.ts quietHandoffs) for tasks with no due fact of their own.
+ */
 export function dueByAgent(w: Workspace, now: number, limit = 5): Record<string, DueEntry[]> {
   const out: Record<string, DueEntry[]> = {};
+  const due = new Set<string>();
   for (const o of w.obligations) {
     const d = taskDue(o, w, now);
     if (!d?.dueAt || isStale(o, d)) continue;
+    // A task already due by its own fact says that; a future re-check date doesn't hide a quiet hand-off.
+    if (Date.parse(d.dueAt) <= now) due.add(o.id);
     const entry = { id: o.id, key: d.key, revision: o.revision, dueAt: d.dueAt, line: nudgeLine(o, d) };
-    const owners = new Set([w.mainAgentId, ...(o.workingAgentId && w.contributorAgentIds?.includes(o.workingAgentId) ? [o.workingAgentId] : [])]);
+    const owners = new Set([w.mainAgentId, ...(o.workingAgentId ? [o.workingAgentId] : [])]);
     for (const a of owners) (out[a] ??= []).push(entry);
   }
+  for (const h of quietHandoffs(w, now)) if (!due.has(h.id)) (out[w.mainAgentId] ??= []).push(h);
   for (const a of Object.keys(out)) out[a] = out[a].sort((x, y) => x.dueAt.localeCompare(y.dueAt)).slice(0, limit);
   return out;
 }
@@ -200,3 +220,6 @@ export function pruneBlocked(w: Workspace, id: string): boolean {
   if (w.batches.some(b => !b.settledAt && b.tasks.some(t => t.target === id))) return true;
   return (w.questions ?? []).some(q => q.taskId === id && !q.answer && !q.closed);
 }
+
+/** An at trigger still waiting to go out: not sent and not refused. */
+export function pendingAt(t: TaskTrigger | null | undefined): t is TaskTrigger & { at: string } { return t?.event === "at" && !!t.at && !t.queuedAt && !t.sentAt && !t.notSent; }

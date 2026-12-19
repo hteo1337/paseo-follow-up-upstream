@@ -1,0 +1,20 @@
+/** Types for scripts/server-fingerprint.mjs, for tests that import it. */
+export type Inputs = Record<string, string>;
+export type SameServer = { identical: boolean; base: string | null; head: string | null; from: string | null; differing: string[]; inputs: { base: Inputs; head: Inputs } | null; harnessFiles?: string[]; error: string | null };
+export const INPUTS: [string, string][];
+export const HARNESS_ENTRIES: string[];
+export const BUILD_FILES: string[];
+export function normalizeBundle(text: string): string;
+export function serverExternals(root: string): Promise<string[]>;
+export function serverBundle(root: string, externals: string[]): Promise<string>;
+export function packageFields(pkg: Record<string, unknown>): string;
+export const SCALE_JOB_KEYS: string[];
+export function scaleJobs(workflows: Record<string, string>): string[];
+export function harnessFiles(root: string, entries?: string[]): string[];
+export function fingerprint(root: string, opts?: { externals?: string[] }): Promise<{ inputs: Inputs; files: string[] }>;
+export function compareFingerprints(base: Inputs | null | undefined, head: Inputs | null | undefined): { identical: boolean; differing: string[] };
+export function sameServerNote(result: { base: string }): string;
+export function fingerprintLines(result: SameServer): string[];
+export function fingerprintAt(root: string, commit: string, opts?: { externals?: string[] }): Promise<{ inputs: Inputs; files: string[] }>;
+export function compareWithBase(root: string, at: { base: string; from: string }): Promise<SameServer>;
+export function readSameServer(path: string | undefined | null): SameServer | null;

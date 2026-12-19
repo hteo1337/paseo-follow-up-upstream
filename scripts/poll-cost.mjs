@@ -21,6 +21,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { harness, spawnDaemon } from "./harness.mjs";
 import { harnessEnv, harnessConfig } from "./harness-env.mjs";
 
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 const exec = promisify(execFile);
 await harness();
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -124,6 +125,7 @@ const gcloud = a => a[0] === "auth" ? "registry-token" : a[1] === "services" ? $
     plugin = join(root, "plugin"); await mkdir(plugin);
     const packed = JSON.parse((await exec("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], { timeout: 60_000 })).stdout)[0];
     await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
+    await linkRuntimeDeps(plugin);
   }
   daemon = spawnDaemon(["daemon", "run", "--home", home], { env, stdio: ["ignore", openSync(join(root, "daemon.log"), "a"), openSync(join(root, "daemon.log"), "a")] });
   for (let i = 0; i < 120; i++) { try { await cli("workspace", "ls"); break; } catch { if (daemon.exitCode !== null || i === 119) throw new Error("isolated daemon did not start"); await sleep(250); } }

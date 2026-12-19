@@ -7,6 +7,7 @@
  * A failed send drops the overlay (the entry keeps its error), so the question is open again with what was typed.
  */
 import type { Question } from "./questions";
+import { askEnded } from "./ask-ended";
 
 /** What the developer did with the answer: Send (and Done). Copy and Put in chat are drafts, never held (invariant 292). */
 export type AnswerHow = "send";
@@ -62,16 +63,21 @@ export function settledAnswers(w: { id: string; questions: readonly Q[] }, pendi
  */
 /** A sent answer not yet failed: the optimistic "sending" and the queue states before a failure. */
 const ON_ITS_WAY = new Set<string>(["sending", "queued", "retrying", "sent"]);
-export function withSettledBrief<R extends { agentId?: string; brief?: { state: string; questionIds?: string[] } | null; needs?: { since: string } | null; snooze?: unknown }>(row: R, w: { mainAgentId?: string | null; questions: readonly (Q & { askedBy?: string | null })[] } | undefined): R {
+export function withSettledBrief<R extends { agentId?: string; brief?: { state: string; questionIds?: string[] } | null; needs?: { since: string } | null; snooze?: unknown }>(row: R, w: { mainAgentId?: string | null; questions: readonly (Q & { askedBy?: string | null })[]; settledQuestions?: readonly { id: string; askedBy?: string | null; answer: { sentAt?: string } | null; closed: unknown }[]; settled?: unknown } | undefined): R {
   if (!w?.questions) return row;
   // An answer on its way to this agent (Send) is the developer's message once delivered: the flag it answers clears.
   const toThisAgent = (q: Q & { askedBy?: string | null }) => (q.askedBy ?? w.mainAgentId) === row.agentId;
-  const answering = row.needs && w.questions.some(q => !!q.answer && ON_ITS_WAY.has(q.answer.delivery.state) && toThisAgent(q) && Date.parse(q.answer.delivery.at ?? q.answer.at) >= Date.parse(row.needs!.since));
+  const answering = row.needs && (w.questions.some(q => !!q.answer && ON_ITS_WAY.has(q.answer.delivery.state) && toThisAgent(q) && Date.parse(q.answer.delivery.at ?? q.answer.at) >= Date.parse(row.needs!.since))
+    // a-list-carries-live-work: a delivered answer has left the list; its link form keeps when it went and to whom.
+    || !!w.settledQuestions?.some(q => !!q.answer?.sentAt && (q.askedBy ?? w.mainAgentId) === row.agentId && Date.parse(q.answer.sentAt) >= Date.parse(row.needs!.since)));
   const cleared = answering ? { ...row, needs: null, snooze: null } : row;
   const b = row.brief;
   if (b?.state !== "open" || !b.questionIds?.length) return cleared;
-  const asked = b.questionIds.map(id => w.questions.find(x => x.id === id));
-  if (!asked.every(q => !!q && (!!q.answer || !!q.closed))) return cleared;
+  // a-list-carries-live-work: a question that left the list ended (its link form says how). One in neither list hasn't
+  // arrived yet on a lite entry (the inbox row can land before the list patch) and stays open; only an entry without
+  // link forms (an older worker's history cap) can have dropped a settled one (askEnded).
+  if (!b.questionIds.every(id => askEnded(w, id))) return cleared;
+  const asked = b.questionIds.map(id => w.questions.find(x => x.id === id) ?? w.settledQuestions?.find(x => x.id === id) ?? null);
   const sent = asked.some(q => !!q?.answer);
   return { ...cleared, brief: { ...b, state: "answered" }, ...(sent ? { needs: null, snooze: null } : {}) };
 }

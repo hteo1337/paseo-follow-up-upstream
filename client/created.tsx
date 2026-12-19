@@ -1,7 +1,8 @@
 import { View } from "react-native";
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRpc, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text } from "./text";
 import { TimelineCard } from "./timeline-card";

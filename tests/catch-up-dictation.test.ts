@@ -4,19 +4,16 @@
 // caret, editable, and nothing is sent until Send. These render the real QuestionBody under the native stand-in.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce, useState } from "react";
+import { useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { questionSchema, OTHER, type Question } from "../shared/questions";
 import { hostDictationHook, insertDictated, micView, type HostDictation } from "../shared/dictation";
 import { CATCH_UP_KEYS, catchUpKey, type KeyPress } from "../shared/catch-up";
 import { clock, workspace } from "./fixtures";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any> };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 const { QuestionBody } = await import("../client/questions");
 // Each card starts with nothing drafted: an unsent draft is kept per question (an-answer-in-progress-is-never-lost).
 const { forgetDrafts } = await import("../client/question-draft");
@@ -28,9 +25,6 @@ const { rpcCalls, dictationHost } = await import("./support/native/plugin-client
   dictationHost: { set(hook: unknown): void };
 };
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const question: Question = questionSchema.parse({
   id: "Q5", title: "Which retry policy?", question: "How should failed charges retry?", askedBy: "main-agent",
@@ -53,7 +47,7 @@ function fakeHost(init: Partial<Pick<HostDictation, "unavailable" | "status" | "
   return { ctl, hook };
 }
 
-async function card(props: Record<string, unknown> = { dictate: true }) {
+async function card(props: Record<string, unknown> = { dictate: "key" }) {
   forgetDrafts();
   const w = workspace({ questions: [question] });
   const client = testQueryClient();
@@ -91,9 +85,9 @@ test("on a Paseo without dictation there is no mic, no hint and no space for one
   c.unmount();
 });
 
-test("a surface that doesn't ask for dictation has no mic even on a host with it", async () => {
+test("a surface that turns dictation off has no mic even on a host with it", async () => {
   dictationHost.set(fakeHost().hook);
-  const c = await card({});
+  const c = await card({ dictate: false });
   await c.press(/Something else/);
   assert.equal(!!c.labelled(/Dictat/), false);
   c.unmount();

@@ -1,0 +1,1 @@
+- The GitHub limit in Follow-up's activity page no longer jumps between two numbers, and Follow-up slows its own reads as soon as either of GitHub's counters for your account runs low.

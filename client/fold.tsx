@@ -1,3 +1,4 @@
+import { useText } from "./i18n";
 import { type ReactNode } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -35,13 +36,14 @@ export function FoldButton({ open, onToggle, label, theme, chevron, style, child
   open: boolean; onToggle: () => void; label: string; theme: Theme; chevron: "lead" | "end";
   style: (hovered: boolean, pressed: boolean) => StyleProp<ViewStyle>; children: ReactNode;
 }) {
+  const tr = useText();
   const c = theme.colors;
   const mark = (name: string) => <View {...({ dataSet: { foldChevron: chevron } } as object)}
     style={{ flexShrink: 0, width: FOLD_CHEVRON_SIZE, height: FOLD_CHEVRON_SIZE, alignItems: "center", justifyContent: "center" }}>
     <Icon name={name} size={FOLD_CHEVRON_SIZE} color={c.foregroundMuted} />
   </View>;
   return <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
-    accessibilityLabel={label} accessibilityHint={open ? "Collapses" : "Expands"} onPress={onToggle}
+    accessibilityLabel={label} accessibilityHint={open ? tr("app.fold.collapses") : tr("app.fold.expands")} onPress={onToggle}
     style={state => style(!!(state as { hovered?: boolean }).hovered, state.pressed)}>
     {chevron === "lead" && mark(open ? "ChevronDown" : "ChevronRight")}
     {children}

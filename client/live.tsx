@@ -1,16 +1,26 @@
+import { useText } from "./i18n";
 import { useSyncExternalStore } from "react";
+import { WithFleet } from "./fleet-view";
 import { ChatAnswersSeen } from "./chat-seen";
 import { View } from "react-native";
 import { Text } from "./text";
 import type { PluginButtonIconProps, PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
-import { listRpc, workspacesFeed } from "../shared/contracts";
+import { LOG_WORKSPACE_IDS_MAX, logRpc } from "../shared/contracts";
+import { isMissingMethod } from "../shared/errors";
+import { followUpLog, type LogLine } from "../shared/home";
+import { listRead, workspacesFeedRead, keptListRead } from "./list-read";
+import { LIST_FINGERPRINT } from "../shared/list-fingerprint";
+import { keptListSchema, type KeptList } from "../shared/list-trust";
 import { openFeed, type Feed } from "./feeds";
-import { applyEntryPatch, isArchivedEntry, sameJson, listEntry, listEntrySchema, splitReadStamps, withReadStamps, type ArchivedListWorkspace, type EntryPatch, type ListEntry, type ListWorkspace, type ReadStamps } from "../shared/list";
+import { applyEntryPatch, isArchivedEntry, sameJson, listEntry, listEntrySchema, readStampsSchema, splitReadStamps, withReadStamps, type ArchivedListWorkspace, type EntryPatch, type ListEntry, type ListWorkspace, type ReadStamps } from "../shared/list";
 import type { Workspace } from "../shared/model";
 import { activeNeeds, needsYou } from "../shared/attention";
 import { useSidebarViewActive } from "./inbox";
-import { useHomeCounts, type HomeSources } from "./home-data";
+import { useHomeCounts, HostWorkspaces, type HomeSources, type PaseoWorkspaces } from "./home-data";
+import { CountBadge, SidebarGear, useDisplayNow } from "./sidebar-rows";
+import { catchUpRowOn, followUpRowActive, oneRowOn, sidebarBadges } from "../shared/sidebar-rows";
+import { OneSidebarRow, type OneRowLinks } from "./one-row";
 import { onVisible, whileVisible } from "./visibility";
 import { FOLLOW_UP_ICON, NEED_DOT, needDotBox } from "./follow-up-icon";
 import { WhatsNewGate } from "./release-notes";
@@ -25,6 +35,10 @@ import { settledRemovals, withPendingRemovals } from "../shared/optimistic-remov
 export { acceptWorkspace } from "./live-copies";
 import { z } from "zod";
 import { recallLastKnown, registerLastKnown } from "./last-known";
+
+export { keptListSchema, type KeptList };
+type KeptStamps = z.infer<typeof readStampsSchema>;
+const keptEntries = (kept: KeptList): ListEntry[] => Array.isArray(kept) ? kept : kept.entries;
 
 /** The backstop poll; agent changes `nudge` it sooner (1.4.0). Nothing while the app is hidden. */
 const POLL_MS = 15_000;
@@ -77,24 +91,52 @@ export function createLiveStore(client: PluginClientContext) {
     workspaces = new Map([...all.values()].filter((w): w is ListWorkspace => !isArchivedEntry(w)).map(w => [w.id, w]));
     archived = [...all.values()].filter(isArchivedEntry);
   };
-  // a-client-restart-never-blanks-follow-up (invariant 213): the last client's list draws the first frame. No revision,
-  // so the feed's first event (or the first read) replaces it whole; nothing is settled against it.
-  const kept = recallLastKnown("workspaces", z.array(listEntrySchema));
-  if (kept) hold(new Map(kept.map(w => [w.id, w])));
-  const offKeep = registerLastKnown("workspaces", () => all.size ? [...all.values()] : null);
   /**
    * a-change-sends-only-what-changed (invariant 253): each entry as the worker last sent it (bare, before stamps and
    * before a newer whole read replaced it on screen) and the revision it arrived at. A patch applies to that copy only
    * when its `from`..`to` range includes that revision; otherwise the store reads the list whole once.
    */
   let bases = new Map<string, { entry: ListEntry; at: number }>();
+  /** The worker answered this store at least once (a kept list from the last client doesn't count). */
+  let heard = false;
+  /**
+   * a-feed-resumes-from-its-revision (invariant 888): the feed's input names the revision this store holds, kept
+   * current on the one object. Follow-up's own resubscribe (client/feeds.ts) and Paseo's replay after a websocket
+   * reconnect both send this object, so the worker answers with what changed since instead of the whole list
+   * (readout #8: a reconnect resent ~0.4-0.6 MB). A worker that restarted, or another host, has no such revision and
+   * answers whole (server/list-cache.ts `floor`), as before.
+   */
+  const feedInput: { since?: number; patch: true } = { patch: true };
+  const held = (next: number | undefined) => { revision = next; if (next === undefined) delete feedInput.since; else feedInput.since = next; };
+  // a-client-restart-never-blanks-follow-up (invariant 213): the last client's list draws the first frame.
+  // On the phone the records arrive a moment later (invariant 873): drawn then, unless the worker answered first.
+  // a-feed-resumes-from-its-revision: a kept list that names its revision is the worker's copy at that revision (bare
+  // entries and their read stamps), so the store holds it as if it had just read it, and the feed asks for what changed
+  // since. One that arrives late (the phone's device records, after the feed has subscribed) or names none (an older
+  // client kept it) only draws; the feed's first event replaces it whole, as before.
+  const recalled = recallLastKnown("workspaces", keptListRead, kept => { if (stopped || heard || all.size) return; hold(new Map(keptEntries(kept).map(w => [w.id, w]))); emit(); });
+  if (recalled.value) {
+    const kept = recalled.value;
+    if (Array.isArray(kept)) hold(new Map(kept.map(w => [w.id, w])));
+    else {
+      stamps = new Map(Object.entries(kept.stamps) as [string, ReadStamps][]);
+      bases = new Map(kept.entries.map(w => [w.id, { entry: w, at: kept.revision }]));
+      hold(new Map(kept.entries.map(w => [w.id, withReadStamps(w, stamps.get(w.id))])));
+      held(kept.revision);
+    }
+  }
+  // Kept with its revision only while every held entry is the worker's copy at it (a stale patch is waiting on a resync).
+  const offKeep = registerLastKnown("workspaces", (): KeptList | null => !all.size ? null
+    : revision !== undefined && bases.size === all.size ? { revision, entries: [...bases.values()].map(b => b.entry), stamps: Object.fromEntries(stamps) as KeptStamps, fingerprint: LIST_FINGERPRINT }
+    : [...all.values()]);
   let resyncing = false;
   const resync = () => {
     if (resyncing || stopped) return;
     resyncing = true;
-    void client.rpc(listRpc, { patch: true }).then(r => { if (!stopped) apply(r); }).catch(() => undefined).finally(() => { resyncing = false; });
+    void client.rpc(listRead, { patch: true }).then(r => { if (!stopped) apply(r); }).catch(() => undefined).finally(() => { resyncing = false; });
   };
   const apply = (result: { full?: boolean; workspaces: ListEntry[]; patches?: EntryPatch[]; removed?: string[]; revision?: number; since?: number; reads?: Record<string, ReadStamps> }) => {
+      heard = true;
       const diff = result.full === false;
       const reads = result.reads ?? {};
       const at = result.revision ?? 0;
@@ -126,7 +168,7 @@ export function createLiveStore(client: PluginClientContext) {
       // Stamps alone: the held entry with its new stamps (a new object only for those workspaces).
       const ids = new Set(sent.map(w => w.id));
       for (const id of Object.keys(reads)) { const held = next.get(id); if (held && !ids.has(id)) next.set(id, withReadStamps(held, stamps.get(id))); }
-      hold(next); revision = result.revision;
+      hold(next); held(result.revision);
       settle(sent);
       emit();
       if (stale) resync();
@@ -134,14 +176,14 @@ export function createLiveStore(client: PluginClientContext) {
   // Paseo 0.15: poll the revision diff. 0.16: the worker pushes the same diff (follow.workspaces-feed), and nothing polls.
   const poll = async () => {
     try {
-      const result = await client.rpc(listRpc, revision === undefined ? { patch: true } : { since: revision, patch: true });
+      const result = await client.rpc(listRead, revision === undefined ? { patch: true } : { since: revision, patch: true });
       if (stopped || pushed()) return;
       apply(result);
     } catch { /* Keep the last answer through restarts and disconnects. */ }
     finally { if (!stopped && !pushed()) { if (timer) clearTimeout(timer); timer = whileVisible(POLL_MS, () => void poll()); } }
   };
   // The feed went down (the worker restarted): read now and poll until it is back.
-  feed = openFeed(client, workspacesFeed, { patch: true }, { event: event => { if (!stopped) apply(event); }, down: () => { if (timer) clearTimeout(timer); void poll(); }, up: () => { if (timer) clearTimeout(timer); timer = null; } });
+  feed = openFeed(client, workspacesFeedRead, feedInput, { event: event => { if (!stopped) apply(event); }, down: () => { if (timer) clearTimeout(timer); void poll(); }, up: () => { if (timer) clearTimeout(timer); timer = null; } });
   // The store keeps list forms only: a read's full workspace is projected (shared/list.ts listEntry) before it's held.
   // A read names the list revision it was answered at (a-delta-feed-heals-itself): one older than the list copy never
   // replaces it, whatever its updatedAt says (an alert moves none). An older worker names none: updatedAt decides.
@@ -166,6 +208,8 @@ export function createLiveStore(client: PluginClientContext) {
     version: () => version,
     get: (id: string) => { const w = workspaces.get(id); return w && view(w); },
     all: () => [...workspaces.values()].map(view),
+    /** The worker answered at least once (a kept list from the last client doesn't count): kept-sidebar.ts swaps then. */
+    heard: () => heard,
     archived: () => archived,
     /** After an action: the feed pushes the change by itself; polling hosts read at once. */
     refresh: () => { if (pushed()) return; if (timer) clearTimeout(timer); void poll(); },
@@ -177,7 +221,17 @@ export function createLiveStore(client: PluginClientContext) {
     revisionOf: (id: string): number | undefined => bases.get(id)?.at,
     /** Read the list whole once (an action found its row already gone). */
     resync,
-    stop() { stopped = true; offKeep(); offPending(); offRemovals(); shown = new Map(); opened.delete(accept); resyncs.delete(resync); feed?.stop(); offVisible(); if (timer) clearTimeout(timer); if (nudged) clearTimeout(nudged); listeners.clear(); },
+    /**
+     * What Follow-up did on its own since `since` (the Activity page): the worker's follow.log, which reads every stored
+     * batch, since the list carries no settled ones (a-list-carries-live-work). An older worker has no follow.log but
+     * sends every batch in the list, so this store's own copy answers.
+     */
+    // The Activity page's log from the worker (follow.log). Only an older worker without it falls back to the lines its
+    // whole list carries; a timeout or any other failure rejects, so it's never kept as the answer.
+    log: (since: number, workspaceIds?: readonly string[]): Promise<LogLine[]> => client.rpc(logRpc, { since, ...(workspaceIds && workspaceIds.length <= LOG_WORKSPACE_IDS_MAX ? { workspaceIds: [...workspaceIds] } : {}) })
+      .then(r => { const only = workspaceIds && workspaceIds.length > LOG_WORKSPACE_IDS_MAX ? new Set(workspaceIds) : undefined; return (r.lines as LogLine[]).filter(l => !only || only.has(l.workspaceId)); })
+      .catch(error => { if (!isMissingMethod(error, logRpc.name)) throw error; const only = workspaceIds && new Set(workspaceIds); return followUpLog([...workspaces.values()].map(view).filter(w => !only || only.has(w.id)), since); }),
+    stop() { stopped = true; offKeep(); recalled.cancel(); offPending(); offRemovals(); shown = new Map(); opened.delete(accept); resyncs.delete(resync); feed?.stop(); offVisible(); if (timer) clearTimeout(timer); if (nudged) clearTimeout(nudged); listeners.clear(); },
   };
 }
 export type LiveStore = ReturnType<typeof createLiveStore>;
@@ -188,14 +242,16 @@ export function useLive<T>(store: LiveStore, select: () => T): T {
 }
 
 /** The header button's icon: Follow-up's mark. While the workspace needs you, its end dot turns into the warning dot. */
-export function headerIcon(store: LiveStore) {
+export function headerIcon(store: LiveStore, paseo?: () => PaseoWorkspaces | undefined) {
   return function HeaderIcon(props: PluginButtonIconProps) {
+    const tr = useText();
     const need = useLive(store, () => { const w = store.get(props.workspaceId); return w ? activeNeeds(w).length : 0; });
     return <View style={{ width: props.size, height: props.size }}>
       <Icon icon={FOLLOW_UP_ICON} size={props.size} color={props.color} />
       {/* On screen whenever this workspace's chats are: a chat answer that lands in view counts as read (client/chat-seen.tsx). */}
       <ChatAnswersSeen workspaceId={props.workspaceId} />
-      {need > 0 && <View testID="follow-up-need-dot" accessibilityLabel={`${need} need you`} style={{ position: "absolute", ...needDotBox(props.size), width: NEED_DOT, height: NEED_DOT, borderRadius: NEED_DOT / 2, backgroundColor: props.theme.colors.statusWarning }} />}
+      <HostWorkspaces paseo={paseo?.()} />
+      {need > 0 && <View testID="follow-up-need-dot" accessibilityLabel={tr("app.live.needYou", { count: need })} style={{ position: "absolute", ...needDotBox(props.size), width: NEED_DOT, height: NEED_DOT, borderRadius: NEED_DOT / 2, backgroundColor: props.theme.colors.statusWarning }} />}
     </View>;
   };
 }
@@ -206,17 +262,29 @@ export function headerIcon(store: LiveStore) {
  * mounted, that view already lists the same agents right below, so the badge hides and the item stays as the
  * way into the full screen.
  */
-export function sidebarItem(sources: HomeSources, screenId: string, links: { openSettings?: (category?: string) => void } = {}) {
-  return function FollowSidebarItem({ currentScreen, openScreen, theme, layout }: PluginSidebarItemProps) {
-    // The same count as Home's status strip, group header and brief line (useHomeCounts, invariant 249).
-    const count = useHomeCounts(sources).needs;
-    const inSidebarView = useSidebarViewActive();
-    const c = theme.colors;
-    const shown = count > 0 && !inSidebarView;
-    // What's new and setup's popup mount here too (the sidebar is always there), so they show even if you live in agent chats.
-    return <><ViewSync /><WhatsNewGate surface="sidebar" theme={theme} compact={layout.compact} /><SetupGate surface="sidebar" theme={theme} compact={layout.compact} deps={{ openSettings: links.openSettings, openHome: () => openScreen({ screenId }) }} /><ToastHost theme={theme} compact={layout.compact} /><SidebarRow icon={FOLLOW_UP_ICON} active={currentScreen?.screenId === screenId} onPress={() => openScreen({ screenId, params: { section: "needs" } })}
-      trailing={shown ? <View accessibilityLabel={`${count} need${count === 1 ? "s" : ""} you`} style={{ minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: c.statusWarning }}>
-        <Text style={{ color: c.surface0, fontSize: 11, lineHeight: 14, fontWeight: "700", fontVariant: ["tabular-nums"] }}>{count}</Text>
-      </View> : undefined} /></>;
+export function sidebarItem(sources: HomeSources, screenId: string, links: { openSettings?: (category?: string) => void } & Omit<OneRowLinks, "openSettings"> = {}) {
+  // With two hosts or more the count is every host's (one-needs-you-number-fleet-wide, invariant 402).
+  const noOpen = () => undefined;
+  return function FollowSidebarItem(props: PluginSidebarItemProps) {
+    return <><HostWorkspaces paseo={sources.paseo} /><WithFleet own={sources} openView={noOpen} dockSide={noOpen}>{f => <FollowSidebarRow {...props} counted={f.sources} />}</WithFleet></>;
   };
+  function FollowSidebarRow({ currentScreen, openScreen, theme, layout, counted }: PluginSidebarItemProps & { counted: HomeSources }) {
+    const tr = useText();
+    // The same count as Home's status strip, group header and brief line (useHomeCounts, invariant 249).
+    const count = useHomeCounts(counted).needs;
+    const inSidebarView = useSidebarViewActive();
+    const display = useDisplayNow();
+    // The count shows once (invariant 333): on Catch up while its row is on.
+    const shown = sidebarBadges({ needs: count, review: 0, reviewOverDay: false, inSidebarView, catchUp: catchUpRowOn(display) }).home;
+    // What's new and setup's popup mount here too (the sidebar is always there), so they show even if you live in agent chats.
+    const gates = <><ViewSync /><WhatsNewGate surface="sidebar" theme={theme} compact={layout.compact} /><SetupGate surface="sidebar" theme={theme} compact={layout.compact} deps={{ openSettings: links.openSettings, openHome: () => openScreen({ screenId }) }} /><ToastHost theme={theme} compact={layout.compact} /></>;
+    // One row instead of four (one-sidebar-row): this row carries the other rows as buttons.
+    if (oneRowOn(display)) return <>{gates}<OneSidebarRow theme={theme} compact={layout.compact} currentScreen={currentScreen} openScreen={openScreen} screenId={screenId} display={display as Record<string, unknown> | null}
+      needs={count} inSidebarView={inSidebarView} links={{ ...links, openSettings: links.openSettings ? () => links.openSettings?.() : undefined }} /></>;
+    return <>{gates}<SidebarRow icon={FOLLOW_UP_ICON} active={followUpRowActive(currentScreen, screenId, catchUpRowOn(display))} onPress={() => openScreen({ screenId, params: { section: "needs" } })}
+      trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        {shown && <CountBadge theme={theme} count={shown.count} label={tr("app.live.sidebarNeed", { count: shown.count })} />}
+        {links.openSettings && <SidebarGear theme={theme} compact={layout.compact} onPress={() => links.openSettings?.()} />}
+      </View>} /></>;
+  }
 }

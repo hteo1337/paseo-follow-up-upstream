@@ -6,19 +6,14 @@
 // stand-in document for the web-only cancels (a click elsewhere, Esc).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, o?: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { View } = await import("./support/native/react-native.mjs" as string) as { View: unknown };
 const { DismissX, disarmDismiss, keepLabel, DISMISS_ARM_MS } = await import("../client/dismiss");
 const colors = new Proxy({}, { get: () => "#d33c3c" });
 const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Two x's (two cards), each counting its dismissals. */
 async function two(options?: unknown) {

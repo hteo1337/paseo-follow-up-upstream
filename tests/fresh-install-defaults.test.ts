@@ -1,12 +1,11 @@
 // fresh-installs-start-ranker-off: AI priority (the ranker) starts off on a fresh install and keeps its value on an
-// upgrade. Unset is the install's default; a value the developer or an agent saved always wins. Setup shows it with its
-// switch and cost (SETUP_JOBS), so turning it on there is one click. Fixtures are fictional.
+// upgrade. Unset is the install's default; a value the developer or an agent saved always wins. Settings → Agents shows it
+// with its switch and cost; setup leaves it out (invariant 435). Fixtures are fictional.
 import { featureOn } from "../shared/features.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { displayPreferences, rankerEnabled } from "../shared/display";
-import { SETUP_JOBS } from "../shared/job-rows";
 
 const src = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -28,22 +27,37 @@ test("every reader goes through rankerEnabled with the install kind: the ranker,
   assert.match(server, /if \(rankerEnabled\(on, await onboarding\.init\(\)\.then\(f => f\.install, \(\) => null\)\)\) add\(roles\.ranker\.provider, "AI priority"\);/);
   assert.match(server, /installKind: \(\) => onboarding\.init\(\)\.then\(f => f\.install, \(\) => null\)/, "display_settings reports the effective value");
   assert.doesNotMatch(server, /enable_ranker !== false/, "no reader treats unset as on");
-  assert.match(await src("client/job-rows.tsx"), /const install = useOnboarding\(\)\.data\?\.install \?\? null;/, "the same read setup uses");
+  assert.match(await src("client/job-rows.tsx"), /const install = useOnboarding\(\)\.data\?\.install \?\? null;/, "the same read Settings uses");
   assert.match(await src("client/job-rows.tsx"), /field === "ranker" \? rankerEnabled\(display\.values, install\)/);
   assert.match(await src("server/agent-actions.ts"), /enable_ranker: rankerEnabled\(current\.values/);
-  assert.ok(SETUP_JOBS.includes("ranker"), "setup shows it with its switch and cost");
 });
 
 test("Ask agents to state what they need stays on by default, and both surfaces say what it costs since #495", async () => {
   const { BRIEF_NUDGE_HINT } = await import("../shared/display");
   assert.equal(displayPreferences.schema.parse({}).enable_brief_nudge !== false, true, "on unless turned off");
-  for (const f of ["client/display.tsx", "client/onboarding.tsx"]) {
+  // Settings gives the whole hint; setup one sentence with its cost (BRIEF_NUDGE_SETUP_HINT), each from shared/display.ts.
+  for (const [f, hint] of [["client/display.tsx", "BRIEF_NUDGE_HINT"], ["client/onboarding.tsx", "BRIEF_NUDGE_SETUP_HINT"]]) {
     const ui = await src(f);
-    assert.match(ui, /label="Ask agents to state what they need"[^\n]*\n?[^\n]*hint=\{BRIEF_NUDGE_HINT\}/, `${f}: the one copy`);
+    const label = f === "client/display.tsx" ? String.raw`label=\{tr\("settings\.agents\.askAgentsToSayWhatTheyNeed"\)\}` : 'label="Ask agents to say what they need"';
+    assert.match(ui, new RegExp(`${label}[^\\n]*\\n?[^\\n]*hint=\\{${hint}\\}`), `${f}: the one copy`);
     assert.doesNotMatch(ui, /only get the instruction/);
   }
   // Every provider is asked now (Claude Code and Codex at the turn's end, the rest by one message), and only when skipped.
   assert.match(BRIEF_NUDGE_HINT, /only when it skipped that/);
   assert.match(BRIEF_NUDGE_HINT, /Claude Code and Codex/);
   assert.match(BRIEF_NUDGE_HINT, /other providers get one message/);
+});
+
+test("trust bypass starts off on a fresh install and keeps reading on for an upgrade; a saved value always wins (2.9)", async () => {
+  const { trustBypassEnabled } = await import("../shared/display");
+  const unset = displayPreferences.schema.parse({});
+  assert.equal(unset.enable_trust_bypass, undefined, "no default written into the document");
+  assert.equal(trustBypassEnabled(unset, "fresh"), false, "fresh install: off, asked in setup");
+  assert.equal(trustBypassEnabled(unset, "existing"), true, "upgrade: on, as before");
+  assert.equal(trustBypassEnabled(unset, null), true, "unknown install counts as an upgrade (invariant 7)");
+  assert.equal(trustBypassEnabled(displayPreferences.schema.parse({ enable_trust_bypass: true }), "fresh"), true);
+  assert.equal(trustBypassEnabled(displayPreferences.schema.parse({ enable_trust_bypass: false }), "existing"), false);
+  // Every reader asks through it: the worker, Settings and setup, agents.
+  assert.match(await src("index.server.ts"), /enabled: async \(\) => trustBypassEnabled\(await inboxSettings\(\), await onboarding\.init\(\)/);
+  for (const f of ["client/display.tsx", "client/onboarding.tsx", "server/agent-actions.ts"]) assert.match(await src(f), /trustBypassEnabled\(/, f);
 });

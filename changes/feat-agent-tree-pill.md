@@ -1,0 +1,3 @@
+- When a chat has subagents, Follow-up's pill counts every agent under it, at every depth, and opens the whole tree with a line on what each one is doing. A permission prompt two levels down now shows above the message box.
+- On a Paseo that allows it, Follow-up's agents pill can stand in for Paseo's subagents pill: pick it in Paseo's Settings → Chat.
+- Agents can read the same tree with a new tool.

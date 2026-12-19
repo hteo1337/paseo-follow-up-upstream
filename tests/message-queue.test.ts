@@ -170,6 +170,15 @@ test("a restart resumes what it left: sending reads back uncertain, and an old F
   assert.equal(queueItemStop(state("c")), null, "a gone target may stay Failed");
 });
 
+test("a restart still finds a sent message by its id: a caller replaying the same key sees it went (Telegram inbound's dedupe)", async t => {
+  const f = await setup(t);
+  const sent = { kind: "message" as const, key: "w", id: "message:agent-7:telegram:42:1001:5-6", messageId: "m-s", ref: { agentId: "agent-7" }, text: "", images: [], createdAt: "2026-11-16T08:00:00.000Z", state: "sent", to: "agent-7", settledAt: "2026-11-16T08:00:02.000Z" };
+  await writeFile(join(f.root, QUEUE_FILE), JSON.stringify({ version: 1, items: [], recent: [sent] }));
+  const next = await testQueue(f.root, { arrived: async () => null });
+  f.stops.push(async () => { next.queue.stop(); await next.queue.writer.flush().catch(() => undefined); });
+  assert.equal(next.queue.get(sent.id)?.state, "sent", "the settled id is kept across the restart");
+});
+
 /**
  * a-queued-message-never-stops-short (the class of 2026-11-17's lost answer): every way out of a send ends in exactly
  * one of delivered (confirmed, or found in the chat), a scheduled next try, or Failed because its target is gone, with

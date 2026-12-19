@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Wait for background jobs (Settings → Agents), stored as `enable_wait` in agents.json; on unless saved false.
@@ -6,13 +7,13 @@ import { z } from "zod";
  * enabled on this daemon (so nothing is attached twice), the host doesn't serve plugin tools to agents, or the host is
  * Paseo 0.16+, which runs background jobs itself (`host`: no tools; the hook tells agents to end the turn instead).
  */
-export const waitStatusSchema = z.object({
+export const waitStatusSchema = lazySchema(() => z.object({
   enable_wait: z.boolean(),
   active: z.boolean(),
   reason: z.enum(["off", "standalone", "no-agent-tools", "host"]).nullable(),
   /** The host runs background jobs itself (Paseo 0.16), whether the switch is on or off. Absent from older workers. */
   host: z.boolean().optional(),
-});
+}));
 export type WaitStatus = z.infer<typeof waitStatusSchema>;
 
 export const WAIT_TITLE = "Wait for background jobs";

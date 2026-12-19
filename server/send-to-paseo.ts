@@ -13,8 +13,11 @@ import { cacheAge } from "../shared/cache-age";
 export const CACHE_MS = 10_000;
 
 export type SendToPaseoDeps = {
-  /** Paseo's plugin list, or null when this daemon can't list plugins. Throws when the daemon can't be reached. */
-  listPlugins(): Promise<readonly PluginRow[] | null>;
+  /**
+   * Paseo's plugin list, or null when this daemon can't list plugins. Throws when the daemon can't be reached. The
+   * worker's shared read (server/plugin-list.ts): `fresh` goes to Paseo (Check again, after an install or turn-on).
+   */
+  listPlugins(fresh?: boolean): Promise<readonly PluginRow[] | null>;
   /** Another plugin's RPC on this daemon. */
   invoke(pluginId: string, method: string, input: unknown): Promise<unknown>;
   /** Installs a plugin source through Paseo, or null when this daemon can't. */
@@ -64,7 +67,7 @@ export class SendToPaseoSetup {
    */
   async view(fresh = false): Promise<SendToPaseoView> {
     if (!fresh && this.cached && cacheAge(this.now(), this.cached.at) < CACHE_MS) return this.withInstall(this.cached.view);
-    const reading = this.reading ??= this.read().finally(() => { this.reading = null; });
+    const reading = this.reading ??= this.read(fresh || this.changed).finally(() => { this.reading = null; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), REPLY_MS); });
     const view = await Promise.race([reading, late]).finally(() => clearTimeout(timer));
@@ -79,9 +82,11 @@ export class SendToPaseoSetup {
     return this.installing ? { ...view, state: "installing", detail: null, disabled: false } : view;
   }
 
-  private async read(): Promise<SendToPaseoView> {
+  /** An install or turn-on finished: the next read goes to Paseo, not the shared list's cache. */
+  private changed = false;
+  private async read(fresh = false): Promise<SendToPaseoView> {
     let rows: readonly PluginRow[] | null = null;
-    try { rows = await this.deps.listPlugins(); } catch { rows = null; }
+    try { rows = await this.deps.listPlugins(fresh); this.changed = false; } catch { rows = null; }
     const row = rows?.find(r => r.id === SEND_TO_PASEO_ID);
     let summary: BridgeSummary | null = null;
     if (row && row.enabled !== false) {
@@ -110,7 +115,7 @@ export class SendToPaseoSetup {
       this.installing = install(SEND_TO_PASEO_SOURCE).then(
         () => { this.deps.log?.("send-to-paseo: installed"); },
         (e: unknown) => { this.installError = String((e as Error)?.message ?? e).slice(0, 200); this.deps.log?.(`send-to-paseo: install failed: ${this.installError}`); },
-      ).finally(() => { this.installing = null; this.cached = null; });
+      ).finally(() => { this.installing = null; this.cached = null; this.changed = true; });
     }
     return this.withInstall(this.cached?.view ?? this.blank("absent"));
   }
@@ -127,7 +132,7 @@ export class SendToPaseoSetup {
       const before = await this.view();
       if (before.state !== "off" || !before.disabled) return before;
       this.turningOn = enable(SEND_TO_PASEO_ID).catch((e: unknown) => { this.deps.log?.(`send-to-paseo: turn on failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); })
-        .finally(() => { this.turningOn = null; this.cached = null; });
+        .finally(() => { this.turningOn = null; this.cached = null; this.changed = true; });
     }
     return this.blank("checking");
   }

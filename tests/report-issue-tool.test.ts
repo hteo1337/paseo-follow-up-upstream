@@ -33,6 +33,9 @@ test("report-issue-costs-no-standing-context: no hook, instruction or prompt tex
     const line = new RegExp(`const ${name} = "([^"]*)"`).exec(mcp)?.[1] ?? "";
     assert.ok(!/report (a|an) (bug|issue)|report_issue/i.test(line), `${name} mentions reporting`);
   }
+  // Invariant 470: the workspace text's one sentence about reporting, and nothing more of the tool's procedure.
+  const text = await readFile(join(root, "shared/agent-text.mjs"), "utf8");
+  assert.equal(text.match(/report_issue/g)?.length, 1, "only REPORT_LINE names the tool");
 });
 
 test("report_issue reaches root agents and contributors, never recovery sessions", () => {

@@ -124,8 +124,8 @@ test("no global key and no React Native scroll views: Esc in the field only, Ctr
 });
 
 test("invariant 28 covers item lists, and the PARITY note names the agent tools that read these lists", async () => {
-  const agents = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
-  const inv = agents.slice(agents.indexOf("28. **"), agents.indexOf("\n\n", agents.indexOf("28. **")));
+  const { readInvariants } = await import("../scripts/invariants.mjs");
+  const inv = readInvariants().find(i => i.number === 28)!.body;
   assert.match(inv, /filterItems/);
   assert.match(inv, /keep(s)? (their|its) (own )?order/);
   const { VIEW_PARITY } = await import("../server/agent-parity");

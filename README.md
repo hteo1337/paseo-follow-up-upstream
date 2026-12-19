@@ -2,9 +2,10 @@
 
 # Follow-up
 
-[![npm version](https://img.shields.io/npm/v/paseo-follow-up?color=cb3837)](https://www.npmjs.com/package/paseo-follow-up)
-[![Paseo](https://img.shields.io/badge/Paseo-%E2%89%A5%200.15-8A63D2)](https://paseo.sh)
-[![License](https://img.shields.io/github/license/tomgrin10/paseo-follow-up?color=2563eb)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/paseo-follow-up?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/paseo-follow-up)
+[![npm downloads](https://img.shields.io/npm/dm/paseo-follow-up?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/paseo-follow-up)
+[![Paseo](https://img.shields.io/badge/Paseo-%E2%89%A5%200.15.0-8A63D2?style=for-the-badge)](https://paseo.sh/plugins/tomgrin10/follow-up)
+[![License](https://img.shields.io/github/license/tomgrin10/paseo-follow-up?style=for-the-badge&color=2563eb)](LICENSE)
 
 **Every agent, one inbox.**
 
@@ -14,9 +15,9 @@ your attention instead. The work comes to you, in one place, ranked.
 
 <img alt="Follow-up: Every agent, one inbox. Home lists every workspace by what it needs from you, with an agent's question and its lettered options open beside the list" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-slide-1-cover.png">
 
-[![Follow-up in 36 seconds: Home, Catch up, automatic follow-ups, the Overseer](https://cdn.jsdelivr.net/gh/tomgrin10/paseo-follow-up@4b3fc08b7c8176d751c83c37ca471f61db4001ec/docs/screenshots/follow-up-demo-v2-poster.png)](https://cdn.jsdelivr.net/gh/tomgrin10/paseo-follow-up@4b3fc08b7c8176d751c83c37ca471f61db4001ec/docs/screenshots/follow-up-demo-v2.mp4)
+[![Follow-up in 36 seconds: Home, Catch up, automatic follow-ups, the Assistant](https://cdn.jsdelivr.net/gh/tomgrin10/paseo-follow-up@1bb255922d5fe15ba5090b2aed42dace8597b455/docs/screenshots/follow-up-demo-v2-poster.png)](https://cdn.jsdelivr.net/gh/tomgrin10/paseo-follow-up@1bb255922d5fe15ba5090b2aed42dace8597b455/docs/screenshots/follow-up-demo-v2.mp4)
 
-36 seconds: Home, Catch up, automatic follow-ups, the Overseer.
+36 seconds: Home, Catch up, automatic follow-ups, the Assistant.
 
 ## Install
 
@@ -24,9 +25,15 @@ your attention instead. The work comes to you, in one place, ranked.
 paseo plugin install npm:paseo-follow-up
 ```
 
+Installing from Paseo's plugin list (`paseo plugin install tomgrin10/follow-up`, or Install on its page) works the same
+way: both get automatic updates, the Beta channel and rollback. The first update Follow-up installs on a plugin-list copy
+switches it to npm, keeping its settings and data, so later versions don't wait for the list's review.
+
 You need Paseo 0.15 or later and Node 22+ on the machine Paseo runs on; a signed-in GitHub CLI (`gh`) there is optional and turns on PR tracking, and a signed-in GitLab CLI (`glab`) does the same for [GitLab merge requests](#gitlab-merge-requests). It works with any agent Paseo runs. Then open
-Follow-up in Paseo's sidebar. A one-page setup checks GitHub and your agents and asks what Follow-up may do on its own
-and in your chats, saying what each choice costs.
+Follow-up in Paseo's sidebar. A short setup says what Follow-up adds to your agents, chats and pull requests, checks
+GitHub, GitLab and your agents, asks what it may do on its own (each choice with what it costs), lets you pick its rows
+in Paseo's sidebar, and offers to set up Send to Paseo right there. Skip it and the defaults apply. Uninstalling removes its hooks; its data folder (`plugin-data/follow-up` in Paseo's home) stays
+until you delete it.
 
 ## What it does
 
@@ -35,9 +42,21 @@ and in your chats, saying what each choice costs.
 All your workspaces, across every project, on one screen. Each shows its state, a one-line summary, what each agent
 is working on now, and the Linear issues, Slack threads and docs it's about. It's on Home, or always open as Paseo's
 sidebar, with your pinned workspaces on top and status counts you tap to filter. Display → Active hides workspaces
-idle for longer than a day, week or month, unless they need you.
+idle for longer than a day, week or month, unless they need you. Filter to one project, or with several hosts to one
+host, and every list, count and Catch up shows only its work, with one quiet line saying how many need you elsewhere.
+Mark a workspace important and its rows lead Needs you.
 
-<img alt="Follow-up as Paseo's sidebar: status counts under the filter, the Overseer and two pinned workspaces on top, then Needs you" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-notes-260-sidebar.png" width="321">
+Running Paseo on more than one machine? Follow-up acts as one across them. Home, Catch up, the sidebar and every count
+are one list across your hosts, and each row acts on its own host. There's one Assistant, on one host (its header says
+which); that host alone writes today's message and runs Compass, AI priority and PR statistics, and the Assistant still
+sees and reaches the work on every host. Your settings are the same everywhere: change one on any host and the others
+follow, with one card to pick from if two hosts were set up differently before. Settings → General starts with a Hosts
+card: each host's Follow-up version and what its update is doing, with Update per host and Update all to bring every
+host to the same version (each still installs when its own agents are idle). Dispatch has a Host row to pick which
+machine new work starts on, starting where you last did, and Follow-up activity adds up the model use of every host,
+naming any host it couldn't count and why. Agents get the same through their tools.
+
+<img alt="Follow-up as Paseo's sidebar: status counts under the filter, the Assistant and two pinned workspaces on top, then Needs you" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-notes-260-sidebar.png" width="321">
 
 Each workspace's Follow-up panel, beside its chat, shows what needs you, its PRs and tasks, and the repairs it sent.
 A new workspace view is in beta: one list of everything in the workspace, what needs you first, and the item you pick
@@ -51,11 +70,25 @@ tracks it. Pick an action and Dispatch closes at once, with a toast to open the 
 
 Before the merge, failed checks, merge conflicts and review comments go back to the agent that made the PR by
 themselves. Where your team wants every GitHub comment written by a person, set review comments to Fix only (the agent
-pushes the fix and never replies) or Off. Workflows in Settings → Following → Shipping PRs bundle that with the merge
+pushes the fix and never replies) or Off. Workflows in Settings → Pull requests → Shipping PRs bundle that with the merge
 method and review, one per repository, and a repository you can't merge in never asks you to. After it, the tasks an agent recorded come due when the PR merges, when it's deployed, a set number of days
 later or at a time you pick, and go back to the agent that owns them: verify it in production, reply in the Slack
 thread once it's live, check the numbers again next week. Work isn't done when the agent stops, or even when the PR merges. Merging
 and answering stay yours: see [what it never does on its own](#what-it-never-does-on-its-own).
+
+### Every pull request you're on
+
+The Pull requests page lists every open PR you author or review, on GitHub and GitLab, in sections by what each needs
+from you: your review, a fix, a merge. Pick one and its description, conversation, checks and changed files open beside
+the list, the files as a list or a folder tree with the changed words marked in each patch. Approve, merge, turn on
+auto-merge or add reviewers from a row or for a whole selection, with Undo where it can be undone, and Send fix hands a
+tracked PR's waiting fixes to its agent in one click. Comment on the description, or draw a box on one of its images,
+and send it all as one review. Add your own sections from search words, and drive it all from the keyboard.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-prs-dark.png">
+  <img alt="The Pull requests page: PRs in sections by what each needs from you, Approve and Merge on the rows, and one PR's description and conversation open beside the list" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-prs-light.png">
+</picture>
 
 ### One inbox of what needs you, ranked by AI
 
@@ -76,14 +109,22 @@ answerable right there.
   <img alt="Home: every workspace grouped by what it needs from you, Needs you first, with Billing retries' decision open beside the list as lettered options, A recommended" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-frame-home-light.png">
 </picture>
 
-### An Overseer that knows all of it
+### An Assistant that knows all of it
 
 One agent with every workspace's context. Ask it anything from Home's search box, like "what's blocked on review?",
-and it answers or passes your words to the agent doing the work. It can re-rank the inbox too.
+and it answers or passes your words to the agent doing the work. It can re-rank the inbox too. Each morning it has a
+message for your day: what changed since yesterday and your main tasks, each a click from its workspace. It also connects your tools
+for you: Set up has it find what your agents can already reach (Slack, Linear, your calendar), test each with one read,
+and add what's missing after you OK the exact change.
+
+You can also talk to it from your phone over Telegram, with text or voice notes, once you connect a bot and pair
+your account. Telegram bot chats are cloud chats, not end-to-end encrypted: Telegram keeps them on its servers, and
+the Assistant's words go there as written, from every workspace. Only the bot token is always cut out; anything else
+an agent writes, a secret included, goes as written unless a redaction rule rewrites it. Rules are off by default.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-frame-overseer-dark.png">
-  <img alt="Home with the Overseer selected: asked what's blocked on review, it names the two workspaces waiting and why" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-frame-overseer-light.png">
+  <img alt="Home with the Assistant selected: asked what's blocked on review, it names the two workspaces waiting and why" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-frame-overseer-light.png">
 </picture>
 
 ### Agents show their work, and you can ask them
@@ -117,11 +158,13 @@ I built it for myself, to keep up with my own agents, and it made me a lot more 
 - Answer a question for you.
 - Wake a resting agent just to read it. It reads the transcript on disk instead.
 
-Everything it adds can be turned off, and off means off: Settings → Chats & display has what it adds to your chats
-(the pill, its cards in chats, agent cards, questions you ask in chat, the nudge to say what an agent needs) and where
-it shows; Settings → Agents has the jobs that use your model usage on their own (Summaries, AI priority, which starts off
-on a new install), each with what it costs; Settings → Following has auto-send. Big features have one switch at the
-top of their settings tab: Dispatch and Compass off stop everything they run and show, and keep their settings for later.
+Everything it adds can be turned off, and off means off: Settings → General → What Follow-up changes lists it all;
+Settings → Chats & display has what it adds to your chats (the pill, its cards in chats, agent cards, questions you ask
+in chat) and where it shows; Settings → Agents → With your agents has the nudge to say what an agent needs and prompt
+approvals for agents in Bypass or Full access (off on a new install), and Follow-up's own agents, the jobs that use your
+model usage on their own (Summaries, AI priority, which starts off on a new install), each with what it costs; Settings →
+Following has sending fixes to agents. Big features have one switch at the
+top of their settings tab: Dispatch and Sources off stop everything they run and show, and keep their settings for later.
 The search field on top of every settings screen finds any setting by its words, even typed on the wrong
 keyboard layout.
 
@@ -141,11 +184,15 @@ tracked like any PR:
 - Merge, When ready (merge when the pipeline succeeds), Add reviewers (by GitLab username) and retargeting a stacked
   merge request after its parent merges all go through glab. When ready needs a pipeline running on the merge
   request's latest commit: without one GitLab would merge at once, so Follow-up says so instead.
+- Rerun failed checks retries the merge request's latest pipeline, which runs its failed jobs again.
+- The Pull requests page lists your merge requests beside your GitHub pull requests. Approve one, with a few seconds
+  to Undo, or comment on its description and images and send it all as one review.
 - Agents in a GitLab project are told glab's commands (`glab mr create`, `glab mr update`) instead of gh's,
   `wait_for_checks` waits for the pipeline, and `register_pr` takes the merge request's URL.
 
-Not on GitLab yet: Graphite, merge queues, deploy checks, PR statistics and reviewer suggestions (type the username);
-each says so where its control would be. Send to Paseo shows workspaces on GitHub and Graphite pages only.
+Add reviewers offers your saved reviewers and the people last asked on that project, as on GitHub, but the picker
+can't list a project's members yet (type the username). Not on GitLab yet: marking ready or draft, Graphite, merge queues, deploy checks and PR
+statistics; each says so where its control would be. Send to Paseo shows workspaces on GitHub and Graphite pages only.
 
 To set it up, install [glab](https://gitlab.com/gitlab-org/cli) (1.132 or later is recommended) and sign it in for
 your GitLab host as the user Paseo runs as:
@@ -175,9 +222,9 @@ loads until a GitLab project or merge request shows up.
 Add the [Send to Paseo](https://chromewebstore.google.com/detail/send-to-paseo/blflbbgkckbabbkoigpocilbkkmfijfg)
 Chrome extension and a pull request on GitHub or Graphite shows the workspace that owns it and what it needs, like
 "Needs you · Merge ready". **Open** jumps to its agent in Paseo, or send that agent an instruction from the same popup.
-Follow-up can also switch Graphite's **Merge when ready** through it, after you confirm in Chrome. Setup's last group and
-Settings → Chats & display set it up: one click installs the plugin, then add the extension and pair it, and each step
-says whether it's done. This optional setup installs and starts the `send-to-paseo` package from npm, only after you
+Follow-up can also switch Graphite's **Merge when ready** through it, after you confirm in Chrome. Setup has a page for it,
+and Settings → Chats & display has the same: one click installs the plugin, then add the extension and pair it, and each
+step says whether it's done and what's next. This optional setup installs and starts the `send-to-paseo` package from npm, only after you
 click Install or approve an agent's request.
 
 <picture>
@@ -185,9 +232,22 @@ click Install or approve an agent's request.
   <img alt="Send to Paseo open on a GitHub pull request: a Workspace for this PR section with Follow-up's icon, the workspace webhook-retries marked Needs you · Merge ready · agent idle and an Open button, and below it a box to send the agent an instruction" src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/docs/screenshots/follow-up-send-to-paseo-light.png">
 </picture>
 
+## Works well with
+
+Follow-up works fully on its own. Two more Paseo plugins make it nicer to use, and setup's last page (also in
+Settings → General) installs either with one click through Paseo's own plugin install:
+
+- [Navigator](https://paseo.sh/plugins/tomgrin10/switcher): back and forward between Follow-up's pages, pull requests
+  and workspaces, from arrows at the top of the sidebar, your mouse's side buttons or the keyboard.
+- [Smart Session](https://paseo.sh/plugins/tomgrin10/smart-session): long-running main agents save their task state and
+  compact at a safe point, so they keep their place; its Session Guard pauses them at your plan's limit and resumes
+  them after the reset.
+
+A plugin you already have doesn't show, and nothing asks again.
+
 ## Docs
 
-- [Using Follow-up](docs/guide.md): setup, Home, Catch up, the Overseer, the panel, the pill, settings, helper agents,
+- [Using Follow-up](docs/guide.md): setup, Home, Catch up, the Assistant, the panel, the pill, settings, helper agents,
   updates, reporting a bug, upgrading from 1.x and memory on Linux.
 - [Using Follow-up with Progress](docs/progress.md): what shows where when you also run the Progress plugin.
 - [CHANGELOG.md](CHANGELOG.md): release notes.
@@ -202,15 +262,21 @@ Ideas borrowed, with thanks, from [Progress](https://github.com/stevecastaneda/p
 Steve Castaneda (questions with lettered options; MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and
 [Better Paseo](https://github.com/RoundRedDot/better-paseo) by RoundRedDot (the grouped Home list).
 
+<!-- other-plugins:start (generated from paseo-plugin-kit's other-plugins/plugins.mjs; refresh with `npm run readme:other-plugins`) -->
 ## Other plugins
 
-[Defer](https://github.com/tomgrin10/paseo-defer),
-[Send to Paseo](https://github.com/tomgrin10/send-to-paseo),
-[Smart Session](https://github.com/tomgrin10/paseo-smart-session),
-[Transcript Search](https://github.com/tomgrin10/paseo-transcript-search),
-[Transfer](https://github.com/tomgrin10/paseo-transfer),
-[Vitals](https://github.com/tomgrin10/paseo-vitals) and
-[Workspace Switcher](https://github.com/tomgrin10/paseo-switcher).
+| | Plugin | What it does |
+| --- | --- | --- |
+| <a href="https://paseo.sh/plugins/tomgrin10/attach-secrets"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-attach-secrets/main/assets/icon.png" width="32" height="32" alt=""></a> | [Attach Secrets](https://paseo.sh/plugins/tomgrin10/attach-secrets) | Give an agent a key or password without pasting it into the chat. |
+| <a href="https://paseo.sh/plugins/tomgrin10/defer"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-defer/main/assets/icon.png" width="32" height="32" alt=""></a> | [Defer](https://paseo.sh/plugins/tomgrin10/defer) | Send a message to an agent later: after a delay, at a set time, or when your usage resets. |
+| <a href="https://github.com/tomgrin10/paseo-dictation"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/assets/icon.png" width="32" height="32" alt=""></a> | [Dictation](https://github.com/tomgrin10/paseo-dictation) | Dictate with a local model, and never lose a recording. |
+| <a href="https://paseo.sh/plugins/tomgrin10/switcher"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-switcher/main/assets/icon.png" width="32" height="32" alt=""></a> | [Navigator](https://paseo.sh/plugins/tomgrin10/switcher) | Back and forward through the workspaces, sessions and pages you visited. |
+| <a href="https://paseo.sh/plugins/tomgrin10/send-to-paseo"><img src="https://raw.githubusercontent.com/tomgrin10/send-to-paseo/main/plugin/assets/icon.png" width="32" height="32" alt=""></a> | [Send to Paseo](https://paseo.sh/plugins/tomgrin10/send-to-paseo) | Start an agent on the GitHub or Graphite pull request you're looking at. |
+| <a href="https://paseo.sh/plugins/tomgrin10/smart-session"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-smart-session/main/assets/icon.png" width="32" height="32" alt=""></a> | [Smart Session](https://paseo.sh/plugins/tomgrin10/smart-session) | See when your plan runs out, and let agents compact themselves at a safe point. |
+| <a href="https://paseo.sh/plugins/tomgrin10/transcript-search"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-transcript-search/main/assets/icon.png" width="32" height="32" alt=""></a> | [Transcript Search](https://paseo.sh/plugins/tomgrin10/transcript-search) | Find what was said in any past session, on every connected host. |
+| <a href="https://paseo.sh/plugins/tomgrin10/transfer"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-transfer/main/assets/icon.png" width="32" height="32" alt=""></a> | [Transfer](https://paseo.sh/plugins/tomgrin10/transfer) | Copy or move a workspace to another host, with its history and conversations. |
+| <a href="https://paseo.sh/plugins/tomgrin10/vitals"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-vitals/main/assets/icon.png" width="32" height="32" alt=""></a> | [Vitals](https://paseo.sh/plugins/tomgrin10/vitals) | CPU, RAM and disk meters, and how much memory each agent uses. |
+<!-- other-plugins:end -->
 
 ## License
 

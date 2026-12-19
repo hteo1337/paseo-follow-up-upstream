@@ -5,18 +5,14 @@
 // stores with fictional replies in a busy deck's shape, and step through every card.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { testQueryClient } from "./support/query-client";
 import { sample } from "./support/sample-input";
 import { until } from "./support/until";
 import { workspace, pr, snapshot } from "./fixtures";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown>; children?: unknown[] };
 type Renderer = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Renderer; act: (f: () => Promise<void>) => Promise<void> };
 const native = await import("./support/native/plugin-client.mjs" as string) as { paseoHost: { set(api: unknown): void }; rpc: { reply: (name: string, input: unknown) => unknown }; composersHost: { set(fn: ((sel: unknown) => readonly unknown[]) | null): void } };
 const handle = { status: "idle", pendingPermissions: [], current: () => null, refresh: async () => null, subscribe: () => () => {}, timeline: { refetch: async () => ({ entries: [] }) } };
 native.paseoHost.set({ agents: { ref: () => handle, get: () => null, subscribe: () => () => {}, list: () => [] } });
@@ -27,14 +23,11 @@ const { createLiveStore } = await import("../client/live");
 const { createInboxStore } = await import("../client/inbox-store");
 const { createHomeExtras } = await import("../client/home-view");
 const { createPaseoWorkspaces } = await import("../client/home-data");
-const { setContextSource } = await import("../client/more-context");
+const { setContextSource } = await import("../client/context-source");
 const { setDropSender, resetDropReports } = await import("../client/drop-report");
 const { CatchUp } = await import("../client/catch-up");
 const { QueryClientProvider } = await import("@tanstack/react-query");
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const now = new Date().toISOString(); // real-clock: the deck's ages only read "just now"
 const question = (id: string, title: string) => ({ id, title, question: `${title} Which way?`, options: [{ letter: "A", label: "Now" }, { letter: "B", label: "Wait for CI" }], recommend: "A", big: null, background: null, links: [], prKey: null, taskId: null, taskRevision: null, askedBy: "acme-main-1", askedAt: now, mode: "work-around", answer: null, closed: null });

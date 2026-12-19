@@ -1,0 +1,1 @@
+- With Follow-up on two hosts or more, Settings → General starts with a Hosts card: each host's Follow-up version and what its update is doing. Update or Update all brings every host to the same version.

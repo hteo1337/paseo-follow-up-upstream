@@ -26,8 +26,8 @@ test("the reported case: a done brief on a row flagged by a merged PR is not an 
   const r = row(["pr_merged"], "done");
   assert.equal(briefAsks(r.brief, r), false);
   // What the panel and Home hand their Needs-you block: no brief, so neither "Nothing needed" nor a count of 1.
-  assert.equal(needsYouBlock([], briefAsks(r.brief, r) ? { questionIds: [] } : null).count, 0, "nothing else needs you: the block hides");
-  const withMerge = needsYouBlock([merged] as never, briefAsks(r.brief, r) ? { questionIds: [] } : null);
+  assert.equal(needsYouBlock([], briefAsks(r.brief, r) ? { questionIds: [] } : null, null).count, 0, "nothing else needs you: the block hides");
+  const withMerge = needsYouBlock([merged] as never, briefAsks(r.brief, r) ? { questionIds: [] } : null, null);
   assert.deepEqual([withMerge.count, withMerge.cards.length], [1, 0], "the merge row is the one item, not the done brief");
   const h = flagHeadline(r, NOW)!;
   assert.equal(h.key, "pr_merged");
@@ -51,7 +51,7 @@ test("every other stated kind on a flagged row is still an ask; nothing is one o
   }
   // A real ask still draws and counts as the block's first card.
   const decision = row(["finished"], "decision");
-  assert.deepEqual(needsYouBlock([], briefAsks(decision.brief, decision) ? { questionIds: [] } : null).cards.map(c => c.kind), ["brief"]);
+  assert.deepEqual(needsYouBlock([], briefAsks(decision.brief, decision) ? { questionIds: [] } : null, null).cards.map(c => c.kind), ["brief"]);
 });
 
 test("the panel and Home's detail pane pick their Needs-you brief with the one shared rule", () => {

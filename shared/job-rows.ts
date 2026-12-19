@@ -4,11 +4,9 @@ import { guardAction } from "./provider-support";
 import { NEW_NAME } from "./new-name";
 
 /**
- * One job row, as both setup's step and Settings → Agents show it (client/job-rows.tsx renders it).
- * Everything a row says comes from here, so the two surfaces can't drift apart (tests/job-rows.test.ts).
+ * One job row, as Settings → Agents shows it (client/job-rows.tsx renders it).
+ * Everything a row says comes from here (tests/job-rows.test.ts).
  */
-/** Setup shows only the jobs that run on their own and spend model usage (setup-asks-only-what-must-be-chosen). */
-export const SETUP_JOBS: readonly AgentRole[] = ["about", "ranker"];
 export const SETTINGS_ORDER: readonly AgentRole[] = ["about", "overseer", "dispatch", "recovery", "ranker"];
 
 type RoleView = AgentSettingsView["roles"][number];
@@ -37,14 +35,14 @@ export type JobRowModel = {
 export const NO_PROMPT_MODE: Record<string, string> = { claude: "bypassPermissions", codex: "full-access" };
 
 const WONT_RUN: Record<AgentRole, string> = {
-  about: "this won't run", ranker: "this won't run", overseer: "the Overseer can't start", recovery: "recovery agents won't start", dispatch: `${NEW_NAME} can't start work`,
+  about: "this won't run", ranker: "this won't run", overseer: "the Assistant can't start", recovery: "recovery agents won't start", dispatch: `${NEW_NAME} can't start work`,
 };
 
 /** A recommendation's label, in the same words as a saved pick. */
 export function recLabel(rec: Recommendation, catalog: Catalog | null | undefined): string | null {
   if (rec.same) return SAME_LABEL[rec.role] ?? "Same as main agent";
   if (!rec.provider) return null;
-  const config: RoleConfig = { role: rec.role, provider: rec.provider, model: rec.model, thinking: rec.thinking, mode: null, same: false, dailyCap: null, maxPromptChars: null, cadenceMinutes: null, isDefault: false };
+  const config: RoleConfig = { role: rec.role, provider: rec.provider, model: rec.model, thinking: rec.thinking, mode: null, same: false, dailyCap: null, maxPromptChars: null, cadenceMinutes: null, renameWords: null, renameChars: null, isDefault: false };
   const label = roleSummary(config, labelsFor(config, catalog));
   // A fallback pick is the provider's own default model: say which, when the catalog knows.
   if (!rec.model && !((rec.role === "overseer" || rec.role === "dispatch") && rec.provider === "claude")) {
@@ -68,13 +66,13 @@ export function jobRow(r: RoleView, catalog: Catalog | null | undefined): JobRow
   const broken = known && !r.same && !current?.available;
   let notice: JobRowModel["notice"] = null;
   const title = ROLE_INFO[role].title;
-  const blocked = known && needsGuard(role) && !providers.some(p => p.available && guardedProvider(p.id));
+  const blocked = known && needsGuard(role) && !providers.some(p => p.available && guardedProvider(p.base ?? p.id));
   if (blocked) {
     notice = { tone: "warning", text: `${title} reads other people's messages, so it runs only where Follow-up can keep it read-only. ${guardAction(providers)} to use it.` };
   } else if (broken) {
     const name = current?.label ?? roleSummary(r).split(" · ")[0];
     notice = { tone: "warning", text: `${name} isn't available here, so ${WONT_RUN[role]}.${recPick ? ` Recommended: ${recPick}.` : ""}` };
-  } else if (known && needsGuard(role) && !r.same && !guardedProvider(r.provider)) {
+  } else if (known && needsGuard(role) && !r.same && !guardedProvider(current?.base ?? r.provider)) {
     notice = { tone: "warning", text: `${title} reads other people's messages, so it runs only where Follow-up can keep it read-only.${recPick ? ` Recommended: ${recPick}.` : ""}` };
   } else if (recPick) notice = { tone: "muted", text: `Recommended: ${recPick}` };
   return {
@@ -94,6 +92,7 @@ export function recommendedEntry(r: RoleView, rec: Recommendation): SavedRole {
   const keep: SavedRole = {
     ...(r.dailyCap !== null ? { dailyCap: r.dailyCap } : {}), ...(r.maxPromptChars !== null ? { maxPromptChars: r.maxPromptChars } : {}),
     ...(r.cadenceMinutes !== null ? { cadenceMinutes: r.cadenceMinutes } : {}),
+    ...(r.renameWords !== null ? { renameWords: r.renameWords } : {}), ...(r.renameChars !== null ? { renameChars: r.renameChars } : {}),
   };
   if (rec.same) return { ...keep, provider: r.provider, model: r.model, thinking: r.thinking, ...(r.mode ? { mode: r.mode } : {}), same: true };
   const provider = rec.provider ?? r.provider;
@@ -111,7 +110,7 @@ export function resetEntry(role: AgentRole, catalog: Catalog | null | undefined)
   const row = jobRow({ ...d, summary: roleSummary(d) }, catalog);
   if (!(row.notice?.tone === "warning" && row.rec)) return { entry: null, label: null };
   // Only the pick is saved; limits and schedule stay unsaved, which is their default.
-  const { dailyCap: _c, maxPromptChars: _m, cadenceMinutes: _k, ...pick } = recommendedEntry({ ...d, summary: row.pick }, row.rec);
+  const { dailyCap: _c, maxPromptChars: _m, cadenceMinutes: _k, renameWords: _w, renameChars: _n, ...pick } = recommendedEntry({ ...d, summary: row.pick }, row.rec);
   return { entry: pick, label: row.recPick };
 }
 
@@ -120,15 +119,21 @@ export function isReset(r: RoleView, catalog: Catalog | null | undefined): boole
   const { entry } = resetEntry(r.role, catalog);
   if (!entry) return r.isDefault;
   const d = resolveRole(EMPTY_AGENT_SETTINGS, r.role);
-  return jobRow(r, catalog).recommended && r.dailyCap === d.dailyCap && r.maxPromptChars === d.maxPromptChars && r.cadenceMinutes === d.cadenceMinutes;
+  return jobRow(r, catalog).recommended && r.dailyCap === d.dailyCap && r.maxPromptChars === d.maxPromptChars && r.cadenceMinutes === d.cadenceMinutes
+    && r.renameWords === d.renameWords && r.renameChars === d.renameChars;
 }
 
 const stillLoading = (catalog: Catalog | null | undefined) => !!catalog?.providers.some(providerSettling);
 
+/** What a reader hears while the provider catalog is read; on screen it's a skeleton (invariant 819). */
+export const READING_PROVIDERS = "Reading your providers…";
+/** The header while the catalog is still being read (drawn as its shape, not its words). */
+export const loadingHeader = (h: JobsHeader): boolean => h.text === READING_PROVIDERS;
+
 export type JobsHeader = { text: string; tone: "muted" | "warning"; action: "use" | "retry" | "check" | null; differ: number };
 /** The line above the rows, and its one action. */
 export function jobsHeader(rows: readonly JobRowModel[], catalog: Catalog | null | undefined, loading: boolean): JobsHeader {
-  if (loading && !catalog) return { text: "Reading your providers…", tone: "muted", action: null, differ: 0 };
+  if (loading && !catalog) return { text: READING_PROVIDERS, tone: "muted", action: null, differ: 0 };
   if (catalog?.error && !catalog.providers.length) return { text: "Couldn't read Paseo's providers. The current picks still work.", tone: "warning", action: "retry", differ: 0 };
   if (catalog?.providers.some(p => p.reason === "Still loading")) return { text: "Paseo is still checking your providers…", tone: "muted", action: null, differ: 0 };
   const unreached = catalog?.providers.filter(providerSettling) ?? [];

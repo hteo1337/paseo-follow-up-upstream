@@ -6,28 +6,22 @@
 // same draft. These render the real QuestionBody and BriefCard under the native stand-in.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce, Profiler } from "react";
+import { Profiler } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { questionSchema, OTHER, type Question } from "../shared/questions";
 import { briefSchema } from "../shared/brief";
 import { clock, workspace } from "./fixtures";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, colors, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any> };
 type Rendered = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
 const { QuestionBody } = await import("../client/questions");
 const { BriefCard } = await import("../client/brief");
 const { forgetDrafts } = await import("../client/question-draft");
 const { clearPendingAnswer } = await import("../client/pending-answers");
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: Record<string, unknown> }[] };
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // The device's storage (the web app's localStorage), so a reload can be told from a remount.
 const stored = new Map<string, string>();
 let scans = 0; // reads of the device's whole draft list (prune)

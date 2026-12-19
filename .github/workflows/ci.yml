@@ -2,8 +2,11 @@ name: CI
 
 on:
   pull_request:
-    # labeled/unlabeled: the release note check reads the no-release-note label.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # No labeled/unlabeled/edited: a label never changes what verify tests, so it never re-runs it
+    # (release-note-check-runs-alone). The release note check reads labels in its own workflow, release-note.yml.
+    # ready_for_review: a draft runs only the quick verify (follow-up-leaves-runner-headroom), so the full one runs once
+    # the PR is ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     # release/vX.Y.Z: a stable hotfix's branch gets the same checks before its tag (docs/releasing.md "Stable hotfix").
     branches: [main, "release/**"]
@@ -12,11 +15,47 @@ on:
 permissions:
   contents: read
 
+# One run per PR (invariant 497): `gh pr create --label X` fires `opened` and `labeled` on the same head, and a push or a
+# re-label fires another; the newer run cancels the older one. Push runs (main, release/**) share one group per branch
+# and never cancel a run that started (main's scale readings and a hotfix's checks need it to finish): a newer push only
+# replaces the run still queued behind it, which the newer run's checks cover (superseded-push-runs-never-queue).
+# 2026-12-15: a group per run kept every merge's run queued, 37 main runs in a day on a 20-runner pool, and a v* tag's
+# publish waited 16 to 21 min behind them and PR runs.
+# A draft's quick runs have a group of their own (quick-never-cancels-full, invariant 1038.3): a push and `gh pr ready`
+# seconds apart fire a ready_for_review run and a synchronize run whose payload still says draft, in either order. In
+# one shared group the late quick run cancelled the full verify (#1014, 2026-12-18: run 4847 cancelled 4846 one second
+# after it started) or replaced it while it waited for the run it cancelled; GitHub replaces a pending run in a group
+# whatever cancel-in-progress says, so no cancel expression can fix that. A quick run still cancels the older quick run
+# and a full run the older full one. A quick run already going when the PR turns ready runs on (a few minutes); its
+# check, "verify (draft, quick)", is not the required one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-quick' || '') || format('push-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
+  tests:
+    # follow-up-leaves-runner-headroom: a draft runs the quick verify (typecheck, notes, unit tests, native and trust
+    # checks; no test:scale, no test:install); the full one runs on ready_for_review and every push after it.
+    # 2026-12-16: 196 draft pushes held runners for a full verify each. The required check is the `gate` job below
+    # ("verify"), which waits for this job and the same-runner round.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'tests (draft, quick)' || 'tests' }}
+    # One of Follow-up's four PR runner slots (a FIFO queue each), so PR CI never holds more than half the account's
+    # 20 concurrent jobs. Expressions have no arithmetic, so the run number's last digit picks the slot. It counts up by
+    # one per run of this workflow, so runs round-robin over the four. (The run id didn't: on 2026-12-17 a push's CI and
+    # Scale live runs kept landing on the same residue, nine jobs piled into one slot and three slots sat idle.)
+    # The slot is held only for the tests (~20 to 30 min): the same-runner round runs in its own job and pool
+    # (round-leaves-the-pr-slot). Push runs take no slot (their workflow-level group already holds one per branch).
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('follow-up-pr-runner-{0}', (endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '8')) && 'a' || (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '9')) && 'b' || (endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '6')) && 'c' || 'd') || format('ci-tests-{0}', github.run_id) }}
+      queue: max
+    env:
+      QUICK: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # About twice a normal run (~21 min, 2026-12-06): a hung test fails in minutes, not after GitHub's 6 h.
-    timeout-minutes: 45
+    # The steps' own timeouts (45 + 10) and setup: a hung test fails in minutes, not after GitHub's 6 h.
+    timeout-minutes: 60
+    outputs:
+      # over-budget-is-paired: the over-budget legs (scale-check's SCALE_PAIRED_FALLBACK file), empty when none.
+      reading: ${{ steps.reading.outputs.json }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,39 +63,86 @@ jobs:
           persist-credentials: false
           # tests/changelog.test.ts checks that the notes' image URLs name commits in this branch's history.
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      # npm ci's prepare rebuilds server/*-source.ts from its source (scripts/build.mjs). A hand edit to a generated
-      # file is silently replaced there and only its behaviour tests fail; this names the cause instead (2026-12-02).
-      - name: Generated files match their sources
-        run: |
-          if ! git diff --exit-code -- 'server/*-source.ts'; then
-            echo "::error::A server/*-source.ts file was edited by hand. scripts/build.mjs makes it from its source (server/agent-hook.mjs, server/mcp.mjs, ...): edit the source, then run node scripts/build.mjs."
-            exit 1
-          fi
-      # user-visible-change-has-a-note (scripts/check-release-note.mjs).
-      - name: Release note check
-        if: github.event_name == 'pull_request'
-        run: node scripts/check-release-note.mjs
+      # npm ci's prepare builds server/*-source.ts from their sources (scripts/build.mjs); they're never committed.
       # npm run verify includes the scale check, which drives a real (isolated) Paseo daemon.
       # The same CLIs and checks as the publish workflow: a PR passes exactly the gate a release must pass
       # (tests/publish-gate.test.ts). 2026-11-11: test:install ran only at publish, and v2.0.0-rc.3 failed there.
+      # A draft installs only the Paseo CLI: npm test reads its client externals (tests/hermes-sees-what-v8-sees.test.ts).
+      - name: Install the Paseo CLI
+        run: npm install --global @getpaseo/cli@0.15.2
       - name: Install CLIs for isolated integration checks
-        run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
+        if: env.QUICK != 'true'
+        run: npm install --global @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
+      # over-budget-is-paired: an idle or peak reading over its budget is written to this file instead of failing verify,
+      # and the paired job judges it once on a runner of its own against the PR's base (the same-runner round). Any other verdict
+      # fails here as before. The publish workflow sets no file, so a release's gate stays the plain budget.
+      - name: Quick verify (draft)
+        if: env.QUICK == 'true'
+        timeout-minutes: 45
+        run: npm run verify:quick
+      # Step timeouts (measurement-steps-say-where-they-stuck), from 170 verify jobs to 2026-12-17: verify took 18.6 min
+      # at the median and 25.9 at most; a same-runner round 51 at most so far, and up to npm ci plus eight reads of ~12.5
+      # (~101) when it reads more. Each measurement also has its own deadline that names the phase it stuck in
+      # (scripts/deadline.mjs: scale-check 25 min a read, scale-paired 28 a read and 105 the round), so the timeout here is
+      # only the backstop.
+      # same-server-skips-memory-gates: the worker's inputs hashed at the PR's base and here (scripts/server-fingerprint.mjs:
+      # the server bundle, lockfile, package fields, manifest, changelog, scale jobs and scale harness). When every one is
+      # equal, the memory gates in test:scale print their readings with a note instead of judging, so nothing reaches the
+      # same-runner round. A few seconds; any error means "judge as before", never a failure of its own.
+      - name: Server fingerprint against the base
+        if: env.QUICK != 'true'
+        timeout-minutes: 5
+        # A crash or the timeout writes no result, which judges as before; it never stops verify.
+        continue-on-error: true
+        env:
+          SCALE_SAME_SERVER: ${{ runner.temp }}/same-server.json
+          # A push's base is the branch's tip before it (paired-base.mjs); empty on pull_request.
+          PAIRED_BEFORE: ${{ github.event.before }}
+        run: node scripts/server-fingerprint.mjs --out "$SCALE_SAME_SERVER"
       - run: npm run verify
-      - run: npm run test:install
+        env:
+          SCALE_PAIRED_FALLBACK: ${{ runner.temp }}/scale-over-budget.json
+          SCALE_SAME_SERVER: ${{ runner.temp }}/same-server.json
+        if: env.QUICK != 'true'
+        timeout-minutes: 45
+      # The round runs in the `paired` job (round-leaves-the-pr-slot); this hands it the reading, one JSON line.
+      - name: Hand an over-budget reading to the same-runner round
+        id: reading
+        if: env.QUICK != 'true'
+        env:
+          READING: ${{ runner.temp }}/scale-over-budget.json
+        run: |
+          if [ ! -f "$READING" ]; then echo "idle and peak within budget: nothing to pair"; exit 0; fi
+          echo "json=$(tr -d '\n' < "$READING")" >> "$GITHUB_OUTPUT"
+          echo "over budget: $(cat "$READING")"
+      # test:install: 2.6 min at the median, 4.0 at most.
+      - if: env.QUICK != 'true'
+        timeout-minutes: 10
+        run: npm run test:install
+      # a-test-run-leaves-the-tree-clean (invariant 498): a test that writes into the checkout (a data dir of "", a
+      # tracked fixture rewritten) fails here instead of reaching a commit. Ignored outputs (.gitignore) don't count.
+      - name: Tests leave the working tree clean
+        run: |
+          dirty=$(git status --porcelain --untracked-files=all)
+          if [ -n "$dirty" ]; then
+            echo "$dirty"
+            echo "::error::The test run changed or created files in the checkout (above). Tests write under a temp dir (tests/support/store-temp-dir.ts), never the repository."
+            exit 1
+          fi
       - run: npm pack --dry-run
-      # vendored-kit-matches-its-tag: server/daemon-endpoint/, server/call-plugin/ and client/popover-canvas/ are paseo-plugin-kit's modules, copied at the tag its
+      # vendored-kit-matches-its-tag: server/daemon-endpoint/, server/call-plugin/, server/report-issue/, shared/report-issue-sheet/, shared/layout-swap/, client/popover-canvas/ and server/secret-core/ are paseo-plugin-kit's modules, copied at the tag its
       # headers name. The kit is checked out at that tag, not installed (.npmrc allows no git dependencies), and its
       # own `vendor --check` compares the copy. Last, so nothing above scans the checkout. tests/vendored-kit.test.ts
       # finds every copy by its header and keeps this ref and these checks in step with them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tomgrin10/paseo-plugin-kit
-          ref: v0.5.0-beta.0
+          ref: v0.5.1-beta.2
           path: .paseo-plugin-kit
           persist-credentials: false
       - name: Vendored kit modules match the kit
@@ -65,35 +151,88 @@ jobs:
         run: node .paseo-plugin-kit/bin/paseo-kit.mjs vendor --check call-plugin server/call-plugin
       - name: Vendored popover canvas matches the kit
         run: node .paseo-plugin-kit/bin/paseo-kit.mjs vendor --check popover-canvas client/popover-canvas
+      - name: Vendored report-issue matches the kit
+        run: node .paseo-plugin-kit/bin/paseo-kit.mjs vendor --check report-issue server/report-issue
+      - name: Vendored report sheet words match the kit
+        run: node .paseo-plugin-kit/bin/paseo-kit.mjs vendor --check report-issue-sheet shared/report-issue-sheet
+      - name: Vendored layout search matches the kit
+        run: node .paseo-plugin-kit/bin/paseo-kit.mjs vendor --check layout-swap shared/layout-swap
+      - name: Vendored secret core matches the kit
+        run: node .paseo-plugin-kit/bin/paseo-kit.mjs vendor --check secret-core server/secret-core
 
-  # Its own job, in parallel with verify: the live-sized run alone takes about 20 minutes, and in series it made every
-  # PR wait for both. Both jobs are required.
-  scale-live:
+  # round-leaves-the-pr-slot (invariant 1038.2): the same-runner round (over-budget-is-paired, scripts/scale-paired.mjs)
+  # runs here, on a runner of its own, so an ~80-min round that reads more never holds a PR slot. 2026-12-17: #1021's
+  # round held lane e while #978's scale-live, #1024's rerun (a rerun keeps its run number, so its lane) and #1022's CI
+  # queued behind it, and lanes a to d sat idle. The round reads both trees fresh on this runner and never reuses
+  # verify's own reading (pairOrder), so a different runner from the tests job changes nothing it judges.
+  paired:
+    name: same-runner round
+    needs: tests
+    if: needs.tests.outputs.reading != ''
+    # One slot of its own, a single FIFO queue: rounds wait only for rounds, never for or in front of a PR's tests.
+    # Push runs take no slot, as the tests job.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'follow-up-paired-runner' || format('ci-paired-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-latest
-    # About twice a normal run (~21 min, 2026-12-06): a hung test fails in minutes, not after GitHub's 6 h.
-    timeout-minutes: 45
+    # The round's step timeout (110) and setup.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          # pairedBase reads the merge ref's parents, a push's before and the release's stable tag.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      # The same CLIs as verify: the scale check drives a real (isolated) Paseo daemon.
-      - name: Install CLIs for isolated integration checks
+      # The same CLIs as the tests job: the scale check drives a real (isolated) Paseo daemon.
+      - name: Install CLIs for the scale check
         run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
-      # The live-sized busy window (live's outliers, 20 turns/min). It reports its RSS, CPU and request budgets without
-      # failing until the derived budgets land (scripts/scale-check.mjs --budgets-report-only); wakes and sends still fail.
-      - run: npm run test:scale:live
+      - name: Over budget, judged once against the PR's base on this runner
+        # Up to npm ci and eight reads of ~12.5 min (~101) when the round reads more; scale-paired's own deadlines
+        # (28 a read, 105 the round) speak first.
+        timeout-minutes: 110
+        env:
+          READING_JSON: ${{ needs.tests.outputs.reading }}
+          READING: ${{ runner.temp }}/scale-over-budget.json
+          # A push's base is the branch's tip before it (scale-budget.mjs pairedBase); empty on pull_request.
+          PAIRED_BEFORE: ${{ github.event.before }}
+        run: |
+          printf '%s' "$READING_JSON" > "$READING"
+          node scripts/scale-paired.mjs "$READING"
+
+  # The required check, "verify": the tests passed, and the same-runner round passed or had nothing to judge. A skipped
+  # job counts as passing for a required check, so this one runs whenever the run wasn't cancelled (a failed tests job
+  # fails it), and its id is not "verify" (a skipped job reports under its id or the expression, never the name).
+  gate:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'verify (draft, quick)' || 'verify' }}
+    needs: [tests, paired]
+    if: ${{ !cancelled() }}
+    # Seconds long: the shared short slot (follow-up-leaves-runner-headroom).
+    concurrency:
+      group: follow-up-short-runner
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The tests passed and the same-runner round passed or had nothing to judge
+        env:
+          TESTS: ${{ needs.tests.result }}
+          PAIRED: ${{ needs.paired.result }}
+        run: |
+          echo "tests: $TESTS; same-runner round: $PAIRED"
+          if [ "$TESTS" != "success" ]; then echo "::error::The tests job did not pass ($TESTS)."; exit 1; fi
+          if [ "$PAIRED" != "success" ] && [ "$PAIRED" != "skipped" ]; then echo "::error::The same-runner round did not pass ($PAIRED): see the same-runner round job."; exit 1; fi
 
   # idle-budget-follows-main: main's latest test:scale idle readings against the budget's median
   # (scripts/scale-readings.mjs --drift). A step either way fails here, on main, where its commits are, instead of
   # leaving later PRs that change nothing to fail test:scale by chance.
   scale-drift:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: verify
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -102,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node scripts/scale-readings.mjs --drift

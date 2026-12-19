@@ -7,17 +7,15 @@
 // stand-in.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createElement as ce } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { Engine, type Gateway, type Runtime } from "../server/engine";
 import { Store } from "../server/store";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "../server/dismiss";
-import { activeNeeds, allNeeds, needsYou, reviewersAskStands, type NeedItem } from "../shared/attention";
+import { activeNeeds, allNeeds, needsYou, reviewersAskStands, waitingOnOthers, type NeedItem } from "../shared/attention";
 import { agentActor, DEVELOPER } from "../shared/actor";
 import { briefStep, collapsedLine, outcomeLabel, type Brief } from "../shared/brief";
 import { DISMISSED_ASK_NOTE, newEntry, reduce, sameAsk } from "../shared/inbox";
@@ -27,7 +25,7 @@ import type { Batch, Workspace } from "../shared/model";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 import { testQueue } from "./support/queue";
 import { testStore, rm } from "./support/store-temp-dir";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
 const iso = (t = clock) => new Date(t).toISOString();
 const batch = (patch: Partial<Batch> = {}): Batch => ({ id: "b1", tasks: [{ key: "conflict:example/app#1", kind: "conflict", target: "example/app#1", title: "Resolve merge conflicts on example/app#1", fingerprint: "f1" }], state: "pending", createdAt: iso(clock - 60_000), sentAt: null, settledAt: null, messageId: "m", attempts: 1, result: "", recipientAgentId: null, contextPath: null, activityAt: null, acknowledgmentError: null, recoveryHandoffs: [], ...patch });
@@ -55,17 +53,22 @@ const KINDS: { kind: NeedItem["kind"]; make: () => Workspace; change: (w: Worksp
     change: w => { w.questions = [{ ...w.questions[0], answer: { ...w.questions[0].answer!, at: new Date(clock + 60_000).toISOString(), delivery: { state: "failed", at: iso(), reason: "Agent gone" } } } as never]; } },
 ];
 
+// A person item waits on someone else (alike-asks-are-one-row): it lives on the quiet "waiting on others" line, not in
+// the counted list, and its x removes it from that line the same way.
+const shown = (kind: string, w: Workspace) => kind === "person" ? waitingOnOthers(w, clock) : needsYou(w, clock);
 for (const k of KINDS) test(`${k.kind}: dismiss hides it and every count drops; undo restores it; a change brings it back`, t => {
   if (k.setup) t.after(k.setup());
   const w = k.make();
+  const needsYou = (w: Workspace, _now: number) => shown(k.kind, w);
   const item = needsYou(w, clock).find(i => i.kind === k.kind);
   assert.ok(item, `the fixture shows a ${k.kind} item`);
   const before = needsYou(w, clock).length;
+  const counted = activeNeeds(w, clock).length;
   const r = dismissItem(w, item.key, DEVELOPER, clock);
   assert.ok(r.name.length > 0);
   assert.ok(!needsYou(w, clock).some(i => i.key === item.key), "gone from Needs you");
   assert.equal(needsYou(w, clock).length, before - 1, "the count drops");
-  assert.equal(activeNeeds(w, clock).length, before - 1, "every count reads the same list");
+  assert.equal(activeNeeds(w, clock).length, k.kind === "person" ? counted : before - 1, "every count reads the same list");
   assert.ok(allNeeds(w, clock).some(i => i.key === item.key), "still known underneath: nothing Follow-up holds is dropped");
   assert.equal(w.dismissed?.[0].by, "developer");
   assert.deepEqual(dismissedNeeds(w, clock).map(d => d.key), [item.key], "workspace_status shows it as dismissed by the developer");
@@ -167,24 +170,17 @@ test("dismiss_item: planned, maps to follow.dismiss, never your own brief", () =
   assert.equal(tool.guard!({ agentId: "helper" }, "me"), null);
 });
 
-// The real row, under the phone's rules (invariant 51): every kind has the x, and it sends only the dismiss.
-register("./support/native/hooks.mjs", import.meta.url);
-type Node = { type: unknown; props: Record<string, any> };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 const { NeedsYouList } = await import("../client/needs-you");
 const { rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpcCalls: { name: string; input: Record<string, unknown> }[] };
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 test("the row: every kind draws the x top right, and it sends only follow.dismiss, then moves on", async () => {
   for (const k of KINDS.filter(k => !k.setup)) {
     const w = k.make();
-    const items = needsYou(w, clock);
+    const items = shown(k.kind, w);
     let moved = 0;
     let r!: ReturnType<typeof create>;
     const orig = console.error; console.error = () => {};
-    try { await act(() => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(NeedsYouList, { workspace: w, theme, compact: true, now: clock, actions: { after: () => { moved++; } } }))); }); }
+    try { await act(() => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(NeedsYouList, { workspace: w, theme, compact: true, now: clock, ...(k.kind === "person" ? { rows: items } : {}), actions: { after: () => { moved++; } } }))); }); }
     finally { console.error = orig; }
     const xs = r.root.findAll(n => typeof n.props.onPress === "function" && /^Remove .*: it no longer needs you, and the agent isn't messaged$/.test(String(n.props.accessibilityLabel ?? "")));
     const labels = [...new Set(xs.map(n => n.props.accessibilityLabel))];

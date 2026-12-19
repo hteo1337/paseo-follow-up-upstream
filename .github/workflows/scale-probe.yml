@@ -1,0 +1,77 @@
+name: Scale probe
+
+# confirm-drift-with-a-paired-probe: a same-runner paired probe of test:scale, BASE's tree against HEAD's. Each job runs
+# test:scale on both trees on ONE runner, base then head on odd jobs and head then base on even ones, so a pair shares
+# its machine and cross-runner level (CI's pool reads ±5 MB apart on the same tree) drops out of the difference.
+# scripts/scale-probe.mjs starts it (--start, or --release-check when scale-drift is red on main) and judges it
+# (--verdict): the median head - base pair against the drift limits. Never part of a PR's checks, and its runs are
+# not ci.yml's, so scale-readings never counts them as gate readings. #850 and #875 ran the same shape by hand.
+# The title is how scale-probe.mjs finds a probe for one (base, head) again (titleOf).
+run-name: scale probe ${{ inputs.base }} vs ${{ inputs.head }}
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "The tree to compare against (a sha or tag: the budget's tree, PEAK_PROBE_BASE)"
+        required: true
+      head:
+        description: "The tree under test (a sha, usually main's head)"
+        required: true
+
+# Read-only token: the probe reads the repository and nothing else.
+permissions:
+  contents: read
+
+# One probe per (base, head): a second start for the same pair queues behind the first instead of spending 4 more runners.
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.base }}-${{ inputs.head }}
+  cancel-in-progress: false
+
+jobs:
+  pair:
+    runs-on: ubuntu-latest
+    # Two test:scale runs (~20 min each) and two installs: twice that bounds a hung run.
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      # Four pairs: enough for a median of the differences (#875: four pairs read +3 +3 +1 -2).
+      max-parallel: 2
+      matrix:
+        n: [1, 2, 3, 4]
+    # follow-up-leaves-runner-headroom: every probe and planted run shares two runner slots (a FIFO queue each), so
+    # measurements never take more than two of the account's 20 concurrent jobs, however many are started.
+    concurrency:
+      group: follow-up-probe-runner-${{ contains(fromJSON('[1, 3]'), matrix.n) && 'a' || 'b' }}
+      queue: max
+    name: pair (${{ matrix.n }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.base }}
+          path: base
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.head }}
+          path: head
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: (cd base && npm ci) && (cd head && npm ci)
+      # The same CLIs as verify (ci.yml): the scale check drives a real (isolated) Paseo daemon.
+      - run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
+      # A tree over its own budget still prints its scale-diag line; the probe reads the line, not the exit code.
+      - name: Paired runs
+        env:
+          N: ${{ matrix.n }}
+          # ci-measures-a-capped-young-generation: the budgets describe the worker under CI_YOUNG_CAP_MB (scale-budget.mjs).
+          # A base tree older than test:scale's --young-cap would run uncapped, so both trees get the cap here; the
+          # harness passes NODE_OPTIONS on to the daemon and so to the worker. Keep it equal to CI_YOUNG_CAP_MB.
+          NODE_OPTIONS: --max-semi-space-size=8
+        run: |
+          if [ $(( N % 2 )) -eq 1 ]; then order="base head"; else order="head base"; fi
+          for t in $order; do
+            echo "PROBE-TREE $t"
+            (cd "$t" && npm run test:scale 2>&1 | grep -E 'scale-diag') || true
+          done

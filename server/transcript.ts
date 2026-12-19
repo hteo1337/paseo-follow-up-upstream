@@ -89,7 +89,7 @@ export async function transcriptFile(record: AgentRecordLite, roots?: Transcript
 }
 
 /** The last TAIL_BYTES of a file, split into whole lines. */
-async function tailLines(path: string, bytes = TAIL_BYTES): Promise<string[]> {
+export async function tailLines(path: string, bytes = TAIL_BYTES): Promise<string[]> {
   const handle = await open(path, "r");
   try {
     const { size } = await handle.stat();

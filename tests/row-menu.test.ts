@@ -150,7 +150,9 @@ test("every row action runs through runAction", async () => {
 test("the browser's menu is replaced on rows only", async () => {
   for (const f of (await readdir("client")).filter(f => /\.tsx?$/.test(f))) {
     const source = await readFile(join("client", f), "utf8");
-    for (const m of source.matchAll(/(\w+)(?:\?)?\.addEventListener\("contextmenu"/g)) assert.equal(m[1], "node", `${f}: contextmenu is listened to on ${m[1]}, not a row`);
+    // One exception: a PR link's long-press on a phone browser opens its preview sheet (invariant 461), so the
+    // browser's link menu that the same hold raises is the one thing that press replaces.
+    for (const m of source.matchAll(/(\w+)(?:\?)?\.addEventListener\("contextmenu"/g)) if (!(f === "pr-link.tsx" && m[1] === "n")) assert.equal(m[1], "node", `${f}: contextmenu is listened to on ${m[1]}, not a row`);
   }
 });
 
@@ -226,7 +228,7 @@ test("row menu labels are sentence case", () => {
   const w = { ...workspace({ prs: [pr({ key: "example/app#1", number: 1, snapshot: snapshot({ url: "https://example.test/1", state: "OPEN" }) })] }), mainAgentId: "a1", enable_tracking: true };
   const items = flatItems(rowMenu({ ...base, s: agentRow, w, flagged: true, needs: [question("Q1"), send(null), retry(false), hold] }), "later");
   assert.ok(items.some(i => i.action === "rewrite_summary") && items.length > 10, items.map(i => i.label).join(" | "));
-  const proper = new Set(["PR", "AI", "Overseer", "Reviewer"]);
+  const proper = new Set(["PR", "AI", "Assistant", "Reviewer"]);
   for (const item of items)
     for (const word of item.label.replace(/[…?]/g, "").split(/\s+/).slice(1))
       assert.ok(!/^\p{Lu}/u.test(word) || proper.has(word) || /^Q\d+$/.test(word) || /^\p{Lu}{2,}$/u.test(word) || /^\d/.test(word),
@@ -246,7 +248,7 @@ test("P2-9: one gear per workspace view; the header's settings move into its Mor
 
 test("P2-4: the per-workspace switch is called Auto-send at every width", async () => {
   const header = await readFile("client/header.tsx", "utf8");
-  assert.ok(/<Switch [^>]*label="Auto-send"/.test(header), "the header's switch says Auto-send");
+  assert.ok(/<Switch [^>]*label=\{tr\("app\.header\.autoSend"\)\}/.test(header), "the header's switch says Auto-send");
   assert.ok(!/label=\{[^}]*"Auto"[^}]*\}/.test(header), "never a shortened \"Auto\"");
   for (const f of ["client/settings.tsx", "client/onboarding.tsx"]) assert.ok(!(await readFile(f, "utf8")).includes("Send repairs automatically"), `${f}: one name, Auto-send`);
 });

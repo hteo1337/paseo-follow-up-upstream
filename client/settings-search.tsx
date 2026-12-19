@@ -1,19 +1,21 @@
+import { useText } from "./i18n";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { Field, type FieldRef } from "./field";
 import { Marked } from "./section-search";
-import { LayoutNotice } from "./home-chrome";
+import { LayoutNotice } from "./layout-notice";
 import { usePhysicalQuery } from "./layout-capture";
 import { openFold } from "./fold";
 import { useKept } from "./kept";
 import { text, type Theme } from "./kit";
 import { SETTINGS_CATEGORIES, type SettingsCategory } from "../shared/settings-nav";
 import { ROOT_ID, clearPending, pendingFor, pickSetting, revealPending, type Doc } from "./settings-reveal";
-import { layoutHint } from "../shared/layout-swap.mjs";
-import { closestCategory, groupSettingHits, searchSettings, type SettingEntry, type SettingHit } from "../shared/settings-search.mjs";
+import { layoutHint } from "../shared/layout-swap/index.mjs";
+import { closestCategory, groupSettingHits, searchSettings, type SettingHit } from "../shared/settings-search.mjs";
 import { excerpt } from "../shared/search";
+import { hoverTitle } from "./hover-title";
 
 /**
  * Settings search (invariant 268, docs/settings.md#search): one field on top of every settings category that searches
@@ -44,6 +46,7 @@ const iconOf = new Map<string, string>(SETTINGS_CATEGORIES.map(c => [c.id, c.ico
 export function SettingsSearch({ theme, compact, category, open, children }: {
   theme: Theme; compact: boolean; /** The category on screen; null on the phone's category list. */ category: SettingsCategory | null; open: (category: SettingsCategory) => void; children: ReactNode;
 }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   // Kept outside the component (client/kept.ts), so a re-render of the settings page never drops the words.
   const [query, setQuery] = useKept("settings:search", "");
@@ -100,18 +103,18 @@ export function SettingsSearch({ theme, compact, category, open, children }: {
   return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: height, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
       <Icon name="Search" size={compact ? 16 : 14} color={c.foregroundMuted} />
-      <Field ref={field} accessibilityLabel="Search all settings" value={query} onChangeText={setQuery} onLayoutQuery={onLayoutQuery}
-        placeholder={compact ? ["Search all settings", "Search settings"] : ["Search all settings  /", "Search all settings", "Search settings"]}
+      <Field ref={field} accessibilityLabel={tr("settings.search.searchAllSettings")} value={query} onChangeText={setQuery} onLayoutQuery={onLayoutQuery}
+        placeholder={compact ? [tr("settings.search.searchAllSettings"), tr("settings.search.searchSettings")] : [tr("settings.search.searchWithShortcut"), tr("settings.search.searchAllSettings"), tr("settings.search.searchSettings")]}
         placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} returnKeyType="go" blurOnSubmit={false}
         onSubmitEditing={() => pick(flat[active])} onKeyPress={onFieldKey as never}
         style={{ flex: 1, minWidth: 0, minHeight: height - 2, color: c.foreground, fontSize: compact ? 16 : 13, paddingVertical: 0, outlineStyle: "none" } as never} />
-      {searching && <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8} onPress={() => { setQuery(""); field.current?.focus?.(); }}
+      {searching && <Pressable {...hoverTitle(tr("settings.search.clearSearch"))} accessibilityRole="button" accessibilityLabel={tr("settings.search.clearSearch")} hitSlop={8} onPress={() => { setQuery(""); field.current?.focus?.(); }}
         style={{ width: compact ? 36 : 24, height: compact ? 36 : 24, alignItems: "center", justifyContent: "center", marginRight: -4 }}>
         <Icon name="X" size={14} color={c.foregroundMuted} />
       </Pressable>}
     </View>
     {searching && <LayoutNotice theme={theme} query={hint} dense={compact} />}
-    {searching && <View accessibilityRole="list" accessibilityLabel={hits.length ? `${hits.length} matching settings` : "No settings match"} style={{ gap: 14 }}>
+    {searching && <View accessibilityRole="list" accessibilityLabel={hits.length ? tr("settings.search.matchingSettings", { matchTotal: hits.length }) : tr("settings.search.noSettingsMatch")} style={{ gap: 14 }}>
       {hits.length ? groups.map(g => <View key={g.category} style={{ gap: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }}>
           <Icon name={iconOf.get(g.category) ?? "Settings2"} size={13} color={c.foregroundMuted} />
@@ -123,13 +126,13 @@ export function SettingsSearch({ theme, compact, category, open, children }: {
         </View>
       </View>)
         : <View style={{ gap: 6, paddingHorizontal: 4, paddingVertical: 8 }}>
-          <Text accessibilityRole="alert" style={t.body}>{`No settings match “${query.trim()}”.`}</Text>
-          {near ? <Pressable accessibilityRole="button" accessibilityLabel={`Open ${near.title}, the closest category`} onPress={() => { setQuery(""); if (near.category !== category) open(near.category as SettingsCategory); }}
+          <Text accessibilityRole="alert" style={t.body}>{tr("settings.search.noResultsForQuery", { query: query.trim() })}</Text>
+          {near ? <Pressable accessibilityRole="button" accessibilityLabel={tr("settings.search.openTheClosestCategory", { category: near.title })} onPress={() => { setQuery(""); if (near.category !== category) open(near.category as SettingsCategory); }}
             style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 28, justifyContent: "center" }}>
-            <Text style={[t.meta, { color: c.accent }]}>{`Closest: ${near.title} →`}</Text>
-          </Pressable> : <Text style={t.meta}>Try another word, like “keyboard”, “model” or “auto-send”.</Text>}
+            <Text style={[t.meta, { color: c.accent }]}>{tr("settings.search.closest", { category: near.title })}</Text>
+          </Pressable> : <Text style={t.meta}>{tr("settings.search.tryAnotherWordLikeKeyboardModelOr")}</Text>}
         </View>}
-      {!compact && hits.length > 0 && <Text style={[t.small, { paddingHorizontal: 4 }]}>↑↓ to move · Enter to open · Esc to clear</Text>}
+      {!compact && hits.length > 0 && <Text style={[t.small, { paddingHorizontal: 4 }]}>{tr("settings.search.toMoveEnterToOpenEscTo")}</Text>}
     </View>}
     {/* Hidden, not unmounted, while searching: clearing returns to the category exactly as it was. */}
     <View testID={ROOT_ID} style={searching ? { display: "none" } : { gap: 18 }}>{children}</View>
@@ -137,13 +140,14 @@ export function SettingsSearch({ theme, compact, category, open, children }: {
 }
 
 function SettingHitRow({ hit, first, active, theme, compact, onPress, onHover }: { hit: SettingHit; first: boolean; active: boolean; theme: Theme; compact: boolean; onPress: () => void; onHover: () => void }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const e = hit.entry;
   // Line 2: where it matched when the label doesn't say it all, else where it lives and its hint.
-  const where = e.kind === "section" ? (e.section ? `In ${e.section}` : "Section") : e.section ? `In ${e.section}` : null;
+  const where = e.kind === "section" ? (e.section ? tr("settings.search.in", { section: e.section }) : tr("settings.search.section")) : e.section ? tr("settings.search.in", { section: e.section }) : null;
   const via = hit.via && hit.via.field !== "section" && hit.via.field !== "category" ? excerpt(hit.via.text, hit.via.ranges, compact ? 60 : 110) : null;
   const line = via ? null : e.hint ? excerpt(e.hint, [], compact ? 70 : 120).text : null;
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${e.label}${where ? `, ${where}` : ""}`} accessibilityHint="Opens this setting" onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${e.label}${where ? `, ${where}` : ""}`} accessibilityHint={tr("settings.search.opensThisSetting")} onPress={onPress}
     onHoverIn={onHover}
     style={state => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: compact ? 56 : 44, paddingHorizontal: compact ? 16 : 14, paddingVertical: compact ? 10 : 7,
       borderTopWidth: first ? 0 : 1, borderTopColor: c.border, backgroundColor: state.pressed ? c.surface2 : active ? c.surface2 : "transparent" })}>

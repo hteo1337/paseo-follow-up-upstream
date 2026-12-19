@@ -5,19 +5,12 @@
 // under the strict native stand-in (invariant 51) with Platform.OS switched to web (desktop).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { Platform } = await import("./support/native/react-native.mjs" as string) as { Platform: { OS: string } };
 const { DismissX, DismissReveal, RevealScope } = await import("../client/dismiss");
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const x = (compact = false) => createElement(DismissX, { theme, compact, label: "Remove Q1", onPress: () => undefined });
 async function draw(el: unknown) {

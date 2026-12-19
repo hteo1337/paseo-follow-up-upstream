@@ -58,7 +58,7 @@ test("a pointer ask is the question it points at, on every surface", () => {
     assert.equal(s.needs.length, 1, "one Needs-you row");
     assert.equal(s.count, 1, "the badge counts one ask");
     assert.deepEqual(s.deck, ["agent:main|Q30"], "Catch up deals the question once, in the brief's place");
-    assert.deepEqual(s.block, [{ kind: "question", questionId: "Q30", brief: true, expanded: true }], "the workspace view draws the question card, carrying the brief, and no pointer card");
+    assert.deepEqual(s.block, [{ kind: "question", questionId: "Q30", expanded: true }], "the workspace view draws the question card (only the question) and no pointer card");
     assert.equal(s.blockCount, 1);
     assert.ok(!/Waiting on your answer/.test(s.chat), "the chat card names the question, not a pointer");
   }

@@ -1,11 +1,11 @@
 import { type DueEntry, type NudgeReceipt } from "../shared/task-due";
-import { dueHeader, nudgeReason, stopReason, turnEndPrefix } from "../shared/agent-text.mjs";
-import { bookkeepingTurn, turnCalls, turnEndDecision, turnEndMessage, type TurnPrint } from "../shared/turn-checks.mjs";
+import { stopReason, turnEndPrefix } from "../shared/agent-text.mjs";
+import { answerPrompt, bookkeepingTurn, reportCall, turnCalls, turnEndDecision, turnEndMessage, type TurnPrint } from "../shared/turn-checks.mjs";
 import type { RunEntry } from "./scopes";
 import { providerCaps } from "../shared/provider-support";
 import { messageSender } from "../shared/message-sender";
 import { startsTurn } from "./turn-timeline";
-import { askedElsewhere, isFollowUpCall, READ_ONLY_TOOL } from "../shared/ask-shape";
+import { askedElsewhere, isFollowUpCall, readOnlyCall } from "../shared/ask-shape";
 import { compactionOnly } from "./inbox-classifier";
 
 /**
@@ -26,8 +26,6 @@ import { compactionOnly } from "./inbox-classifier";
  */
 
 export const STOP_REASON = stopReason;
-export const NUDGE_REASON = nudgeReason;
-export const DUE_HEADER = dueHeader;
 /** The first line of every turn-end message: how the agent, the inbox and the tests tell it apart. */
 export const TURN_END_PREFIX = turnEndPrefix;
 
@@ -67,6 +65,11 @@ export type TurnEndInput = {
    * (the worker's facts: the reply note and the workspace's questions); the turn-end message names them.
    */
   stillOpen?: readonly string[];
+  /**
+   * Invariant 921: the Follow-up tools this session can call now (its record at open, for its role now:
+   * shared/turn-checks.mjs sessionToolsFor); a check never asks for one it lacks. Null or absent: not recorded.
+   */
+  tools?: readonly string[] | null;
 };
 
 /** What leads a turn-end message that carries the session's instructions (TurnEndInput.instructions). */
@@ -78,12 +81,39 @@ export const INSTRUCTIONS_LEAD = "Follow-up's instructions for this session, whi
  */
 function changedSomething(items: readonly unknown[] | null): boolean {
   return turnCalls(items).some((i: unknown) => {
-    const item = i as { type?: string; name?: unknown };
+    const item = i as { type?: string; name?: unknown; detail?: { type?: string; command?: unknown; input?: unknown } };
     if (typeof item.name !== "string") return false;
     // An ask to the developer through another tool changes nothing in the work (other-ask-tool-counts-as-asked).
-    // A read or a schema load changes nothing (sync-only-after-a-changing-turn, the Stop hook's rule too).
-    return !isFollowUpCall(item) && !READ_ONLY_TOOL.test(item.name) && !askedElsewhere([i]);
+    // A read, a schema load or a shell call that only reads changes nothing (sync-only-after-a-changing-turn, invariant
+    // 420; the Stop hook's rule too): Paseo's shell item carries the command it ran.
+    const input = item.detail?.type === "shell" ? { command: item.detail.command } : item.detail?.input;
+    return !isFollowUpCall(item) && !readOnlyCall(item.name, input) && !askedElsewhere([i]);
   });
+}
+
+/**
+ * A Follow-up call that changed the developer's report (shared/turn-checks.mjs reportCall: an ask_question, a
+ * record_answer, a task or batch update) or a card's answer that started the turn, the Stop hook's `reportAt`
+ * (needs-you-only-after-a-changing-turn). A failed call changed nothing.
+ */
+function reportChanged(items: readonly unknown[] | null): boolean {
+  // A card's answer arriving as the turn's prompt is a recorded answer too.
+  const first = (items ?? []).find(startsTurn) as { type?: string; text?: unknown } | undefined;
+  if (first?.type === "user_message" && answerPrompt(first.text)) return true;
+  return turnCalls(items).some((i: unknown) => {
+    const item = i as { name?: unknown; status?: unknown; detail?: { input?: unknown } };
+    if (typeof item.name !== "string" || item.status === "failed" || !isFollowUpCall(item)) return false;
+    return reportCall(`${item.name} ${JSON.stringify(item.detail?.input ?? {})}`);
+  });
+}
+
+/**
+ * needs-you-only-after-a-changing-turn: whether the turn changed something its report should say, read from its items
+ * (the work, or a question, answer, task or batch). The inbox keeps a still-asking card after a turn that didn't, as
+ * the Stop hook and this event leave such a turn without the needs_you nudge.
+ */
+export function changingTurn(items: readonly unknown[] | null): boolean {
+  return changedSomething(items) || reportChanged(items);
 }
 
 /** Who started the turn, from its prompt (the first item that starts a turn in the read); null when it isn't there. */
@@ -107,10 +137,10 @@ export function turnEndCheck(i: TurnEndInput): { text: string | null; receipt: N
   // the needs_you nudge follows only a turn the developer started; every tracked main agent is a root agent.
   const d = turnEndDecision({
     trigger: "event", role: i.entry.role, root: i.entry.role === "main", nudgeOn: i.nudge, developerTurn: prompt === "developer",
-    changed: changedSomething(i.items), synced: i.syncedAt !== null && i.syncedAt >= since,
+    changed: changedSomething(i.items), reportChanged: reportChanged(i.items), synced: i.syncedAt !== null && i.syncedAt >= since,
     // An open outside ask from this agent counts as asked on every turn (one-decision-one-card).
     needsYouCalled: i.needsYouAt !== null && i.needsYouAt >= since, askedElsewhere: askedElsewhere(i.items) || !!(i.entry.run?.open && i.entry.run.asks.length), bookkeeping: i.bookkeeping === true,
-    due: i.entry.due ?? [], receipt: i.receipt, now: i.now, stillOpen: i.stillOpen ?? [],
+    due: i.entry.due ?? [], receipt: i.receipt, now: i.now, stillOpen: i.stillOpen ?? [], tools: i.tools ?? null,
   });
   const told = i.instructions ? `${INSTRUCTIONS_LEAD}\n\n${i.instructions}` : null;
   if (!d.any) return told ? { text: `${TURN_END_PREFIX} nothing is due now; stop without repeating your reply.\n\n${told}`, receipt: null } : { text: null, receipt: null };

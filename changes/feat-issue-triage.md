@@ -1,0 +1,2 @@
+- Triage a repository's issues from the Pull requests page: an Issues tab with one key per decision (yours, duplicate, not planned, done, hand to an agent), each with Undo.
+- Issue triage is off until you turn it on in Settings → Pull requests, where you also choose the repositories, which issues show and which buttons appear.

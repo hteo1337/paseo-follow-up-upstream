@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AgentToolDefinition, AgentToolContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { callableTools, checkArgs, compact, overseerTools, runTool, schemas, toolList, type ToolTuple } from "./mcp.mjs";
+import { actionTools, callableTools, linkedTools, checkArgs, compact, overseerList, runTool, schemas, OVERSEER_ACTIONS, toolList, type ToolTuple } from "./mcp.mjs";
 import type { Role } from "./scopes";
 import { featureOffError } from "../shared/agent-text.mjs";
 
@@ -18,17 +18,27 @@ export const PREFIX = "follow_";
 
 /** What session_open knew about the agent; the per-call check also reads the agent's current role. */
 /** `off`: tools a Display switch took away at session open (featuresOff); `Live.off` is the same, read per call. */
-export type SessionFlags = { recovery: boolean; brief: boolean; root: boolean; overseer: boolean; off?: string[] };
-export type Live = { role: Role | null; inbox: boolean; off?: string[] };
+/** `linked`: a non-root agent opened where a task link can apply (a-hand-off-carries-its-task); it lists only the linked role's tools. */
+export type SessionFlags = { recovery: boolean; brief: boolean; root: boolean; overseer: boolean; off?: string[]; linked?: boolean };
+/** `linked`: the agent is linked to an open task now and Hand-offs link their task is on. */
+export type Live = { role: Role | null; inbox: boolean; off?: string[]; linked?: boolean };
 
 /** The same rule as the stdio bridge's per-request list: what the agent's current role may call (ROLE_TOOLS). */
 export function availableTools(flags: SessionFlags, live: Live): ToolTuple[] {
+  if (flags.linked) return live.linked && !live.role ? linkedTools() : [];
   const brief = flags.brief && live.inbox && !flags.recovery;
   const acting = flags.root && !flags.recovery;
   const role = live.role === "main" && flags.recovery ? "recovery" : live.role;
   const off = [...new Set([...(flags.off ?? []), ...(live.off ?? [])])];
   const base = role ? callableTools(role === "recovery", role === "contributor", brief, false, acting, off) : callableTools(false, false, brief, true, acting, off);
-  return [...base, ...(flags.overseer && !flags.recovery ? overseerTools : [])];
+  return withOverseer(base, flags.overseer && !flags.recovery, acting, off);
+}
+/** The Overseer's own tools, and the actions it lists directly (setup by conversation, telegram_send), once each. */
+function withOverseer(list: ToolTuple[], overseer: boolean, acting: boolean, off: string[]): ToolTuple[] {
+  if (!overseer) return list;
+  // Setup actions need the actions lease, as every action does.
+  const setup = acting ? (actionTools as ToolTuple[]).filter(t => OVERSEER_ACTIONS.includes(t[0]) && !off.includes(t[0]) && !list.some(a => a[0] === t[0])) : [];
+  return [...list, ...overseerList(list, off), ...setup];
 }
 
 /**
@@ -37,12 +47,13 @@ export function availableTools(flags: SessionFlags, live: Live): ToolTuple[] {
  * The long tail of actions stays behind find_action/run_action (agent-tools-by-role).
  */
 export function attachableTools(flags: SessionFlags): ToolTuple[] {
+  if (flags.linked) return linkedTools();
   if (flags.recovery) return toolList(true, false, false, false, false);
   const all: ToolTuple[] = [];
   const off = flags.off ?? [];
   for (const list of [toolList(false, false, flags.brief, false, flags.root, off), toolList(false, true, flags.brief, false, flags.root, off), toolList(false, false, flags.brief, true, flags.root, off)])
     for (const t of list) if (!all.some(a => a[0] === t[0])) all.push(t);
-  return [...all, ...(flags.overseer ? overseerTools : [])];
+  return withOverseer(all, flags.overseer, flags.root, off);
 }
 
 type PaseoConfig = { daemon?: { mcp?: { enabled?: boolean; injectIntoAgents?: boolean } }; agents?: { providers?: Record<string, { paseoTools?: { enabled?: boolean; disabledTools?: string[] } }> } };

@@ -1,16 +1,21 @@
+import { useText } from "./i18n";
+import { type Tr } from "../shared/i18n";
 import { useState, useSyncExternalStore } from "react";
 import type { PluginClientContext, PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { RichText } from "./rich-text";
 import { withAlpha } from "./theme";
 import { TimelineCard } from "./timeline-card";
-import { useCardsOn, useNewView, subscribeDisplay, displayValues } from "./display";
+import { displayValues } from "./display-store";
+import { useCardsOn, useNewView, subscribeDisplay } from "./display-store";
 import { useContextStore } from "./more-context";
 import { AnswerText } from "./your-questions";
 import { unreadAnswer } from "../shared/your-questions";
 import { View } from "react-native";
 import { useLive, type LiveStore } from "./live";
 import { timelineSupported } from "./created";
+import { PrsCard } from "./card-prs";
+import type { PrsBlock } from "../shared/cards";
 import { MOMENT_KIND, MOMENT_VERSION, momentCardSchema, momentLabel, momentView, type MomentCard, type MomentLive } from "../shared/moments";
 
 /** Where a moment card opens Follow-up: a shown card, a question to answer, or Your questions. */
@@ -23,13 +28,15 @@ export type MomentDeps = {
    * tab, at the target; the new view's reader at its row, today's view scrolled to it.
    */
   open(workspaceId: string, target: MomentTarget, compact: boolean): void;
+  /** The Pull requests page, at a PR (`item`) or whole: where a card of PRs opens its rows. */
+  openPrs(params: Record<string, string>): void;
 };
 
 /** Questions you ask in chat, live: off only once a Display read said so (unknown is on, invariant 7). */
 const useChatQuestionsOn = () => useSyncExternalStore(subscribeDisplay, () => displayValues()?.enable_chat_questions !== false, () => true);
 
 const GLYPH: Record<MomentCard["kind"], string> = { card: "LayoutList", question: "MessageCircleQuestion", "chat-question": "MessageSquareReply" };
-const HINT = { card: "Opens the card in Follow-up", question: "Opens the question in Follow-up to answer it", questions: "Opens Your questions in Follow-up", answer: "Shows the whole answer here" } as const;
+const hints = (tr: Tr) => ({ card: tr("app.moments.opensTheCardInFollowUp"), question: tr("app.moments.opensTheQuestionInFollowUpTo"), questions: tr("app.moments.openYourQuestions"), answer: tr("app.moments.showsTheWholeAnswerHere") } as const);
 
 /**
  * Follow-up's moments in an agent's chat (shared/moments.ts): a card shown, a question asked, a question the developer
@@ -37,6 +44,7 @@ const HINT = { card: "Opens the card in Follow-up", question: "Opens the questio
  * request of its own. A Display switch turned off after the call draws nothing (#457).
  */
 function MomentCardView({ item, theme, layout, deps }: PluginTimelineItemProps<MomentCard> & { deps: MomentDeps }) {
+  const tr = useText();
   const c = theme.colors;
   const card = item.data;
   const cardsOn = useCardsOn();
@@ -47,7 +55,11 @@ function MomentCardView({ item, theme, layout, deps }: PluginTimelineItemProps<M
   const [expanded, setExpanded] = useState(false);
   const workspaceId = card.kind === "chat-question" ? null : card.workspaceId;
   const workspace = useLive(deps.store, () => workspaceId ? deps.store.get(workspaceId) ?? null : null);
+  // a-list-carries-live-work: a question that has left the list is in its settledQuestions link form, which says how it
+  // ended, so the card reads nothing (momentView).
   if ((card.kind === "card" && !cardsOn) || (card.kind === "chat-question" && !chatOn)) return null;
+  // A card of Follow-up objects draws in place, live (docs/assistant-cards.md), instead of a link to the workspace view.
+  if (card.kind === "card" && card.prs?.length) return <PrsCard title={card.title} blocks={card.prs as PrsBlock[]} theme={theme} compact={layout.compact} deps={{ openPrs: deps.openPrs }} {...(card.workspaceId ? {} : { card: card.id })} />;
   const request = card.kind === "chat-question" ? requests.find(r => r.id === card.requestId) ?? null : null;
   const live: MomentLive = card.kind === "chat-question" ? { request, newView } : { workspace: workspace as MomentLive["workspace"], newView };
   const view = momentView(card, live);
@@ -64,7 +76,7 @@ function MomentCardView({ item, theme, layout, deps }: PluginTimelineItemProps<M
   const open = view.opens === "answer" ? toggle : target && workspaceOf ? () => deps.open(workspaceOf, target, layout.compact) : null;
   const answerStyle = { color: c.foreground, fontSize: layout.compact ? 14 : 13, lineHeight: layout.compact ? 21 : 19 };
   return <TimelineCard theme={theme} compact={layout.compact} glyph={<Icon name={GLYPH[card.kind]} size={15} color={view.tone === "warning" ? c.statusWarning : c.foregroundMuted} />}
-    title={view.title} titleRich strong={!!open} edge={view.tone === "warning" ? withAlpha(c.statusWarning, 0.55) : null} word={view.word} wordColor={tone} meta={view.meta} onPress={open} label={momentLabel(view)} hint={view.opens ? HINT[view.opens] : undefined}
+    title={view.title} titleRich strong={!!open} edge={view.tone === "warning" ? withAlpha(c.statusWarning, 0.55) : null} word={view.word} wordColor={tone} meta={view.meta} onPress={open} label={momentLabel(view)} hint={view.opens ? hints(tr)[view.opens] : undefined}
     expanded={view.opens === "answer" ? expanded : undefined}
     after={view.opens === "answer" && expanded && request?.answer ? <View style={{ borderLeftWidth: 2, borderLeftColor: withAlpha(c.foregroundMuted, 0.4), paddingLeft: 10 }}><AnswerText theme={theme} style={answerStyle}>{request.answer}</AnswerText></View> : null}>
     {!!view.answer && !expanded && <RichText plain numberOfLines={2} style={{ color: c.foreground, fontSize: 12, lineHeight: 17, marginTop: 4 }}>{view.answer}</RichText>}

@@ -18,14 +18,17 @@ async function fixture(t: any) {
   const save = (pauses: GuardPause[]) => writeFile(join(directory, "state.json"), JSON.stringify({ version: 1, pauses }));
   return { guard, save, directory, advance: (ms: number) => { now += ms; } };
 }
-test("Session Guard phases, workspace secondary agents and legacy records gate follow-up without requiring labels", async t => {
-  const f = await fixture(t); const scope = { agentIds: ["main-agent"], workspaceId: "workspace", excludedAgentIds: ["recovery"] };
+test("Session Guard phases and legacy records gate follow-up without requiring labels; a pause holds only its own agent", async t => {
+  const f = await fixture(t); const scope = { agentIds: ["main-agent"] };
   assert.equal(await f.guard.read(), null);
   for (const phase of ["pausing", "waiting", "resuming", "attention"] as const) {
-    await f.save([pause({ phase, agentId: "secondary" })]); assert.equal(f.guard.waiting(await f.guard.read(), scope)?.phase, phase);
+    await f.save([pause({ phase })]); assert.equal(f.guard.waiting(await f.guard.read(), scope)?.phase, phase);
   }
   await f.save([pause({ workspaceId: undefined })]); assert.ok(f.guard.waiting(await f.guard.read(), scope));
-  for (const p of [pause({ agentId: "elsewhere", workspaceId: "other" }), pause({ agentId: "recovery" }), pause({ phase: "cancelled", settledAt: new Date(clock).toISOString() })]) {
+  await f.save([pause({ idle: true, turnId: null })]);
+  assert.ok(f.guard.waiting(await f.guard.read(), scope), "an idle agent's own pause still holds messages to it");
+  assert.equal(f.guard.waiting(await f.guard.read(), { ...scope, workingOnly: true }), undefined, "but stopped no work");
+  for (const p of [pause({ agentId: "secondary" }), pause({ agentId: "elsewhere", workspaceId: "other" }), pause({ phase: "cancelled", settledAt: new Date(clock).toISOString() })]) {
     await f.save([p]); assert.equal(f.guard.waiting(await f.guard.read(), scope), undefined);
   }
   await writeFile(join(f.directory, "state.json"), "broken"); await assert.rejects(f.guard.read(), /Session Guard state is unavailable/);
@@ -60,11 +63,11 @@ async function gatewayFixture(t: any) {
   const batch = batchSchema.parse({ id: "batch", tasks: tasksFor(w, clock), state: "sending", createdAt: new Date(clock).toISOString(), sentAt: null, settledAt: null, messageId: "message", attempts: 1, result: "", recipientAgentId: main.id });
   return { ...f, w, main, gateway, batch, sends, beforeFetch: (fn: () => Promise<void>) => { beforeFetch = fn; }, failSend: () => { rejectSend = true; } };
 }
-test("gateway waits for paused secondary agents, lets recovery stay independent and sends only after resume/idle", async t => {
-  const f = await gatewayFixture(t); await f.save([pause({ agentId: "secondary" })]);
+test("gateway waits for the main agent's own pause, lets recovery stay independent and sends only after resume/idle", async t => {
+  const f = await gatewayFixture(t); await f.save([pause()]);
   assert.equal((await f.gateway.observe(f.w, true)).guarded, true);
   await assert.rejects(f.gateway.send(f.w, f.batch, "Repair"), DeliveryDeferred); assert.equal(f.sends.length, 0);
-  await f.save([pause({ agentId: "secondary", phase: "resumed", settledAt: new Date(clock).toISOString() })]);
+  await f.save([pause({ phase: "resumed", settledAt: new Date(clock).toISOString() })]);
   assert.equal((await f.gateway.observe(f.w, true)).guarded, true);
   f.advance(5_001); f.main.status = "running"; assert.equal((await f.gateway.observe(f.w, true)).busy, true);
   await assert.rejects(f.gateway.send(f.w, f.batch, "Repair"), DeliveryDeferred);

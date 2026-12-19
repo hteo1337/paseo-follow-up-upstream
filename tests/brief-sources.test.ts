@@ -62,7 +62,7 @@ test("sources-are-read-only: a tool whose annotations say it writes is never mat
   assert.equal(dir.discoveries, 1);
   await dir.call("linear", "get_issue", { id: "ACME-1" }, { reason: "test", timeoutMs: 1000, fit: false });
   assert.equal(dir.discoveries, 1, "discovery is cached until asked again");
-  await assert.rejects(dir.call("mail", "messages", {}, { reason: "test", timeoutMs: 1000 }), /Mail tools not found in mcpproxy/);
+  await assert.rejects(dir.call("mail", "messages", {}, { reason: "test", timeoutMs: 1000 }), /Mail tools not found/);
 });
 
 test("health: turned off, quarantined, waiting for a sign-in, not connected, a failed read, off in the brief", () => {
@@ -112,7 +112,7 @@ test("the ranker's chat, calendar and mail reads: the discovered servers, the se
     if (tool === "search_emails") return wrap(JSON.stringify({ messages: [{ subject: "Quick question", from: "dave" }] }));
     return wrap("1. DM with alice - alice: can you look at ACME-142? 2026-11-24 08:00:00 UTC");
   };
-  const src = liveRankSources(new AiJobs(), { run, tools: new SourceDirectory(run), gate: async id => ({ on: true }) });
+  const src = liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), gate: async id => ({ on: true }) });
   const chat = await src.slack(Date.parse("2026-11-22T00:00:00Z"));
   assert.ok(chat.length >= 1);
   assert.deepEqual(calls.filter(c => c.server === FAKE_SERVERS.chat).map(c => c.args.keywords), [undefined, [`<@${FAKE_SELF_ID}>`]], "DMs, then mentions of the id the tool describes");
@@ -121,7 +121,7 @@ test("the ranker's chat, calendar and mail reads: the discovered servers, the se
   assert.deepEqual((await src.mail!(Date.parse("2026-11-23T08:00:00Z"), Date.parse("2026-11-24T08:00:00Z"))).map(m => m.text), ["Quick question"]);
   // Off in the brief: the read says so (the ranker shows it as off, not failed), and makes no call.
   const before = calls.length;
-  const off = liveRankSources(new AiJobs(), { run, tools: new SourceDirectory(run), gate: async id => ({ on: id !== "calendar" }) });
+  const off = liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), gate: async id => ({ on: id !== "calendar" }) });
   await assert.rejects(off.calendar!({ start: "a", end: "b", timeZone: "UTC" }), /off in the brief/);
   assert.equal(calls.length, before);
 });
@@ -210,4 +210,47 @@ test("discovery heals itself: a recipe missing at the first discovery is found o
   // Check sources again asks even inside a failure's TTL.
   proxyUp = false; await assert.rejects(cold.discover(true)); proxyUp = true;
   assert.equal((await cold.discover("always")).matched.length > 0, true);
+});
+
+test("a stale failure clears: a read that worked after the host's list answers for the server, on the row and Home's line", () => {
+  // The chat server isn't in the list the last check read ("no longer list it"); the ranker read it fine afterwards.
+  const upstreams = parseUpstreams(JSON.stringify(fakeUpstreams())).filter(u => u.name !== FAKE_SERVERS.chat);
+  const id = `mcp:${FAKE_SERVERS.chat}`;
+  const at = (iso: string): Record<string, SourceRead> => ({ [id]: { at: iso, ok: true, error: null } });
+  const rows = (reads: Record<string, SourceRead>) => briefSources({ upstreams, listedAt: "2026-11-24T07:00:00.000Z", matched: matchServers(tools()), on: {}, reads, github: { accounts: 1 } });
+  const before = rows(at("2026-11-24T06:00:00.000Z"));
+  assert.deepEqual([before.find(r => r.id === id)!.health, before.find(r => r.id === id)!.detail], ["failed", "Your MCP servers no longer list it."], "a read older than the list doesn't clear it");
+  assert.deepEqual(sourcesLine(before), { tone: "warn", text: "Chat failed" });
+  const after = rows(at("2026-11-24T07:30:00.000Z"));
+  assert.deepEqual([after.find(r => r.id === id)!.health, after.find(r => r.id === id)!.live, after.find(r => r.id === id)!.detail], ["ok", "ok", null]);
+  assert.equal(sourcesLine(after).tone, "muted", "Home's line clears with it");
+  // A read that failed after the list is still that read's failure.
+  const failed = rows({ [id]: { at: "2026-11-24T07:30:00.000Z", ok: false, error: "It didn't answer within 60 s." } });
+  assert.equal(failed.find(r => r.id === id)!.detail, "Your MCP servers no longer list it.");
+  assert.equal(failed.find(r => r.id === id)!.health, "failed");
+});
+
+test("a stale failure clears: Home's line drops 'no longer list it' once a later ranker read works, and a later passing check clears it too", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "brief-sources-stale-"));
+  let listed = fakeUpstreams().filter(u => u.name !== FAKE_SERVERS.chat);
+  const run = async (_c: string, args: string[]) => discoveryReply(args, { upstreams: listed }) ?? wrap("{}");
+  let now = Date.parse("2026-11-24T05:00:00Z");
+  let rank: { lastRunAt: string | null; health: Record<string, string>; errors: Record<string, string> } = { lastRunAt: null, health: {}, errors: {} };
+  const sources = new BriefSources({
+    store: testStore(MorningBriefStore, dir), tools: new SourceDirectory(run), deviceZone: () => "UTC", now: () => now,
+    ranker: async () => rank, sweep: async () => null, githubAccounts: async () => ["alice"], probe: async () => {},
+  });
+  await sources.check();
+  assert.match((await sources.view()).line.text, /Chat failed/, "the check's list didn't name it");
+  // The ranker read it fine an hour later: the line clears (it kept "failed" for hours before).
+  now += 3_600_000;
+  rank = { lastRunAt: new Date(now).toISOString(), health: { slack: "ok" }, errors: {} };
+  assert.equal((await sources.view()).line.tone, "muted");
+  // A later check that lists it clears it on its own as well.
+  rank = { lastRunAt: null, health: {}, errors: {} };
+  listed = fakeUpstreams();
+  now += 60_000; await sources.check();
+  assert.equal((await sources.view()).line.tone, "muted");
+  await sources.settled();
+  await rm(dir, { recursive: true, force: true });
 });

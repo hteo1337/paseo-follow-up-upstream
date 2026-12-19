@@ -27,11 +27,19 @@ export async function graphiteAuthToken(environment: NodeJS.ProcessEnv = process
   return null;
 }
 
+/**
+ * How long a request may take. A merge asks Graphite to land a whole stack, which can take longer than a status read;
+ * at 8 s a merge Graphite accepted read as "did not confirm" and the row said Merge failed (2026-12-15).
+ */
+export const GRAPHITE_TIMEOUT_MS = { "mergeability-status": 8_000, merge: 30_000 } as const;
+/** What a merge whose answer never came says: it may have gone through, so nobody presses Merge again blind. */
+export const GRAPHITE_UNCONFIRMED = "Graphite didn't answer in time. The merge may still go through: check the PR before trying again.";
+
 async function requestGraphite(route: "mergeability-status" | "merge", body: Record<string, unknown>): Promise<unknown> {
   const authToken = await graphiteAuthToken();
   if (!authToken) throw new GraphiteWriteError("Graphite CLI authentication is unavailable.", false);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8_000);
+  const timeout = setTimeout(() => controller.abort(), GRAPHITE_TIMEOUT_MS[route]);
   try {
     const response = await fetch(`https://api.graphite.com/v1/graphite/${route}`, {
       method: "POST", headers: { "content-type": "application/json", authorization: `token ${authToken}` },
@@ -41,7 +49,7 @@ async function requestGraphite(route: "mergeability-status" | "merge", body: Rec
     return route === "merge" ? null : await response.json();
   } catch (error) {
     if (error instanceof GraphiteWriteError) throw error;
-    throw new GraphiteWriteError("Graphite did not confirm the request. Check its state before trying again.", true);
+    throw new GraphiteWriteError(route === "merge" ? GRAPHITE_UNCONFIRMED : "Graphite did not confirm the request. Check its state before trying again.", true);
   } finally { clearTimeout(timeout); }
 }
 

@@ -1,17 +1,22 @@
+import { ownWindowWords } from "../shared/usage-stats";
 import { FloatingSurface } from "./floating-surface";
 import { useKept } from "./kept";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useHoverWithin } from "./hover-within";
+import { useComposerDictation } from "./dictation";
+import { insertDictated } from "../shared/dictation";
 import { Platform, View, type TextInput } from "react-native";
 import { AttachImageButton, ImageField, useImageAttachments, type ImageAttachments } from "./image-attach";
 import { OVERSEER_ASK_KEY } from "./unsent-images";
 import { Pressable, Text } from "./text";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { HOME_GROUPS, type HomeCounts, type HomeGroupId, type HomeModel } from "../shared/home";
+import type { HomeFilter } from "../shared/list-entries";
 import { filterStop, layoutHint, homeSearchDocs, homeSearchResults, indexDocs, defaultActive, type OmniboxItem, type OmniboxProvider } from "../shared/search";
 import { fullPlaceholder, type Placeholder } from "../shared/placeholder-fit";
 import { DEFAULT_SORT, isMenuSort, MENU_SORTS, SORT_HINT, SORT_LABEL, type SortMode } from "../shared/sort";
-import { ACTIVE_LABEL, ACTIVE_SHORT, ACTIVE_WINDOWS, GROUPING_LABEL, GROUPINGS, homeViewFiltered, SHOW_ITEMS, SHOW_LABEL, TITLE_LABEL, TITLE_SOURCES, type ActiveWindow, type HomeView } from "../shared/home-arrange";
-import { PRIORITY_SOURCE_LABEL } from "../shared/priorities";
+import { elsewhereText, filterOn, filterParts, narrowParts, unfiltered } from "../shared/filters";
+import { ACTIVE_LABEL, ACTIVE_WINDOWS, activeLine, detailsValue, DISPLAY_SECTIONS, GROUPING_LABEL, GROUPINGS, homeViewFiltered, SHOW_ITEMS, SHOW_LABEL, TITLE_LABEL, TITLE_SOURCES, type ActiveWindow, type HomeView } from "../shared/home-arrange";
 import { rankFooter } from "../shared/ranker";
 import { meters, meterText, type Meter } from "../shared/usage";
 import { resourceMeter, type Resources } from "../shared/resources";
@@ -23,9 +28,14 @@ import { EdgeFade, focusRing, text, type Theme } from "./kit";
 import { MenuItemContent, menuGlyph, menuItemRow } from "./menu-item";
 import { useFilterStepField, useSearchFocusField } from "./search-focus";
 import { filterAgainLine, filterChipTitle, homeSearchChipTitle } from "../shared/search-key";
+import { useKeyBadge } from "./key-badge";
+import { SEARCH_ACTION } from "./anywhere-actions";
 import type { FilterStepOwner } from "../shared/search-focus";
 import { useLinkedIndex } from "./linked";
 import { Field } from "./field";
+import { STABLE_GUTTER } from "./scroll-gutter";
+import { hoverTitle } from "./hover-title";
+import { useText } from "./i18n";
 
 /**
  * Home's chrome above the list (1.3.0-beta.2): the omnibox, the sort menu, the status strip and the provider
@@ -82,6 +92,8 @@ export function useOmnibox(model: HomeModel, sources: HomeSources, extraProvider
   const images = useImageAttachments({ target: askOn ? { kind: "overseer" } : null, keep: OVERSEER_ASK_KEY });
   // Linked keys and titles: fetched only while there's a query (client/linked.tsx explains why).
   const linked = useLinkedIndex(searching);
+  // PRs of rows Paseo's state drew alone: read once, only when the developer searches (paseo-lists-come-from-the-host).
+  useEffect(() => { if (searching) (sources.paseo as { whole?: () => void }).whole?.(); }, [searching, sources.paseo]);
   // Built lazily: nothing is indexed until the developer types.
   const buildIndex = () => indexDocs(homeSearchDocs({ model, paseo: sources.paseo.all(), tracked: sources.live.all(), archived: sources.live.archived(), agents: sources.extras.agents(), linked }));
   const index = useMemo(() => searching ? buildIndex() : null,
@@ -159,12 +171,16 @@ export function QueryField({ theme, value, onChange, placeholder, icon, dense, i
   /** The key chip at the field's end (web, desktop width): "/" or the search-from-anywhere key; false for none. */
   /** The chip's hover title (web): what each key does. */
   slashTitle?: string;
-  inputRef: { current: TextInput | null }; slashHint: string | false; onSubmit?: () => void; onArrow?: (delta: number) => void;
+  inputRef: { current: TextInput | null }; /** The key chip: a label, or Paseo 0.20's own badge (keys-are-paseo-actions-on-0-20). */ slashHint: string | false | ReactElement; onSubmit?: () => void; onArrow?: (delta: number) => void;
 }) {
+  const tr = useText();
   const c = theme.colors;
   const [focused, setFocused] = useState(false);
   const short = dense && box !== undefined && box < 44;
-  const field = <View style={{ ...(short ? {} : { flex: 1 }), minWidth: 0, flexDirection: "row", alignItems: "center", gap: dense ? 8 : 6, height: short ? box : dense ? 44 : 32, paddingHorizontal: dense ? 12 : 8, borderRadius: dense ? 12 : 6,
+  const field = <View style={{ ...(short ? {} : { flex: 1 }), minWidth: 0, flexDirection: "row", alignItems: "center", gap: dense ? 8 : 6, height: short ? box : dense ? 44 : 32,
+    // Its height holds in a column too (Home's ask sits in ImageField's column, where `flex: 1` is a 0 basis): it drew
+    // as tall as its controls, and with none (a phone's idle ask) it fell to its text, 19 px.
+    minHeight: short ? box : dense ? 44 : 32, paddingHorizontal: dense ? 12 : 8, borderRadius: dense ? 12 : 6,
     borderWidth: 1, borderColor: focused ? withAlpha(c.foreground, 0.35) : c.border, backgroundColor: c.surface1 }}>
     <Icon name={icon as never} size={dense ? 16 : 13} color={c.foregroundMuted} />
     <Field ref={inputRef} onLayout={onLayout} value={value} onLayoutQuery={onLayoutQuery} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={c.foregroundMuted}
@@ -184,12 +200,16 @@ export function QueryField({ theme, value, onChange, placeholder, icon, dense, i
       style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: dense ? 15 : 13, paddingVertical: 0, ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
     {trailing}
     {count !== undefined ? !!count && <Text accessibilityLiveRegion="polite" style={{ color: c.foregroundMuted, fontSize: dense ? 13 : 12, fontVariant: ["tabular-nums"] }}>{count}</Text>
-      : !!value && <Pressable accessibilityRole="button" accessibilityLabel={`Clear ${fullPlaceholder(placeholder).toLowerCase()}`} hitSlop={dense ? 14 : 8} onPress={() => { onChange(""); inputRef.current?.focus(); }}>
+      : !!value && <Pressable {...hoverTitle(tr("home.iconLabel.clearField", { what: fullPlaceholder(placeholder).toLowerCase() }))} accessibilityRole="button" accessibilityLabel={tr("home.iconLabel.clearField", { what: fullPlaceholder(placeholder).toLowerCase() })} hitSlop={dense ? 14 : 8} onPress={() => { onChange(""); inputRef.current?.focus(); }}>
       <Icon name="X" size={dense ? 16 : 13} color={c.foregroundMuted} />
     </Pressable>}
-    {slashHint && !value && !focused && !dense && Platform.OS === "web" && <Text accessibilityElementsHidden importantForAccessibility="no"
+    {/* field-controls-hold-still (invariant 902): focus hides the chip but keeps its room, so the mic and Add image
+        before it never move; a blur at the start of a press on them (pointerdown) used to slide them out from under it. */}
+    {slashHint && typeof slashHint !== "string" && !value && !dense && Platform.OS === "web" && <View accessibilityElementsHidden importantForAccessibility="no" style={focused ? { opacity: 0 } : undefined}
+      ref={node => { (node as unknown as { setAttribute?: (key: string, value: string) => void } | null)?.setAttribute?.("title", slashTitle ?? ""); }}>{slashHint}</View>}
+    {typeof slashHint === "string" && !value && !dense && Platform.OS === "web" && <Text accessibilityElementsHidden importantForAccessibility="no"
       // React Native Web drops title props on Text; keep the existing chip's DOM title current directly.
-      ref={node => { (node as unknown as { setAttribute?: (key: string, value: string) => void } | null)?.setAttribute?.("title", slashTitle ?? ""); }} style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 4, borderRadius: 3, borderWidth: 1, borderColor: c.border, fontVariant: ["tabular-nums"] }}>{slashHint}</Text>}
+      ref={node => { (node as unknown as { setAttribute?: (key: string, value: string) => void } | null)?.setAttribute?.("title", slashTitle ?? ""); }} style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 4, borderRadius: 3, borderWidth: 1, borderColor: c.border, fontVariant: ["tabular-nums"], opacity: focused ? 0 : 1 }}>{slashHint}</Text>}
   </View>;
   if (!short) return field;
   return <Pressable testID="follow-up-field-target" accessible={false} onPress={() => inputRef.current?.focus()} style={{ flex: 1, minWidth: 0, paddingVertical: (44 - box!) / 2 }}>{field}</Pressable>;
@@ -197,7 +217,7 @@ export function QueryField({ theme, value, onChange, placeholder, icon, dense, i
 
 /** Home's search wordings, longest first: a phone's half-width field shows the longest that fits (invariant 153). */
 export const searchPlaceholder = (askOn: boolean, dense: boolean): readonly string[] => askOn
-  ? [dense ? "Search or ask the Overseer" : "Search, or ask the Overseer", "Search or ask", "Search"]
+  ? [dense ? "Search or ask the Assistant" : "Search, or ask the Assistant", "Search or ask", "Search"]
   : ["Search workspaces, branches, PRs", "Search workspaces", "Search"];
 
 /**
@@ -205,18 +225,42 @@ export const searchPlaceholder = (askOn: boolean, dense: boolean): readonly stri
  * focuses it on Home either way (useSlashToFocus).
  */
 /** `onEnter`: the active result, or null when the query is empty (Home then opens its selection). */
-export function SearchField({ theme, omnibox, dense, onEnter, anywhereKey, sidebarView = false }: { theme: Theme; omnibox: Omnibox; dense: boolean; onEnter: (item: OmniboxItem | null) => void; anywhereKey?: string | null;
+export function SearchField({ theme, omnibox, dense, onEnter, anywhereKey, sidebarView = false, onWide }: { theme: Theme; omnibox: Omnibox; dense: boolean; onEnter: (item: OmniboxItem | null) => void; anywhereKey?: string | null;
   /** Follow-up's sidebar view is showing, so the key's first press goes to its filter (the chip's title says both). */
-  sidebarView?: boolean }) {
+  sidebarView?: boolean;
+  /** Phones: the ask is in use and takes the whole row (Home hides the row's icon buttons meanwhile). */
+  onWide?: (wide: boolean) => void }) {
   const { query, setQuery, move, inputRef, askOn } = omnibox;
   const placeholder = searchPlaceholder(askOn, dense);
+  // Paseo 0.20: Paseo's badge for the key, which follows a change in Settings → Shortcuts.
+  const badge = useKeyBadge(SEARCH_ACTION);
+  const chip = badge ?? (anywhereKey || "/");
+  const chipTitle = badge ? homeSearchChipTitle(ANY_KEY, sidebarView) : anywhereKey ? homeSearchChipTitle(anywhereKey, sidebarView) : "/ focuses the search";
   // The bar stays one line: a paste or drop lands here, and Home draws the thumbnails on their own line under it.
-  if (askOn) return <ImageField model={omnibox.images} theme={theme} compact={dense} row={false} attach="inline" style={{ flex: 1, minWidth: 0 }}><QueryField theme={theme} onLayoutQuery={omnibox.setPhysical} value={query} onChange={setQuery} placeholder={placeholder} icon="Search" dense={dense} inputRef={inputRef} onLayout={omnibox.onSearchLayout} slashHint={anywhereKey || "/"}
-    trailing={<AttachImageButton model={omnibox.images} theme={theme} compact={dense} label="Add image for the Overseer" />}
-    slashTitle={anywhereKey ? homeSearchChipTitle(anywhereKey, sidebarView) : "/ focuses the search"}
-    onSubmit={() => { const item = omnibox.enterItem(); if (item || !query.trim()) onEnter(item ?? null); }} onArrow={move} listKeys={!query.trim()} /></ImageField>;
-  return <QueryField theme={theme} onLayoutQuery={omnibox.setPhysical} value={query} onChange={setQuery} placeholder={placeholder} icon="Search" dense={dense} inputRef={inputRef} onLayout={omnibox.onSearchLayout} slashHint={anywhereKey || "/"}
-    slashTitle={anywhereKey ? homeSearchChipTitle(anywhereKey, sidebarView) : "/ focuses the search"}
+  // Asking the Assistant takes the mic (invariant 482): the words go at the end of the ask; the bar floats under the bar.
+  const queryNow = useRef(query); queryNow.current = query;
+  const mic = useComposerDictation({ theme, compact: dense, onText: said => setQuery(insertDictated(queryNow.current, said, null, 2000).words) });
+  // A phone's row is the field beside five icon buttons, which leave it room for its words and the search icon only:
+  // the mic and Add image there took the words' last 44 px and the field drew no input at all (2026-12-15, Home at
+  // 390). So on a phone the ask is the field alone until it's in use (focus anywhere in it, words, images, or its
+  // recording), and then it takes the whole row with its mic and Add image (`ask-keeps-room-for-its-words`).
+  const [inputFocused, setInputFocused] = useState(false);
+  const within = useHoverWithin(dense);
+  const wide = dense && askOn && (inputFocused || within.focused || !!query || !!omnibox.images.images.length || !!mic.bar);
+  const latestWide = useRef(onWide); latestWide.current = onWide;
+  useEffect(() => { latestWide.current?.(wide); }, [wide]);
+  useEffect(() => () => latestWide.current?.(false), []);
+  const tools = !dense || wide;
+  if (askOn) return <View style={{ flex: 1, minWidth: 0 }} {...within.props}><ImageField model={omnibox.images} theme={theme} compact={dense} row={false} attach="inline" style={{ flex: 1, minWidth: 0 }}><QueryField theme={theme} onLayoutQuery={omnibox.setPhysical} value={query} onChange={setQuery} placeholder={placeholder} icon="Search" dense={dense} inputRef={inputRef} onLayout={omnibox.onSearchLayout} slashHint={chip}
+    trailing={tools ? <>{mic.button}<AttachImageButton model={omnibox.images} theme={theme} compact={dense} label="Add image for the Assistant" /></> : null} onFocusChange={setInputFocused}
+    slashTitle={chipTitle}
+    onSubmit={() => { const item = omnibox.enterItem(); if (item || !query.trim()) onEnter(item ?? null); }} onArrow={move} listKeys={!query.trim()} /></ImageField>
+    {/* The bar: on a phone in the page's flow, so it pushes what's below down instead of drawing over it; on a desktop
+        it floats under the row on an opaque card (its tint is see-through), over the strip and meters. */}
+    {mic.bar && (dense ? <View style={{ marginTop: 6 }}>{mic.bar}</View>
+      : <View style={{ position: "absolute", top: "100%", left: 0, right: 0, marginTop: 6, zIndex: 50, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>{mic.bar}</View>)}</View>;
+  return <QueryField theme={theme} onLayoutQuery={omnibox.setPhysical} value={query} onChange={setQuery} placeholder={placeholder} icon="Search" dense={dense} inputRef={inputRef} onLayout={omnibox.onSearchLayout} slashHint={chip}
+    slashTitle={chipTitle}
     onSubmit={() => { const item = omnibox.enterItem(); if (item || !query.trim()) onEnter(item ?? null); }} onArrow={move} listKeys={!query.trim()} />;
 }
 
@@ -249,6 +293,7 @@ export function useListFilter(model: HomeModel, sources: HomeSources, aboutOvers
   const extras = useSyncExternalStore(sources.extras.subscribe, sources.extras.version, sources.extras.version);
   const searching = query.trim().length > 0;
   const linked = useLinkedIndex(searching);
+  useEffect(() => { if (searching) (sources.paseo as { whole?: () => void }).whole?.(); }, [searching, sources.paseo]);
   // The same documents Home's search indexes; built only while there's a query.
   const index = useMemo(() => searching ? indexDocs(homeSearchDocs({ model, paseo: sources.paseo.all(), tracked: sources.live.all(), archived: sources.live.archived(), agents: sources.extras.agents(), linked })) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -271,9 +316,10 @@ export function FilterField({ theme, filter, dense, onEnter, step, searchKey, on
   step?: FilterStepOwner; searchKey?: string | null; onFocusChange?: (focused: boolean) => void }) {
   const query = filter.query;
   useFilterStepField(step, filter.inputRef, () => query);
-  const key = filterKey(dense, step, searchKey);
+  const badge = useKeyBadge(SEARCH_ACTION);
+  const key = filterKey(dense, step, badge ? ANY_KEY : searchKey);
   return <QueryField theme={theme} onLayoutQuery={filter.setPhysical} value={filter.query} onChange={filter.setQuery} placeholder={["Filter workspaces", "Filter"]} icon="ListFilter" dense={dense} box={dense ? FILTER_BOX : undefined} inputRef={filter.inputRef}
-    slashHint={key ?? false} slashTitle={key ? filterChipTitle(key) : undefined} onFocusChange={onFocusChange}
+    slashHint={key ? badge ?? key : false} slashTitle={key ? filterChipTitle(key) : undefined} onFocusChange={onFocusChange}
     onSubmit={() => { const key = filter.enterKey(); if (key) onEnter(key); }} onArrow={filter.move} listKeys={!filter.query.trim()} />;
 }
 /** The sidebar filter's drawn height on a phone, in its 44 target (2.7.0: "a tall field"). */
@@ -282,14 +328,19 @@ export const FILTER_BOX = 40;
 export const filterKey = (dense: boolean, step: FilterStepOwner | undefined, searchKey: string | null | undefined): string | null => !dense && Platform.OS === "web" && step ? searchKey ?? null : null;
 /** Under the sidebar's control row while the filter holds the caret: what the search key does next. */
 export function FilterAgainLine({ theme, keyLabel, shown }: { theme: Theme; keyLabel: string | null; shown: boolean }) {
+  const badge = useKeyBadge(SEARCH_ACTION);
+  // Paseo 0.20: Paseo's badge, then the words; with no key there (its badge draws nothing) there's no line.
+  const [badgeWidth, setBadgeWidth] = useState(0);
+  if (badge && shown) return <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 4, paddingHorizontal: 2, opacity: badgeWidth ? 1 : 0 }}>
+    <View onLayout={e => setBadgeWidth(e.nativeEvent.layout.width)}>{badge}</View>
+    {!!badgeWidth && <Text numberOfLines={1} style={{ ...text(theme.colors, false).meta, flexShrink: 1 }}>{filterAgainLine("").trim()}</Text>}
+  </View>;
   if (!keyLabel || !shown) return null;
   return <Text numberOfLines={1} style={{ ...text(theme.colors, false).meta, paddingTop: 4, paddingHorizontal: 2 }}>{filterAgainLine(keyLabel)}</Text>;
 }
 
-/** Kept outside the textbox: never changes the query or adds a decision to the search flow. */
-export function LayoutNotice({ theme, query, dense }: { theme: Theme; query?: string | null; dense: boolean }) {
-  return <Text accessibilityLiveRegion="polite" numberOfLines={2} style={{ ...text(theme.colors, dense).meta, ...(query ? { paddingTop: 4 } : { height: 0 }) }}>{query ? `Showing results for “\u2068${query}\u2069”` : ""}</Text>;
-}
+/** Names the key where Paseo 0.20 draws the key itself as a badge (hover titles). */
+const ANY_KEY = "The search key";
 
 // ---------- display (sort, grouping, filters) ----------
 
@@ -297,18 +348,22 @@ export type RankState = { enabled: boolean; running: boolean; healthLine: string
 
 
 type Rerank = () => Promise<{ ok: boolean; skipped: string | null; error: string | null; top?: { title: string }[] }>;
-type DisplayPage = "root" | "grouping" | "sort" | "title" | "show" | "projects" | "labels" | "active";
+type DisplayPage = "root" | "grouping" | "sort" | "title" | "show" | "project" | "host" | "labels" | "active";
 
 /**
  * Home's and the sidebar view's Display menu: Paseo's sidebar options button and menu shape (one row per decision with
  * its current value, its options a page down), over the one setting both lists share (`home_sort` + `home_view`,
- * shared/home-arrange.ts). Sort keeps Follow-up's orders with Re-rank now and the ranking's age; Project and Labels
- * filter, and appear once there is something to filter by (or a filter is on). A filter on shows as a dot.
+ * shared/home-arrange.ts). Its rows sit in three plain sections (`DISPLAY_SECTIONS`, invariant 414): which workspaces
+ * the list holds (Project, Host with two hosts or more, Labels once there are any, Active, Background), how they are
+ * arranged (Group by, Sort by), and what each row says (Title, Details). Sort keeps Follow-up's orders with Re-rank now
+ * and the ranking's age. A filter on shows as a dot.
  */
-export function DisplayMenu({ theme, mode, onSort, view, onView, projects, labels, rankedAt, touch, rank = null, onRerank, active = "any", onActive }: {
+export function DisplayMenu({ theme, mode, onSort, view, onView, projects, labels, hosts = [], rankedAt, touch, rank = null, onRerank, active = "any", onActive }: {
   /** This surface's own Active filter (invariant 294), beside its own Sort. */ active?: ActiveWindow; onActive?: (w: ActiveWindow) => void;
   theme: Theme; mode: SortMode; onSort: (m: SortMode) => void;
-  view: HomeView; onView: (patch: Partial<HomeView>) => void; projects: readonly string[]; labels: readonly string[]; rankedAt: string | null; touch: boolean; rank?: RankState; onRerank?: Rerank }) {
+  view: HomeView; onView: (patch: Partial<HomeView>) => void; projects: readonly string[]; labels: readonly string[];
+  /** Host labels the list holds (`ArrangedHome.hosts`): empty with one host, so there is no Host row. */ hosts?: readonly string[]; rankedAt: string | null; touch: boolean; rank?: RankState; onRerank?: Rerank }) {
+  const tr = useText();
   const c = theme.colors;
   const [page, setPage] = useState<DisplayPage | null>(null);
   const now = useMinute();
@@ -329,6 +384,7 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
   const note = rankFooter({ rankedAt, now, rank });
   const filtered = homeViewFiltered(view) || active !== "any";
   const sort = isMenuSort(mode) ? mode : DEFAULT_SORT;
+  const displayLabel = tr("home.iconLabel.display", { grouping: GROUPING_LABEL[view.grouping], sort: SORT_LABEL[sort] }) + (filtered ? tr("home.iconLabel.displayFiltered") : "") + (running ? tr("home.iconLabel.displayRanking") : "");
   const item = (key: string, label: string, onPress: () => void, opts: { glyph?: string | ReactNode | null; hint?: string | null; value?: string | null; next?: boolean; selected?: boolean; disabled?: boolean; muted?: boolean } = {}) =>
     <Pressable key={key} accessibilityRole="menuitem" accessibilityState={{ selected: opts.selected, disabled: opts.disabled }} disabled={opts.disabled} onPress={onPress}
       style={state => ({ ...menuItemRow(touch), minHeight: touch ? 48 : 34, paddingHorizontal: touch ? 12 : 10, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
@@ -346,43 +402,53 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
   const choose = <T extends string>(key: string, current: readonly T[] | T, value: T, label: string, set: () => void, hint?: string) =>
     item(key, label, set, { glyph: (Array.isArray(current) ? current.includes(value) : current === value) ? "Check" : null, hint, selected: Array.isArray(current) ? current.includes(value) : current === value });
   const toggleIn = (list: readonly string[], v: string) => list.includes(v) ? list.filter(x => x !== v) : [...list, v];
-  const filterValue = (list: readonly string[], all: string) => !list.length ? all : list.length === 1 ? list[0]! : `${list.length} selected`;
-  const showProjects = projects.length > 1 || view.projects.length > 0;
   const showLabels = labels.length > 0 || view.labels.length > 0;
-  const shown = SHOW_ITEMS.filter(k => view.show[k]).map(k => SHOW_LABEL[k]);
+  const hostChoices = [...new Set([...hosts, ...view.hosts])];
+  const showHosts = hosts.length > 1 || view.hosts.length > 0;
+  const shown = SHOW_ITEMS.filter(k => view.show[k]);
+  const filterPage = (title: string, all: string, field: "projects" | "hosts" | "labels", choices: readonly string[]) => <>{back(title)}
+    {item("all", all, () => { onView({ [field]: [] } as Partial<HomeView>); close(); }, { glyph: view[field].length ? null : "Check", selected: !view[field].length })}{sep("f1")}
+    <ScrollView style={[STABLE_GUTTER, { maxHeight: touch ? 420 : 320 }]}>
+      {choices.map(v => choose(`${field}:${v}`, view[field], v, v, () => onView({ [field]: toggleIn(view[field], v) } as Partial<HomeView>)))}
+    </ScrollView></>;
+  const head = (key: string, title: string, first = false) => <Text key={key} accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "500", paddingHorizontal: touch ? 12 : 10, paddingTop: first ? 4 : 10, paddingBottom: 2 }}>{title}</Text>;
   let body: ReactNode;
   switch (page) {
-    case "grouping": body = <>{back("Grouping")}{GROUPINGS.map(g => choose(g, view.grouping, g, GROUPING_LABEL[g], () => { onView({ grouping: g }); close(); }))}</>; break;
-    case "sort": body = <>{back("Sort")}{MENU_SORTS.map(m => choose(m, sort, m, SORT_LABEL[m], () => { onSort(m); close(); }, SORT_HINT[m]))}
+    case "grouping": body = <>{back("Group by")}{GROUPINGS.map(g => choose(g, view.grouping, g, GROUPING_LABEL[g], () => { onView({ grouping: g }); close(); }))}</>; break;
+    case "sort": body = <>{back("Sort by")}{MENU_SORTS.map(m => choose(m, sort, m, SORT_LABEL[m], () => { onSort(m); close(); }, SORT_HINT[m]))}
       {(rank?.enabled && onRerank || note) && sep("s1")}
       {rank?.enabled && onRerank && item("rerank", running ? "Ranking…" : "Re-rank now", () => void rerank(), { glyph: running ? <Spinner color={c.foregroundMuted} size={menuGlyph(touch).size - 2} label="Ranking" /> : "RefreshCw", disabled: running, muted: running })}
       {note && <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: touch ? 12 : 10, paddingTop: 4, paddingBottom: 6 }}>{note}</Text>}</>; break;
     case "title": body = <>{back("Title")}{TITLE_SOURCES.map(t => choose(t, view.title, t, TITLE_LABEL[t], () => { onView({ title: t }); close(); }))}</>; break;
     // Show's items toggle in place: the menu stays open so several can change at once.
-    case "show": body = <>{back("Show")}{SHOW_ITEMS.map(k => item(k, SHOW_LABEL[k], () => onView({ show: { ...view.show, [k]: !view.show[k] } }), { glyph: view.show[k] ? "Check" : null, selected: view.show[k] }))}</>; break;
-    case "projects": body = <>{back("Project")}{item("all", "All projects", () => onView({ projects: [] }), { glyph: view.projects.length ? null : "Check", selected: !view.projects.length })}{sep("p1")}
-      <ScrollView style={{ maxHeight: touch ? 360 : 280 }}>{[...new Set([...projects, ...view.projects])].map(p => choose(`p:${p}`, view.projects, p, p, () => onView({ projects: toggleIn(view.projects, p) })))}</ScrollView></>; break;
+    case "show": body = <>{back("Details")}{SHOW_ITEMS.map(k => item(k, SHOW_LABEL[k], () => onView({ show: { ...view.show, [k]: !view.show[k] } }), { glyph: view.show[k] ? "Check" : null, selected: view.show[k] }))}</>; break;
+    // Project, Host and Labels (shared/filters.ts): All first, then each choice; picks toggle in place and combine, so
+    // the menu stays open for a second pick.
+    case "project": body = filterPage("Project", "All projects", "projects", [...new Set([...projects, ...view.projects])]); break;
+    case "host": body = filterPage("Host", "All hosts", "hosts", hostChoices); break;
+    case "labels": body = filterPage("Labels", "All labels", "labels", [...new Set([...labels, ...view.labels])]); break;
     // Active (invariant 294): this surface's own, like Sort. Any time first: the default, what the line's Show all sets.
     case "active": body = <>{back("Active")}{ACTIVE_WINDOWS.map(w => choose(`a:${w}`, active, w, ACTIVE_LABEL[w], () => { onActive?.(w); close(); }))}
       <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: touch ? 12 : 10, paddingTop: 6, paddingBottom: 6 }}>Workspaces that need you, are working or sending, snoozed or pinned always show.</Text></>; break;
-    case "labels": body = <>{back("Labels")}{item("all", "All labels", () => onView({ labels: [] }), { glyph: view.labels.length ? null : "Check", selected: !view.labels.length })}{sep("l1")}
-      <ScrollView style={{ maxHeight: touch ? 360 : 280 }}>{[...new Set([...labels, ...view.labels])].map(l => choose(`l:${l}`, view.labels, l, l, () => onView({ labels: toggleIn(view.labels, l) })))}</ScrollView></>; break;
+    // Three sections (DISPLAY_SECTIONS, invariant 414): which workspaces, how they're arranged, what each row says.
     default: body = <>
-      {item("grouping", "Grouping", () => setPage("grouping"), { glyph: "LayoutList", value: GROUPING_LABEL[view.grouping], next: true })}
-      {item("sort", "Sort", () => setPage("sort"), { glyph: "ArrowUpDown", value: SORT_LABEL[sort], next: true })}
+      {head("s1", DISPLAY_SECTIONS[0], true)}
+      {item("project", "Project", () => setPage("project"), { glyph: "Folder", value: view.projects.length ? view.projects.join(", ") : "All", next: true })}
+      {showHosts && item("host", "Host", () => setPage("host"), { glyph: "Server", value: view.hosts.length ? view.hosts.join(", ") : "All", next: true })}
+      {showLabels && item("labels", "Labels", () => setPage("labels"), { glyph: "Tag", value: view.labels.length ? view.labels.join(", ") : "All", next: true })}
       {onActive && item("active", "Active", () => setPage("active"), { glyph: "Clock", value: ACTIVE_LABEL[active], next: true })}
+      {/* A setting, not a command: its value says what the list does with them, like the rows above. */}
+      {item("background", "Background", () => onView({ show_background: !view.show_background }), { glyph: view.show_background ? "Eye" : "EyeOff", value: view.show_background ? "Shown" : "Hidden", selected: view.show_background })}
+      {head("s2", DISPLAY_SECTIONS[1])}
+      {item("grouping", "Group by", () => setPage("grouping"), { glyph: "LayoutList", value: GROUPING_LABEL[view.grouping], next: true })}
+      {item("sort", "Sort by", () => setPage("sort"), { glyph: "ArrowUpDown", value: SORT_LABEL[sort], next: true })}
+      {head("s3", DISPLAY_SECTIONS[2])}
       {item("title", "Title", () => setPage("title"), { glyph: "Type", value: TITLE_LABEL[view.title], next: true })}
-      {item("show", "Show", () => setPage("show"), { glyph: "Eye", value: shown.length === SHOW_ITEMS.length ? "All" : shown.length ? `${shown.length} on` : "None", next: true })}
-      {(showProjects || showLabels) && sep("r1")}
-      {showProjects && item("projects", "Project", () => setPage("projects"), { glyph: "Folder", value: filterValue(view.projects, "All"), next: true })}
-      {showLabels && item("labels", "Labels", () => setPage("labels"), { glyph: "Tag", value: filterValue(view.labels, "All"), next: true })}
-      {sep("r2")}
-      {/* A setting, not a command: its state reads On or Off like the rows above show their values. */}
-      {item("background", "Show background", () => onView({ show_background: !view.show_background }), { glyph: view.show_background ? "Eye" : "EyeOff", value: view.show_background ? "On" : "Off", selected: view.show_background })}
+      {item("show", "Details", () => setPage("show"), { glyph: "Eye", value: detailsValue(shown), next: true })}
     </>;
   }
   return <View style={{ position: "relative", zIndex: 20 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Display: grouping ${GROUPING_LABEL[view.grouping]}, sort ${SORT_LABEL[sort]}${filtered ? ", filtered" : ""}${running ? ", ranking" : ""}`}
+    <Pressable {...hoverTitle(displayLabel)} accessibilityRole="button" accessibilityLabel={displayLabel}
       aria-expanded={!!page} accessibilityState={{ expanded: !!page }} onPress={() => setPage(p => p ? null : "root")}
       style={state => ({ alignItems: "center", justifyContent: "center", height: touch ? 44 : 32, width: touch ? 44 : 32, borderRadius: touch ? 8 : 6, backgroundColor: page || (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
       {running ? <Spinner color={c.foreground} size={12} label="Ranking" /> : <Icon name="Settings2" size={touch ? 18 : 14} color={page ? c.foreground : c.foregroundMuted} />}
@@ -395,21 +461,45 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
 }
 
 /**
- * One line above the list while a filter is on: what narrows it, and Clear. With this surface's Active filter on it
- * says how many quiet workspaces it hides ("Active in the last week · 19 hidden"), so nothing leaves silently
- * (invariant 294); Clear clears this surface's Active too.
+ * The one line above Home's and the sidebar view's lists while the list is narrowed: each Display filter by name
+ * (`narrowParts`: "Project: app", "Host: laptop"), then this surface's Active window with how many quiet workspaces it
+ * hides (invariant 294), how many need you outside the filters (a tap peeks at everything on this screen), and one
+ * action. With a filter on it is Clear (the filters clear; this surface's Active stays, it is a preference like Sort);
+ * with only Active on it is Show all. While peeking: "Showing everything · Filter again". A peek is the screen's own
+ * state: the saved filters, the badge and the phone don't change. A later filter adds a part to this line, never a
+ * second line or a second count.
  */
-export function FilterLine({ theme, view, onView, touch, active = "any", inactive = 0, onActive }: { theme: Theme; view: HomeView; onView: (patch: Partial<HomeView>) => void; touch: boolean; active?: ActiveWindow; inactive?: number; onActive?: (w: ActiveWindow) => void }) {
+/** A filter's words stay on one line when the list wraps ("Host: laptop", never "Host:" then "laptop"). */
+const keepTogether = (part: string) => part.replace(/ /g, "\u00a0");
+export function FilterLine({ theme, view, onView, touch, outside = 0, peek = false, onPeek, active = "any", inactive = 0, onActive }: { theme: Theme; view: HomeView; onView: (patch: Partial<HomeView>) => void; touch: boolean;
+  /** Needs-you lines the filters hide (`ArrangedHome.outsideFilter`). */ outside?: number;
+  /** This screen is showing everything while the filters stay on. */ peek?: boolean; onPeek?: (on: boolean) => void;
+  /** This surface's Active window and the rows only it hid (`ArrangedHome.inactive`). */ active?: ActiveWindow; inactive?: number; onActive?: (w: ActiveWindow) => void }) {
   const c = theme.colors;
-  const on = active !== "any";
-  if (!homeViewFiltered(view) && !on) return null;
-  const parts = [on && `Active in ${ACTIVE_SHORT[active]}${inactive ? ` · ${inactive} hidden` : ""}`, view.projects.length && `Project: ${view.projects.join(", ")}`, view.labels.length && `Labels: ${view.labels.join(", ")}`].filter(Boolean).join(" · ");
-  const onlyActive = on && !homeViewFiltered(view);
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: touch ? 8 : 6 }}>
-    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: touch ? 13 : 12 }}>{parts}</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel={onlyActive ? "Show all workspaces" : "Clear filters"} onPress={() => { if (homeViewFiltered(view)) onView({ projects: [], labels: [] }); if (on) onActive?.("any"); }} hitSlop={8}>
-      <Text style={{ color: c.foreground, fontSize: touch ? 13 : 12, fontWeight: "500" }}>{onlyActive ? "Show all" : "Clear"}</Text>
-    </Pressable>
+  const filtered = filterOn(view);
+  const activePart = activeLine(active, inactive);
+  const parts = narrowParts(view, activePart);
+  if (!parts.length) return null;
+  const size = touch ? 13 : 12;
+  const link = (label: string, a11y: string, onPress: () => void, strong = false) => <Pressable key={a11y} accessibilityRole="button" accessibilityLabel={a11y} onPress={onPress} hitSlop={8}
+    style={{ minHeight: touch ? 32 : undefined, justifyContent: "center" }}>
+    <Text numberOfLines={1} style={{ color: strong ? c.foreground : c.foregroundMuted, fontSize: size, fontWeight: strong ? "500" : "400", textDecorationLine: strong ? "none" : "underline" }}>{label}</Text>
+  </Pressable>;
+  // Only Active on: the quiet line (muted words, Show all); a filter leads with its mark.
+  const strong = filtered && !peek;
+  return <View testID="follow-up-filter-line" style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingTop: touch ? 8 : 6 }}>
+    {filtered && <Icon name="ListFilter" size={touch ? 14 : 12} color={peek ? c.foregroundMuted : c.foreground} />}
+    {/* The filters lead in full ink; this surface's Active part follows muted. Narrow lists (the sidebar, a phone)
+        wrap the words to a second line rather than cut the Active part off. */}
+    <Text numberOfLines={2} style={{ flexShrink: 1, minWidth: 0, color: strong ? c.foreground : c.foregroundMuted, fontSize: size, fontWeight: strong ? "500" : "400" }}>
+      {peek && filtered ? activePart ? "Filters paused" : "Showing everything" : filtered ? filterParts(view).map(keepTogether).join(" · ") : parts.join(" · ")}
+      {filtered && activePart && <Text style={{ color: c.foregroundMuted, fontWeight: "400" }}>{` · ${activePart}`}</Text>}
+    </Text>
+    <View style={{ flex: 1 }} />
+    {!filtered ? link("Show all", "Show all workspaces", () => onActive?.("any"), true)
+      : peek ? link("Filter again", "Filter again", () => onPeek?.(false), true)
+      : <>{outside > 0 && !!onPeek && link(elsewhereText(outside), `${elsewhereText(outside)}. Show everything here`, () => onPeek(true))}
+        {link("Clear", "Clear filters", () => { onPeek?.(false); onView(unfiltered(view)); }, true)}</>}
   </View>;
 }
 
@@ -425,18 +515,18 @@ const STRIP: { id: HomeGroupId; label: string }[] = [
  */
 export function StatusStrip({ theme, model, counts: given, filter, onFilter, touch, dense }: { theme: Theme; model: HomeModel;
   /** The counts as the list shows them (useHomeCounts, invariant 249). */ counts: HomeCounts;
-  filter: HomeGroupId | null; onFilter: (g: HomeGroupId | null) => void; touch: boolean; dense: boolean }) {
+  filter: HomeFilter | null; onFilter: (g: HomeFilter | null) => void; touch: boolean; dense: boolean }) {
   const c = theme.colors;
   const counts = given;
-  const chip = (key: string, label: string, n: number | null, selected: boolean, onPress: () => void, tone?: string) => {
+  const chip = (key: string, label: string, n: number | null, selected: boolean, onPress: () => void, tone?: string, testID?: string) => {
     const muted = n === 0;
     const color = selected ? c.foreground : muted ? withAlpha(c.foregroundMuted, 0.6) : tone ?? c.foreground;
     const pill = (hovered?: boolean) => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: 5, height: touch ? 32 : 30, paddingHorizontal: touch ? 10 : 8, borderRadius: 16,
       borderWidth: 1, borderColor: selected ? withAlpha(c.foreground, 0.4) : "transparent",
       backgroundColor: selected ? c.surface2 : hovered ? c.surface1 : "transparent" });
-    return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={n === null ? label : `${label}, ${n}${selected ? ". Showing only these; press to show all" : ". Show only these"}`} onPress={onPress}
+    return <Pressable key={key} testID={testID} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={n === null ? label : `${label}, ${n}${selected ? ". Showing only these; press to show all" : ". Show only these"}`} onPress={onPress}
       // Phones: a 32-tall chip inside a real 44 touch box (react-native-web ignores hitSlop).
-      style={touch ? { paddingVertical: 6 } : state => pill((state as { hovered?: boolean }).hovered)}>
+      style={touch ? { paddingVertical: 6, ...(testID === "strip-archivable" ? { minHeight: 44, justifyContent: "center" } : null) } : state => pill((state as { hovered?: boolean }).hovered)}>
       {state => {
         const inner = <>
           {n !== null && <Text style={{ color, fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{n}</Text>}
@@ -449,11 +539,9 @@ export function StatusStrip({ theme, model, counts: given, filter, onFilter, tou
   };
   const chips = <>
     {STRIP.filter(s => !touch || counts[s.id] > 0 || filter === s.id).map(s => chip(s.id, s.label, counts[s.id], filter === s.id, () => onFilter(filter === s.id ? null : s.id), s.id === "needs" && counts.needs ? c.statusWarning : s.id === "updates" ? c.foregroundMuted : undefined))}
-    {counts.later > 0 && chip("later", "Later", counts.later, filter === "later", () => onFilter(filter === "later" ? null : "later"))}
-    {/* On a phone it sits in the chips' 44 row (a box, not a lineHeight, which a large font would scale), so a wrapped line keeps the strip's rhythm. */}
-    {counts.archivable > 0 && (touch
-      ? <View testID="strip-archivable" style={{ minHeight: 44, justifyContent: "center" }}><Text style={{ color: c.statusSuccess, fontSize: 12, paddingHorizontal: 6 }}>{counts.archivable} to archive</Text></View>
-      : <Text style={{ color: c.statusSuccess, fontSize: 12, paddingHorizontal: 6 }}>{counts.archivable} to archive</Text>)}
+    {(counts.later > 0 || filter === "later") && chip("later", "Later", counts.later, filter === "later", () => onFilter(filter === "later" ? null : "later"))}
+    {/* Clickable filter for workspaces ready to archive; keeps the phone 44 touch box height. */}
+    {(counts.archivable > 0 || filter === "archivable") && chip("archivable", "to archive", counts.archivable, filter === "archivable", () => onFilter(filter === "archivable" ? null : "archivable"), counts.archivable ? c.statusSuccess : undefined, "strip-archivable")}
   </>;
   // Phones: only groups that have something, wrapping onto a second line when a narrow screen or a large font needs it
   // (nothing-hides-past-the-edge: a sideways scroller cut its last chip at the edge with nothing saying more was there).
@@ -533,7 +621,8 @@ export const BADGE_TUCK = 4;
 const toneColor = (m: Pick<Meter, "tone">, c: Colors) => m.tone === "danger" ? c.statusDanger : m.tone === "warning" ? c.statusWarning : c.foregroundMuted;
 
 /** "Claude 5h 62% · 7d 41% · resets 14:10". Tap for each account. Nothing when Smart Session isn't there. */
-export function UsageMeters({ theme, sources, dense, hold = false }: { theme: Theme; sources: HomeSources; dense: boolean;
+export function UsageMeters({ theme, sources, dense, hold = false, onUsage, onMachine }: { theme: Theme; sources: HomeSources; dense: boolean; /** Opens Follow-up's usage page (docs/usage.md). */ onUsage?: () => void;
+  /** Opens Follow-up activity at Machine: the memory meter is a link there. */ onMachine?: () => void;
   /** Home's hold line is on screen (HomeModel.hold): the memory meter doesn't repeat "· paused". */ hold?: boolean }) {
   const c = theme.colors;
   const usage = useSyncExternalStore(sources.extras.subscribe, sources.extras.usage, sources.extras.usage);
@@ -541,11 +630,12 @@ export function UsageMeters({ theme, sources, dense, hold = false }: { theme: Th
   const list = useMemo(() => meters(usage, Math.max(now, Date.now())), [usage, now]);
   const [open, setOpen] = useState<string | null>(null);
   const vm = usage.resources && resourceMeter(usage.resources, now) ? usage.resources : null;
-  if (!list.length && !vm) return null;
+  const own = onUsage ? ownWindowWords(usage.own) : null;
+  if (!list.length && !vm && !own) return null;
   const detail = list.find(m => m.family === open);
   return <View style={{ paddingHorizontal: dense ? 8 : 16, gap: 4 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 2 }}>
-      {vm && <VmMeter r={vm} c={c} now={Math.max(now, Date.now())} holdShown={hold} />}
+      {vm && <VmMeter r={vm} c={c} now={Math.max(now, Date.now())} holdShown={hold} onPress={onMachine} />}
       {list.map(m => <Pressable key={m.family} accessibilityRole="button" accessibilityLabel={`${meterText(m, now)}. ${m.accounts.length > 1 ? `${m.accounts.length} accounts; ` : ""}show detail`}
         aria-expanded={open === m.family} onPress={() => setOpen(o => o === m.family ? null : m.family)}
         style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22 }}>
@@ -554,6 +644,7 @@ export function UsageMeters({ theme, sources, dense, hold = false }: { theme: Th
           {meterText(m, now)}{m.accounts.length > 1 ? ` · ${m.accounts.length} accounts` : ""}
         </Text>
       </Pressable>)}
+      {own && onUsage && <OwnUsage theme={theme} words={own} onUsage={onUsage} />}
     </View>
     {detail && <View style={{ gap: 2, paddingLeft: 4, paddingBottom: 2 }}>
       {detail.accounts.map(a => <Text key={a.id} numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"] }}>
@@ -563,19 +654,34 @@ export function UsageMeters({ theme, sources, dense, hold = false }: { theme: Th
   </View>;
 }
 /**
+ * Follow-up's own part of the 5-hour meter, beside it ("Follow-up: about 17 of the 62%"), or its tokens in the window
+ * without Smart Session's window cost; amber from 10%. The usage page's entry. It rides the meters' own value
+ * (`usage.own` on the home feed and follow.usage): no read of its own (invariant 18). Nothing until Follow-up used a model.
+ */
+function OwnUsage({ theme, words, onUsage }: { theme: Theme; words: { text: string; warning: boolean }; onUsage: () => void }) {
+  const c = theme.colors;
+  const tone = words.warning ? c.statusWarning : c.foregroundMuted;
+  return <Pressable accessibilityRole="link" accessibilityLabel={`${words.text}. Open Follow-up's usage`} onPress={() => onUsage()}
+    style={(st: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 22, opacity: st.hovered ? 0.8 : 1 })}>
+    <Icon name="Gauge" size={12} color={tone} />
+    <Text numberOfLines={1} style={{ color: tone, fontSize: 11, fontVariant: ["tabular-nums"], textDecorationLine: "underline", textDecorationColor: withAlpha(c.foreground, 0.25) } as never}>{words.text}</Text>
+  </Pressable>;
+}
+/**
  * "Paseo memory 72% · CPU 40%", the resource governor's view. Text stays muted like the provider meters; the bar
  * and the "· paused" suffix take amber or red when Follow-up has held back its own work. Old readings dim.
  */
-function VmMeter({ r, c, now, holdShown }: { r: Resources; c: Colors; now: number; holdShown: boolean }) {
+function VmMeter({ r, c, now, holdShown, onPress }: { r: Resources; c: Colors; now: number; holdShown: boolean; onPress?: () => void }) {
   const m = resourceMeter(r, now, undefined, { holdShown });
   if (!m) return null;
   const color = toneColor(m, c);
-  return <View accessibilityRole="text" accessibilityLabel={m.label} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22, opacity: m.stale ? 0.6 : 1 }}>
+  return <Pressable accessibilityRole={onPress ? "link" : "text"} accessibilityLabel={onPress ? `${m.label}. Open Follow-up activity` : m.label} disabled={!onPress} onPress={onPress}
+    style={(st: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22, opacity: m.stale ? 0.6 : st.hovered ? 0.8 : 1 })}>
     <Bar pct={m.pct} color={color} c={c} />
-    <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+    <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"], ...(onPress ? { textDecorationLine: "underline", textDecorationColor: withAlpha(c.foreground, 0.25) } : {}) } as never}>
       {m.text}{m.suffix ? <Text style={{ color: m.tone === "ok" ? c.foregroundMuted : color, fontWeight: "500" }}>{` ${m.suffix}`}</Text> : null}
     </Text>
-  </View>;
+  </Pressable>;
 }
 function Bar({ pct, color, c }: { pct: number; color: string; c: Colors }) {
   return <View style={{ width: 28, height: 4, borderRadius: 2, backgroundColor: c.border, overflow: "hidden" }}>
@@ -591,38 +697,18 @@ function Bar({ pct, color, c }: { pct: number; color: string; c: Colors }) {
  */
 export function AskRow({ ask, theme, active, dense, touch, sending, onPress }: { ask: string; theme: Theme; active: boolean; dense: boolean; touch: boolean; sending: boolean; onPress: () => void }) {
   const c = theme.colors;
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected: active, busy: sending }} accessibilityLabel={`Ask the Overseer: ${ask}`} accessibilityHint="Sends this to the Overseer, which passes it to the agent that owns it" disabled={sending} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected: active, busy: sending }} accessibilityLabel={`Ask the Assistant: ${ask}`} accessibilityHint="Sends this to the Assistant, which passes it to the agent that owns it" disabled={sending} onPress={onPress}
     style={state => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: touch ? 56 : dense ? 40 : 44, paddingHorizontal: dense ? 8 : 16, paddingVertical: 4,
       borderLeftWidth: 2, borderLeftColor: active ? withAlpha(c.foreground, 0.5) : "transparent",
       backgroundColor: active ? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     <Text numberOfLines={dense ? 2 : 1} style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18 }}>
-      <Text style={{ color: c.foregroundMuted }}>Ask the Overseer: </Text>
+      <Text style={{ color: c.foregroundMuted }}>Ask the Assistant: </Text>
       <Text style={{ color: c.foreground, fontWeight: "500" }}>{ask}</Text>
     </Text>
-    {sending ? <Spinner color={c.foregroundMuted} size={12} label="Sending to the Overseer" />
+    {sending ? <Spinner color={c.foregroundMuted} size={12} label="Sending to the Assistant" />
       : active && Platform.OS === "web" && !touch ? <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 4, borderRadius: 3, borderWidth: 1, borderColor: withAlpha(c.foreground, 0.2) }}>↵</Text> : null}
     <Icon name="MessagesSquare" size={14} color={active ? c.foreground : c.foregroundMuted} />
   </Pressable>;
-}
-
-/** The muted reason and source chip a fresh external priority adds to a row. */
-/**
- * The reason line: why a row ranks where it does, with its source. A Compass reason leads with the compass glyph and
- * names Compass after it ("Dana: client call Tue · Compass"); other sources keep their chip.
- */
-export function PriorityLine({ reason, source, c, size = 12, lines = 1 }: { reason: string; source: { kind: keyof typeof PRIORITY_SOURCE_LABEL; label: string } | null; c: Colors; size?: number; lines?: number }) {
-  if (source?.kind === "compass") return <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
-    <Icon name="Compass" size={size} color={c.foregroundMuted} />
-    <Text numberOfLines={lines} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: size }}>
-      <Text style={{ fontStyle: "italic" }}>{reason}</Text>{" · Compass"}
-    </Text>
-  </View>;
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
-    {source && <View style={{ paddingHorizontal: 5, height: 16, justifyContent: "center", borderRadius: 3, backgroundColor: c.surface2 }}>
-      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 10, lineHeight: 13 }}>{PRIORITY_SOURCE_LABEL[source.kind]}</Text>
-    </View>}
-    <Text numberOfLines={lines} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: size, fontStyle: "italic" }}>{reason}</Text>
-  </View>;
 }
 
 /** The non-scrolling top of a list: search + sort, then status, then meters. */

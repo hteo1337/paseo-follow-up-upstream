@@ -15,7 +15,7 @@ import { rm, tempDir } from "./support/store-temp-dir";
  * topic, fed by changes to state the worker already holds. A change reads the value once for every subscriber, an
  * unchanged change pushes nothing, and nothing runs while nobody subscribes.
  */
-const sub = () => { const c = new AbortController(); const got: unknown[] = []; return { signal: c.signal, abort: () => c.abort(), got, push: async (e: unknown) => { got.push(e); } }; };
+const sub = () => { const got: unknown[] = []; return { got, push: async (e: unknown) => { got.push(e); } }; };
 const settle = () => new Promise(r => setImmediate(r));
 
 test("a value feed reads once per change for every subscriber and pushes only a value that changed", async () => {
@@ -23,13 +23,13 @@ test("a value feed reads once per change for every subscriber and pushes only a 
   const feed = new ValueFeed({ read: async () => { reads++; return { n: value }; } });
   await feed.changed(); assert.equal(reads, 0, "no subscriber: nothing is read");
   const a = sub(), b = sub();
-  feed.serve(a.push, a.signal); feed.serve(b.push, b.signal); await settle();
+  const stopA = feed.serve(a.push); feed.serve(b.push); await settle();
   assert.deepEqual([a.got, b.got], [[{ n: 1 }], [{ n: 1 }]], "each subscriber gets the current value first");
   reads = 0; await feed.changed();
   assert.equal(reads, 1, "one read for both"); assert.equal(a.got.length, 1, "an unchanged value pushes nothing");
   value = 2; await feed.changed();
   assert.deepEqual(a.got.at(-1), { n: 2 }); assert.deepEqual(b.got.at(-1), { n: 2 });
-  a.abort(); value = 3; await feed.changed();
+  stopA(); value = 3; await feed.changed();
   assert.equal(a.got.length, 2, "a released subscriber gets nothing more"); assert.deepEqual(b.got.at(-1), { n: 3 });
 });
 
@@ -37,9 +37,9 @@ test("a value feed's watcher runs only while someone subscribes", async () => {
   const events: string[] = [];
   const feed = new ValueFeed({ read: async () => 1, onFirst: () => events.push("first"), onLast: () => events.push("last") });
   const a = sub(), b = sub();
-  feed.serve(a.push, a.signal); feed.serve(b.push, b.signal);
-  a.abort(); assert.deepEqual(events, ["first"]);
-  b.abort(); assert.deepEqual(events, ["first", "last"]);
+  const stopA = feed.serve(a.push), stopB = feed.serve(b.push);
+  stopA(); stopA(); assert.deepEqual(events, ["first"], "a second cleanup does nothing");
+  stopB(); assert.deepEqual(events, ["first", "last"]);
 });
 
 test("the workspaces feed sends the full list first, then only what changed, and nothing for an unchanged save", async () => {
@@ -48,7 +48,7 @@ test("the workspaces feed sends the full list first, then only what changed, and
   let error: string | null = null;
   const feed = new WorkspacesFeed(new ListCache(), async () => state, () => error);
   const a = sub();
-  feed.serve(undefined, a.push, a.signal); await settle();
+  feed.serve(undefined, a.push); await settle();
   const first = a.got[0] as { full: boolean; workspaces: { id: string }[] };
   assert.equal(first.full, true); assert.deepEqual(first.workspaces.map(w => w.id), ["w1", "w2"]);
   state = { ...state } as State; await feed.changed();

@@ -3,7 +3,7 @@ import { useKept } from "./kept";
 import { useOpenLink } from "./open-link";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceSpecRpc } from "../shared/contracts";

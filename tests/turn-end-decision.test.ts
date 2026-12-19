@@ -45,6 +45,9 @@ test("one-turn-end-decision: every provider kind gets the sync and needs_you che
     const words = both(provider, { unchanged: true });
     if (words.hook) assert.equal(words.hook.sync, false, `${provider}: no sync after a words-only turn`);
     assert.doesNotMatch(words.event ?? "", /sync_workspace/, `${provider}: the event agrees`);
+    // needs-you-only-after-a-changing-turn: nor the needs_you nudge (Q235).
+    if (words.hook) assert.equal(words.hook.nudge, false, `${provider}: no needs_you after a words-only turn`);
+    assert.doesNotMatch(words.event ?? "", /follow_needs_you/, `${provider}: the event agrees`);
   }
 });
 

@@ -17,13 +17,15 @@ import { shipped } from "./support/shipped";
 import { rm } from "./support/store-temp-dir";
 /** Paseo 0.16 requires `metadata` on hook agents and session requests; spread, so 0.15's types accept it too. */
 const withMetadata = { metadata: {} };
+/** Paseo 0.21 reports what each open supports; older hosts leave it out (the plugin then falls back to its provider list). */
+const withCapabilities = { capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true } };
 
 async function dir(t: { after: (f: () => Promise<void>) => void }, prefix = "follow-wait-host-") {
   const root = await mkdtemp(join(tmpdir(), prefix)); t.after(() => rm(root, { recursive: true, force: true })); return root;
 }
 const request = (cwd: string, patch: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest => ({
   agentId: "synthetic", provider: "claude", cwd, workspaceId: null, title: null, labels: {}, tools: [], mcpServers: {},
-  reason: "create", purpose: "interactive", env: { KEEP: "yes" }, ...withMetadata, ...patch,
+  reason: "create", purpose: "interactive", env: { KEEP: "yes" }, background: false, ...withCapabilities, ...withMetadata, ...patch,
 });
 
 test("the host feature: only an explicit true counts; the first real answer is kept, a failed read isn't", async () => {

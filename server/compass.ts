@@ -1,3 +1,5 @@
+import { linearKeyMatches } from "../shared/about";
+import { withGithub } from "./github-usage";
 import { randomBytes } from "node:crypto";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
@@ -25,17 +27,17 @@ export class CompassStore extends JsonFileStore<CompassFile> {
 }
 
 export type CompassDeps = {
-  /** morning-brief.json: Compass's settings live beside the brief's (Settings → Morning brief, the Compass card). */
+  /** morning-brief.json: Compass's settings live beside the brief's (Settings -> Morning brief, the Compass card). */
   settings: MorningBriefStore;
   store: CompassStore;
   tools: SourceDirectory;
   jobs: AiJobs;
-  /** The Summaries role (Settings → Agents): the fast model extraction runs on, and the provider's display name. */
+  /** The Summaries role (Settings -> Agents): the fast model extraction runs on, and the provider's display name. */
   role: () => Promise<{ provider: string; model: string | null; thinking: string | null; label: string }>;
   clock: () => Promise<Clock>;
   /** The sweep time (HH:MM): the morning read runs once a workday after it, with the sweep. */
   sweepAt: () => Promise<string>;
-  /** Built once per read from state the worker holds: workspaces, issue keys → workspace, no reads of its own. */
+  /** Built once per read from state the worker holds: workspaces, issue keys -> workspace, no reads of its own. */
   index: () => Promise<Omit<PlaceIndex, "glossary">>;
   /** The brief's switch for a recipe: which servers may be read (a source turned off isn't read). Throws when off. */
   allowed?: (recipe: "chat" | "doc" | "calendar") => Promise<((server: string) => boolean) | undefined>;
@@ -68,15 +70,15 @@ export type CompassDeps = {
   log?: (line: string) => void;
 };
 
-/** One line for a failed read: a timeout, mcpproxy's first line, or the error's. Never the text read. */
+/** One line for a failed read: a timeout, the reader's first line, or the error's. Never the text read. */
 function readError(e: unknown): string {
   const x = e as { killed?: unknown; signal?: unknown; message?: unknown };
   if (x?.killed || x?.signal === "SIGTERM") return "The chat tool didn't answer in time.";
   const m = typeof x?.message === "string" ? x.message.split("\n")[0] : String(e);
-  return /^Command failed/i.test(m) ? "mcpproxy couldn't run the read." : m.slice(0, 200);
+  return /^Command failed/i.test(m) ? "The read couldn't run." : m.slice(0, 200);
 }
 
-/** The cursor a page reply carries for the next page ("cursor: `…`", or JSON next_cursor). */
+/** The cursor a page reply carries for the next page ("cursor: `...`", or JSON next_cursor). */
 const nextCursor = (reply: string) => /next_cursor"?\s*[:=]\s*"([^"]+)"/.exec(reply)?.[1] ?? /cursor[^`\n]{0,40}`([^`]{4,200})`/.exec(reply)?.[1] ?? null;
 
 export type FindKind = "people" | "channels" | "docs" | "file" | "trackers" | "calendars";
@@ -201,30 +203,30 @@ export class Compass {
    * The worker's 15 s loop (the-brief-has-one-timer): the morning read once a workday after the sweep time, with the
    * sweep; then the daytime read every `cadence` (1, 2 or 4 h; Off: none) while an app client is open, on workdays
    * between 08:00 and 20:00 in the developer's zone. Both wait while the governor is tight. Nothing here has a timer.
+   * Returns the read it ran (its outcome, for the job register), null when none was due.
    */
-  async tick(): Promise<void> {
-    if (this.reading || this.d.tight?.()) return;
+  async tick(): Promise<CompassFile["lastRead"] | null> {
+    if (this.reading || this.d.tight?.()) return null;
     const settings = await this.settings();
-    if (!settings.sources.some(s => s.enabled && s.roles.some(r => ROLE_INFO[r].extracts))) return;
+    if (!settings.sources.some(s => s.enabled && s.roles.some(r => ROLE_INFO[r].extracts))) return null;
     const clock = await this.d.clock();
     const now = this.now();
     const z = zoned(now, clock.timeZone);
-    if (!isWorkday(now, clock)) return;
+    if (!isWorkday(now, clock)) return null;
     const file = await this.d.store.read();
     if (file.readDay !== z.day) {
       const [h, m] = (await this.d.sweepAt()).split(":").map(Number);
       if (z.hour * 60 + z.minute >= h * 60 + m) {
         await this.d.store.mutate(f => { f.readDay = z.day; });
-        await this.read("morning");
-        return;
+        return this.read("morning");
       }
     }
     const period = cadenceMs(settings.cadence);
-    if (!period || !this.d.appOpen?.() || z.hour < COMPASS.dayStartHour || z.hour >= COMPASS.dayEndHour) return;
+    if (!period || !this.d.appOpen?.() || z.hour < COMPASS.dayStartHour || z.hour >= COMPASS.dayEndHour) return null;
     const last = Math.max(Date.parse(file.dayReadAt ?? "") || 0, Date.parse(file.lastRead?.at ?? "") || 0);
-    if (now - last < period) return;
+    if (now - last < period) return null;
     await this.d.store.mutate(f => { f.dayReadAt = new Date(now).toISOString(); });
-    await this.read("day");
+    return this.read("day");
   }
 
   /**
@@ -470,7 +472,7 @@ export class Compass {
       const fresh = cursor?.status === "ok" && now - Date.parse(cursor.readAt) < COMPASS.trackerEveryMs;
       if (fresh && trigger !== "manual" && trigger !== "agent" && trigger !== "added") return 0;
       const q = ref.scope === "label" ? `labels=${encodeURIComponent(ref.value)}` : `milestone=${ref.value}`;
-      const raw = await this.d.github.rest(ref.repo, `repos/${ref.repo}/issues?state=open&per_page=50&${q}`);
+      const raw = await withGithub({ path: "compass" }, () => this.d.github!.rest(ref.repo, `repos/${ref.repo}/issues?state=open&per_page=50&${q}`));
       const list = (Array.isArray(raw) ? raw : []) as { number?: unknown; title?: unknown; html_url?: unknown; updated_at?: unknown; pull_request?: unknown; milestone?: { due_on?: unknown } | null }[];
       items = list.filter(i => !i.pull_request && typeof i.number === "number" && typeof i.title === "string").map(i => {
         const key = prKeyOf(ref.repo, i.number as number);
@@ -510,7 +512,7 @@ export class Compass {
       if (filter === "with-guests" && e.guests === 0) return [];
       const dayOf = zoned(t, clock.timeZone).day;
       // A meeting that names an issue ("APP-142 review") goes to that issue, as a note's own key would.
-      const key = /(?:^|[^A-Za-z0-9-])([A-Z][A-Z0-9]{1,9}-\d{1,7})(?![A-Za-z0-9])/.exec(e.title)?.[1] ?? null;
+      const key = linearKeyMatches(e.title)[0]?.key ?? null;
       return [{ ref: `${e.title}|${e.start}`, key, title: e.title, kind: "event" as const, link: e.url, at: new Date(now).toISOString(), quote: `${e.title} · ${e.start}`, until: dayOf, strength: "normal" as const }];
     });
     return this.applyRules(source, placeKey(place), role, items, index, false, COMPASS.calendarNotes, setCursor);
@@ -605,7 +607,7 @@ export class Compass {
       const want = (name: string) => !(repo ? repo[2] ?? "" : q).trim() || name.toLowerCase().includes((repo ? repo[2] ?? "" : q).trim().toLowerCase());
       if (repo) {
         if (!this.d.github) return { results: [], error: READER_MISSING.tracker };
-        const [labels, milestones] = await Promise.all([this.d.github.rest(repo[1], `repos/${repo[1]}/labels?per_page=100`), this.d.github.rest(repo[1], `repos/${repo[1]}/milestones?state=open&per_page=50`)]);
+        const [labels, milestones] = await Promise.all([withGithub({ path: "compass" }, () => this.d.github!.rest(repo[1], `repos/${repo[1]}/labels?per_page=100`)), withGithub({ path: "compass" }, () => this.d.github!.rest(repo[1], `repos/${repo[1]}/milestones?state=open&per_page=50`))]);
         const out: { id: string; name: string; place: Place; detail: string }[] = [];
         for (const l of (Array.isArray(labels) ? labels : []) as { name?: unknown }[]) if (typeof l.name === "string" && want(l.name)) out.push({ id: `github:${repo[1]}:label:${l.name}`, name: l.name, place: { kind: "tracker", scope: "label", id: `github:${repo[1]}:label:${l.name}`, name: l.name }, detail: `Label in ${repo[1]}` });
         for (const m of (Array.isArray(milestones) ? milestones : []) as { number?: unknown; title?: unknown }[]) if (typeof m.number === "number" && typeof m.title === "string" && want(m.title)) out.push({ id: `github:${repo[1]}:milestone:${m.number}`, name: m.title, place: { kind: "tracker", scope: "milestone", id: `github:${repo[1]}:milestone:${m.number}`, name: m.title }, detail: `Milestone in ${repo[1]}` });
@@ -651,7 +653,7 @@ export class Compass {
     return { view: await this.view(a.workspace || r.note.match.workspace ? { workspace: (a.workspace ?? r.note.match.workspace)! } : {}), told };
   }
 
-  /** Each workspace's first live note as one line ("Dana: …"), for Home rows and Catch up. Reads compass.json only. */
+  /** Each workspace's first live note as one line ("Dana: ..."), for Home rows and Catch up. Reads compass.json only. */
   async lines(): Promise<Record<string, string>> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     if (!file.notes.length) return {};

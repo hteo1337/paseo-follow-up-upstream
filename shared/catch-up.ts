@@ -8,6 +8,7 @@ import type { InboxRow } from "./inbox";
 import { workspaceNeeds, type NeedItem } from "./attention";
 import type { ListWorkspace as Workspace } from "./list";
 import { repairBriefPrs } from "./brief";
+import { lazySchema } from "./lazy-schema";
 
 export type CardKind = "permission" | "question" | "item" | "brief" | "finished" | "answer";
 /**
@@ -336,7 +337,15 @@ export const MODE = {
    * The morning brief's button: no number. The brief's own list counts workspaces ("Needs you today · 5") and the deck
    * counts asks, so a count on the button beside it read as a mismatch ("Catch up · 6 asks"); it says what it does.
    */
+  /** The short form a narrow column draws (a-button-never-cuts-a-word): the count, never a cut sentence. */
+  buttonShort: (n: number) => `Catch up · ${n}`,
   buttonPlain: "Catch up",
+  /**
+   * Today's message's button: the deck is one card per Needs-you row, so it counts rows, never asks ("Catch up · 2
+   * asks" over two Needs-you workspaces miscounted what it covers).
+   */
+  buttonNeeds: (n: number) => `Catch up on ${n} that ${n === 1 ? "needs" : "need"} you`,
+  buttonNeedsLabel: (n: number) => `Catch up on ${n} that ${n === 1 ? "needs" : "need"} you, one at a time`,
   buttonPlainLabel: "Catch up on what needs you, one at a time",
   /** The quiet key hint in Catch up's head on desktop (P3-17): one key, S, that lists the rest. */
   keysHint: (finished: boolean) => finished ? "S keys · X leave" : "S keys",
@@ -364,7 +373,6 @@ export type ContextTarget = typeof CONTEXT_TARGETS[number];
  * failed, withdrawn (the developer or an agent took the question back while it was asking).
  */
 export const CONTEXT_STATES = ["asking", "answered", "chat", "failed", "withdrawn"] as const;
-export type ContextState = typeof CONTEXT_STATES[number];
 
 /**
  * The suggestions, first one first. Tom, 2026-11-17: "most of the time, the question is just not understood and needs
@@ -380,8 +388,8 @@ export const CONTEXT_ASKS = [
 export const CONTEXT_ANSWER_MAX = 4000;
 export const CONTEXT_VIA = ["more", "field", "slash", "tool", "chat"] as const;
 export type ContextVia = typeof CONTEXT_VIA[number];
-const iso = z.string().max(40);
-export const contextRequestSchema = z.object({
+const iso = lazySchema(() => z.string().max(40));
+export const contextRequestSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
   workspaceId: z.string().nullable(),
   /** The card's agent (the one that asked); the request's own recipient is `askedOf`. */
@@ -421,17 +429,16 @@ export const contextRequestSchema = z.object({
   done: z.object({ at: iso, by: z.string().max(120) }).nullable().default(null),
   /** Make a task: the obligation it became, owned by the agent that answered. */
   task: z.object({ id: z.string().max(80), at: iso, by: z.string().max(120) }).nullable().default(null),
-});
+}));
 export type ContextRequest = z.infer<typeof contextRequestSchema>;
 /** `context.json`. v1 (no `version`) had card-bound asks only; it is migrated on load (`migrateContext`). */
 export const CONTEXT_VERSION = 2 as const;
-export const contextFileSchema = z.object({ version: z.literal(CONTEXT_VERSION).optional(), requests: z.array(contextRequestSchema) });
+export const contextFileSchema = lazySchema(() => z.object({ version: z.literal(CONTEXT_VERSION).optional(), requests: z.array(contextRequestSchema) }));
 export type ContextFile = z.infer<typeof contextFileSchema>;
 
 /** Questions are kept this long (Your questions' history), and at most this many per workspace (Q172 E=a). */
 export const CONTEXT_KEEP_MS = 30 * 24 * 3_600_000;
 export const CONTEXT_MAX = 200;
-export const contextSettled = (r: Pick<ContextRequest, "state">) => r.state !== "asking";
 
 /** The tool an asked agent replies with (native tools carry the follow_ prefix; the stdio bridge doesn't). */
 const REPLY_TOOL = "context_reply";

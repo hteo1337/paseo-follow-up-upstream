@@ -1,7 +1,9 @@
 import { moveViewSchema } from "./plugin-move";
+import { hostsSeenSchema } from "./hosts-seen";
 import { z } from "zod";
 import { compareVersions, type Channel } from "./version";
-import { INSTALL_KINDS, releaseNoteSchema as noteSchema } from "./changelog";
+import { INSTALL_KINDS, releaseNoteSchema as noteSchema, type InstallKind } from "./changelog";
+import { lazySchema } from "./lazy-schema";
 export type { InstallKind } from "./changelog";
 
 /**
@@ -18,8 +20,7 @@ export const MODE_HINT: Record<UpdateMode, string> = {
   notify: "Shows new versions here and new stable versions on Home. You choose when to install.",
   off: "No checks on its own. You can still check and install from here.",
 };
-export const MODE_SHORT: Record<UpdateMode, string> = { auto: "installs automatically", notify: "tells you", off: "updates off" };
-export const updatePhaseSchema = z.discriminatedUnion("kind", [
+export const updatePhaseSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("current") }),
   z.object({ kind: z.literal("checking") }),
   z.object({ kind: z.literal("available"), version: z.string(), publishedAt: z.string().nullable() }),
@@ -33,16 +34,18 @@ export const updatePhaseSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("install-failed"), version: z.string(), reason: z.string(), at: z.number() }),
   /** The version's provenance didn't check out: never installed automatically. */
   z.object({ kind: z.literal("untrusted"), version: z.string(), reason: z.string() }),
-]);
+]));
 export type UpdatePhase = z.infer<typeof updatePhaseSchema>;
 
-export const historyEntrySchema = z.object({ at: z.number(), from: z.string(), to: z.string(), result: z.enum(["updated", "rolled-back", "failed", "skipped"]), reason: z.string().nullable() });
+export const historyEntrySchema = lazySchema(() => z.object({ at: z.number(), from: z.string(), to: z.string(), result: z.enum(["updated", "rolled-back", "failed", "skipped"]), reason: z.string().nullable() }));
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 
-export const updatesViewSchema = z.object({
+export const updatesViewSchema = lazySchema(() => z.object({
   version: z.string(),
   installKind: z.enum(INSTALL_KINDS),
   mode: z.enum(UPDATE_MODES),
+  /** The mode was saved (Settings, setup, an agent); false while the install's default applies. */
+  modeChosen: z.boolean().default(false),
   channel: z.enum(["stable", "beta"]),
   /** What's new opens after an update that brings new release notes (stables only). Applies to every install kind. */
   enable_whats_new: z.boolean().default(true),
@@ -60,10 +63,12 @@ export const updatesViewSchema = z.object({
   notice: z.object({ id: z.string(), kind: z.enum(["available", "rolled-back"]), version: z.string(), from: z.string().nullable() }).nullable(),
   /** 2.0's one-time move to the new plugin id (shared/plugin-move.ts); absent or null when there's nothing to say. */
   move: moveViewSchema.nullable().optional(),
-});
+  /** What the app last saw of every host's Follow-up (invariant 493); absent or null with one host. */
+  hosts: hostsSeenSchema.nullable().optional(),
+}));
 export type UpdatesView = z.infer<typeof updatesViewSchema>;
 
-export const setUpdatesInputSchema = z.strictObject({ mode: z.enum(UPDATE_MODES).optional(), channel: z.enum(["stable", "beta"]).optional(), enable_whats_new: z.boolean().optional() });
+export const setUpdatesInputSchema = lazySchema(() => z.strictObject({ mode: z.enum(UPDATE_MODES).optional(), channel: z.enum(["stable", "beta"]).optional(), enable_whats_new: z.boolean().optional() }));
 export type UpdatesChange = z.infer<typeof setUpdatesInputSchema>;
 /** Settings → General's What's new switch: its label and the hint for each state. */
 export const WHATS_NEW_LABEL = "Show What's new after updates";
@@ -98,16 +103,36 @@ const clock = (at: number, now: number) => {
 const channelName = (c: Channel) => c === "beta" ? "Beta" : "Stable";
 
 export type Tone = "success" | "warning" | "muted";
-export type StatusAction = "check" | "install" | "install-anyway" | "retry" | "copy-details" | "copy-command" | "view-npm" | "whats-new";
+export type StatusAction = "check" | "install" | "install-anyway" | "retry" | "copy-details" | "copy-command" | "copy-reinstall" | "view-npm" | "whats-new";
+
+/**
+ * Which installs update themselves (invariants 468, 469). npm installs update in place. A registry install (Paseo's
+ * plugin list) checks npm the same way; Paseo updates it only to the list's reviewed pin, so the installer reinstalls
+ * it from npm under the same id, keeping its settings and data. A Git checkout, a local folder or an unknown source
+ * can't: the controls stay, disabled, with why and the command below.
+ */
+export const selfUpdates = (kind: InstallKind) => kind === "npm" || kind === "registry";
+/** The one command that turns any install into one that updates itself. */
+export const REINSTALL_COMMAND = "paseo plugin remove follow-up && paseo plugin install npm:paseo-follow-up";
+const INSTALLED_FROM: Record<InstallKind, string> = { npm: "npm", registry: "Paseo's plugin list", git: "a Git checkout", directory: "a local folder", unknown: "a source Follow-up can't tell" };
+/** Said once, under the status card, while a registry install hasn't switched yet. Null for every other install. */
+export function sourceLine(view: Pick<UpdatesView, "installKind">): string | null {
+  return view.installKind === "registry"
+    ? "Installed from Paseo's plugin list. Installing an update here switches Follow-up to npm, so new versions arrive without waiting for the list's review. Your settings and data stay."
+    : null;
+}
+/** The hint on the disabled mode and channel controls. */
+export const updatesDisabledHint = (view: Pick<UpdatesView, "installKind">) =>
+  `Works when Follow-up is installed from npm or from Paseo's plugin list. This copy came from ${INSTALLED_FROM[view.installKind]}; see Updates above.`;
 export type StatusCopy = { icon: string; tone: Tone; title: string; detail: string; primary: StatusAction | null; secondary: StatusAction[]; spinning?: boolean };
 
 /** The status card: one glyph, one sentence, one line of why, and the actions that fit. */
 export function statusCopy(view: UpdatesView, now: number): StatusCopy {
   const p = view.phase;
-  if (view.installKind !== "npm") {
-    const from = view.installKind === "directory" ? "a local folder" : view.installKind === "git" ? "a Git checkout" : view.installKind === "registry" ? "the Paseo plugin registry" : "a source Follow-up can't update";
-    const how = view.installKind === "registry" ? "Paseo's own plugin updates manage it." : "Pull and rebuild to update.";
-    return { icon: "GitBranch", tone: "muted", title: "Updates are managed by your checkout", detail: `Installed from ${from} (${view.version}). ${how}`, primary: null, secondary: [] };
+  if (!selfUpdates(view.installKind)) {
+    return { icon: "Lock", tone: "muted", title: `Can't update itself: ${view.version}`,
+      detail: `Installed from ${INSTALLED_FROM[view.installKind]}, which Follow-up can't update. To get updates and the beta channel, install it from npm: ${REINSTALL_COMMAND}. Your tracked work stays; display settings go back to their defaults.`,
+      primary: null, secondary: ["copy-reinstall"] };
   }
   switch (p.kind) {
     case "checking":
@@ -157,7 +182,7 @@ export function channelHint(view: Pick<UpdatesView, "channel" | "version" | "cha
 
 /** General's line in the phone's Settings list: "Up to date · 1.4.0-beta.24", "Update available · 1.4.0-beta.25". */
 export function generalSummary(view: Pick<UpdatesView, "version" | "installKind" | "phase">): string {
-  if (view.installKind !== "npm") return `Follow-up ${view.version} · managed by your checkout`;
+  if (!selfUpdates(view.installKind)) return `Follow-up ${view.version} · can't update itself`;
   const p = view.phase;
   switch (p.kind) {
     case "available": return `Update available · ${p.version}`;
@@ -170,11 +195,10 @@ export function generalSummary(view: Pick<UpdatesView, "version" | "installKind"
   }
 }
 
-/** The tab dot: only when something needs a look. */
-export const needsLook = (view: Pick<UpdatesView, "installKind" | "mode" | "phase">) =>
-  view.installKind === "npm" && (view.phase.kind === "rolled-back" || view.phase.kind === "untrusted" || view.phase.kind === "install-failed" || (view.phase.kind === "available" && view.mode !== "auto"));
-
-export const copyCommand = (version: string) => `paseo plugin update follow-up --version ${version}`;
+/** Installing one version by hand. Paseo refuses `--version` for a registry install, so that one reinstalls from npm. */
+export const copyCommand = (version: string, kind: InstallKind = "npm") => kind === "registry"
+  ? `paseo plugin remove follow-up && paseo plugin install npm:paseo-follow-up@${version}`
+  : `paseo plugin update follow-up --version ${version}`;
 export type { ReleaseNote } from "./changelog";
 
 /**

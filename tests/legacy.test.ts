@@ -283,6 +283,35 @@ for (const [name, opts, outcome, order] of [
   assert.equal((await stat(join(settings, OLD))).isDirectory(), true, "the old settings stay (Paseo removes them with the old id)");
 });
 
+// a-rollback-is-judged-by-the-plugin-list: removing the new id reloads plugins and can drop the mover's connection
+// after the old id's enable already landed; the retried enable then answers "already running". 2026-12-15 (check-move
+// on the pinned 1.x): the old id ran again, but the move logged move-rollback-failed and the check never saw it
+// roll back. What decides is whether the old id runs, never the enable's reply.
+for (const [name, enable, outcome] of [
+  ["the connection drops after the enable landed", "drop-after", "move-rolled-back"],
+  ["the old id is already running", "already", "move-rolled-back"],
+  ["the enable fails and the old id stays down", "fail", "move-rollback-failed"],
+] as const) test(`runMove rollback: ${name}`, async t => {
+  const dir = await tempDir(t, "follow-legacy-rollback-");
+  const settings = join(dir, "plugin-settings"); await mkdir(join(settings, OLD), { recursive: true });
+  const { client, rows } = fakeDaemon({ newStatus: "failed" });
+  let enables = 0;
+  client.enablePlugin = async (id: string) => {
+    enables++;
+    if (enable === "fail") throw new Error("enable refused");
+    if (enable === "already" || enables > 1) { rows.get(id)!.status = "running"; throw new Error(`Request failed: Plugin is already running: ${id}`); }
+    rows.get(id)!.status = "running";
+    throw new Error("socket closed");
+  };
+  let now = 0;
+  const result = await runMove({ kind: "move", directory: dir, oldId: OLD, newId: legacy.PLUGIN_ID, packageName: "paseo-follow-up", version: "2.0.0", registry: null, settingsRoot: settings, clientEntry: "", daemon: {}, timing: { probationMs: 30, loadTimeoutMs: 1_000, watchEveryMs: 10 } },
+    { connect: async () => client, now: () => now, sleep: async ms => { now += ms; } });
+  assert.equal(result, outcome);
+  const last = JSON.parse((await readFile(join(dir, "updates.jsonl"), "utf8")).trim().split("\n").at(-1)!);
+  assert.equal(last.event, outcome);
+  if (outcome === "move-rollback-failed") assert.match(last.reason, /enable refused/);
+});
+
 test("registry move sources: the bare owner/slug first, then host/owner/slug for an HTTPS registry only", () => {
   assert.deepEqual(registrySources({ url: "https://plugins.paseo.sh", id: "tomgrin10/follow-up" }), ["tomgrin10/follow-up", "plugins.paseo.sh/tomgrin10/follow-up"]);
   assert.deepEqual(registrySources({ url: "http://127.0.0.1:4000", id: "tomgrin10/follow-up" }), ["tomgrin10/follow-up"]);

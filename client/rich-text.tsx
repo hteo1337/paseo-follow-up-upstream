@@ -1,12 +1,18 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
 import { useOpenLink } from "./open-link";
-import { Platform, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
-import { Text } from "./text";
+import { Platform, StyleSheet, View, type DimensionValue, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { Pressable, Text } from "./text";
+import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { linkify, type NumberedPr } from "../shared/links";
+import { prLinkOf } from "../shared/pr-link";
+import { prLinkText } from "./pr-link-seam";
 import { highlightRuns, type Range } from "../shared/search";
 import { withAlpha, type Colors } from "./theme";
-import { hasImage, imageAt, looksLikeMarkdown, parseMarkdown, type MdBlock, type MdSpan } from "../shared/markdown";
-import { ImageChip, TextImage } from "./text-image";
+import { notice } from "./toast-store";
+import { FILE_LINK, hasImage, imageAt, looksLikeMarkdown, ownImage, parseMarkdown, tableFits, taskGlyph, type MdAlign, type MdBlock, type MdSpan } from "../shared/markdown";
+import { ImageChip, InlinePicture, isBadge, PrImagesContext, prPicture, TextImage } from "./text-image";
+import { hoverTitle } from "./hover-title";
+import { useText } from "./i18n";
 
 /** A search hit's words: the hit colour, semibold, on a light warning tint (Home's rows, the sidebar filter, section search). */
 export const hitStyle = (c: Colors): TextStyle => ({ color: c.foreground, fontWeight: "600", backgroundColor: withAlpha(c.statusWarning, 0.22), borderRadius: 2 });
@@ -22,7 +28,7 @@ export function marked(text: string, at: number, ranges: readonly Range[], c: Co
 
 const PrLinks = createContext<ReadonlyMap<number, NumberedPr> | undefined>(undefined);
 /**
- * The tracked PRs a bare "#1630" stands for, for every RichText inside (shared/presentation.ts prLinksByNumber). Each
+ * The tracked PRs a bare "#43" stands for, for every RichText inside (shared/presentation.ts prLinksByNumber). Each
  * surface that shows one workspace wraps itself in this, so its titles, details and briefs link the PRs they name.
  */
 export function PrLinksProvider({ prs, children }: { prs: ReadonlyMap<number, NumberedPr> | undefined; children: ReactNode }) {
@@ -50,11 +56,53 @@ const textOf = (style: StyleProp<TextStyle>) => splitStyle(style).text;
 
 /** One link: underlined, an anchor on web (Tab reaches it, Enter opens it), opened through Paseo's one link opener. */
 function LinkRun({ url, label, linkColor, open, children }: { url: string; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) {
+  // A PR's link previews it on hover and opens its page (invariants 461, 462): the one PR link wrapper.
+  const PrLinkText = prLinkOf(url) ? prLinkText() : null;
+  if (PrLinkText) return <PrLinkText url={url} label={label} linkColor={linkColor} open={open}>{children}</PrLinkText>;
   return <Text accessibilityRole="link" accessibilityLabel={label ?? `Open ${typeof children === "string" ? children : url}`} accessibilityHint="Opens in your browser"
     // Web: an anchor, so Tab reaches it and Enter opens it; the click opens it through Paseo, not this page.
     {...(Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {})}
     onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); open(url); }}
     style={[{ textDecorationLine: "underline" }, linkColor ? { color: linkColor } : null]}>{children}</Text>;
+}
+
+/**
+ * A fenced code block's Copy: the whole block (a clamped block too), so a command an agent gives the developer (a card's
+ * context, a reply, a Needs-you row) is one press from the clipboard, on every surface RichText draws.
+ */
+function CopyCode({ text, c }: { text: string; c?: Colors }) {
+  const tr = useText();
+  return <Pressable {...hoverTitle(tr("cards.iconLabel.copyCode"))} accessibilityRole="button" accessibilityLabel={tr("cards.iconLabel.copyCode")} hitSlop={8}
+    onPress={() => { void copyText(text).then(() => notice("Copied"), () => undefined); }}
+    style={state => ({ position: "absolute", top: 4, right: 4, padding: 2, borderRadius: 4, backgroundColor: (state as { hovered?: boolean }).hovered && c ? c.surface2 : "transparent" })}>
+    <Icon name="Copy" size={13} color={c?.foregroundMuted ?? NEUTRAL} />
+  </Pressable>;
+}
+
+/**
+ * Inline monospace chip for a local file:// link: shows short name + lines, hovers full path, clicks to copy. The one
+ * file chip: RichText and agent cards (client/card-blocks.tsx) both draw it.
+ */
+export function FileRun({ file, colors: c, codeSize, style, children }: { file: string; colors?: Colors; codeSize: number; style?: TextStyle; children: ReactNode }) {
+  const copy = (e?: { preventDefault?: () => void; stopPropagation?: () => void }) => {
+    e?.preventDefault?.(); e?.stopPropagation?.();
+    void copyText(file).then(() => notice(`Copied ${file}`), () => undefined);
+  };
+  const webProps = Platform.OS === "web"
+    ? {
+        title: file,
+        tabIndex: 0,
+        onKeyDown: (e: { key?: string; preventDefault?: () => void; stopPropagation?: () => void }) => {
+          if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") copy(e);
+        },
+      } as object
+    : {};
+  return <Text accessibilityRole="button" accessibilityLabel={`Copy path ${file}`} accessibilityHint="Copies the file path"
+    {...webProps}
+    onPress={copy}
+    style={[style, { fontFamily: monoFamily, fontSize: codeSize, backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3, cursor: "pointer" } as TextStyle : null) }]}>
+    {children}
+  </Text>;
 }
 
 /**
@@ -158,6 +206,19 @@ const CHARS_PER_LINE = 60; // shared/turn-clamp.ts overflows() counts the same, 
 
 type MdProps = { style?: StyleProp<TextStyle>; linkColor?: string; selectable?: boolean; colors: Colors | undefined; prs: ReadonlyMap<number, NumberedPr> | undefined; open: (url: string) => void; thumbs?: boolean; plain?: boolean };
 
+/**
+ * A heading's look (invariant 426, `headings-step-above-the-text`): semibold, and h1-h3 a small size step above the
+ * text around them (+3, +2, +1 px, line height scaled with it); h4-h6 keep the text's size.
+ */
+export const HEADING_STEP = [3, 2, 1] as const;
+export function headingStyle(level: number, base: StyleProp<TextStyle>): TextStyle {
+  const flat = StyleSheet.flatten(base) ?? {};
+  const step = HEADING_STEP[level - 1] ?? 0;
+  const size = typeof flat.fontSize === "number" ? flat.fontSize : 14;
+  const line = typeof flat.lineHeight === "number" ? flat.lineHeight : null;
+  return { fontWeight: "600", ...(step ? { fontSize: size + step, ...(line ? { lineHeight: Math.round(line * (size + step) / size) } : null) } : null) };
+}
+
 /** Tints for code, quotes and rules: the theme's when the caller passed it, else a grey that reads on light and dark. */
 const NEUTRAL = "#8a8a8a";
 const tintOf = (c: Colors | undefined, alpha: number) => withAlpha(c?.foregroundMuted ?? NEUTRAL, alpha);
@@ -169,22 +230,68 @@ function Spans({ spans, colors: c, linkColor, prs, open, style, plain, mark }: {
   const words = textOf(style);
   const around = words.fontSize;
   const codeSize = typeof around === "number" ? Math.max(11, Math.round(around * 0.9)) : 12;
-  return <>{spans.map((s, i) => {
+  const glyph = <Icon name="Image" size={Math.max(11, (typeof words.fontSize === "number" ? words.fontSize : 13) - 1)} color={linkColor ?? c?.foreground ?? "#888888"} />;
+  // In the PR pane (invariant 490) an image inside a link draws inline from what the daemon read, and one it couldn't
+  // read is its alt text: never the image glyph, which reads there as a broken image.
+  const paneImages = useContext(PrImagesContext);
+  const line = typeof words.lineHeight === "number" ? words.lineHeight : undefined;
+  const linked = (x: MdSpan, said: string): ReactNode => {
+    if (!paneImages) return <>{glyph}{said ? "" : ` ${x.text}`}</>;
+    const pic = prPicture(paneImages, x.image!);
+    return pic ? <InlinePicture picture={pic} alt={x.text} lineHeight={pic.badge ? line : undefined} /> : said ? null : x.text;
+  };
+  const lookOf = (s: MdSpan): TextStyle => ({
+    // A one-line row's code keeps regular weight: semibold on a tint reads as a search hit there (hitStyle).
+    ...(s.bold && !(plain && s.code) ? { fontWeight: "600" } : null),
+    ...(s.italic ? { fontStyle: "italic" } : null),
+    ...(s.strike ? { textDecorationLine: "line-through" } : null),
+    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) } : null),
+  });
+  // A link holding an image (invariant 422) is one link, one anchor and one tab stop: the image's glyph and every
+  // word that shares its url, each in its own look, never an anchor per span.
+  const drawn: ReactNode[] = [];
+  for (let i = 0; i < spans.length;) {
+    const s = spans[i]!;
+    let k = i; while (s.url && !plain && k < spans.length && spans[k]!.url === s.url) k++;
+    const group = spans.slice(i, k);
+    if (group.some(x => x.image)) {
+      const said = group.filter(x => !x.image).map(x => x.text).join("").replace(/\s+/g, " ").trim();
+      drawn.push(<LinkRun key={i} url={s.url!} label={`Open ${said || group.find(x => x.image)!.text}`} linkColor={linkColor} open={open}>
+        {group.map((x, j) => x.image ? <Fragment key={j}>{linked(x, said)}</Fragment> : <Text key={j} style={lookOf(x)}>{x.text}</Text>)}
+      </LinkRun>);
+      i = k; continue;
+    }
+    drawn.push(one(s, i)); i++;
+  }
+  return <>{drawn}</>;
+  function one(s: MdSpan, i: number): ReactNode {
+    if (s.image && s.url) {
+      // An image inside a link (a review bot's "Fix in …" button, a README badge) is part of the link's words
+      // (invariant 422): a link-coloured image glyph, then the link's own words; its alt shows only when the link has
+      // no other words, and names the link for a reader either way.
+      // Plain (a one-line row): the link's words stand for it; its alt only when it has none.
+      const said = spans.filter(x => x.url === s.url && !x.image).map(x => x.text).join("").trim();
+      return <Text key={i} style={words}>{said ? "" : s.text}</Text>;
+    }
+    if (s.image && !plain && isBadge(paneImages, s.image)) return <InlinePicture key={i} picture={prPicture(paneImages, s.image)!} alt={s.text} lineHeight={line} />;
     if (s.image) return <ImageChip key={i} alt={s.text} src={s.image} colors={c} linkColor={linkColor} open={plain ? undefined : open} style={words} />;
-    const look: TextStyle = {
-      // A one-line row's code keeps regular weight: semibold on a tint reads as a search hit there (hitStyle).
-      ...(s.bold && !(plain && s.code) ? { fontWeight: "600" } : null),
-      ...(s.italic ? { fontStyle: "italic" } : null),
-      ...(s.strike ? { textDecorationLine: "line-through" } : null),
-      ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) } : null),
-    };
+    const look = lookOf(s);
     const shown = mark ? mark(s.text, i) : s.text;
+    if (s.file) return plain
+      ? <Text key={i} style={[look, { fontFamily: monoFamily, fontSize: codeSize }]}>{shown}</Text>
+      : <FileRun key={i} file={s.file} colors={c} codeSize={codeSize} style={look}>{shown}</FileRun>;
     if (plain) return Object.keys(look).length || mark ? <Text key={i} style={look}>{shown}</Text> : s.text;
-    if (s.url) return <Text key={i} style={look}><LinkRun url={s.url} linkColor={linkColor} open={open}>{s.text}</LinkRun></Text>;
+    if (s.url) { const all = spans.filter(x => x.url === s.url && !x.image).map(x => x.text).join("").trim(); return <Text key={i} style={look}><LinkRun url={s.url} label={spans.some(x => x.url === s.url && x.image) ? `Open ${all}` : undefined} linkColor={linkColor} open={open}>{s.text}</LinkRun></Text>; }
     const runs = s.code ? [{ text: s.text } as { text: string; url?: string; label?: string }] : linkify(s.text, prs);
     if (!runs.some(r => r.url)) return Object.keys(look).length || mark ? <Text key={i} style={look}>{shown}</Text> : s.text;
     return <Text key={i} style={look}>{runs.map((r, j) => r.url ? <LinkRun key={j} url={r.url} label={r.label ?? `Open ${r.text}`} linkColor={linkColor} open={open}>{r.text}</LinkRun> : r.text)}</Text>;
-  })}</>;
+  }
+}
+
+/** An image drawn on a line of its own (`ownImage`), less the pane's badges, which stay among their words (invariant 490). */
+function usePaneOwnImage(): (s: MdSpan) => boolean {
+  const shown = useContext(PrImagesContext);
+  return s => ownImage(s) && !isBadge(shown, s.image);
 }
 
 /**
@@ -192,10 +299,11 @@ function Spans({ spans, colors: c, linkColor, prs, open, style, plain, mark }: {
  * on its own line between them. Without one, null: the caller keeps its one <Text>.
  */
 function SpanBlock({ spans, textStyle, numberOfLines, ...p }: { spans: MdSpan[]; textStyle: StyleProp<TextStyle>; numberOfLines?: number } & MdProps) {
-  if (!p.thumbs || !spans.some(s => s.image)) return null;
+  const own = usePaneOwnImage();
+  if (!p.thumbs || !spans.some(own)) return null;
   const groups: (MdSpan[] | MdSpan)[] = [];
   for (const s of spans) {
-    if (s.image) groups.push(s);
+    if (own(s)) groups.push(s);
     else { const last = groups[groups.length - 1]; if (Array.isArray(last)) last.push(s); else groups.push([s]); }
   }
   return <View style={{ gap: 6, minWidth: 0, flex: 1, alignSelf: "stretch" }}>{groups.map((g, i) => Array.isArray(g)
@@ -219,7 +327,17 @@ function InlineMarkdown({ source, numberOfLines, accessibilityRole, tooltip, mar
   const spans = flatSpans(parseMarkdown(source), numberOfLines === 1 || !!p.plain ? " " : "\n");
   // Each span's words sit in the source in order (escapes aside), so a span's offset is where its words next appear.
   let at = 0;
-  const offsets = spans.map(s => { const o = s.image ? -1 : source.indexOf(s.text, at); if (o >= 0) at = o + s.text.length; return o; });
+  const offsets = spans.map(s => {
+    if (s.image) return -1;
+    if (s.file) {
+      const m = FILE_LINK.exec(source.slice(at));
+      if (m) at += m.index + m[0].length;
+      return -1;
+    }
+    const o = source.indexOf(s.text, at);
+    if (o >= 0) at = o + s.text.length;
+    return o;
+  });
   const mark = marks?.ranges.length ? (text: string, i: number) => offsets[i]! >= 0 ? marked(text, offsets[i]!, marks.ranges, marks.colors) : text : undefined;
   return <Text style={[p.style, wrap]} numberOfLines={numberOfLines} selectable={p.selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
     {trail ? <><Spans spans={spans} mark={mark} {...p} />{trail}</> : <Spans spans={spans} mark={mark} {...p} />}
@@ -233,9 +351,12 @@ function flatSpans(blocks: MdBlock[], sep: string): MdSpan[] {
   for (const b of blocks) {
     switch (b.kind) {
       case "paragraph": case "heading": add(b.spans); break;
-      case "list": for (const it of b.items) add([{ text: `${it.marker} ` }, ...it.spans]); break;
+      case "list": for (const it of b.items) add([{ text: `${it.task ? taskGlyph(it.task) : it.marker} ` }, ...it.spans]); break;
       case "code": add([{ text: sep === " " ? b.text.replace(/\s*\n\s*/g, " ") : b.text, code: true }]); break;
       case "quote": add(flatSpans(b.blocks, sep)); break;
+      // A table's rows as lines (cells joined by " · "), a fold as its summary and then its words.
+      case "table": for (const r of [b.head, ...b.rows]) add(r.flatMap((cell, j) => j ? [{ text: " · " }, ...cell] : cell)); break;
+      case "details": add(b.summary); add(flatSpans(b.blocks, sep)); break;
       case "rule": break;
     }
   }
@@ -244,8 +365,9 @@ function flatSpans(blocks: MdBlock[], sep: string): MdSpan[] {
 
 function MarkdownText({ source, numberOfLines, ...p }: { source: string; numberOfLines?: number } & MdProps) {
   const blocks = parseMarkdown(source);
+  const own = usePaneOwnImage();
   // One paragraph stays one <Text>, so it sits inline like plain RichText and clamps exactly.
-  if (blocks.length === 1 && blocks[0]!.kind === "paragraph" && !(p.thumbs && blocks[0]!.spans.some(s => s.image))) {
+  if (blocks.length === 1 && blocks[0]!.kind === "paragraph" && !(p.thumbs && blocks[0]!.spans.some(own))) {
     return <Text style={[p.style, wrap]} numberOfLines={numberOfLines} selectable={p.selectable}><Spans spans={blocks[0]!.spans} {...p} /></Text>;
   }
   // Several blocks: the caller's layout goes on this box once, and only its text style reaches the blocks inside.
@@ -259,7 +381,7 @@ const spanText = (spans: MdSpan[]) => spans.map(s => s.text).join("");
  * Lines a span list takes: its words. A thumbnail is drawn outside the budget, never cut, so a clamped message shows
  * its image whole and never a "…" that only stands for the image (shared/turn-clamp.ts overflows counts the same).
  */
-const spanLines = (spans: MdSpan[], thumbs?: boolean) => { const words = spans.filter(s => !(thumbs && s.image)); return words.some(s => s.text.trim()) || !thumbs ? lines(spanText(words)) : 0; };
+const spanLines = (spans: MdSpan[], thumbs?: boolean) => { const words = spans.filter(s => !(thumbs && ownImage(s))); return words.some(s => s.text.trim()) || !thumbs ? lines(spanText(words)) : 0; };
 
 /**
  * Blocks until `budget` lines are spent (estimated, CHARS_PER_LINE); a block that would pass it is cut to what's left
@@ -281,7 +403,7 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
         const n = spanLines(b.spans, p.thumbs && b.kind === "paragraph");
         const block = b.kind === "paragraph" ? SpanBlock({ spans: b.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p }) : null;
         if (block) { out.push(<View key={i} style={{ minWidth: 0 }}>{block}</View>); if (n > left) cut = true; left -= n; break; }
-        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? { fontWeight: "600" } : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
+        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? headingStyle(b.level, base) : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
         if (n > left) cut = true;
         left -= n; break;
       }
@@ -297,8 +419,10 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
           const it = b.items[j]!;
           const n = spanLines(it.spans, p.thumbs);
           const block = SpanBlock({ spans: it.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p });
+          // A task item: its box in place of the bullet (a numbered one keeps its number, the box after it).
           rows.push(<View key={j} style={{ flexDirection: "row", gap: 6, paddingLeft: it.depth * step, minWidth: 0 }}>
-            <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : 10, fontVariant: ["tabular-nums"] }, c ? { color: c.foregroundMuted } : { opacity: 0.75 }]}>{it.marker}</Text>
+            {it.task && !numbered(it.marker) ? null : <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : 10, fontVariant: ["tabular-nums"] }, c ? { color: c.foregroundMuted } : { opacity: 0.75 }]}>{it.marker}</Text>}
+            {it.task ? <TaskBox done={it.task === "done"} colors={c} size={boxSize(p.style)} /> : null}
             {block ?? <Text style={[base, { flex: 1, minWidth: 0 }]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={it.spans} {...p} /></Text>}
           </View>);
           if (n > left) cut = true;
@@ -310,8 +434,9 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
       case "code": {
         const all = b.text.split("\n");
         const shown = bounded ? all.slice(0, Math.max(1, left)) : all;
-        out.push(<View key={i} style={{ minWidth: 0, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: tintOf(c, 0.1), borderWidth: 1, borderColor: lineOf(c) }}>
+        out.push(<View key={i} style={{ minWidth: 0, borderRadius: 6, paddingLeft: 8, paddingRight: 28, paddingVertical: 6, backgroundColor: tintOf(c, 0.1), borderWidth: 1, borderColor: lineOf(c) }}>
           <Text selectable style={[c ? { color: c.foreground } : p.style, { fontFamily: monoFamily, fontSize: 12, lineHeight: 17 }, preWrap]}>{shown.join("\n") + (shown.length < all.length ? "\n…" : "")}</Text>
+          <CopyCode text={b.text} c={c} />
         </View>);
         if (shown.length < all.length) return { nodes: out, used: budget, cut: false }; // the block already says "…"
         left -= lines(b.text); break;
@@ -323,9 +448,127 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
         left -= inner.used; break;
       }
       case "rule": out.push(<View key={i} style={{ height: 1, backgroundColor: lineOf(c), marginVertical: 2 }} />); left -= 1; break;
+      case "table": {
+        // Rows past the budget are left out, and the cut says so; the head always shows.
+        const fit = bounded ? Math.max(0, Math.min(b.rows.length, left - 1)) : b.rows.length;
+        out.push(<MdTable key={i} block={fit < b.rows.length ? { ...b, rows: b.rows.slice(0, fit) } : b} total={b.rows.length} {...p} />);
+        if (fit < b.rows.length) cut = true;
+        left -= fit + 1; break;
+      }
+      // A fold is its summary line until opened; what it opens to isn't bounded (the developer asked for it).
+      case "details": out.push(<Fold key={i} block={b} {...p} />); left -= 1; break;
     }
   }
   // Cut between blocks (or a block cut short): one muted "…" so the reply doesn't look complete.
   if (cut && !muted) out.push(<Text key="more" accessibilityLabel="More below" style={[base, c ? { color: c.foregroundMuted } : { opacity: 0.75 }]}>…</Text>);
   return { nodes: out, used: budget - Math.max(0, left), cut };
+}
+
+// ---------- GitHub's extras: task boxes, tables, folds (invariant 374, `pr-bodies-read-githubs-markdown`) ----------
+
+/** A task box sized to the words beside it: about their cap height plus a little. */
+const boxSize = (style: StyleProp<TextStyle>) => { const f = textOf(style).fontSize; return typeof f === "number" ? Math.max(12, Math.round(f * 0.95)) : 14; };
+
+/** A task list item's box, read-only: a checkbox to assistive tech (checked or not, disabled), never pressable. */
+function TaskBox({ done, colors: c, size }: { done: boolean; colors: Colors | undefined; size: number }) {
+  const on = c?.accent ?? NEUTRAL;
+  // Line-height-ish top margin so the box sits on the first line of the item's words, not above them.
+  return <View accessibilityRole="checkbox" accessibilityLabel={done ? "Done" : "Not done"} accessibilityState={{ checked: done, disabled: true }} aria-checked={done} aria-disabled
+    style={{ width: size, height: size, marginTop: Math.round(size * 0.22), flexShrink: 0, borderRadius: 3, borderWidth: 1.5,
+      borderColor: done ? on : withAlpha(c?.foregroundMuted ?? NEUTRAL, 0.7), backgroundColor: done ? on : "transparent", alignItems: "center", justifyContent: "center" }}>
+    {done ? <Icon name="Check" size={size - 4} color={c?.surface0 ?? "#ffffff"} /> : null}
+  </View>;
+}
+
+const alignOf = (a: MdAlign): TextStyle => a === "center" ? { textAlign: "center" } : a === "right" ? { textAlign: "right" } : {};
+const cellText = (cell: MdSpan[]) => cell.map(s => s.text).join("");
+/** Each column's share of the width: its longest cell's length up to 40, never under 10 or its head's length plus a little, so short columns stay narrow and none starves; columnWidths keeps each head's words whole. */
+export const columnWeights = (head: MdSpan[][], rows: MdSpan[][][]) => head.map((h, j) => Math.max(10, cellText(h).length + 4, Math.min(40, Math.max(...[h, ...rows.map(r => r[j] ?? [])].map(x => cellText(x).length)))));
+
+/** A bold word's width at a font size, a little wider than the glyphs drawn (wide, capital, narrow and other letters). */
+export const boldWordWidth = (word: string, size: number) => Math.ceil([...word].reduce((a, ch) => a + size * (/[mwMW@%]/.test(ch) ? 0.95 : /[A-Z0-9]/.test(ch) ? 0.72 : /[ijlt.,:;'|!]/.test(ch) ? 0.32 : 0.62), 0));
+const CELL_PAD = 20;
+/**
+ * Each column's px width in a table `inner` px wide (invariant 430): first its head's longest word, and each cell's short
+ * value whole or longest word, plus its padding and border, so no head or value breaks inside a word; the rest shared
+ * by columnWeights. Null when the heads' words alone don't
+ * fit: the rows stack instead.
+ */
+export function columnWidths(inner: number, head: MdSpan[][], rows: MdSpan[][][], size: number): number[] | null {
+  // A cell's least room: a short value whole ("121 ms" on one line), else its longest word.
+  const least = (t: string) => t.trim().length <= 12 ? boldWordWidth(t.trim(), size) : Math.max(0, ...t.split(/\s+/).map(w => boldWordWidth(w, size)));
+  const min = head.map((h, j) => Math.max(0, ...cellText(h).split(/\s+/).map(w => boldWordWidth(w, size)), ...rows.map(r => least(cellText(r[j] ?? [])))) + CELL_PAD + (j ? 1 : 0));
+  if (min.reduce((a, m) => a + m, 0) > inner) return null;
+  const weights = columnWeights(head, rows);
+  const out: (number | null)[] = head.map(() => null);
+  for (let changed = true; changed;) {
+    changed = false;
+    const free = out.flatMap((w, j) => w === null ? [j] : []);
+    const left = inner - out.reduce<number>((a, w) => a + (w ?? 0), 0);
+    const sum = free.reduce((a, j) => a + weights[j]!, 0);
+    for (const j of free) if (left * weights[j]! / sum < min[j]!) { out[j] = min[j]!; changed = true; }
+    if (!changed) for (const j of free) out[j] = left * weights[j]! / sum;
+  }
+  return out as number[];
+}
+
+/**
+ * A table that wraps: as a grid when every column gets room (tableFits, and each head's longest word: columnWidths), each cell's words wrapping inside it, else
+ * each row stacked as "head  cell" lines. Never wider than its box, so the page never scrolls sideways (invariant 155).
+ */
+function MdTable({ block: b, total, ...p }: { block: Extract<MdBlock, { kind: "table" }>; total: number } & MdProps) {
+  const [width, setWidth] = useState(0);
+  const c = p.colors;
+  const words = textOf(p.style);
+  const base: StyleProp<TextStyle> = [words, wrap];
+  const muted: TextStyle = c ? { color: c.foregroundMuted } : { opacity: 0.75 };
+  const line = lineOf(c);
+  const cols = b.head.length;
+  const label = `Table, ${cols} column${cols === 1 ? "" : "s"}, ${total} row${total === 1 ? "" : "s"}`;
+  const more = total > b.rows.length ? <Text style={[base, muted]}>{`${total - b.rows.length} more row${total - b.rows.length === 1 ? "" : "s"}…`}</Text> : null;
+  const onLayout = (e: { nativeEvent: { layout: { width: number } } }) => { const w = Math.round(e.nativeEvent.layout.width); if (w !== width) setWidth(w); };
+  const frame: ViewStyle = { minWidth: 0, alignSelf: "stretch", borderWidth: 1, borderColor: line, borderRadius: 6, overflow: "hidden" };
+  const widths = width > 0 ? columnWidths(width - 2, b.head, b.rows, typeof words.fontSize === "number" ? words.fontSize : 14) : null;
+  if (!tableFits(width, cols) || (width > 0 && !widths)) {
+    return <View accessibilityLabel={label} onLayout={onLayout} style={{ minWidth: 0, alignSelf: "stretch", gap: 6 }}>
+      {b.rows.map((r, i) => <View key={i} accessibilityLabel={`Row ${i + 1}`} style={[frame, { paddingHorizontal: 10, paddingVertical: 6, gap: 3 }]}>
+        {r.map((cell, j) => cellText(cell).trim() || cellText(b.head[j]!).trim() ? <Text key={j} style={base} selectable={p.selectable}>
+          <Text style={[muted, { fontWeight: "600" }]}><Spans spans={b.head[j]!} {...p} /></Text>{"  "}<Spans spans={cell} {...p} />
+        </Text> : null)}
+      </View>)}
+      {b.rows.length ? null : <View style={[frame, { paddingHorizontal: 10, paddingVertical: 6 }]}><Text style={[base, { fontWeight: "600" }]}>{b.head.map(cellText).join(" · ")}</Text></View>}
+      {more}
+    </View>;
+  }
+  const weights = columnWeights(b.head, b.rows);
+  const sum = weights.reduce((a, w) => a + w, 0);
+  // Measured: px widths (each head keeps its longest word); before the first layout, the weights' shares.
+  const widthOf = (j: number): DimensionValue => widths ? widths[j]! : `${(weights[j]! / sum) * 100}%`;
+  const row = (cells: MdSpan[][], head: boolean, i: number) => <View key={i} style={[{ flexDirection: "row", minWidth: 0 },
+    head ? { backgroundColor: tintOf(c, 0.08) } : null, i > 0 || !head ? { borderTopWidth: head ? 0 : 1, borderTopColor: line } : null]}>
+    {cells.map((cell, j) => <View key={j} style={{ width: widthOf(j), flexShrink: 0, minWidth: 0, paddingHorizontal: 10, paddingVertical: 6, borderLeftWidth: j ? 1 : 0, borderLeftColor: line }}>
+      <Text style={[base, alignOf(b.align[j] ?? null), head ? { fontWeight: "600" } : null]} selectable={p.selectable}><Spans spans={cell} {...p} /></Text>
+    </View>)}
+  </View>;
+  return <View accessibilityLabel={label} onLayout={onLayout} style={{ minWidth: 0, alignSelf: "stretch", gap: 4 }}>
+    <View style={frame}>{row(b.head, true, 0)}{b.rows.map((r, i) => row(r, false, i + 1))}</View>
+    {more}
+  </View>;
+}
+
+/** `<details>`: its summary as a button with a chevron, closed unless the tag says open; opening shows its blocks. */
+function Fold({ block: b, ...p }: { block: Extract<MdBlock, { kind: "details" }> } & MdProps) {
+  const [open, setOpen] = useState(b.open);
+  const c = p.colors;
+  const words = textOf(p.style);
+  const size = typeof words.fontSize === "number" ? Math.max(12, Math.round(words.fontSize)) : 14;
+  const summary = b.summary.map(s => s.text).join("");
+  return <View style={{ minWidth: 0, alignSelf: "stretch", gap: 6 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={summary} accessibilityHint={open ? "Hides what it holds" : "Shows what it holds"} accessibilityState={{ expanded: open }}
+      onPress={() => setOpen(!open)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 4, alignSelf: "flex-start", maxWidth: "100%", minWidth: 0 }}>
+      <View style={{ marginTop: Math.round(size * 0.2) }}><Icon name={open ? "ChevronDown" : "ChevronRight"} size={size} color={c?.foregroundMuted ?? NEUTRAL} /></View>
+      <Text style={[words, wrap, { fontWeight: "600", flexShrink: 1, minWidth: 0 }]}><Spans spans={b.summary} {...p} plain /></Text>
+    </Pressable>
+    {open && b.blocks.length ? <View style={{ minWidth: 0, gap: 6, paddingLeft: size + 4, borderLeftWidth: 0 }}>{renderBlocks(b.blocks, Infinity, p).nodes}</View> : null}
+  </View>;
 }

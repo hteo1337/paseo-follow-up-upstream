@@ -72,6 +72,20 @@ export const MERGED_POLL_MS = 30 * 60_000;
  * 2026-11-19 live: re-reading every due PR in full cost 4300-6400 points an hour, ~2000 more per pushed 60-PR stack.
  */
 export const SAFETY_READ_MS = 30 * 60_000;
+/**
+ * A full read never bursts (invariant 961, `a-full-read-never-bursts`): a merged PR is never read in full again, not on
+ * a Refresh either, and a closed one only when the probe sees it reopened. Hot, watched and open PRs are read at once;
+ * every other full read (never-read PRs above all) spends at most FULL_READ_SHARE of the account's limit, less what the
+ * open ones spent, in any FULL_READ_WINDOW_MS; the rest keep their last answer and are read on the next ticks
+ * (`Github.owed`). 2026-12-16 live: opening one workspace with hundreds of merged PRs read all of them at once, close
+ * to half a counter in two minutes, several times a day.
+ */
+export const FULL_READ_WINDOW_MS = 5 * 60_000;
+export const FULL_READ_SHARE = 0.05;
+/** A full read's assumed cost per PR until an answer on that account says what it costs. */
+export const FULL_READ_POINTS_PER_PR = 2;
+/** A PR a capped read left for later is still read this long after it was asked for; past that it's dropped. */
+export const OWED_MAX_MS = 2 * 3600_000;
 /** Checks still running whose counts moved (one more finished, none failed) are read in full at most this often. */
 export const RUNNING_FULL_MS = 5 * 60_000;
 /** What a probe sees of a PR: `core` is everything but checks, as one string; checks are counts by state. */
@@ -105,6 +119,43 @@ export const DEFAULT_LIMIT = 5000;
 export const LOW_IDLE_MS = 5 * 60_000;
 /** A read budget, keyed per forge host: a GitHub account's (by owner) or a GitLab host's pace (`paceKey`, with `pace`). */
 export type Budget = { remaining: number; resetAt: number; limit?: number; pace?: Pace };
+/**
+ * One GitHub bucket can run on more than one counter at once (invariant 955, `a-bucket-is-its-lowest-counter`): each
+ * counter has its own reset, a request is charged to one of them, and its reply reports only that one. So counters are
+ * kept by their reset (a counter's `remaining` only falls until then, so a reply that lands late never raises it),
+ * dropped once their reset passes, and the bucket is its lowest counter still running. Resets within
+ * `COUNTER_SAME_RESET_MS` are one counter (GitHub reports a counter's reset to the second and never moves it; a server
+ * that answers "an hour from now" moves it with every reply), and a bucket keeps at most `MAX_COUNTERS` (`capCounters`).
+ */
+export const COUNTER_SAME_RESET_MS = 60_000;
+export function noteCounter<T extends { remaining: number; resetAt: number }>(counters: readonly T[] | undefined, next: T, now: number): T[] {
+  const near = (c: T) => Math.abs(c.resetAt - next.resetAt) <= COUNTER_SAME_RESET_MS;
+  const same = (counters ?? []).find(near);
+  const kept = (counters ?? []).filter(c => c.resetAt > now && !near(c));
+  return capCounters([...kept, same && same.remaining < next.remaining ? { ...next, remaining: same.remaining } : next]);
+}
+/**
+ * The most counters one bucket keeps (invariant 955). GitHub runs a few at once; a reply with no reset gets a guessed
+ * one (now + 1 h, or 10 min after a refusal), so without a cap every such reply would add a counter that runs for an
+ * hour (2026-12-16: #955's scale-live, one per fake-GitHub reply).
+ */
+export const MAX_COUNTERS = 4;
+/** Trims to `MAX_COUNTERS`, dropping the fullest first: never the newest (the last item) or the lowest. */
+export function capCounters<T extends { remaining: number; resetAt: number }>(counters: T[]): T[] {
+  const list = [...counters];
+  while (list.length > MAX_COUNTERS) {
+    const older = list.slice(0, -1);
+    const fullest = older.reduce((a, b) => b.remaining > a.remaining ? b : a);
+    list.splice(list.indexOf(fullest), 1);
+  }
+  return list;
+}
+/** The bucket a set of counters makes: the lowest still running; with none running, the one that reset last. */
+export function lowestCounter<T extends { remaining: number; resetAt: number }>(counters: readonly T[] | undefined, now: number): T | undefined {
+  const running = (counters ?? []).filter(c => c.resetAt > now);
+  if (running.length) return running.reduce((a, b) => b.remaining < a.remaining ? b : a);
+  return (counters ?? []).reduce<T | undefined>((a, b) => !a || b.resetAt > a.resetAt ? b : a, undefined);
+}
 /**
  * GitLab has no budget to read (glab prints only `HTTP 429`, and self-hosted limits vary widely), so Follow-up paces
  * each GitLab host itself (`gitlab-reads-are-paced-per-host`), in the same budgets map as GitHub's accounts: `limit` is

@@ -11,77 +11,49 @@
  * text) stays English and never comes here.
  */
 
-/** English, the source every other locale is checked against. Each key has a note in CONTEXT below. */
-export const EN = {
-  moves: {
-    signOff: "Read",
-    signOffHint: "Marks it read and clears this agent from the list",
-    signOffNext: "Read & next",
-    later: "Later",
-    laterOpen: "Later…",
-    laterKey: "Later (L)",
-    laterSheet: "Remind me later",
-    laterBack: "Back in your Needs you",
-    laterUntil: "Later until {{time}}",
-    laterStatus: "Later",
-    signedOff: "Marked read",
-    movedToLater: "Moved to Later",
-  },
-  laterChoices: {
-    hour: "In 1 hour",
-    hourShort: "1 hour",
-    tonight: "Tonight 18:00",
-    tomorrow: "Tomorrow 09:00",
-    nextEvent: "Next event",
-  },
-  commands: {
-    signOffNext: "Follow-up: Read & next",
-    signOff: "Follow-up: Read",
-    laterTomorrow: "Follow-up: Later (tomorrow 09:00)",
-  },
-  settings: {
-    language: {
-      title: "Language",
-      label: "Show Follow-up in",
-      hint: "Changes only Follow-up's screens, not the rest of Paseo. Text not translated yet shows in English.",
-      sameAsPaseo: "Same as Paseo",
-      sameAsPaseoNow: "Same as Paseo ({{language}})",
-    },
-  },
-} as const;
+import { notesOf, textOf, type TextOf } from "./text/define";
+import app from "./text/app";
+import cards from "./text/cards";
+import common from "./text/common";
+import compass from "./text/compass";
+import dispatch from "./text/dispatch";
+import home from "./text/home";
+import issues from "./text/issues";
+import moves from "./text/moves";
+import needsYou from "./text/needs-you";
+import onboarding from "./text/onboarding";
+import prs from "./text/prs";
+import settings from "./text/settings";
+import workspace from "./text/workspace";
 
+/**
+ * Every area's text, one file each in shared/text/ (each key `[English, note]`), as a function that builds it on first
+ * use. An area's top-level keys are its own namespaces; `tests/i18n.test.ts` fails when two areas claim the same one.
+ */
+export const AREAS = { app, cards, common, compass, dispatch, home, issues, moves, needsYou, onboarding, prs, settings, workspace };
+type Defs = ReturnType<typeof app> & ReturnType<typeof cards> & ReturnType<typeof common> & ReturnType<typeof compass>
+  & ReturnType<typeof dispatch> & ReturnType<typeof home> & ReturnType<typeof issues> & ReturnType<typeof moves> & ReturnType<typeof needsYou>
+  & ReturnType<typeof onboarding> & ReturnType<typeof prs> & ReturnType<typeof settings> & ReturnType<typeof workspace>;
+/** English's shape: every area's keys, nested. */
+export type EnglishText = TextOf<Defs>;
+
+/**
+ * Text tables load on first use (`text-tables-load-on-first-use`): nothing here builds a table when the module loads,
+ * so the worker, which imports this module for a few strings it shows on request, never evaluates the UI's text at
+ * start. 2026-12-15: two text-only merges (#798, #806) stepped test:scale's judged peak 335 → 345 MB.
+ */
+let defs: Defs | null = null;
+const allDefs = (): Defs => defs ??= Object.assign({}, ...Object.values(AREAS).map(area => area())) as Defs;
+let en: EnglishText | null = null;
+/** English, the source every other locale is checked against. Each key has a note in `textNotes()`. */
+export function englishText(): EnglishText { return en ??= textOf(allDefs()); }
 /** One note per key: where it shows and what it does, for translators (`npm run i18n:export`). */
-export const CONTEXT: Record<TextKey, string> = {
-  "moves.signOff": "Button. Marks the agent's update or flag read and clears it (the developer read it and has nothing to add). Shown on the composer pill, Home's pane and phone dock, Catch up and the row menu.",
-  "moves.signOffHint": "Screen-reader hint on the Read button: what pressing it does.",
-  "moves.signOffNext": "Button. Marks this agent read and opens the next agent that needs the developer.",
-  "moves.later": "Button or menu item. Puts the agent off until a chosen time; the choices follow it. Also the label in front of the choices on the pill.",
-  "moves.laterOpen": "Button that opens the list of Later times (the ellipsis says a choice follows).",
-  "moves.laterKey": "Tooltip on Catch up's Later icon; L is the keyboard key and stays L.",
-  "moves.laterSheet": "Title of the phone sheet that lists the Later times.",
-  "moves.laterBack": "Heading over the Later times in Catch up: the agent comes back to Needs you at that time.",
-  "moves.laterUntil": "Menu hint on Later when the agent is already put off. {{time}} is a time like \"tomorrow 09:00\".",
-  "moves.laterStatus": "Status word, not a button: the pill's label right after Later was pressed (with Undo beside it).",
-  "moves.signedOff": "Status: the pill's title right after Read was pressed (with Undo beside it).",
-  "moves.movedToLater": "Status: the pill's title right after Later was pressed (with Undo beside it).",
-  "laterChoices.hour": "A Later time: one hour from now.",
-  "laterChoices.hourShort": "The same time on a phone, where space is short: one hour from now.",
-  "laterChoices.tonight": "A Later time: today at 18:00 (hidden after 18:00). Keep the 24-hour time.",
-  "laterChoices.tomorrow": "A Later time: tomorrow at 09:00.",
-  "laterChoices.nextEvent": "A Later time: right after the developer's next calendar event.",
-  "commands.signOffNext": "Command palette (⌘K) item. \"Follow-up\" is the product's name and stays as it is.",
-  "commands.signOff": "Command palette (⌘K) item that marks the current agent read. \"Follow-up\" stays as it is.",
-  "commands.laterTomorrow": "Command palette (⌘K) item that puts the current agent off until tomorrow 09:00.",
-  "settings.language.title": "Settings section title (Settings → General).",
-  "settings.language.label": "Settings row label for the language picker; the picked language completes the phrase.",
-  "settings.language.hint": "Settings row hint under the language picker.",
-  "settings.language.sameAsPaseo": "The picker's first choice: use whatever language the Paseo app is in.",
-  "settings.language.sameAsPaseoNow": "The same choice when the app's language is known. {{language}} is that language in its own name, e.g. \"Français\".",
-};
+export function textNotes(): Record<TextKey, string> { return notesOf(allDefs()) as Record<TextKey, string>; }
 
 export type TextResource = { readonly [key: string]: string | TextResource };
 type Leaves<T, P extends string = ""> = { [K in keyof T & string]: T[K] extends string ? `${P}${K}` : Leaves<T[K], `${P}${K}.`> }[keyof T & string];
-export type TextKey = Leaves<typeof EN>;
+type PluralKey<K> = K extends `${infer Base}_other` ? Base : never;
+export type TextKey = Leaves<EnglishText> | PluralKey<Leaves<EnglishText>>;
 export type TextVars = { count?: number; [name: string]: string | number | undefined };
 /** Looks up one key in the chosen language. */
 export type Tr = (key: TextKey, vars?: TextVars) => string;
@@ -90,7 +62,7 @@ export type Tr = (key: TextKey, vars?: TextVars) => string;
  * The languages Follow-up ships, in the SDK's `resources` shape. English only for now; a translation adds its file
  * here (and to LANGUAGE_NAMES). Tests add a test-only locale to prove the switch.
  */
-export const LOCALES: Record<string, TextResource> = { en: EN };
+export const LOCALES: Record<string, TextResource> = Object.defineProperty({}, "en", { get: englishText, enumerable: true });
 
 /**
  * The languages on offer now: LOCALES, plus any a render run hands the page (`scripts/screenshots.mjs --only i18n`
@@ -208,7 +180,8 @@ export function localeProblems(locale: string, resource: unknown): string[] {
       if (value && typeof value === "object" && !Array.isArray(value)) { walk(value as Record<string, unknown>, `${path}.`); continue; }
       if (typeof value !== "string") { problems.push(`${locale}: ${path} is not a string`); continue; }
       const base = path.replace(/_(zero|one|two|few|many|other)$/, "");
-      const source = find(EN, path) ?? find(EN, base) ?? find(EN, `${base}_other`);
+      const en = englishText();
+      const source = find(en, path) ?? find(en, base) ?? find(en, `${base}_other`);
       if (source === undefined) { problems.push(`${locale}: unknown key ${path}`); continue; }
       if (!value.trim()) problems.push(`${locale}: ${path} is empty`);
       else if (placeholders(value) !== placeholders(source)) problems.push(`${locale}: ${path} placeholders differ from English (${placeholders(source) || "none"})`);
@@ -220,5 +193,6 @@ export function localeProblems(locale: string, resource: unknown): string[] {
 
 /** The translators' file: every English string with its note, keyed like the resource. */
 export function exportEnglish(): { locale: string; strings: Record<string, { text: string; context: string }> } {
-  return { locale: SOURCE_LOCALE, strings: Object.fromEntries(flatKeys(EN).map(key => [key, { text: find(EN, key)!, context: CONTEXT[key as TextKey] }])) };
+  const en = englishText(); const notes = textNotes();
+  return { locale: SOURCE_LOCALE, strings: Object.fromEntries(flatKeys(en).map(key => [key, { text: find(en, key)!, context: notes[key as TextKey] }])) };
 }

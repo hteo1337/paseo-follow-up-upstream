@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Modal as RNModal } from "react-native";
+import { Layer } from "./layer";
 import { useReducedMotion } from "./motion";
 
 /**
@@ -17,7 +17,7 @@ import { useReducedMotion } from "./motion";
  */
 export function FullWindow({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const reduced = useReducedMotion();
-  return <RNModal transparent visible animationType={reduced ? "none" : "fade"} statusBarTranslucent onRequestClose={onClose}>{children}</RNModal>;
+  return <Layer animationType={reduced ? "none" : "fade"} statusBarTranslucent onRequestClose={onClose}>{children}</Layer>;
 }
 
 /** A full-window layer's root inside FullWindow: the whole Modal, so the whole window. */

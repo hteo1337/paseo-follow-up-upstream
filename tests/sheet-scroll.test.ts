@@ -60,5 +60,5 @@ test("Report an issue: the sheet nests no scroll view and keeps one height (no S
   assert.doesNotMatch(src, /<ScrollView|FlatList/);
   const { SHEET_BODY } = await import("../shared/report-send");
   assert.ok(SHEET_BODY(true) > 0 && SHEET_BODY(false) > 0);
-  assert.match(src, /height: SHEET_BODY\(compact\)/, "the body's height is fixed, the text box takes the rest");
+  assert.match(src, /minHeight: SHEET_BODY\(compact\)/, "the body keeps a steady height and the text box takes the rest; it grows (and scrolls) only when its content needs more, never squeezing the text box under the dictation bar");
 });

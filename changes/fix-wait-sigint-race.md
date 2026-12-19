@@ -1,0 +1,1 @@
+- A background job stopped with Ctrl-C or a hang-up now always reports the exit its command returned. Before, it could report the stop signal's code instead when the command ended at the same moment.

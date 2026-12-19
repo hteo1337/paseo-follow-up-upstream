@@ -1,8 +1,9 @@
 import test from "node:test";
+import { SourceDirectory } from "../server/source-tools";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Gitlab, type GlabApi, glabRates, gitlabRateLimited, glabApi, glabMergeArgs, glabRetargetArgs, glabReviewerArgs, glabRun, reviewersOf } from "../server/gitlab";
+import { Gitlab, GITLAB_NO_PIPELINE_TO_RETRY, GITLAB_RETRY_PUSHED_SINCE, type GlabApi, glabRates, gitlabRateLimited, glabApi, glabMergeArgs, glabRetargetArgs, glabReviewerArgs, glabRun, reviewersOf } from "../server/gitlab";
 import { Github, GithubWriteError, ReviewRequestError } from "../server/github";
 import { PrActions } from "../server/pr-actions";
 import { BrowserBridge } from "../server/browser-bridge";
@@ -72,6 +73,49 @@ test("Gitlab writes run the fake glab; a refusal is certain and says GitLab's wo
   assert.deepEqual(await eager.autoMerge(mr(20), { enable: true, head: "sha-20" }), { merged: true }, "GitLab merged it at once: a merge, never a failure");
   const missing = new Gitlab(glabApi(env(log)), Date.now, undefined, glabRun({ ...env(log), FOLLOW_UP_GLAB_BIN: join(dir, "no-glab") }));
   await assert.rejects(missing.merge(mr(18), { head: "x" }), /glab isn't installed/);
+});
+
+// Rerun failed checks on GitLab (invariant 476): one read of the MR, then the head pipeline's retry, pinned to the head
+// the developer saw. A fake glab only: no live GitLab call.
+test("Gitlab.retryPipeline: one MR read, then POST …/pipelines/:id/retry; a push since, no head pipeline, a refusal and a rate limit retry nothing", async t => {
+  const dir = await tempDir(t, "follow-glab-retry-");
+  const log = join(dir, "calls.log");
+  const lab = new Gitlab(glabApi(env(log)), Date.now, undefined, glabRun(env(log)));
+  // !18: head a1b2c3d4, its head pipeline 701 failed (unit, and flaky-e2e, which may fail).
+  assert.deepEqual(await lab.retryPipeline(mr(18), "a1b2c3d4", ["unit", "flaky-e2e"]), { reran: ["unit", "flaky-e2e"], external: [], statuses: [], refused: [] });
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), [
+    "api -i --hostname gitlab.acme.dev projects/platform%2Fweb%2Fapp/merge_requests/18",
+    "api --method POST --hostname gitlab.acme.dev projects/platform%2Fweb%2Fapp/pipelines/701/retry",
+  ], "one read, one retry");
+  // A push since the developer looked: nothing retried.
+  await writeFile(log, "");
+  await assert.rejects(lab.retryPipeline(mr(18), "0000000", ["unit"]), (e: unknown) => e instanceof GithubWriteError && !e.uncertain && e.message === GITLAB_RETRY_PUSHED_SINCE);
+  assert.ok(!(await readFile(log, "utf8")).includes("--method"), "a push since: no retry");
+  // No pipeline on the head (none at all, or one on an older commit): nothing retried.
+  const base = JSON.parse(await readFile(FIXTURE, "utf8")) as Record<string, Record<string, unknown>>;
+  const mrPath = "gitlab.acme.dev projects/platform%2Fweb%2Fapp/merge_requests/18";
+  for (const head_pipeline of [null, { id: 650, sha: "9999999", status: "failed" }]) {
+    const fixture = join(dir, "no-pipeline.json");
+    await writeFile(fixture, JSON.stringify({ ...base, [mrPath]: { ...base[mrPath], head_pipeline } }));
+    const bare = new Gitlab(glabApi({ ...env(log), FAKE_GLAB_FIXTURE: fixture }), Date.now, undefined, glabRun({ ...env(log), FAKE_GLAB_FIXTURE: fixture }));
+    await writeFile(log, "");
+    await assert.rejects(bare.retryPipeline(mr(18), "a1b2c3d4", ["unit"]), (e: unknown) => e instanceof GithubWriteError && !e.uncertain && e.message === GITLAB_NO_PIPELINE_TO_RETRY);
+    assert.ok(!(await readFile(log, "utf8")).includes("--method"), `${head_pipeline ? "an older commit's pipeline" : "no pipeline"}: no retry`);
+  }
+  // GitLab refuses the retry (a Reporter can't run pipelines): a certain refusal in GitLab's words.
+  const fixture = join(dir, "refused.json");
+  await writeFile(fixture, JSON.stringify({ ...base, "gitlab.acme.dev POST projects/platform%2Fweb%2Fapp/pipelines/701/retry": { $status: 403, message: "403 Forbidden" } }));
+  const refusing = new Gitlab(glabApi({ ...env(log), FAKE_GLAB_FIXTURE: fixture }), Date.now, undefined, glabRun({ ...env(log), FAKE_GLAB_FIXTURE: fixture }));
+  await assert.rejects(refusing.retryPipeline(mr(18), "a1b2c3d4", ["unit"]), (e: unknown) => e instanceof GithubWriteError && !e.uncertain && /^GitLab refused it: 403 Forbidden/.test(e.message));
+  // A 429 on the read: a certain refusal that pauses the host, and during the pause no call goes out at all.
+  const limit = join(dir, "limited"); await writeFile(limit, "");
+  const limited = { ...env(log), FAKE_GLAB_RATE_LIMIT: limit };
+  const busy = new Gitlab(glabApi(limited), Date.now, undefined, glabRun(limited));
+  const rateRefused = (e: unknown) => e instanceof GithubWriteError && !e.uncertain && e.message === gitlabRateLimited("nothing was retried");
+  await assert.rejects(busy.retryPipeline(mr(18), "a1b2c3d4", ["unit"]), rateRefused);
+  const calls = (await readFile(log, "utf8")).trim().split("\n").length;
+  await assert.rejects(busy.retryPipeline(mr(18), "a1b2c3d4", ["unit"]), rateRefused);
+  assert.equal((await readFile(log, "utf8")).trim().split("\n").length, calls, "no call during the pause");
 });
 
 test("a 429 on any GitLab write is a certain refusal that pauses the host's reads; a timeout stays uncertain", async t => {
@@ -172,13 +216,23 @@ test("the write funnel: Github hands a GitLab merge request's writes to the on-d
     autoMerge: async (p, o) => { handed.push(`auto ${p.number} ${o.enable}`); },
     retarget: async (p, base) => { handed.push(`retarget ${p.number} ${base}`); },
     requestReviewers: async (p, logins) => { handed.push(`reviewers ${p.number} ${logins.join(",")}`); },
+    removeReviewers: async (p, logins) => { handed.push(`unreview ${p.number} ${logins.join(",")}`); },
+    approve: async (p, head) => { handed.push(`approve ${p.number} ${head}`); },
+    unapprove: async p => { handed.push(`unapprove ${p.number}`); },
+    retryPipeline: async (p, head, names) => { handed.push(`retry ${p.number} ${head} ${(names ?? []).join(",")}`); return { reran: [...names ?? []], external: [], statuses: [], refused: [] }; },
+    readNow: async () => ({}), bytesNow: async () => Buffer.alloc(0), writeOn: async () => "",
   });
   await github.merge(mr(18), { method: null, head: "h" });
   await github.autoMerge(mr(18), { enable: false });
   await github.retarget(mr(18), "main");
   await github.requestReviewers(mr(18), ["jane.doe"]);
+  await github.removeReviewers(mr(18), ["jane.doe"]);
+  await github.approve(mr(18), "h");
+  await github.unapprove(mr(18));
+  await github.rerunFailed(mr(18), "a1b2c3d4", ["unit"]);
   await github.merge(pr(), { method: null, head: "h" });
-  assert.deepEqual(handed, ["merge 18 null h", "auto 18 false", "retarget 18 main", "reviewers 18 jane.doe"]);
+  assert.deepEqual(handed, ["merge 18 null h", "auto 18 false", "retarget 18 main", "reviewers 18 jane.doe", "unreview 18 jane.doe", "approve 18 h", "unapprove 18", "retry 18 a1b2c3d4 unit"]);
+  await assert.rejects(github.unapprove(pr()), /GitHub can't take an approval back/);
   assert.deepEqual(ran, [["pr", "merge", "1", "--squash", "--match-head-commit", "h"]], "GitHub keeps gh, its squash default when nothing is saved");
 });
 
@@ -335,7 +389,7 @@ test("the Summary reads a linked GitLab MR through glab, never GitHub REST", asy
   const log = join(dir, "calls.log");
   const { liveSources } = await import("../server/about");
   const rest: string[] = [];
-  const sources = liveSources(async () => { throw new Error("mcpproxy not needed"); }, { rest: async (_repo: string, path: string) => { rest.push(path); return null; } }, async () => glabApi(env(log)));
+  const sources = liveSources(new SourceDirectory(async () => { throw new Error("mcpproxy not needed"); }), { rest: async (_repo: string, path: string) => { rest.push(path); return null; } }, async () => glabApi(env(log)));
   const open = await sources.pr(REPO, 18);
   assert.equal(open?.title, "Add retry to the export job");
   assert.equal(open?.state, "OPEN");
@@ -514,9 +568,13 @@ const RAW_ERROR_ALLOWED: [file: RegExp, receivers: string[], line: RegExp | null
   [/^shared\/presentation\.ts$/, ["pr"], /Last checked/, "display: the 'Last checked' hint"],
   [/^shared\/send-decision\.ts$/, ["prUnread"], /waits until GitHub answers/, "display: the wait's words"],
   [/^server\/engine\.ts$/, ["observed", "observation"], null, "copies an observation into the stored PR"],
+  [/^shared\/list-trust\.ts$/, ["v"], /listReplyShape|v\.error === null/, "the list trust path's shape check: the worker's error line's type, not a PR error"],
   [/^server\/engine\.ts$/, ["seen", "p"], /seen\.error === p\.error/, "compares stored and observed (a copy check)"],
   [/^server\/pr-actions\.ts$/, ["observed"], /p\.error = observed\.error/, "copies an observation into the stored PR"],
   [/^server\/pr-actions\.ts$/, ["observed"], /allAssigned/, "the confirm read after a review request: a paused read is no confirmation"],
+  [/^server\/pr-actions\.ts$/, ["o", "p"], /observed\.get\(p\.key\)/, "copies an observation into the Pull requests page's chain"],
+  [/^shared\/pr-inbox\.ts$/, ["v"], /noun: inbox\.noun\.Many/, "display: the Pull requests page's read error, for agents (not a PR's)"],
+  [/^server\/pr-inbox\.ts$/, ["prev", "github"], /waitUntil/, "the Pull requests page's own read error, carried from one read to the next (not a PR's)"],
   [/^server\/agent-actions\.ts$/, ["p"], /error: p\.error/, "copy: the agent's PR row shows the line"],
   [/^server\/mcp\.mjs$/, ["p"], /error: p\.error/, "copy: the agent's PR row shows the line"],
   [/^shared\/model\.ts$/, ["pr"], /error: null/, "the schema clears a merged PR's stored error"],
@@ -531,10 +589,16 @@ const RAW_ERROR_ALLOWED: [file: RegExp, receivers: string[], line: RegExp | null
   [/^server\/(browser-bridge|linear-queue)\.ts$/, ["last"], null, "Graphite's browser reply; a Linear file read"],
   [/^(shared\/send-to-paseo|server\/release-notes)\.ts$|^server\/update-watchdog\.mjs$/, ["row", "plugin", "mine", "preview"], null, "a plugin's install row"],
   [/^server\/(inbox|turn-events)\.ts$/, ["o", "outcome"], null, "a message send's or a turn's outcome"],
+  [/^shared\/status\.ts$/, ["outcome"], /quotaStop\(/, "a failed turn's error text, read for a provider's usage-limit stop (invariant 494; not a PR's)"],
   [/^(shared\/(home|brief|turn|created|ask|history|linked-extract|pr-stats-page)|server\/(local-titles|spec|submissions|turn-timeline|turn-events|codex-hooks))\.ts$/, ["it", "s", "v", "item", "card", "message", "page"], null, "a turn's or tool call's error, a stats sync"],
   [/^shared\/nobody\.ts$/, ["lastRead"], null, "Compass's last read"],
+  [/^server\/source-hosts\.ts$/, ["s", "res"], null, "the agent reader's stream and its round's results: a Claude turn's own error"],
+  [/^(server|shared)\/source-setup\.ts$/, ["p", "check", "o"], null, "setup by conversation: a source's probe, check or read, never a PR"],
+  [/^server\/secret-requests\.ts$/, ["checked", "valid"], null, "a secret's name or value check (the kit's validate), in the error naming the secret, never a PR"],
+  [/^server\/secret-core\/store\.ts$/, ["name", "value"], null, "the vendored secret store's name and value checks (paseo-plugin-kit), never a PR"],
   [/^server\/engine\.ts$/, ["acknowledgmentError"], null, "a batch's acknowledgment refusal, in its result text"],
   [/^server\/report-issue\/diagnostics\.ts$/, ["target"], null, "a console patch"],
+  [/^server\/telegram-voice\.ts$/, ["recording"], null, "the dictation engine's recording result: a transcription's failure, never a PR"],
   [/./, ["r", "result", "reply", "answer", "failed", "failure", "e", "j", "c", "l", "next", "after", "cursor", "read", "gh", "asked", "a", "sub", "this", "meta", "members", "m",
     "engine", "snap", "status", "rank", "parsed", "i", "d", "shape", "view", "st", "catalog", "children", "history", "page"], null, "job, RPC, tool, fetch and history results: never a PR in this codebase"],
 ];

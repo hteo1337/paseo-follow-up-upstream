@@ -10,7 +10,9 @@ loaded for an hour.
 
 - **Check first.** `isLoaded()` in `shared/agent-load.ts` is the check. A snapshot without `activeTurn` is a stored
   projection, so treat it as unloaded. When in doubt, don't wake it. `isLive()` is "running for Follow-up": mid-turn,
-  starting, or with Paseo 0.16 background work (`backgroundCount`; absent, zero or malformed counts read as none).
+  starting, or waiting on work it started: Paseo 0.16 background work, or 0.21's `waitingOn`, which adds the agents it
+  awaits (`waitingCount`; absent, zero or malformed counts read as none). `isLoaded()` never reads `waitingOn`: waiting
+  on another agent says nothing about this one's runtime (invariant 416).
 - **Read from disk instead.** `server/transcript.ts` reads an unloaded agent's Chat section from the provider
   transcript on disk, read-only: the last 512 KB, never credentials.
 - **The active window.** `server/agent-load.ts` defines it (`workspaceActive`, `activeWindowMs`; default
@@ -40,8 +42,7 @@ loaded for an hour.
   - `npm run test:scale` (`scripts/scale-check.mjs`) runs an isolated daemon on the realistic seed (140 workspaces,
     ~280 agents, 5 awake, a live-shaped state and a fake GitHub) and fails if the loaded-agent count grows. Budgets
     (reasoning in AGENTS.md, invariant 2): peak RSS from the worker's start and idle RSS each derived from CI's own readings (`scripts/scale-budget.mjs`), 3 % CPU, 2 idle
-    daemon requests a minute. `scripts/daemon-counter.mjs` counts the requests, `scripts/heap-summary.mjs` and
-    `scripts/heap-retainers.mjs` read a heap snapshot, and `--cpu-prof` / `--alloc-prof` attribute CPU and garbage
+    daemon requests a minute. `scripts/daemon-counter.mjs` counts the requests, and `--cpu-prof` / `--alloc-prof` attribute CPU and garbage
     ([docs/testing.md](testing.md)).
 
 ## Polling
@@ -78,6 +79,13 @@ loaded for an hour.
   - Harness, live-sized, 3-minute bursts: 320–369 MB after each burst without it, 195–208 MB with it.
   - The young generation's cap is V8's default; `--max-semi-space-size` would lower it, but only as a flag on the
     process that starts the worker (Paseo does), not from inside the plugin.
+- **The worker's code is one byte a character** (invariant 1024, `server-bundle-is-latin1`). Paseo compiles `index.server.ts` and
+  everything it imports into one bundle, and the worker holds it as one V8 string: ~4.4 MB when every character is
+  U+00FF or below, twice that if a single one isn't. esbuild escapes non-ASCII in string and template literals, but it
+  keeps many comments as written and leaves regex literals alone, so in the sources the server bundles, comments are
+  ASCII (`->`, `...`, `-`) and a regex spells wide characters as `\u` escapes (`/[‘’]/`). UI text in
+  strings stays as written. Guarded by `tests/server-bundle-latin1.test.ts`, which bundles the way Paseo does and
+  names the file of any wide character.
 - **The worker's memory in heartbeat.json.** Every minute `heartbeat.json` gets `memory`: `rssMb`, `heapUsedMb`,
   `heapTotalMb`, `externalMb`, `arrayBuffersMb`, `youngMb`, the last minute's median event-loop `utilization` and its
   `samples`,
@@ -94,7 +102,7 @@ loaded for an hour.
   against `memory.high`, plus PSI memory and CPU pressure.
 - **Levels** (`governorLevel`):
   - `constrained`: memory ≥ 75 %, or pressure (memory ≥ 10, CPU ≥ 60). Background work waits: engine ticks,
-    auto-sends, AI jobs, the Overseer digest. A read the developer starts still goes (invariant 106): a workspace's
+    auto-sends, AI jobs, the Assistant digest. A read the developer starts still goes (invariant 106): a workspace's
     Refresh reads its PRs (no discovery, agent reads or sends), and PR stats' estimate and Refresh skip the governor
     step of the stats gate. `tests/developer-reads.test.ts` lists every `governor.allowsBackground()` in the worker
     with why no click goes through it.
@@ -118,7 +126,7 @@ Tests: `tests/governor.test.ts`, `tests/incremental.test.ts`, `tests/list-cache.
 
 Follow-up spends model tokens in two ways: its own jobs (`server/ai-jobs.ts`: Summaries, AI priority and its plan
 reader, Compass, Ask, Rename, a job agent on another provider) and the turns it starts in agents (an Auto-send repair,
-the Overseer, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`) keeps both bounded and visible.
+the Assistant, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`) keeps both bounded and visible.
 
 - **One record.** Every such call is one row of `usage.jsonl` (`shared/usage-record.ts` `usageRowSchema`; written by
   `UsageRecord`, `server/usage-record.ts`; rolled to `usage.jsonl.1` past 2 MB). Fields: `v`, `at` (the call's start),
@@ -134,7 +142,7 @@ the Overseer, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`
   the agent's turn, so they stay null). On a harness run each repair turn drew one, about as large as the turn itself (a 5.8k-char ask that repeated the
   workspace context). Now a settled `acknowledge_batch` counts as the turn's sync, so a repair that acknowledged its
   batch draws none (no sync reminder and no `needs_you` nudge), and the ask is one short line naming `sync_workspace`.
-- **Agent turns.** At a turn's end, `turnCause` (`server/turn-usage.ts`) says whether Follow-up started it: the Overseer's
+- **Agent turns.** At a turn's end, `turnCause` (`server/turn-usage.ts`) says whether Follow-up started it: the Assistant's
   agent, or a batch Follow-up sent to that agent since the turn began (`automatic`: Auto-send; inventory tasks:
   recovery). Only then does the worker read the agent's snapshot once (`lastUsage`, while the agent is still live) and
   write a row. The developer's own turns, and repairs they sent with Send, are theirs.
@@ -148,7 +156,8 @@ the Overseer, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`
 - **Pacing a backlog.** Summaries ahead of time: at most `SUMMARIES_PER_HOUR` (6), only for non-dormant workspaces in
   Needs you, under the daily cap. Auto-send: at most `autoTurnsPerHour(maxAutoSends)` (3 per turn at once, 6 by
   default) turns started in a rolling hour across every workspace; the rest wait as `sendWait` `paced` with
-  `PACED_REASON`, and the developer's Send still goes at once. A fresh install with dozens of workspaces in Needs you
+  `PACED_REASON`, and the developer's Send still goes at once. A restack is never paced: it counts, but the
+  developer's merge started it (invariant 463). A fresh install with dozens of workspaces in Needs you
   fills in over hours, never in its first minutes.
 - **Auto-send's baseline.** Auto-send acts only on problems that appear after it is on. Turning it on (a new workspace
   followed with Auto-send, so an install; the switch in Settings; `set_auto_send`) goes through `turnAutoSendOn`, which
@@ -162,4 +171,4 @@ the Overseer, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`
   line (`STALE_REASON`, "this agent hasn't been in use lately") ahead of the baseline's. There is no "send every
   backlog" button: it would start every one of those turns at once, the burst this exists to stop.
 - **What a user can switch off.** Settings → Following → Auto-send for new workspaces (and each workspace's own switch),
-  Settings → Agents → AI priority, and the Summaries daily cap. The Overseer runs only after its Start click.
+  Settings → Agents → AI priority, and the Summaries daily cap. The Assistant runs only after its Start click.

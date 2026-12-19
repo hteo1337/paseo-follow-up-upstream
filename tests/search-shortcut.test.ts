@@ -83,7 +83,7 @@ test("one global listener, web only, in the capture phase; the ⌘K row and Home
   assert.match(src, /closest\?\.\(EDITOR_SELECTOR\)/, "a code editor keeps its own Mod-/ (Paseo 0.16's CodeMirror toggles comments)");
   const entry = await readFile(join(root, "index.client.tsx"), "utf8");
   assert.equal(entry.match(/installSearchShortcut\(/g)?.length, 1, "installed once");
-  assert.match(entry, /`Follow-up: Search \(\$\{label\}\)`/);
+  assert.match(entry, /textNow\(\)\("app\.index\.followUpSearch", \{ shortcut: label \}\)/);
   const home = await readFile(join(root, "client/home.tsx"), "utf8");
   assert.match(home, /anywhereKey=\{anywhereKey\}/);
 });

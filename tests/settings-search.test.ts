@@ -1,6 +1,9 @@
 import test from "node:test";
+import { rmSync } from "./support/store-temp-dir";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { TABLES, buildSettingsIndex, renderSettingsIndex, OUT } from "../scripts/settings-index.mjs";
 import { SETTINGS_INDEX, SETTINGS_INDEX_CATEGORIES } from "../shared/settings-index.mjs";
 import { SYNONYMS, closestCategory, groupSettingHits, searchSettings, settingPath, settingsForAgent } from "../shared/settings-search.mjs";
@@ -63,34 +66,34 @@ test("forgiving matching: case, word order, partial words, a typo, words people 
   assert.equal(top("once repairs")?.label, "Repairs at once");
   assert.equal(top("repai")?.label, "Repairs at once");
   assert.equal(top("langauge")?.label, "Language");
-  assert.equal(top("composr pill")?.label, "Composer pill");
+  assert.equal(top("composr pill")?.label, "Pill above the message box");
   assert.ok(labels("shortcut").includes("Search from anywhere"));
-  assert.ok(labels("notifications").includes("Needs-you inbox"));
-  assert.ok(labels("model", 8).includes("Overseer"));
+  assert.ok(labels("notifications").includes("Flag agents that need you"));
+  assert.ok(labels("model", 8).includes("Assistant"));
   assert.ok(labels("changelog").includes("Release notes"));
   assert.equal(top("ranker")?.label, "AI priority");
 });
 
 test("Shipping PRs' workflows: 'workflow' and 'review' land on the workflow rows", () => {
   const workflow = searchSettings("workflow").map(h => settingPath(h.entry));
-  assert.equal(workflow[0], "Following → Shipping PRs → Workflows");
-  for (const row of ["Ship with", "Merge method", "Review", "Review comments"]) assert.ok(workflow.includes(`Following → Workflows → ${row}`), `workflow finds ${row}`);
+  assert.equal(workflow[0], "Pull requests → Shipping PRs → Workflows");
+  for (const row of ["Ship with", "Merge method", "Review", "Review comments"]) assert.ok(workflow.includes(`Pull requests → Workflows → ${row}`), `workflow finds ${row}`);
   const review = searchSettings("review").slice(0, 3).map(h => settingPath(h.entry));
-  assert.ok(review.includes("Following → Workflows → Review"), JSON.stringify(review));
-  assert.ok(review.includes("Following → Workflows → Review comments"), JSON.stringify(review));
+  assert.ok(review.includes("Pull requests → Workflows → Review"), JSON.stringify(review));
+  assert.ok(review.includes("Pull requests → Workflows → Review comments"), JSON.stringify(review));
   assert.equal(top("graphite")?.label, "Workflows");
 });
 
 test("action words are optional and lift switches: 'turn off the pill' finds the switch", () => {
-  assert.equal(top("turn off the composer pill")?.label, "Composer pill");
-  assert.equal(top("disable trust bypass")?.label, "Trust bypass agents");
+  assert.equal(top("turn off the composer pill")?.label, "Pill above the message box");
+  assert.equal(top("disable trust bypass")?.label, "Approve prompts for agents in Bypass or Full access");
   assert.equal(top("enable auto-send")?.kind, "switch");
   // A query of only such words still searches them.
   assert.ok(searchSettings("show").length > 0);
 });
 
 test("a big feature's one switch is findable by its name (invariant 242, FeatureSwitch)", () => {
-  for (const [q, id] of [["turn off Dispatch", "new.dispatch"], ["Compass", "brief.compass"], ["disable compass", "brief.compass"], ["compass", "brief.compass"]] as const) {
+  for (const [q, id] of [["turn off Dispatch", "new.dispatch"], ["Sources", "brief.sources"], ["disable sources", "brief.sources"], ["sources", "brief.sources"]] as const) {
     const hit = top(q);
     assert.equal(hit?.id, id, q); assert.equal(hit?.kind, "switch", q);
   }
@@ -188,4 +191,23 @@ test("find_action lists the settings a query names, from the same index", () => 
   assert.equal(found.settings?.[0]?.setting, "Settings → Following → Advanced → Repairs at once");
   assert.deepEqual(settingsForAgent("repairs at once")[0], found.settings?.[0]);
   assert.equal(settingPath(top("repairs at once")!), "Following → Advanced → Repairs at once");
+});
+
+
+test("translated templates resolve exactly the same static values as literal templates", () => {
+  const root = mkdtempSync(join(tmpdir(), "settings-text-"));
+  try {
+    for (const dir of ["client", "shared"]) cpSync(new URL(`../${dir}`, import.meta.url), join(root, dir), { recursive: true });
+    writeFileSync(join(root, "shared/text/fixture.ts"), 'export default texts({fixture: {label: ["Resolver {{name}}", "Test row"]}});');
+    const path = join(root, "client/display.tsx");
+    const source = readFileSync(path, "utf8");
+    const slot = 'label={tr("settings.display.searchFromAnywhere")}';
+    for (const value of ['"Acme"', 'unknownName', 'condition ? "Acme" : "Other"']) {
+      const entries = (expression: string) => {
+        writeFileSync(path, source.replace(slot, `label={${expression}}`));
+        return buildSettingsIndex(root).entries;
+      };
+      assert.deepEqual(entries(`tr("fixture.label", { name: ${value} })`), entries('`Resolver ${' + value + '}`'), value);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -1,0 +1,1 @@
+- Merging a stacked pull request after its parent merged no longer lands it in the parent's leftover branch. The Pull requests page says the parent merged and offers Retarget to main in one click, with Undo.

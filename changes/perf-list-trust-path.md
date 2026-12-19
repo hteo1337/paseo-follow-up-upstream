@@ -1,0 +1,1 @@
+- Follow-up shows your workspaces sooner when it opens, especially on phones.

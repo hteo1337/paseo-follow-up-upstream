@@ -5,22 +5,18 @@
 // snapshot goes through refreshQuietly (shared/agent-load.ts) now, which always yields a real promise.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { createElement as ce } from "react";
 import { refreshQuietly } from "../shared/agent-load";
 import { NO_SAVED_TURN } from "../shared/turn";
 import { until } from "./support/until";
+import { act, colors, create } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; children: unknown[] };
 type Rendered = { root: Node & { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const host = await import("./support/native/plugin-client.mjs" as string) as { paseoHost: { set(api: unknown): void }; rpc: { reply: (name: string, input: unknown) => unknown } };
 const { resetTurnCache } = await import("../client/turn-view");
 const { RecentSteps } = await import("../client/agent-card");
-const colors = new Proxy({}, { get: () => "#888888" });
 const textOf = (n: unknown): string => typeof n === "string" ? n : n && typeof n === "object" && "children" in n ? ((n as Node).children ?? []).map(textOf).join("") : "";
 
 // What refresh() may answer besides a Promise: a thenable-less object with a catch, nothing at all, or a throw.

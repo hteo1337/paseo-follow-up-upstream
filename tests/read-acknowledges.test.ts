@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { READ_WORD } from "../shared/read";
-import { EN } from "../shared/i18n";
+import { englishText } from "../shared/i18n";
+const EN = englishText();
 import { QUESTION_ACTIONS, withPendingReads } from "../shared/your-questions";
 import { bundleStores, fakeHost, settle } from "./client-stores";
 

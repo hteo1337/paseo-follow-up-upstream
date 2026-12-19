@@ -92,7 +92,6 @@ export function withRuntimePrelude(source: string): string {
 export const HOOK_MARKER = "# paseo-follow-up-hook";
 /** 1.x's Claude/Codex hook marker. reconcileHooks drops both, then adds the new one. Keep. */
 export const LEGACY_HOOK_MARKER = "# paseo-follow-through-hook";
-export const HOOK_MARKERS = [HOOK_MARKER, LEGACY_HOOK_MARKER] as const;
 /** Pre-1.4.0-beta.2 user-scope MCP entry (Claude .claude.json, Codex config.toml) and the env flag that marks it ours. */
 export const LEGACY_GLOBAL_MCP = { name: LEGACY_MCP_SERVER, managedEnv: `${LEGACY_ENV_PREFIX}MANAGED`, backup: ".follow-through-unregister.bak" } as const;
 
@@ -109,11 +108,6 @@ export const LEGACY_SETTINGS_SCREEN = "follow-through-settings";
 export function recoveryShimSource(newBridge: string): string {
   return `// Follow-up 2.0: this ${LEGACY_DATA_DIR} directory is 1.x's backup. Recovery agents started by 1.x still run this file,\n// so it runs the current bridge.\nglobalThis.followUpRunAsBridge = true;\nawait import(${JSON.stringify(new URL(`file://${newBridge}`).href)});\n`;
 }
-/**
- * The 1.x installer (#61) watches heartbeat.json in the old directory during probation; 2.0 writes it there too, or
- * a good update would be rolled back. Can go in the release after 2.0.0, once no 1.x installer can be on probation.
- */
-export const LEGACY_HEARTBEAT = true;
 
 /** Follow-up's own messages to an agent (batches, recovery briefs, answers), any version: never the developer's words. */
 export function isPluginPrompt(text: string): boolean {

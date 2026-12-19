@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { usageRpc } from "../shared/contracts";
 import { autoSendHold } from "../shared/sending";
 import { USAGE_POLL_MS } from "../shared/usage";

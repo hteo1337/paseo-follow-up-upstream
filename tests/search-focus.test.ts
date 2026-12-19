@@ -171,7 +171,7 @@ test("every way to ask goes through the one owner: no global flag, no timer, no 
   const chrome = await readFile(join(root, "client/home-chrome.tsx"), "utf8");
   const view = await readFile(join(root, "client/home-view.ts"), "utf8");
   assert.match(key, /requestSearch\(open\.focus,/, "the search key");
-  assert.match(entry, /`Follow-up: Search[\s\S]{0,400}requestSearch\(extras\.searchFocus,/, "⌘K Follow-up: Search");
+  assert.match(entry, /"app\.index\.followUpSearch"[\s\S]{0,400}requestSearch\(extras\.searchFocus,/, "⌘K Follow-up: Search");
   assert.match(chrome, /if \(omnibox\.focusSearch\(\)\) e\.preventDefault\(\)/, "`/` asks only when a Home search is on screen");
   assert.match(chrome, /useSearchFocusField\(sources\.extras\.searchFocus, inputRef, setQuery\)/, "typed-ahead characters become the query");
   assert.equal((chrome.match(/onLayout=\{omnibox\.onSearchLayout\}/g) ?? []).length, 2, "both search layouts retry on layout");

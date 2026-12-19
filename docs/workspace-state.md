@@ -61,5 +61,5 @@ so Follow-up writes only a real change (invariant 261, `workspace-state-writes-o
   for it and nothing is written. A failed write (a workspace gone) isn't retried until the next list read.
 - **Never wakes an agent.** It reads only state the worker holds: no timeline, no agent load.
 
-Measured with `scripts/perf-state-writes.mjs` (docs/testing.md): writes at start, per hour under churn, after a
+Measured on a harness daemon: writes at start, per hour under churn, after a
 reload, and the bytes of each `workspace_update`.

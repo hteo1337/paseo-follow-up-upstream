@@ -1,22 +1,31 @@
 import { z } from "zod";
 import { githubOffText, type GithubOff } from "./github-setup";
 import { ASK, askItemSchema, type AskCall, type AskItem } from "./ask";
+import { isWriteShaped, SOURCE_HOSTS, type SourceHost } from "./source-hosts";
+import { mcpEndpointSchema, type McpEndpoint } from "./http-mcp";
+import { lazySchema } from "./lazy-schema";
 
 /**
- * The Morning brief's sources (docs/morning-brief.md#sources): every source is found by the tools mcpproxy exposes,
- * never by a server's name (nothing-built-in-about-a-workplace). A **recipe** is data: the tools a server must have
- * (matched by name shape and input schema), what it adds to the brief and what it costs. Only tools mcpproxy lists as
- * read-only are ever matched or called (sources-are-read-only). Pure: discovery and the reads are
- * server/source-tools.ts and server/brief-sources.ts.
+ * The Morning brief's sources (docs/morning-brief.md#sources): every source is found by the tools its server exposes,
+ * never by a server's name (nothing-built-in-about-a-workplace). The servers come from mcpproxy when it is installed,
+ * else from the developer's own agent CLI (sources-need-no-proxy, shared/source-hosts.ts). A **recipe** is data: the
+ * tools a server must have (matched by name shape and input schema), what it adds to the brief and what it costs. Only
+ * read tools are ever matched or called, and never one whose name has a write shape (sources-are-read-only). Pure:
+ * discovery and the reads are server/source-tools.ts, server/source-hosts.ts and server/brief-sources.ts.
  */
 
-// ---------- what mcpproxy says ----------
+// ---------- what the host says ----------
 
-/** One upstream server, from `mcpproxy upstream list -o json` (only the fields the brief reads). */
-export type Upstream = { name: string; enabled: boolean; connected: boolean; authenticated: boolean; oauth: boolean; quarantined: boolean; action: string | null; summary: string | null; tools: number };
-/** One read-only tool, from `mcpproxy tools list --risk read -o json`: its server, bare name, description and inputs. */
-/** A read-only tool: its inputs, and (for Ask's planner and its argument check) each input's type and description. */
-export type ReadTool = { server: string; name: string; description: string; props: string[]; required: string[]; params?: Record<string, { type: string | null; description: string }> };
+/**
+ * One server, from `mcpproxy upstream list -o json` or the agent CLI's list (only the fields the brief reads). `host`:
+ * where it was found (absent: mcpproxy); `connector`: a claude.ai connector.
+ */
+/** `listed` (the agent reader): false while no turn has looked at the server's tools yet; turning it on lists it. */
+export type Upstream = { host?: SourceHost; connector?: boolean; listed?: boolean; name: string; enabled: boolean; connected: boolean; authenticated: boolean; oauth: boolean; quarantined: boolean; action: string | null; summary: string | null; tools: number };
+/** A read-only tool, from `mcpproxy tools list --risk read -o json` or the agent reader's listing: its inputs, and (for Ask's planner and its argument check) each input's type and description. */
+export type ReadTool = { server: string; name: string; description: string; props: string[]; required: string[]; params?: Record<string, ToolParam> };
+/** One input of a read tool: its JSON type, an array's item type, the values it allows (shared/tool-args.ts shapes and checks a call by these). */
+export type ToolParam = { type: string | null; description: string; items?: string | null; enum?: (string | number | boolean)[] };
 
 const str = (v: unknown) => typeof v === "string" ? v : null;
 const list = (text: string): unknown[] => {
@@ -51,8 +60,11 @@ export function parseReadTools(text: string): ReadTool[] {
     const name = raw.startsWith(`${server}:`) ? raw.slice(server.length + 1) : raw.startsWith(`${server}__`) ? raw.slice(server.length + 2) : raw;
     const schema = (o.schema ?? o.inputSchema ?? {}) as { properties?: Record<string, unknown>; required?: unknown };
     const params = Object.fromEntries(Object.entries(schema.properties ?? {}).map(([k, v]) => {
-      const p = (v ?? {}) as { type?: unknown; description?: unknown };
-      return [k, { type: typeof p.type === "string" ? p.type : null, description: (str(p.description) ?? "").slice(0, 200) }];
+      const p = (v ?? {}) as { type?: unknown; description?: unknown; items?: { type?: unknown }; enum?: unknown };
+      const items = typeof p.items?.type === "string" ? p.items.type : null;
+      const allowed = Array.isArray(p.enum) ? p.enum.filter((e): e is string | number | boolean => ["string", "number", "boolean"].includes(typeof e)).slice(0, 50) : [];
+      const param: ToolParam = { type: typeof p.type === "string" ? p.type : null, description: (str(p.description) ?? "").slice(0, 200), ...(items ? { items } : {}), ...(allowed.length ? { enum: allowed } : {}) };
+      return [k, param];
     }));
     out.push({ server, name, description: (str(o.description) ?? "").slice(0, 1200), props: Object.keys(schema.properties ?? {}), required: Array.isArray(schema.required) ? schema.required.filter((r): r is string => typeof r === "string") : [], params });
   }
@@ -129,7 +141,7 @@ export const RECIPES: readonly Recipe[] = [
   {
     // Docs (Compass's doc places): a page read by its id or link, and a search to pick one. Only the pages a Compass
     // source names are ever read; the brief itself reads nothing here.
-    id: "doc", label: "Docs", adds: "The pages you add to Compass", cost: "1 lookup per page a read, a model call only when it changed", defaultOn: true,
+    id: "doc", label: "Docs", adds: "The pages you add as places", cost: "1 lookup per page a read, a model call only when it changed", defaultOn: true,
     roles: {
       read: { name: /^(?:[a-z0-9]+[-_])?(fetch|get|read|retrieve)(?:[-_](page|doc|document))?$/i, anyProps: ["id", "page_id", "pageId", "document_id", "documentId", "doc_id", "url"], description: /page|doc/i },
       search: { name: /search/i, not: /user|people|channel|message|mail|event|issue/i, anyProps: ["query", "q"], description: /page|doc/i },
@@ -144,7 +156,8 @@ const fits = (t: ReadTool, m: Matcher) => m.name.test(t.name) && !(m.not?.test(t
 
 /** The recipe a server's read tools match, and the tool for each role it has. Null: no recipe fits. */
 export function matchRecipe(tools: readonly ReadTool[]): { recipe: RecipeId; roles: Record<string, string> } | null {
-  const sorted = [...tools].sort((a, b) => a.name.localeCompare(b.name));
+  // A name with a write shape is never matched, even when a recipe's pattern would take it (sources-are-read-only).
+  const sorted = tools.filter(t => !isWriteShaped(t.name)).sort((a, b) => a.name.localeCompare(b.name));
   for (const r of RECIPES) {
     const roles: Record<string, string> = {};
     for (const [role, m] of Object.entries(r.roles)) {
@@ -157,7 +170,7 @@ export function matchRecipe(tools: readonly ReadTool[]): { recipe: RecipeId; rol
   return null;
 }
 
-/** Every server's match, in the order mcpproxy lists servers. */
+/** Every server's match, in the order its host lists servers. */
 export type Matched = { server: string; recipe: RecipeId | null; roles: Record<string, string>; readTools: number };
 export function matchServers(tools: readonly ReadTool[]): Matched[] {
   const by = new Map<string, ReadTool[]>();
@@ -171,13 +184,13 @@ export function toolFor(matched: readonly Matched[], id: RecipeId, role: string,
   return m ? `${m.server}:${m.roles[role]}` : null;
 }
 
-/** The developer's own chat id, as a chat tool describes it ("Current logged in user's user_id is U…"). */
+/** The developer's own chat id, as a chat tool describes it ("Current logged in user's user_id is U..."). */
 export function selfIdFrom(tools: readonly ReadTool[]): string | null {
   for (const t of tools) { const m = /user_id is ([A-Z][A-Z0-9]{6,})/.exec(t.description); if (m) return m[1]; }
   return null;
 }
 
-/** Only the inputs a tool takes: a recipe's call carries what that tool's schema has, nothing else. */
+/** Only the inputs a tool takes (names only; a read's arguments are shaped to the whole schema by shapeArgs, shared/tool-args.ts). */
 export function fitArgs(props: readonly string[], args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).filter(([k, v]) => props.includes(k) && v !== undefined));
 }
@@ -229,8 +242,8 @@ export function parseEvents(text: string): BriefEvent[] {
     out.push({ title: title.slice(0, 160), start: start.slice(0, 40), url: httpUrl(firstStr(o, ["htmlLink", "url", "link", "meetingUrl", "hangoutLink"])), ...(others !== null ? { guests: others } : {}), ...(end ? { end: end.slice(0, 40) } : {}) });
   }
   if (!out.length) {
-    // Text form: "- 10:00–10:30 Standup" or "10:00 Standup".
-    for (const m of text.matchAll(/^\s*(?:[-*]\s*)?(?:\*\*)?(\d{1,2}:\d{2})(?:\s*[-–]\s*(\d{1,2}:\d{2}))?(?:\*\*)?\s*[:·-]?\s*(.{2,160})$/gm)) out.push({ title: m[3].trim(), start: m[1], url: null, ...(m[2] ? { end: m[2] } : {}) });
+    // Text form: "- 10:00-10:30 Standup" or "10:00 Standup".
+    for (const m of text.matchAll(/^\s*(?:[-*]\s*)?(?:\*\*)?(\d{1,2}:\d{2})(?:\s*[-\u2013]\s*(\d{1,2}:\d{2}))?(?:\*\*)?\s*[:·-]?\s*(.{2,160})$/gm)) out.push({ title: m[3].trim(), start: m[1], url: null, ...(m[2] ? { end: m[2] } : {}) });
   }
   return out.sort((a, b) => (a.start ?? "").localeCompare(b.start ?? "")).slice(0, 20);
 }
@@ -260,19 +273,26 @@ export const GITHUB_SOURCE = "gh";
 export const PASEO_SOURCE = "paseo";
 export const sourceId = (server: string) => `mcp:${server}`;
 
-export const briefSourceSchema = z.object({
+export const briefSourceSchema = lazySchema(() => z.object({
   id: z.string(),
   kind: z.enum(SOURCE_KINDS),
   recipe: z.enum(RECIPE_IDS).nullable(),
   label: z.string(),
-  /** The mcpproxy server, for mcpproxy sources. */
+  /** The server it reads. */
   server: z.string().nullable(),
+  /** Where the server was found: mcpproxy, Claude Code or Codex (absent for GitHub and Paseo). */
+  via: z.enum(SOURCE_HOSTS).nullable().optional(),
   adds: z.string(),
   cost: z.string().nullable(),
   on: z.boolean(),
   /** Whether the developer (or an agent) can turn it on or off. Paseo can't; a source with no recipe can't yet. */
   canToggle: z.boolean(),
   health: z.enum(SOURCE_HEALTH),
+  /**
+   * The server's own health, whatever the brief does with it: whether the Assistant can read it now (the header row,
+   * invariant 472). A source off in the brief whose server is fine is live. Absent on rows saved before 2.8.1.
+   */
+  live: z.enum(SOURCE_HEALTH).optional(),
   /** One short line: why it isn't ok, or what it read. */
   detail: z.string().nullable(),
   /** A command that fixes it (a sign-in), shown to copy. */
@@ -282,7 +302,7 @@ export const briefSourceSchema = z.object({
   readTools: z.number().int(),
   /** An Ask source's last ask (a preview or a morning's): what it found, how many reads it ran, or why it failed. */
   asked: z.object({ at: z.string(), preview: z.boolean(), items: z.array(askItemSchema), tools: z.array(z.string()), error: z.string().nullable(), canTurnOn: z.boolean() }).nullable().optional(),
-});
+}));
 export type BriefSource = z.infer<typeof briefSourceSchema>;
 /** What the store keeps of an Ask: the morning-brief file's `sources.asked[id]`. */
 export type AskedEntry = { at: string; preview: boolean; items: AskItem[]; calls: AskCall[]; error: string | null };
@@ -291,9 +311,18 @@ export const ASK_COST = "up to 3 lookups and one or two quick model calls a morn
 /** What the last read of a source said, kept by the reader (the ranker, the sweep, a Retry). */
 export type SourceRead = { at: string; ok: boolean; error: string | null };
 
-/** An upstream's own health: turned off, quarantined, waiting for a sign-in, not connected, or fine. */
+/** A server's own health: turned off, quarantined, waiting for a sign-in, not connected, or fine. Its words name its host. */
 export function upstreamHealth(u: Upstream | undefined): { health: SourceHealthState; detail: string | null; command?: string } {
-  if (!u) return { health: "failed", detail: "mcpproxy no longer lists it." };
+  if (!u) return { health: "failed", detail: "Your MCP servers no longer list it." };
+  if (u.host === "codex" || u.host === "pi") return { health: "off", detail: u.summary ?? "Reads need Claude Code or mcpproxy." };
+  // The MCP endpoint lists only what it can reach: a listed server is connected.
+  if (u.host === "http") return { health: "ok", detail: null };
+  if (u.host === "claude") {
+    if (u.action === "login") return { health: "sign-in", detail: u.connector ? "Needs a sign-in: connect it in claude.ai's Connectors settings." : "Needs a sign-in: run /mcp in Claude Code and pick it." };
+    if (u.action === "pending") return { health: "failed", detail: "Claude Code hasn't checked it: approve it, or trust its folder, in Claude Code." };
+    if (!u.connected) return { health: "failed", detail: "Claude Code couldn't connect to it." };
+    return { health: "ok", detail: null };
+  }
   if (!u.enabled) return { health: "off", detail: "Turned off in mcpproxy." };
   if (u.quarantined) return { health: "failed", detail: "Quarantined in mcpproxy: approve it there first." };
   if (/login|auth/i.test(u.action ?? "") || (u.oauth && !u.authenticated && !u.connected)) return { health: "sign-in", detail: "Needs a sign-in in mcpproxy, or connect it on claude.ai.", command: "mcpproxy auth login" };
@@ -302,16 +331,24 @@ export function upstreamHealth(u: Upstream | undefined): { health: SourceHealthS
 }
 
 /**
- * The Sources card's rows: every mcpproxy server (a recipe's source, one with no recipe yet, or one with no read tools)
- * plus GitHub and Paseo. `on` holds the developer's choices; a recipe's default applies otherwise. A source that is on
- * and whose upstream is fine shows its last read: failed with the read's one line, else ok.
+ * The Sources card's rows: every server its host lists (a recipe's source, one with no recipe yet, or one with no read
+ * tools) plus GitHub and Paseo. `on` holds the developer's choices; a recipe's default applies otherwise, except on the
+ * agent reader (`defaultsOff`), where nothing is read until the developer turns it on (nothing-runs-unset). A source
+ * that is on and whose upstream is fine shows its last read: failed with the read's one line, else ok.
  */
 export function briefSources(input: {
   upstreams: readonly Upstream[]; matched: readonly Matched[]; on: Readonly<Record<string, boolean>>;
+  /**
+   * When the host listed `upstreams` (ISO). A read that worked after it clears the list's failure for that server: the
+   * server answered since, so an older "not connected" or "no longer list it" isn't true any more (null: no listing).
+   */
+  listedAt?: string | null;
   reads: Readonly<Record<string, SourceRead | undefined>>; github: { accounts: number | null; off?: GithubOff | null };
   asked?: Readonly<Record<string, AskedEntry | undefined>>;
   /** The worker's clock: whether a preview is fresh enough to turn Ask on. */
   now?: number;
+  /** The agent reader serves the reads: a recipe starts off until turned on (nothing-runs-unset). */
+  defaultsOff?: boolean;
 }): BriefSource[] {
   const rows: BriefSource[] = [];
   const matchedBy = new Map(input.matched.map(m => [m.server, m]));
@@ -322,28 +359,39 @@ export function briefSources(input: {
     const m = matchedBy.get(server);
     const r = m?.recipe ? recipe(m.recipe) : null;
     const read = input.reads[id];
-    const up = upstreamHealth(u);
+    // A read that worked since the host's list answers for the server now: the list's older failure is cleared.
+    const listed = upstreamHealth(u);
+    const answeredSince = (at: string | null | undefined) => !!at && !!input.listedAt && at > input.listedAt;
+    const readOk = r ? !!read?.ok && answeredSince(read.at) : (a => !!a && !a.preview && !a.error && answeredSince(a.at))(input.asked?.[id]);
+    const up = (listed.health === "failed" || listed.health === "sign-in") && readOk ? { health: "ok" as const, detail: null } : listed;
+    const via = u?.host ?? (m ? "mcpproxy" : null);
     if (r) {
-      const on = input.on[id] ?? r.defaultOn;
+      const on = input.on[id] ?? (input.defaultsOff ? false : r.defaultOn);
       const health = !on ? "off" : up.health !== "ok" ? up.health : read && !read.ok ? "failed" : "ok";
-      const detail = !on ? (input.on[id] === false ? "Off in the brief." : r.offWhy ?? "Off until you turn it on.") : up.health !== "ok" ? up.detail : read && !read.ok ? read.error : null;
-      rows.push({ id, kind: "recipe", recipe: r.id, label: r.label, server, adds: r.adds, cost: r.cost, on, canToggle: true, health, detail, command: on && up.health === "sign-in" ? up.command ?? null : null, readAt: read?.at ?? null, readTools: m!.readTools });
+      const detail = !on ? (input.on[id] === false ? "Off in the brief." : input.defaultsOff ? "Off until you turn it on." : r.offWhy ?? "Off until you turn it on.") : up.health !== "ok" ? up.detail : read && !read.ok ? read.error : null;
+      rows.push({ id, kind: "recipe", recipe: r.id, label: r.label, server, via, adds: r.adds, cost: r.cost, on, canToggle: true, health, live: up.health, detail, command: on && up.health === "sign-in" ? up.command ?? null : null, readAt: read?.at ?? null, readTools: m!.readTools });
     } else if (m?.readTools) {
       // Ask: off until the developer previews it and turns it on (ask-is-validated).
       const asked = input.asked?.[id] ?? null;
-      const on = input.on[id] ?? false;
+      // A server turned on before it was listed lands here with no preview: off until previewed (ask-is-validated).
+      const on = (input.on[id] ?? false) && (!input.defaultsOff || !!asked);
       const health = !on ? "off" : up.health !== "ok" ? up.health : asked?.error && !asked.preview ? "failed" : "ok";
       const detail = !on ? null : up.health !== "ok" ? up.detail : asked?.error && !asked.preview ? asked.error : null;
       rows.push({
-        id, kind: "ask", recipe: null, label: server, server,
+        id, kind: "ask", recipe: null, label: server, server, via,
         adds: on ? "Asked each workday morning · a fast model picks the reads" : asked ? "Off · previewed, not on yet" : "Not read yet. Preview to see what it would add.",
-        cost: on ? ASK_COST : null, on, canToggle: true, health, detail, command: on && up.health === "sign-in" ? up.command ?? null : null, readAt: asked && !asked.preview ? asked.at : null, readTools: m.readTools,
+        cost: on ? ASK_COST : null, on, canToggle: true, health, live: up.health, detail, command: on && up.health === "sign-in" ? up.command ?? null : null, readAt: asked && !asked.preview ? asked.at : null, readTools: m.readTools,
         asked: asked ? { at: asked.at, preview: asked.preview, items: asked.items, tools: [...new Set(asked.calls.map(c => c.tool))], error: asked.error, canTurnOn: !asked.error && (input.now ?? Date.now()) - Date.parse(asked.at) <= ASK.previewMs } : null,
       });
     } else {
+      // On the agent reader a server with no match may not be listed yet: its host's note says which. A found server
+      // that isn't listed can be turned on (that lists it); its health is the CLI's own.
+      const agent = u?.host === "claude" || u?.host === "codex" || u?.host === "pi";
+      const found = u?.host === "claude" && u.listed === false;
+      const on = found && (input.on[id] ?? false);
       rows.push({
-        id, kind: "skipped", recipe: null, label: server, server, adds: "Only has tools that change things, so the brief stays away.",
-        cost: null, on: false, canToggle: false, health: up.health === "ok" ? "off" : up.health, detail: up.health === "ok" ? null : up.detail, command: null, readAt: null, readTools: 0,
+        id, kind: "skipped", recipe: null, label: server, server, via, adds: agent && u?.summary ? u.summary : "Only has tools that change things, so the brief stays away.",
+        cost: null, on, canToggle: found, health: up.health === "ok" ? (on ? "ok" : "off") : up.health, live: up.health, detail: up.health === "ok" || (agent && up.detail === u?.summary) ? null : up.detail, command: on && up.health === "sign-in" ? up.command ?? null : null, readAt: null, readTools: 0,
       });
     }
   }
@@ -355,16 +403,17 @@ export function briefSources(input: {
     on: ghOn, canToggle: true,
     // accounts null: gh didn't answer in time; the last read decides.
     health: !ghOn ? "off" : input.github.off || input.github.accounts === 0 ? "sign-in" : gh && !gh.ok ? "failed" : "ok",
+    live: input.github.off || input.github.accounts === 0 ? "sign-in" : gh && !gh.ok ? "failed" : "ok",
     detail: !ghOn ? "Off in the brief." : input.github.off ? githubOffText(input.github.off, "Review requests") : input.github.accounts === 0 ? "Needs a sign-in to the GitHub CLI." : gh && !gh.ok ? gh.error : null,
     command: ghOn && input.github.accounts === 0 ? "gh auth login" : null,
     readAt: gh?.at ?? null, readTools: 0,
   });
-  rows.push({ id: PASEO_SOURCE, kind: "builtin", recipe: null, label: "Paseo", server: null, adds: "Your workspaces, their asks and PRs", cost: "no outside calls", on: true, canToggle: false, health: "ok", detail: null, command: null, readAt: null, readTools: 0 });
+  rows.push({ id: PASEO_SOURCE, kind: "builtin", recipe: null, label: "Paseo", server: null, adds: "Your workspaces, their asks and PRs", cost: "no outside calls", on: true, canToggle: false, health: "ok", live: "ok", detail: null, command: null, readAt: null, readTools: 0 });
   return rows;
 }
 
 /**
- * A built-in input as Settings → Compass lists it among the sources (one-place-for-priority-inputs): its name in the
+ * A built-in input as Settings -> Compass lists it among the sources (one-place-for-priority-inputs): its name in the
  * developer's words and the role it plays. The queue and review requests set priorities; the chat window, the
  * calendar, mail, Paseo and Ask servers are Background, read into AI priority with no notes.
  */
@@ -378,8 +427,8 @@ export function inputLabel(row: Pick<BriefSource, "id" | "recipe" | "kind" | "la
   if (row.id === PASEO_SOURCE) return "Your workspaces";
   return row.label;
 }
-export const inputRole = (row: Pick<BriefSource, "id" | "recipe">): "Sets your priorities" | "Background" | "Compass's doc places" =>
-  row.recipe === "linear" || row.id === GITHUB_SOURCE ? "Sets your priorities" : row.recipe === "doc" ? "Compass's doc places" : "Background";
+export const inputRole = (row: Pick<BriefSource, "id" | "recipe">): "Sets your priorities" | "Background" | "Doc places" =>
+  row.recipe === "linear" || row.id === GITHUB_SOURCE ? "Sets your priorities" : row.recipe === "doc" ? "Doc places" : "Background";
 
 /** The brief's one Sources sentence: muted "5 sources read" until something fails, then what failed. */
 export function sourcesLine(rows: readonly BriefSource[]): { tone: "muted" | "warn"; text: string } {
@@ -391,16 +440,18 @@ export function sourcesLine(rows: readonly BriefSource[]): { tone: "muted" | "wa
 
 // ---------- changes ----------
 
-export const sourcesChangeSchema = z.strictObject({
+export const sourcesChangeSchema = lazySchema(() => z.strictObject({
   /** Turn sources on or off by id (`mcp:<server>`, `gh`). */
   on: z.record(z.string().min(1).max(120), z.boolean()).optional(),
   /** Read one source again now (its Retry): one read, the result kept as its health. */
   retry: z.string().min(1).max(120).optional(),
-  /** Check sources again: ask mcpproxy what it has now. */
+  /** Check sources again: ask the host (mcpproxy, or your agent CLI) what it has now. */
   check: z.boolean().optional(),
   /** Preview an Ask source (`mcp:<server>`): one ask now, its items shown, nothing turned on. Turning Ask on needs one. */
   preview: z.string().min(1).max(120).optional(),
-});
+  /** The MCP endpoint sources are read from first ({url, keyFile, header}: a key file path, never the key), or null to stop using one. */
+  endpoint: mcpEndpointSchema.nullable().optional(),
+}));
 export type SourcesChange = z.infer<typeof sourcesChangeSchema>;
 
 /**
@@ -429,6 +480,9 @@ export function applySourcesChange(on: Readonly<Record<string, boolean>>, rows: 
   return { ok: true, on: next };
 }
 
-/** `checking`: mcpproxy is being asked now; `retrying`: sources being read again now (the card polls until both clear). */
+/** `checking`: the host is being asked now; `retrying`: sources being read again now (the card polls until both clear). */
 /** `previewing`: Ask sources being previewed now. */
-export type SourcesView = { sources: BriefSource[]; checkedAt: string | null; error: string | null; line: ReturnType<typeof sourcesLine>; checking: boolean; retrying: string[]; previewing: string[] };
+/** `host`: what served the last discovery: mcpproxy, the agent reader (`agent`), or nothing yet. */
+export type SourcesView = { sources: BriefSource[]; host?: "http" | "mcpproxy" | "agent" | null;
+  /** Which host served, each host's read count (no data), and the MCP endpoint setting (a key file path, never the key) with its last error. */
+  hosts?: { served: "http" | "mcpproxy" | "agent" | null; reads: Record<"http" | "mcpproxy" | "agent", number>; endpoint: McpEndpoint | null; endpointError: string | null }; checkedAt: string | null; error: string | null; line: ReturnType<typeof sourcesLine>; checking: boolean; retrying: string[]; previewing: string[] };

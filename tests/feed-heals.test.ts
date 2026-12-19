@@ -25,14 +25,14 @@ import { tempDir, testStore } from "./support/store-temp-dir";
 
 const alert = (key: string, workspaceId = "workspace"): Alert => ({ source: "acme-queue", key, workspaceId, agentId: null, title: "Queued message not sent", detail: null, severity: "warning", action: { label: "Dismiss", plugin: "acme-queue", rpc: "queue.delete", input: { id: key } }, since: "2026-01-01T10:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z", failed: null });
 const stateWith = (alerts: Alert[]): State => ({ workspaces: [Object.freeze(workspace({ alerts }))] } as unknown as State);
-const sub = (fail = false) => { const c = new AbortController(); const got: WorkspacesEvent[] = []; let first = true; return { signal: c.signal, got, push: async (e: WorkspacesEvent) => { if (fail && !first) throw new Error("dropped"); first = false; got.push(e); } }; };
+const sub = (fail = false) => { const got: WorkspacesEvent[] = []; let first = true; return { got, push: async (e: WorkspacesEvent) => { if (fail && !first) throw new Error("dropped"); first = false; got.push(e); } }; };
 const tick = () => new Promise(r => setImmediate(r));
 
 test("a-delta-feed-heals-itself: a delta names the revision it starts from", async () => {
   let state = stateWith([alert("msg:a"), alert("msg:b")]);
   const feed = new WorkspacesFeed(new ListCache(), async () => state, () => null);
   const a = sub();
-  feed.serve(undefined, a.push, a.signal, { patch: true }); await tick();
+  feed.serve(undefined, a.push, { patch: true }); await tick();
   assert.equal(a.got[0]!.full, true);
   state = stateWith([alert("msg:a")]);
   await feed.changed();
@@ -46,8 +46,7 @@ test("a-delta-feed-heals-itself: a push that didn't go out is resent whole", asy
   const feed = new WorkspacesFeed(new ListCache(), async () => state, () => null);
   const got: WorkspacesEvent[] = [];
   let drop = false;
-  const c = new AbortController();
-  feed.serve(undefined, async e => { if (drop) { drop = false; throw new Error("dropped"); } got.push(e); }, c.signal, { patch: true }); await tick();
+  feed.serve(undefined, async e => { if (drop) { drop = false; throw new Error("dropped"); } got.push(e); }, { patch: true }); await tick();
   drop = true;
   state = stateWith([alert("msg:a")]);
   await feed.changed();
@@ -65,7 +64,7 @@ test("a-delta-feed-heals-itself: a feed's first value never lands after a newer 
   let reads = 0;
   const feed = new ValueFeed<number>({ read: () => { const v = value; return new Promise(r => { if (reads++ === 0) gates.push(() => r(v)); else r(v); }); } });
   const got: number[] = [];
-  feed.serve(async v => { got.push(v); }, new AbortController().signal);
+  feed.serve(async v => { got.push(v); });
   value = 2;
   const changed = feed.changed();
   gates.shift()?.();

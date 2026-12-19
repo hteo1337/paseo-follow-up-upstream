@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LEGACY_PLUGIN_ID, PLUGIN_ID } from "./legacy";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * 2.0's one-time move to its new plugin id (server/plugin-move.ts). Shown as one quiet line in Settings → General and
@@ -14,13 +15,13 @@ import { LEGACY_PLUGIN_ID, PLUGIN_ID } from "./legacy";
  *    reviewed pin and the manifest's new id.
  */
 export const MOVE_PHASES = ["none", "waiting", "moving", "moved", "rolled-back", "failed", "manual"] as const;
-export const moveViewSchema = z.object({
+export const moveViewSchema = lazySchema(() => z.object({
   phase: z.enum(MOVE_PHASES),
   oldId: z.string(),
   newId: z.string(),
   at: z.number().nullable(),
   reason: z.string().nullable(),
-});
+}));
 export type MoveView = z.infer<typeof moveViewSchema>;
 export const MOVE_SHOWN_MS = 7 * 24 * 3_600_000;
 

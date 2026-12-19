@@ -4,6 +4,28 @@ import { randomUUID } from "node:crypto";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+/**
+ * A scripted turn spans a plausible time, so no render reads "Worked for 0s" (2026-12-16, #868: Paseo's turn footer is
+ * the last item's time minus the user message's, both stamped by the daemon on receipt, and a replay 15 ms apart read
+ * 0 s). Under screenshots.mjs's shot clock (FOLLOW_SHOTS_CLOCK: {fake, real, rate}, nearly frozen) a real sleep moves
+ * nothing, so the turn moves the clock on by FIXTURE_TURN_SECONDS (default 7) before its last item, and waits past the
+ * clock file's 100 ms re-read. Outside renders (no shot clock) it does nothing and costs no time. A script's own
+ * `{ gate }` with `worked` still sets the clock absolutely afterwards.
+ */
+export const FIXTURE_TURN_SECONDS = 7;
+export async function spanTurn() {
+  const file = process.env.FOLLOW_SHOTS_CLOCK;
+  const seconds = Number(process.env.FIXTURE_TURN_SECONDS ?? FIXTURE_TURN_SECONDS);
+  if (!file || !(seconds > 0)) return;
+  const clock = JSON.parse(await readFile(file, "utf8").catch(() => "null")) as { fake: number; real: number; rate: number } | null;
+  if (!clock) return;
+  // Real time, whatever Date the clock preload installed: performance's origin and offset never shift.
+  const real = Math.round(performance.timeOrigin + performance.now());
+  const fake = Math.round(clock.fake + (real - clock.real) * clock.rate);
+  await writeFile(file, JSON.stringify({ ...clock, fake: fake + seconds * 1000, real }));
+  await new Promise(resolve => setTimeout(resolve, 250));
+}
+
 export default function contribute(server: PluginServerContext) {
   server.registerProvider({
     id: "followup-fixture", label: "Follow-up test agent",
@@ -44,17 +66,11 @@ export default function contribute(server: PluginServerContext) {
             const text = input.prompt.input.type === "message" ? input.prompt.input.content.filter(c => c.type === "text").map(c => c.text).join("\n") : input.prompt.input.arguments;
             await appendFile(join(process.env.PASEO_HOME!, `fixture-history-${sessions.get(input.sessionId)!.PASEO_AGENT_ID}.jsonl`), JSON.stringify({ id: input.prompt.clientMessageId, type: "user_message", text, messageId: input.prompt.clientMessageId }) + "\n");
             if (text === "Fixture: keep running") return;
-            // scripts/check-chat-grouping.mjs: replay a synthetic turn's timeline items from fixture-chat.json.
-            if (text.includes("Fixture: chat")) {
-              const items = JSON.parse(await readFile(join(process.env.PASEO_HOME!, "fixture-chat.json"), "utf8"));
-              for (const item of items) { emit({ type: "timeline.item", sessionId: input.sessionId, item }); await new Promise(resolve => setTimeout(resolve, 15)); }
-              emit({ type: "session.turn", sessionId: input.sessionId, turnId, state: "completed" });
-              return;
-            }
             // scripts/screenshots.mjs: fixture-scripts.json maps a prompt to a list of steps, so the chat shows a natural
             // prompt. { item } emits a timeline item, { rpc, input } calls a Follow-up RPC as this agent, { permission }
-            // asks for a permission and waits for the answer, { hold: true } leaves the turn running.
-            const scripts = JSON.parse(await readFile(join(process.env.PASEO_HOME!, "fixture-scripts.json"), "utf8").catch(() => "{}")) as Record<string, { item?: Record<string, unknown>; rpc?: string; input?: Record<string, unknown>; permission?: { kind?: string; name: string; title: string; input: Record<string, unknown> }; hold?: boolean; gate?: string }[]>;
+            // asks for a permission and waits for the answer, { hold: true } leaves the turn running, { fail } ends it as
+            // failed with exactly that error text (a provider's usage-limit stop, invariant 494).
+            const scripts = JSON.parse(await readFile(join(process.env.PASEO_HOME!, "fixture-scripts.json"), "utf8").catch(() => "{}")) as Record<string, { item?: Record<string, unknown>; rpc?: string; input?: Record<string, unknown>; permission?: { kind?: string; name: string; title: string; input: Record<string, unknown> }; hold?: boolean; gate?: string; fail?: string }[]>;
             // "agent:<id>" scripts any other prompt to that one agent (a repair batch whose text the screenshots can't know).
             const steps = scripts[text] ?? scripts[`agent:${sessions.get(input.sessionId)!.PASEO_AGENT_ID}`];
             if (steps) {
@@ -65,7 +81,9 @@ export default function contribute(server: PluginServerContext) {
                 await rpcClient?.connect();
                 // An item may name the last RPC's result, `{{rpc.<key>}}`, so a tool call carries the id the server made.
                 let last: Record<string, unknown> = {};
-                for (const step of steps) {
+                const lastItem = steps.reduce((n, step, i) => step.item ? i : n, -1);
+                for (const [i, step] of steps.entries()) {
+                  if (i === lastItem) await spanTurn();
                   if (step.item) {
                     const filled = JSON.parse(JSON.stringify(step.item).replace(/\{\{rpc\.(\w+)\}\}/g, (_, k: string) => String(last[k] ?? "")));
                     const item = { id: randomUUID(), ...filled };
@@ -79,6 +97,7 @@ export default function contribute(server: PluginServerContext) {
                     await new Promise<void>(resolve => { permissions.set(permissionId, resolve); emit({ type: "session.permission", sessionId: input.sessionId, request: { id: permissionId, kind: (ask.kind ?? "tool") as "tool", name: ask.name, title: ask.title, input: ask.input as never } }); });
                   }
                   if (step.hold) return;
+                  if (step.fail) throw new Error(step.fail);
                   // { gate: name }: marks fixture-gated-<name> and waits for fixture-gate-<name>, so a script can move
                   // the clock while the turn is still open (screenshots: a turn that worked for minutes, not 0 s).
                   if (step.gate) {

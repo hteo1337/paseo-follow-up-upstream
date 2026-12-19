@@ -1,19 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { register } from "node:module";
 import { createElement } from "react";
 import { MOVE_TEST_IDS } from "../client/move-testids";
 import { LATER_CHOICES } from "../shared/row-menu";
+import { act, create } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
-type Node = { type: unknown; props: Record<string, unknown> };
-const { create, act } = await import("react-test-renderer" as string) as {
-  create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-  act: (f: () => void | Promise<void>) => Promise<void>;
-};
 const { Button } = await import("../client/kit");
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const source = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
 test("move selectors are a stable public automation contract", () => {

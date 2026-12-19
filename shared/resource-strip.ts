@@ -1,7 +1,7 @@
 import { LINKED_KINDS, type LinkedKind } from "./linked";
 
 /**
- * The resources strip (invariant 349): the old view's references line, everywhere the new view shows resources. The
+ * The resources strip (invariant 651): the old view's references line, everywhere the new view shows resources. The
  * spec as its own "Spec ↗" chip, then one chip per source kind (its mark and its count) in LINKED_KINDS order, on one
  * line. Kinds that don't fit fold into one "+N" chip (N items) that opens the Resources section. A kind with one item
  * opens it; with more, a short list of them.

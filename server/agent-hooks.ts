@@ -1,10 +1,10 @@
+import { writeFileAtomic } from "./atomic-write";
 import { HOOK_MARKER, LEGACY_HOOK_MARKER, withRuntimePrelude } from "../shared/legacy";
-import { mkdir, readFile, writeFile, rename, rm, realpath } from "node:fs/promises";
-import { join, dirname, relative, isAbsolute } from "node:path";
+import { readFile, writeFile, rm } from "node:fs/promises";
+import { join, relative, isAbsolute } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
 import { hookSource } from "./hook-source";
-import { backupOnce, writeTarget, writeThrough } from "./write-through";
+import { backupOnce, realpathNearest, writeTarget, writeThrough } from "./write-through";
 import { dueByAgent, pickNudges, type NudgeReceipt } from "../shared/task-due";
 import { dueBlock } from "../shared/turn-checks.mjs";
 import type { Workspace } from "../shared/model";
@@ -49,10 +49,7 @@ export function reconcileHooks(settings: Settings, script: string | null, home: 
 }
 /** Follow-up's own files (plugin data dir), never the user's: a plain temp file + rename is right here. */
 async function atomic(own: string, value: unknown) {
-  await mkdir(dirname(own), { recursive: true, mode: 0o700 });
-  const temporary = `${own}.${randomUUID()}`;
-  await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
-  await rename(temporary, own);
+  await writeFileAtomic(own, JSON.stringify(value, null, 2) + "\n", { mkdir: true });
 }
 const inside = (parent: string, child: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 /**
@@ -63,8 +60,8 @@ const inside = (parent: string, child: string) => { const r = relative(parent, c
  */
 async function install(path: string, script: string | null, directory: string, own: string = join(directory, "agent-hook.mjs")): Promise<void> {
   const target = await writeTarget(path);
-  const temp = await realpath(tmpdir()).catch(() => tmpdir());
-  if (inside(temp, await realpath(directory).catch(() => directory)) && !inside(temp, target)) {
+  const temp = realpathNearest(tmpdir());
+  if (inside(temp, realpathNearest(directory)) && !inside(temp, target)) {
     console.warn(`[follow-up] not writing ${path}: this Follow-up runs from a temp data dir (${directory}), so it's a harness or test, and the settings file is outside the temp dir.`);
     return;
   }

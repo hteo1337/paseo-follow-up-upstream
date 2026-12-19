@@ -15,6 +15,7 @@
 // version's section still carries the marker. Curating means rewriting the draft and deleting the marker line.
 import { readFile, readdir, writeFile, unlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -36,7 +37,7 @@ export const AREAS = [
   ["Home and Needs you", /\bhome\b|needs you|needs-you|\binbox\b|sign(?:s|ed)? off|\blater\b|snooz|search|\bsort\b|sidebar|\bpill\b|status strip|right-click|long-press|row menu|undo/i],
   ["Questions and answers", /question|answer|\bcard\b|option|something else|cmd\+enter|ctrl\+enter|\bbrief/i],
   ["Repairs and PRs", /repair|\bbatch|auto-send|\bchecks?\b|\bmerge|review|graphite|github|conflict|deploy|\bdone\b|\bPRs?\b/i],
-  ["The Overseer and AI priority", /overseer|priority|rank/i],
+  ["The Assistant and AI priority", /overseer|priority|rank/i],
   ["Summary and Linked items", /summary|summaries|linked|linear|slack|what's this about/i],
   ["Providers and helper agents", /provider|\bmodel|helper|settings → agents|recovery/i],
   ["Agents and tools", /\btools?\b|\bwait\b|background|main agent|trust bypass|permission|hook/i],
@@ -65,7 +66,7 @@ export const areaOf = b => AREAS.find(([, re]) => re.test(b))?.[0] ?? "More";
  */
 export function appendToFull(sectionLines, since, bullets) {
   const out = [...sectionLines];
-  const open = out.findIndex(l => /^<details><summary>Full changelog/.test(l));
+  const open = out.findIndex(l => SUMMARY.test(l));
   const close = open < 0 ? -1 : out.findIndex((l, i) => i > open && /^<\/details>/.test(l));
   if (open < 0 || close < 0) {
     while (out.length && !out[out.length - 1].trim()) out.pop();
@@ -85,11 +86,42 @@ export function appendToFull(sectionLines, since, bullets) {
       out.splice(at, 0, "", `### ${areaOf(b)}`, "", `- ${b}`);
     }
   }
+  // A counted summary keeps counting: N is what the list holds now.
+  const m = SUMMARY.exec(out[open]);
+  if (m?.[1] !== undefined) out[open] = fullSummary(m[2], countEntries(out.slice(open + 1, out.findIndex((l, i) => i > open && /^<\/details>/.test(l)))));
   return out;
 }
 
-/** The collapsible full list that follows a curated section. */
-export const fullBlock = (since, bullets) => `<details><summary>Full changelog since ${since}</summary>\n\n${groupByArea(bullets)}\n\n</details>`;
+/**
+ * A full list's summary line: "All 109 changes since 2.7.5", N counted from the list by code, never typed
+ * (`recount`, checked by check:notes). Lists from before 2.8.0 keep their "Full changelog since X".
+ */
+export const fullSummary = (since, n) => `<details><summary>All ${n} ${n === 1 ? "change" : "changes"} since ${since}</summary>`;
+/** A full list's opening line, in either form; `[1]` the counted form's N (undefined for "Full changelog"), `[2]` since. */
+export const SUMMARY = /^<details><summary>(?:Full changelog|All (\d+) changes?) since (.+?)<\/summary>\s*$/;
+/** The entries of a full list: its bullets, the same lines What's new counts (shared/changelog.ts `fullCount`). */
+const countEntries = lines => lines.filter(l => /^[-*]\s/.test(l)).length;
+/**
+ * Every counted summary ("All N changes since X") with N set to its list's bullets. Lines and order otherwise as they
+ * were; a "Full changelog" summary is left as written. `fixed` names each version whose count changed.
+ */
+export function recount(changelog) {
+  const lines = changelog.split("\n"); const fixed = [];
+  let version = null;
+  for (let i = 0; i < lines.length; i++) {
+    const h = HEADING.exec(lines[i]); if (h) { version = h[1]; continue; }
+    const m = SUMMARY.exec(lines[i]); if (!m || m[1] === undefined) continue;
+    let end = i + 1; while (end < lines.length && !/^<\/details>/.test(lines[end])) end++;
+    const n = countEntries(lines.slice(i + 1, end));
+    if (+m[1] !== n) { lines[i] = fullSummary(m[2], n); fixed.push(`${version ?? "?"}: ${m[1]} -> ${n}`); }
+  }
+  return { changelog: lines.join("\n"), fixed };
+}
+/** The collapsible full list that follows a curated section, its summary counting what it holds. */
+export function fullBlock(since, bullets) {
+  const body = groupByArea(bullets);
+  return `${fullSummary(since, countEntries(body.split("\n")))}\n\n${body}\n\n</details>`;
+}
 
 /** Style rules for user-facing notes; returns the problems with one bullet. */
 export function lintBullet(text) {
@@ -152,6 +184,38 @@ export const CURATED_MAX_CHARS = 1200;
  * patch carries none. 2026-11-30, the developer on 2.6.0: "screenshots for major UI changes like the new sidebar maybe".
  */
 export const CURATED_MAX_IMAGES = 3;
+/**
+ * A minor may instead be grouped by area: one short `###` heading per area, each with a few plain bullets, and more
+ * pictures. Still a summary, never the full list (that stays in <details>). 2026-12-14, the developer on 2.8.0's six
+ * bullets: "we merged so many PRs and the release notes are pretty small", "I think they should be bigger".
+ */
+export const MINOR_MAX_SECTIONS = 9;
+export const MINOR_MAX_SECTION_BULLETS = 5;
+export const MINOR_MAX_CHARS = 4500;
+export const MINOR_MAX_IMAGES = 6;
+/** What a curated part breaks: [] when it fits its version's shape (a patch's short list, a minor's short list or areas). */
+export function curatedProblems(version, part) {
+  const images = part.filter(l => IMAGE_LINE.test(l)).length, text = part.filter(l => !IMAGE_LINE.test(l));
+  const bullets = text.filter(l => /^[-*]\s/.test(l)).length, chars = text.join(" ").length;
+  const headings = text.filter(l => /^#{3,6}\s/.test(l)).length;
+  const problems = [];
+  if (isMinor(version) && headings) {
+    // Areas: every bullet sits under a heading, a few per heading.
+    const sections = []; let cur = null, loose = 0;
+    for (const l of text) {
+      if (/^#{3,6}\s/.test(l)) sections.push(cur = { name: l.replace(/^#+\s*/, ""), bullets: 0 });
+      else if (/^[-*]\s/.test(l)) cur ? cur.bullets++ : loose++;
+    }
+    if (headings > MINOR_MAX_SECTIONS || chars > MINOR_MAX_CHARS || loose) problems.push(`a minor's notes by area are an intro line and at most ${MINOR_MAX_SECTIONS} headed areas (${MINOR_MAX_CHARS} characters, every bullet under a heading); this one has ${headings} headings, ${chars} characters, ${loose} bullets before the first heading`);
+    for (const sec of sections) if (sec.bullets > MINOR_MAX_SECTION_BULLETS || !sec.bullets) problems.push(`area "${sec.name}" has ${sec.bullets} bullets; an area has 1 to ${MINOR_MAX_SECTION_BULLETS}`);
+    if (images > MINOR_MAX_IMAGES) problems.push(`a minor's notes by area carry at most ${MINOR_MAX_IMAGES} screenshots; this one has ${images}`);
+    return problems;
+  }
+  if (bullets > CURATED_MAX_BULLETS || chars > CURATED_MAX_CHARS || headings) problems.push(`a ${isMinor(version) ? "minor" : "patch"}'s notes are one intro line and at most ${CURATED_MAX_BULLETS} bullets (${CURATED_MAX_CHARS} characters, no headings${isMinor(version) ? ", or areas under ### headings" : ""}); this one has ${bullets} bullets, ${chars} characters, ${headings} headings`);
+  const maxImages = isMinor(version) ? CURATED_MAX_IMAGES : 0;
+  if (images > maxImages) problems.push(isMinor(version) ? `a minor's notes carry at most ${CURATED_MAX_IMAGES} screenshots; this one has ${images}` : `a patch's notes carry no screenshots; this one has ${images}`);
+  return problems;
+}
 const IMAGE_LINE = /^\s*!\[[^\]]*\]\(\s*\S+?\s*\)\s*$/;
 export const isMinor = version => /^\d+\.\d+\.0$/.test(version) && !isMajor(version);
 export const isMajor = version => /^\d+\.0\.0$/.test(version);
@@ -235,13 +299,10 @@ async function check() {
   for (const v of seen) for (const l of curatedPart(changelog, v)) if (handChangelogLink(l)) problems.push(`CHANGELOG.md ${v}: drop the hand-written full changelog line; What's new links every version's full changelog itself (invariant 313): ${l.trim()}`);
   for (const v of seen) {
     if (isPrerelease(v) || isMajor(v) || draftIn(changelog, v)) continue;
-    const part = curatedPart(changelog, v);
-    const images = part.filter(l => IMAGE_LINE.test(l)).length, text = part.filter(l => !IMAGE_LINE.test(l));
-    const bullets = text.filter(l => /^[-*]\s/.test(l)).length, chars = text.join(" ").length, headings = text.filter(l => /^#{3,6}\s/.test(l)).length;
-    if (bullets > CURATED_MAX_BULLETS || chars > CURATED_MAX_CHARS || headings) problems.push(`CHANGELOG.md ${v}: a minor or patch's notes are one intro line and at most ${CURATED_MAX_BULLETS} bullets (${CURATED_MAX_CHARS} characters, no headings); this one has ${bullets} bullets, ${chars} characters, ${headings} headings. See AGENTS.md, "Release notes".`);
-    const maxImages = isMinor(v) ? CURATED_MAX_IMAGES : 0;
-    if (images > maxImages) problems.push(`CHANGELOG.md ${v}: ${isMinor(v) ? `a minor's notes carry at most ${CURATED_MAX_IMAGES} screenshots` : "a patch's notes carry no screenshots"}; this one has ${images}. See AGENTS.md, "Release notes".`);
+    for (const p of curatedProblems(v, curatedPart(changelog, v))) problems.push(`CHANGELOG.md ${v}: ${p}. See AGENTS.md, "Release notes".`);
   }
+  // A counted summary says what its list holds (`recount`): N is never typed by hand.
+  for (const f of recount(changelog).fixed) problems.push(`CHANGELOG.md ${f.split(":")[0]}: its full list's summary says ${f.split(": ")[1].split(" -> ")[0]} changes but the list holds ${f.split(" -> ")[1]}. Run node scripts/release-notes.mjs --fix-counts.`);
   let pending = [];
   try { pending = await fragments(); } catch (e) { problems.push(e.message); }
   for (const f of pending) for (const b of f.bullets) for (const p of lintBullet(b)) problems.push(`changes/${f.name}: ${p}: ${b}`);
@@ -303,7 +364,8 @@ export async function release(version, date, allowEmpty, { since = null, allowFe
   return { version: target, date, bullets: bullets.length, draft: bullets.length > 0, fragments: pending.map(f => f.name) };
 }
 
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+// Resolved on both sides: import.meta.url is the real path, argv[1] the path as typed (a symlinked folder differs).
+const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
 if (isMain) {
   const args = process.argv.slice(2);
   try {
@@ -311,6 +373,10 @@ if (isMain) {
       const tags = spawnSync("git", ["tag", "--list", "v*"], { cwd: ROOT, encoding: "utf8" });
       const { last, version, reason } = nextVersion(await readFile(CHANGELOG, "utf8"), (await fragments()).map(f => f.name), tags.status === 0 ? tags.stdout.split("\n").filter(Boolean) : null);
       console.log(`${version}  (${reason}; last stable ${last}. A major is Tom's call. A minor or major ships only after Tom approves its notes in an rc; a patch needs no ask. See docs/releasing.md "Permission".)`);
+    } else if (args.includes("--fix-counts")) {
+      const { changelog, fixed } = recount(await readFile(CHANGELOG, "utf8"));
+      if (fixed.length) await writeFile(CHANGELOG, changelog);
+      console.log(fixed.length ? `CHANGELOG.md: recounted ${fixed.join(", ")}` : "CHANGELOG.md: every count already matches its list");
     } else if (args.includes("--check")) {
       const problems = await check();
       if (problems.length) { console.error(problems.join("\n")); process.exit(1); }

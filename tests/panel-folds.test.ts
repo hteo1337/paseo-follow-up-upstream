@@ -48,12 +48,15 @@ test("panel-sections-fold: every element the panel lays out is a folded section 
 });
 
 test("panel-sections-fold: every Card in the client is a folded section or an error or empty state", async () => {
+  // Not sections: error and empty states, and one-time notices that leave once acted on (a fold would only hide the ask).
   const notSections = new Set(["Can't reach Follow-up", "Nothing to show here"]);
   for (const file of (await readdir(join(root, "client"))).filter(f => f.endsWith(".tsx"))) {
     const src = await source(`client/${file}`);
     for (const m of src.matchAll(/<Card\s[^]*?>/g)) {
       const title = /title=(?:"([^"]*)"|\{)/.exec(m[0])?.[1];
-      if (title && notSections.has(title)) continue;
+      if ((title && notSections.has(title)) || /title=\{tr\("app\.large\.nothingToShowHere"\)\}/.test(m[0])) continue;
+      // invariant 481's first-meeting card, its title read from the text layer: a one-time notice, not a section.
+      if (m[0].includes('t("settings.sync.title")') || m[0].includes('tr("settings.sync.title")')) continue;
       assert.match(m[0], /\bfold=\{/, `client/${file}: a new panel card folds (Card's fold prop), ${m[0].slice(0, 120)}`);
     }
   }

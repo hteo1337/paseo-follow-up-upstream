@@ -1,4 +1,4 @@
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useQuery } from "@tanstack/react-query";
 import { onboardingRpc } from "../shared/contracts";
 import { onboardingKey, useInstalledVersion } from "./install-scope";

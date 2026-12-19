@@ -251,7 +251,6 @@ export function stableOrder(previous: readonly string[] | null, cards: readonly 
  * rest go after Your questions in one column, join the movable pool in two, and follow Pull requests in three.
  */
 export type CardPlace = "pointed" | "other";
-export const placeOf = (cardId: string, pointed: ReadonlySet<string>): CardPlace => pointed.has(cardId) ? "pointed" : "other";
 
 /** The open questions pointing at cards: card id → question id (the first open one), from the questions' links. */
 export function pointedCards(questions: readonly { id: string; answer?: unknown; closed?: unknown; links?: readonly { card?: string }[] | null }[]): Map<string, string> {

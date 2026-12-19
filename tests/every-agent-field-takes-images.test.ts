@@ -15,34 +15,48 @@ const AGENT_BOUND: Record<string, string> = {
   "brief.tsx|\"Your reply to this card\"": "the brief card's Reply (invariant 280): sent to the agent tied to the card",
   "more-context.tsx|\"What do you want to know?\"": "More context's ask (Catch up and every question card)",
   "catch-up.tsx|\"Tell the agent something\"": "Catch up's note to the card's agent",
-  "home.tsx|{`Reply to ${agentName}`}": "Home's reply box: an agent's, and the Overseer's pane",
+  "reply-box.tsx|{`Reply to ${agentName}`}": "Home's reply box: an agent's, and the Assistant's pane",
   "your-questions.tsx|{label}": "Your questions' ask field and Reply (AgentField): a question to an agent",
-  "home-chrome.tsx|{fullPlaceholder(placeholder)}": "QueryField: Home's search asks the Overseer (SearchField wraps it); the sidebar filter reuses it",
+  "home-chrome.tsx|{fullPlaceholder(placeholder)}": "QueryField: Home's search asks the Assistant (SearchField wraps it); the sidebar filter reuses it",
 };
 const NOT_AGENT_BOUND: Record<string, string> = {
+  "issue-triage.tsx|{tr(\"issues.dupPlaceholder\")}": "the issue a duplicate closes into: its number goes to GitHub with the close, never to an agent",
+  "issue-triage-settings.tsx|{label}": "Issue triage's repositories and labels in Settings: saved to the Display document and used in a GitHub search, never sent to an agent",
+  "alert-press.tsx|{f.label}": "another plugin's row field: its value goes to that plugin's own RPC for one press and is never kept or sent to an agent (a secret, shared/alerts.ts)",
+  "shipping.tsx|{tr(\"prs.queue.settings.label\")}": "a repository's merge queue label in Settings: saved to pr-workflow.json, never sent to an agent",
+  "pr-review.tsx|\"The quoted text\"": "a review comment's quote: sent to GitHub in the developer's review, never to an agent",
+  "pr-review.tsx|\"Your comment\"": "a review comment on the PR's description: sent to GitHub as the developer's review, never to an agent",
+  "pr-review.tsx|\"Edit your comment\"": "editing a pending review comment: sent to GitHub, never to an agent",
+  "pr-review.tsx|\"Summary\"": "the review's summary: the body of the developer's GitHub review, never to an agent",
+  "source-setup.tsx|\"The address the sign-in ended on\"": "setup's paste-back: a localhost sign-in address for the login, never words to an agent",
   "shipping.tsx|{`Name for ${w.name}`}": "a workflow's name (a setting)",
+  "mcp-endpoint.tsx|{label}": "the MCP endpoint's URL, key file path and key header (settings), never words to an agent",
   "tasks.tsx|{`Why ${o.title} isn't needed`}": "Not needed's reason: kept as the waived task's evidence in Activity; no agent gets a message",
   "new.tsx|{label}": "EditLine: a branch or title value in New's preview, not words to the agent",
   "linked.tsx|\"Filter, or paste a link or key\"": "a filter and link field for linked items",
   "compass-settings.tsx|\"How to read this source\"": "a setting (the ranker's standing text, not a message)",
   "compass-settings.tsx|\"Source name\"": "a setting",
   "compass-settings.tsx|{copy.label}": "a setting's search (people, channels, docs, a file path, trackers)",
-  "compass-settings.tsx|\"How to read your Compass\"": "a setting (the ranker's standing text, not a message)",
+  "compass-settings.tsx|\"How to read your sources\"": "a setting (the ranker's standing text, not a message)",
   "compass-settings.tsx|\"Word\"": "a setting",
   "compass-settings.tsx|\"Issue key\"": "a setting",
   "why-it-matters.tsx|\"Search workspaces\"": "a search (picks the workspace a note moves to)",
+  "pick-list.tsx|{tr(\"common.pick.searchLabel\")}": "a search that filters a menu's rows (repositories, projects, models), never words to an agent",
   "morning-brief-settings.tsx|\"The plan's link\"": "a setting",
   "morning-brief-settings.tsx|\"Time zone\"": "a setting",
-  "new-settings.tsx|\"Team key\"": "a setting",
-  "new-settings.tsx|{`Base for ${name}`}": "a setting",
-  "pr-stats-settings.tsx|\"Another repository, owner/repo\"": "a setting",
-  "pr-stats-settings.tsx|{teamKind === \"people\" ? \"Team logins\" : \"GitHub team, org/slug\"}": "a setting",
-  "pr-stats-settings.tsx|\"Hidden from stats, logins\"": "a setting",
+  "new-settings.tsx|{tr(\"settings.routing.teamKey\")}": "a setting",
+  "new-settings.tsx|{tr(\"settings.bases.baseFor\", { name: name }": "a setting",
+  "pr-stats-settings.tsx|{tr(\"settings.stats.repositoryInputLabel\")}": "a setting",
+  "pr-stats-settings.tsx|{teamKind === \"people\" ? tr(\"settings.stats.teamLogins\") : tr(\"settings.stats.gitHubTeamOrgSlug\")}": "a setting",
+  "pr-stats-settings.tsx|{tr(\"settings.stats.hiddenFromStatsLogins\")}": "a setting",
   "rename.tsx|\"New name\"": "a workspace title",
-  "your-questions.tsx|\"Search questions and answers\"": "a search over Your questions' history",
-  "report-issue.tsx|\"Describe it\"": "Report an issue files a redacted report (GitHub or an agent): pasted images would skip its Redactor and screenshot consent (invariant 11)",
+  "prs.tsx|\"Section name\"": "a custom section's name on the Pull requests page (a setting)",
+  "prs.tsx|{SECTION_WORDS.filterLabel}": "a custom section's GitHub search filter (a setting, sent to GitHub's search)",
+  "pr-detail.tsx|{`Reply on ${threadWhere(t)}`}": "a reply on a review thread: it goes to GitHub as the developer, never to an agent",
+  'your-questions.tsx|{tr("needsYou.yourQuestions.searchQuestionsAndAnswers")}': "a search over Your questions' history",
+  'report-issue.tsx|{tr("app.reportIssue.describeIt")}': "Report an issue files a redacted report (GitHub or an agent): pasted images would skip its Redactor and screenshot consent (invariant 11)",
   "reviewers.tsx|{repo ? `Add a reviewer for ${repo}": "reviewer names",
-  "settings.tsx|\"Search workspaces\"": "a settings filter",
+  "settings.tsx|{tr(\"settings.workspaces.searchWorkspaces\")}": "a settings filter",
   "shipping.tsx|\"Skill or command for review comments\"": "a setting",
   "spec.tsx|\"Spec link\"": "a link",
   "spec.tsx|\"Spec name, optional\"": "a title",
@@ -56,8 +70,11 @@ function fields(): { file: string; key: string }[] {
     const s = readFileSync(`client/${file}`, "utf8");
     // Every field is client/field.tsx's Field, under the name the file imports it as (new.tsx has a Field of its own).
     const name = s.match(/import \{ Field(?: as (\w+))? \} from "\.\/field"/);
-    if (!name) continue;
-    for (const m of s.matchAll(new RegExp(`<${name[1] ?? "Field"}\\s(?!\\|)`, "g"))) {
+    // A field with the mic (client/dictation.tsx's DictatedField, invariant 482) is that Field too.
+    const dictated = /import \{[^}]*\bDictatedField\b[^}]*\} from "\.\/dictation"/.test(s);
+    if (!name && !dictated) continue;
+    const tags = [...(name ? [name[1] ?? "Field"] : []), ...(dictated ? ["DictatedField"] : [])];
+    for (const m of s.matchAll(new RegExp(`<(?:${tags.join("|")})\\s(?!\\|)`, "g"))) {
       const chunk = s.slice(m.index!, m.index! + 800);
       const label = chunk.match(/accessibilityLabel=(\{`[^`]*`\}|"[^"]*"|\{[^}]*\})/) ?? chunk.match(/placeholder=("[^"]*"|\{[^}]*\})/);
       out.push({ file, key: `${file}|${label?.[1] ?? "?"}` });

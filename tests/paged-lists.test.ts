@@ -4,8 +4,6 @@
 // drew every row on Show all, and follow.get / follow.list carried every question and sent batch ever made.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { PAGE, boundDone, pageInfo, pageLabel, window } from "../shared/paged";
@@ -13,8 +11,8 @@ import { HISTORY_KEPT, activityPage, boundHistory } from "../shared/history";
 import { listEntry } from "../shared/list";
 import { workspaceSchema } from "../shared/model";
 import { bigHistory, closedHistory } from "./support/big-history";
+import { act, create, createElement, theme } from "./support/render";
 
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
 const big = () => workspaceSchema.parse(bigHistory());
 
 test("pageInfo clamps and labels: '26–50 of 312', a page past the end is the last one", () => {
@@ -52,7 +50,8 @@ test("follow.get and follow.list carry live history in full and only the newest 
   const full = JSON.stringify(w).length, list = JSON.stringify(listEntry(w)).length, get = JSON.stringify(bounded).length;
   assert.ok(full > 500_000, `the fixture is busy (${full} chars)`);
   assert.ok(get < 120_000, `follow.get stays bounded (${get} chars)`);
-  assert.ok(list < 60_000, `follow.list's entry stays bounded (${list} chars)`);
+  // Settled questions and tasks travel in link form (a-list-carries-live-work): on this fixture, ~170 of them.
+  assert.ok(list < 75_000, `follow.list's entry stays bounded (${list} chars)`);
   assert.equal(boundHistory(workspaceSchema.parse(bigHistory({ questions: 10, batches: 10 }))).questions.length, 10, "a small workspace is unchanged");
 });
 
@@ -94,14 +93,9 @@ test("rows at the same time order newest first by number, in the timeline and th
 });
 
 // The card itself, under the native stand-in (no DOM, Android rules), reading pages from a fake worker.
-register("./support/native/hooks.mjs", import.meta.url);
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Node = { type: unknown; props: Record<string, unknown>; children: unknown[] };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] } }; act: (f: () => Promise<void> | void) => Promise<void> };
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: Record<string, unknown> }[] };
 const { ActivityCard } = await import("../client/questions");
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
 
 async function card(w = big()) {
   const stored = w;
@@ -129,7 +123,7 @@ test("the Activity card draws at most PAGE.preview rows folded and PAGE.size a p
   const c = await card();
   assert.ok(c.rows() <= PAGE.preview, `folded: ${c.rows()} rows`);
   assert.ok(c.texts().some(x => /^Show all \d+$/.test(x)), `Show all names the whole count: ${JSON.stringify(c.texts().slice(0, 30))} calls ${JSON.stringify(c.calls)}`);
-  await c.press(c.labels().find(l => /^Show Show all/.test(l))!);
+  await c.press(c.labels().find(l => /^Show all/.test(l))!);
   assert.ok(c.rows() <= PAGE.size && c.rows() > PAGE.preview, `opened: ${c.rows()} rows`);
   assert.ok(c.texts().some(x => /^1–25 of \d+$/.test(x)), "the pager says where it is");
   await c.press("Next page");
@@ -160,6 +154,7 @@ test("PagedRows draws one page of a long list, and Next moves on", async () => {
 /** Lists whose store caps them far below a page's worth of trouble, with the cap that bounds them. */
 const BOUNDED: Record<string, string> = {
   "client/linked.tsx": "linked items: at most LIMITS.items (50) a workspace, pruned on insert (shared/linked.ts)",
+  "client/agent-tree.tsx": "the agents tree: at most AGENT_TREE_MAX (200) nodes from the worker, the rest counted as \"N more not listed\" (shared/inbox.ts); Show N more lifts only the cap above the ask's moves",
   "client/card-blocks.tsx": "a card's table, list and code: show_card refuses past CARD_LIMITS (50 rows, 30 items, 60 lines; shared/cards.ts)",
 };
 
@@ -220,7 +215,9 @@ test("closed unanswered questions are bounded on get and list, even with stale l
   assert.equal(boundHistory(w).batches.length, HISTORY_KEPT, "unsent cancelled and superseded batches are history too");
   const entry = listEntry(w);
   assert.ok(!entry.archived);
-  assert.equal(entry.questions.length, HISTORY_KEPT);
+  // a-list-carries-live-work: the list keeps only the questions a live task still reads, and counts the rest.
+  assert.ok(entry.questions.length < HISTORY_KEPT, `${entry.questions.length} questions in the list`);
+  assert.equal(entry.questions.length + (entry.settled?.questions ?? 0), w.questions.length);
   assert.deepEqual(boundHistory(w).questions.map(q => q.id), w.questions.slice(-HISTORY_KEPT).map(q => q.id));
   assert.equal(activityPage(w, { tab: "questions" }).total, 175, "all history remains pageable");
 });

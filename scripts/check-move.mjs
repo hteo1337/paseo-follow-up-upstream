@@ -1,14 +1,16 @@
 // Upgrade check for 2.0's move to its new plugin id (server/plugin-move.ts, runMove in server/update-watchdog.mjs).
 //
-// An isolated Paseo daemon (never the user's) installs the published 1.x beta from a fake npm registry, under 1.x's
-// plugin id, with synthetic workspaces. The registry serves two 2.0 builds of this tree, with provenance the updater
+// An isolated Paseo daemon (never the user's) installs the last published 1.x (LAST_1X, pinned) from a fake npm
+// registry, under 1.x's plugin id, with synthetic workspaces. The registry serves two 2.0 builds of this tree, with provenance the updater
 // accepts (it checks the statement, not its signature). Then, in order:
 //   1. the 1.x updater installs a broken 2.0 (rc.0): probation fails, it rolls back to 1.x, the data is intact;
 //   2. it installs a good 2.0 (rc.1) under the old id; 2.0 copies 1.x's data again (1.x kept working after rc.0);
 //   3. the move to the new id starts at a quiet moment, and the registry now serves a broken rc.1: the new id fails
 //      probation, the move rolls back to the old id, and the data is intact;
 //   4. the registry serves the good rc.1 again, follow.retry-move asks again, and the move finishes;
-//   5. the agent tools (follow_*) are the same names as under 1.x, Home and Settings → Plugins show the new id.
+//   5. the follow_* tools an agent can use (listed or through run_action) are the same under the old id and the new
+//      one, keep every 1.x name not retired with a migration, and include retry_move; Home and Settings → Plugins
+//      show the new id.
 //
 // --registry: the path for installs from Paseo's plugin list. Paseo installs the registry's reviewed pin
 // (tomgrin10/follow-up, served here through PASEO_PLUGIN_REGISTRY) under 1.x's id, and only updates it to the pin.
@@ -27,7 +29,7 @@ import { promisify } from "node:util";
 import { mkdtemp, mkdir, readFile, writeFile, rm, cp, readdir } from "node:fs/promises";
 import { existsSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { createServer as createHttp } from "node:http";
+import { fakeRegistry } from "./fake-registry.mjs";
 import { freePort } from "./free-port.mjs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -37,7 +39,6 @@ import { createPaseoApi } from "@getpaseo/client";
 import { harness, spawnDaemon } from "./harness.mjs";
 import { harnessEnv, harnessConfig } from "./harness-env.mjs";
 import { PLUGIN_ID as NEW, LEGACY_PLUGIN_ID as OLD, DATA_DIR, LEGACY_DATA_DIR, ENV_PREFIX, LEGACY_ENV_PREFIX, HOOK_MARKER, LEGACY_HOOK_MARKER, invokeSelf } from "../shared/legacy.ts";
-import { SOURCE_REPOSITORY } from "../server/update-provenance.ts";
 import { launchPersistentContext } from "./harness-browser.mjs";
 await harness();
 
@@ -50,8 +51,12 @@ const NAME = "paseo-follow-up";
 const REGISTRY_MODE = process.argv.includes("--registry");
 /** The plugin's id in Paseo's plugin registry (plugins.paseo.sh), and the version it pins today. */
 const REGISTRY_ID = "tomgrin10/follow-up", LIVE_PIN = "1.0.1";
-const BASE = arg("base", REGISTRY_MODE ? LIVE_PIN : (await exec("npm", ["view", `${NAME}@beta`, "version", "--registry", "https://registry.npmjs.org/"], { timeout: 60_000 })).stdout.trim());
+/** The last 1.x published on npm (2026-11-10), under the old id. Pinned: a dist-tag moves on (@beta is a 2.x now). */
+const LAST_1X = "1.4.0-beta.40";
+const BASE = arg("base", REGISTRY_MODE ? LIVE_PIN : LAST_1X);
 const RC0 = "2.0.0-rc.0", RC1 = "2.0.0-rc.1";
+/** Tools 2.x retired after the last 1.x, each with a migration so nothing it set is lost (set_spec: server/cards.ts). */
+const RETIRED_SINCE_1X = ["follow_set_spec"];
 
 const root = await mkdtemp(join(tmpdir(), "follow-move-"));
 const home = join(root, "home"), fixture = join(root, "fixture"), build = join(root, "build");
@@ -88,30 +93,7 @@ const tags = { latest: BASE, beta: BASE };
 /** The fake plugin registry's reviewed pin for REGISTRY_ID. */
 const pin = { version: BASE };
 let registryUrl = "";
-const statement = (version, sha512) => ({ _type: "https://in-toto.io/Statement/v1", subject: [{ name: `pkg:npm/${NAME}@${version}`, digest: { sha512 } }], predicateType: "https://slsa.dev/provenance/v1", predicate: { buildDefinition: { externalParameters: { workflow: { repository: SOURCE_REPOSITORY, path: ".github/workflows/release.yml", ref: "refs/heads/main" } } } } });
-const versionDoc = version => {
-  const t = tarballs.get(version);
-  return { name: NAME, version, dist: { tarball: `${registryUrl}tarballs/${version}.tgz`, integrity: t.integrity, shasum: t.shasum, attestations: { url: `${registryUrl}-/attestations/${version}`, provenance: { predicateType: "https://slsa.dev/provenance/v1" } } } };
-};
-const registry = createHttp((req, res) => {
-  const url = decodeURIComponent(req.url.split("?")[0]);
-  const json = body => { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-cache" }); res.end(JSON.stringify(body)); };
-  if (url === `/${NAME}`) return json({ name: NAME, "dist-tags": tags, versions: Object.fromEntries([...tarballs.keys()].map(v => [v, versionDoc(v)])), time: Object.fromEntries([...tarballs.keys()].map(v => [v, new Date().toISOString()])) });
-  // Paseo's plugin registry (PASEO_PLUGIN_REGISTRY): the install document for the reviewed pin.
-  if (url === `/plugins/${REGISTRY_ID}.json`) {
-    const t = tarballs.get(pin.version);
-    return json({ id: REGISTRY_ID, artifact: { kind: "npm", package: NAME, version: pin.version, resolved: `${registryUrl}tarballs/${pin.version}.tgz`, integrity: t.integrity } });
-  }
-  let m = /^\/paseo-follow-up\/(.+)$/.exec(url); if (m && tarballs.has(m[1])) return json(versionDoc(m[1]));
-  m = /^\/-\/attestations\/(.+)$/.exec(url);
-  if (m && tarballs.has(m[1])) {
-    const hex = Buffer.from(tarballs.get(m[1]).integrity.slice(7), "base64").toString("hex");
-    return json({ attestations: [{ predicateType: "https://slsa.dev/provenance/v1", bundle: { dsseEnvelope: { payloadType: "application/vnd.in-toto+json", payload: Buffer.from(JSON.stringify(statement(m[1], hex))).toString("base64") } } }] });
-  }
-  m = /^\/tarballs\/(.+)\.tgz$/.exec(url);
-  if (m && tarballs.has(m[1])) { res.writeHead(200, { "content-type": "application/octet-stream" }); return res.end(tarballs.get(m[1]).bytes); }
-  res.writeHead(404, { "content-type": "application/json" }); res.end("{}");
-});
+const registry = fakeRegistry({ name: NAME, registryId: REGISTRY_ID, tarballs, tags, pin, base: () => registryUrl });
 
 // ── Daemon ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 let daemon = null, client = null, browser = null;
@@ -145,8 +127,9 @@ async function mcp(server, session, body) {
   if (json.error) throw new Error(`${body.method}: ${json.error.message}`);
   return json.result;
 }
-/** The follow_* tools a new agent in `workspace` gets over Paseo's MCP, and its own workspace_status answer. */
-async function agentTools(workspace, title, { optional = false } = {}) {
+/** The follow_* tools a new agent in `workspace` can use over Paseo's MCP (listed or through run_action), and its own
+ * workspace_status answer. */
+async function agentTools(workspace, title, { optional = false, main = false } = {}) {
   const agent = await workspace.agents.create({ config: { provider: "followup-fixture/fixture", model: "fixture", modeId: "default" }, title });
   const config = await until(`launch config of ${title}`, async () => JSON.parse(await readFile(join(home, `fixture-agent-config-${agent.id}.json`), "utf8")), 30_000);
   const server = Object.values(config.mcpServers ?? {}).find(s => s?.type === "http");
@@ -154,7 +137,33 @@ async function agentTools(workspace, title, { optional = false } = {}) {
   const session = {};
   await mcp(server, session, { id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "follow-move-check", version: "1" } } });
   await mcp(server, session, { method: "notifications/initialized" });
-  const names = (await mcp(server, session, { id: 2, method: "tools/list" })).tools.map(t => t.name).filter(n => n.startsWith("follow_")).sort();
+  let listed = (await mcp(server, session, { id: 2, method: "tools/list" })).tools.map(t => t.name).filter(n => n.startsWith("follow_"));
+  // `main`: the probe takes the main agent's seat, as a developer would ask (make_main_agent, requested=developer), so
+  // it counts the main agent's tools. Another root agent of a tracked workspace is a contributor, which by design
+  // (invariant 4) reaches only make_main_agent and report_issue; 1.x listed every tool to every agent.
+  if (main && listed.includes("follow_make_main_agent")) {
+    const claim = async args => {
+      const reply = await mcp(server, session, { id: 5, method: "tools/call", params: { name: "follow_make_main_agent", arguments: args } });
+      assert.ok(!reply.isError, `${title}: make_main_agent: ${reply.content?.[0]?.text}`);
+      return reply.content?.[0]?.text ?? "";
+    };
+    const plan = await until(`${title}: the main agent's seat`, async () => claim({ agentId: agent.id, reason: "check-move reads the main agent's tools", requested: "developer" }).catch(() => null), 60_000);
+    // The reply may be compacted text (planId=…) or JSON ("planId":"…"); the agent's id is a UUID too, so match by name.
+    const planId = /planId["']?\s*[:=]\s*["']?([0-9a-f-]{36})/.exec(plan)?.[1];
+    assert.ok(planId, `${title}: make_main_agent's dry run has a plan: ${plan}`);
+    await claim({ agentId: agent.id, reason: "check-move reads the main agent's tools", requested: "developer", confirm: true, planId });
+    listed = (await mcp(server, session, { id: 6, method: "tools/list" })).tools.map(t => t.name).filter(n => n.startsWith("follow_"));
+  }
+  // Since each agent lists only its role's tools (invariant 139), the other actions are reached through find_action and
+  // run_action: what an agent can use is its list plus find_action's catalog, so count both.
+  let actions = [];
+  if (listed.includes("follow_find_action")) {
+    const found = await mcp(server, session, { id: 4, method: "tools/call", params: { name: "follow_find_action", arguments: {} } });
+    assert.ok(!found.isError, `${title}: find_action answers`);
+    actions = JSON.parse(found.content[0].text).actions.map(a => `follow_${a.name}`);
+  }
+  const names = [...new Set([...listed, ...actions])].sort();
+  say(`${title}: lists ${listed.length} follow_* tools (${listed.join(" ")}), ${actions.length} more through find_action`);
   // The worker writes the new agent's scope (scopes.json) just after it starts: ask until it answers.
   // 1.0.1 (the registry's pin) predates Follow-up's tools in Paseo's MCP: `optional` reports what is there.
   const status = await until(`${title}: follow_workspace_status`, async () => {
@@ -242,7 +251,7 @@ const step = (name, detail = {}) => { result.steps.push({ name, ...detail }); sa
 try {
   await Promise.all([home, fixture, build, shots].map(p => mkdir(p, { recursive: true })));
   await new Promise(r => registry.listen(regPort, "127.0.0.1", r));
-  // Base: the published 1.x beta, served by this registry.
+  // Base: the last published 1.x, served by this registry.
   const basePack = JSON.parse((await exec("npm", ["pack", `${NAME}@${BASE}`, "--json", "--registry", "https://registry.npmjs.org/", "--pack-destination", build], { cwd: build, timeout: 120_000, maxBuffer: 8 << 20 })).stdout)[0];
   tarballs.set(BASE, describe(await readFile(join(build, basePack.filename))));
   const tree = await packTree();
@@ -283,6 +292,7 @@ try {
   await mkdir(join(home, "plugin-settings", OLD), { recursive: true });
   await writeFile(join(home, "plugin-settings", OLD, "harness-marker.json"), JSON.stringify({ from: "check-move" }));
   const toolsBefore = await agentTools(spaces[0], "Tools under 1.x", { optional: REGISTRY_MODE });
+  let toolsOldId = null;
   if (toolsBefore.workspaceId !== null) assert.equal(toolsBefore.workspaceId, spaces[0].id);
   step("synthetic data", { tracked: before, tools: toolsBefore.names.length });
   browser = await openBrowser();
@@ -345,6 +355,8 @@ try {
     const rolled = (await self("follow.updates")).move;
     assert.equal(rolled?.phase, "rolled-back");
     step("forced probation failure rolled the move back", { reason: rolled.reason, plugins: await rows() });
+    // The same 2.0 build under the old id: what the move itself must keep, name for name.
+    toolsOldId = await agentTools(spaces[0], "Tools under 2.0, old id", { main: true });
     const back = await shotPluginSettings("settings-rolled-back", { id: OLD, variants: false });
     if (browser) assert.match(back.line ?? "", /^Couldn't move to Follow-up's new plugin id, so it went back to the old one\./, "Settings → General says the move rolled back");
 
@@ -365,14 +377,15 @@ try {
   }
 
   // 5. Agents: the same follow_* names (2.0 adds follow_retry_move), answered under the new id.
-  const toolsAfter = await agentTools(spaces[0], "Tools under 2.0");
+  const toolsAfter = await agentTools(spaces[0], "Tools under 2.0", { main: true });
   assert.equal(toolsAfter.workspaceId, spaces[0].id);
   const missing = toolsBefore.names.filter(n => !toolsAfter.names.includes(n));
   const added = toolsAfter.names.filter(n => !toolsBefore.names.includes(n));
-  assert.deepEqual(missing, [], "no tool lost its name");
-  // From a 1.x beta the move's tool is the only new one; from the registry's older pin, 2.0 adds every tool since.
-  if (!REGISTRY_MODE) assert.deepEqual(added, ["follow_retry_move"], "the only new tool is the move's");
-  else assert.ok(added.includes("follow_retry_move"), "2.0's tools include the move's");
+  assert.deepEqual(missing.filter(n => !RETIRED_SINCE_1X.includes(n)), [], "no tool lost its name");
+  // 2.x keeps adding tools after the last 1.x, so the move's own effect is measured on one build: the same 2.0 under
+  // the old id and under the new one lists the same tools.
+  assert.ok(added.includes("follow_retry_move"), "2.0's tools include the move's");
+  if (toolsOldId) assert.deepEqual(toolsAfter.names, toolsOldId.names, "the move changes no tool name");
   for (const file of [join(home, ".claude/settings.json"), join(home, ".codex/hooks.json")].filter(existsSync)) {
     const text = await readFile(file, "utf8");
     assert.ok(text.includes(HOOK_MARKER) && !text.includes(LEGACY_HOOK_MARKER), `${file}: only the new hook`);

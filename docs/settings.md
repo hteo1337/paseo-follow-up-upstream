@@ -4,8 +4,9 @@
 
 | Setting | Stored in | Code |
 | --- | --- | --- |
-| Display (header button, sidebar item, Dispatch's sidebar row, composer pill, cards in chats, inbox, closed-PR flags, brief nudge, Summaries, Overseer, ranker, trust bypass, Home's order) | Paseo host settings document `display` (`displayPreferences`). It's host-scoped and keeps older saved sidebar values. | `shared/display.ts`, `client/display.tsx` |
+| Display (header button, the sidebar rows: Follow-up, Catch up, Dispatch and Pull requests, composer pill, cards in chats, inbox, closed-PR flags, brief nudge, Summaries, Assistant, ranker, trust bypass, Home's order) | Paseo host settings document `display` (`displayPreferences`). It's host-scoped and keeps older saved sidebar values. | `shared/display.ts`, `client/display.tsx`, `client/display-store.ts` |
 | Question mode | host settings `questionPreferences` | `shared/questions.ts` |
+| General → Developer: where Follow-up's reports go (`reportWorkspaceId`) | `state.json` | `server/report-local.ts`; RPCs `follow.report-destination`, `follow.set-report-destination` ([report-issue.md](../docs/report-issue.md#reports-to-a-workspace)) |
 | Following, projects, per-workspace exceptions; its Advanced section: the active window (`activeWindowDays`) and repairs at once (`maxAutoSends`) | `state.json` | `shared/settings.ts`; RPCs `follow.follow-settings`, `follow.set-follow-settings`, `follow.project-settings`, `follow.set-project-tracking` |
 | Agents (incl. Dispatch, role `dispatch`) and Wait | `agents.json` | [ai-roles.md](ai-roles.md), [wait.md](wait.md) |
 | Shipping PRs | `pr-workflow.json` | [prs.md](prs.md) |
@@ -15,6 +16,13 @@
 | Morning brief: this week's plan link and the Linear queue (states, sweep time, since, time zone, workdays) | `morning-brief.json` | [morning-brief.md](morning-brief.md#settings) |
 | View state: settings category, settings folds, Home group folds, What's new "seen" | Paseo 0.16 device settings document `follow-up-view`, with localStorage as the first-paint cache; on 0.15, localStorage (memory on the phone) | `client/view-store.ts`, `shared/settings-nav.ts` |
 
+- **The Follow-up sidebar row** is the Display field `enable_follow_up_sidebar_row` (2.9; 2.8 called it `showSidebar`).
+  The host moves a saved `showSidebar` to the new name once, on start (`followUpRowMigration`), every reader goes
+  through `followUpRowOn`, and `set_display` still takes `showSidebar` for a release.
+- **One sidebar row** is the Display field `enable_one_sidebar_row` (off by default, one of yours in settings sync):
+  Follow-up's row with the other rows as buttons ([client.md](client.md#one-row)). Settings → Chats & display → In the
+  sidebar's One row switch writes it, disabled while Follow-up's row is off; `set_display` sets it with
+  `{ values: { enable_one_sidebar_row: true } }`.
 - **Booleans** use positive `enable_` names. Fields only ever gain defaults, so documents saved by older versions
   keep parsing.
 - **Home's order** is the Display field `home_sort` (absent until first chosen, read as Priority), and **the sidebar
@@ -29,10 +37,10 @@
   other. It hides only Waiting and Quiet rows last active before the window (`activeAt`: the newest agent turn, message
   to an agent or Paseo workspace activity, never Follow-up's own `updatedAt`); Needs you, Older, Sending, Working, Later
   and pinned rows always show (`keepsAnyway`), so badges and phone counts never move. The line above the list says how
-  many it hides, and Show all clears it. Search ignores it. `set_display` sets either key alone.
+  many it hides, and Show all clears it; under a filter it follows the filters on the line ([needs-you.md](needs-you.md#filters)). Search ignores it. `set_display` sets either key alone.
 - **How Home's list is arranged** is the Display field `home_view` (`shared/home-arrange.ts`): grouping
   (`status`, `project`, `none`), title (`title`, `branch`), show (`branch`, `project`, `pr`, `labels`, `time`),
-  `projects` and `labels` filters, and `show_background`. The Display menu on Home and in the sidebar view writes it;
+  `projects`, `hosts` and `labels` (the Project, Host and Labels filters, [needs-you.md](needs-you.md#filters)), and `show_background`. The Display menu on Home and in the sidebar view writes it;
   `set_display` takes a partial one (`{ values: { home_view: { grouping: "project" } } }`). A saved `home_sort` of
   `project` (the old By project) is read as grouping Project with Priority and written back once.
 - **Home's right pane width** is the Display field `home_detail_fraction`: the pane's share of Home's width, 0.2 to
@@ -47,6 +55,23 @@
   main agent's chat; Cmd/Ctrl-click opens the other one (`rowOpens`, `shared/display.ts`). Enter on a Home row still
   opens the chat (invariant 57). Settings → Chats & display → Opening from the sidebar and Home picks it; `set_display` sets it with
   `{ values: { open_workspace_on: "chat" } }`.
+- **What the header button opens** is the Display field `header_button_opens` (invariant 352): `view` (the default
+  when absent) opens the workspace view as a tab in the main area, and `side` docks it in the side panel beside the
+  chat. A second press goes back to the tab that was in front, else the view's neighbour in its pane (`view`), or hides the side panel (`side`), as Paseo's own
+  side panel button does (`pressHeader`, `shared/header-press.ts`, on Paseo 0.19's workspace layout; older Paseo opens
+  on every press). Follow-up's list as Paseo's sidebar view isn't a choice: Paseo lets a plugin register a sidebar view
+  but not switch to it. Settings → Chats & display → Where it shows, under Workspace header button (greyed out while
+  the button is off); `set_display` sets it with `{ values: { header_button_opens: "side" } }`.
+- **How the Pull requests pane lists files** is the Display field `prs_files_view` (invariant 434): `list` (the default
+  when absent) or `tree`. The pane's List / Tree switch writes it; `set_display` sets it with
+  `{ values: { prs_files_view: "tree" } }` ([prs](prs.md#the-pull-requests-page)).
+- **Choices kept on Follow-up's pages** are the Display field `view_choices` (invariant 500, `shared/view-choices.ts`,
+  `client/view-choice.ts`): the Pull requests page's repository (`prs_repo`) and its List / Stats tab (`prs_view`), PR
+  stats' period (`stats_period`) and sort (`stats_sort`), and Follow-up activity's period (`usage_period`). Each is
+  absent until the developer picks one, saved on the host so a reload, an update or another device opens the page the
+  way it was left. A link's own params (a repository, a period, a sort) apply to that visit only and never write here,
+  and a saved repository with no open PRs reads as all repositories. `set_display` merges it, and null forgets one:
+  `{ values: { view_choices: { stats_period: "30d", prs_repo: null } } }`.
 - **Language** is the Display field `language` (invariant 199, [translations](translations.md)): `app`, Same as Paseo
   (the default when absent), or a language Follow-up ships, each listed in its own name. It changes only Follow-up's
   screens. Settings → General → Language picks it, a row shown only once Follow-up ships a second language (with
@@ -77,11 +102,11 @@
   (`ROLE_COST`): up to 6 short calls an hour and 60 a day.
 - **Cards in chats** is the Display field `enable_chat_cards` (default on), Settings → Chats & display → In your chats:
   the card at the end of an agent's turn (`BriefTimeline`'s append) and Follow-up's chat transformers (repairs,
-  answers, Done, created agents, tool rows; `chatCardsOn` in `client/display.tsx`). Off, the worker appends nothing and
+  answers, Done, created agents, tool rows; `chatCardsOn` in `client/display-store.ts`). Off, the worker appends nothing and
   chats show Paseo's own rows; a card a later feature adds to chats asks `chatCardsOn` too. `set_display` sets it.
 - **Settings → Chats & display is grouped by what a switch touches** (2.7): In your chats (Composer pill, Cards in
-  chats, Ask agents to state what they need, Agent cards, Questions you ask in chat), Where it shows (Sidebar item,
-  Workspace header button, Needs-you inbox, Flag merged and closed PRs), Opening from the sidebar and Home, Keyboard.
+  chats, Ask agents to state what they need, Agent cards, Questions you ask in chat), In the sidebar (2.8: the Follow-up, Catch up and Dispatch rows in one card,
+  [client.md](client.md#sidebar-rows)), Where it shows (Workspace header button, Needs-you inbox, Flag merged and closed PRs), Opening from the sidebar and Home, Keyboard.
   Jobs that spend model usage on their own are Settings → Agents, each with its switch and cost; Auto-send is Settings
   → Following.
 - **Search from anywhere** is the Display field `search_shortcut`: `mod-shift-k` (⌘⇧K on a Mac, Ctrl+Shift+K elsewhere; the
@@ -91,6 +116,11 @@
 - **Dispatch from anywhere** is the Display field `new_shortcut`: `mod-shift-n`, `mod-shift-o` or `none`. Unset means the
   host's default: ⌘⇧N (Ctrl+Shift+N) in Paseo's desktop app, ⌘⇧O (Ctrl+Shift+O) in a browser tab, where Chrome keeps
   Ctrl/Cmd+Shift+N for a new incognito window. A pick wins everywhere. It opens Dispatch ([dispatch.md](dispatch.md#the-dialog)).
+- **On Paseo 0.20+** both keys are Paseo actions: Settings → Chats & display → Keyboard shows each key as Paseo's badge
+  and says to change it in Paseo's Settings → Shortcuts; a key set to None keeps the picker, since Paseo lists an
+  action there only once it has a key. The two Display fields stay (agents still set
+  them) and are each action's default key; a key changed in Paseo wins (AGENTS.md invariant 33,
+  `keys-are-paseo-actions-on-0-20`).
 - **Display fields** are read and written by agents through `display_settings` and `set_display`
   (`DISPLAY_TOOLS` in `server/agent-parity.ts`, PARITY key `settings.display`).
 - **View state is per device; settings are per host** (invariant 22, `view-state-is-per-device-settings-are-per-host`).
@@ -115,6 +145,17 @@
   - **0.15.** `useSettings` is missing there, so nothing syncs and view state stays in localStorage, else memory.
   - **Manual check (the harness can't drive the phone):** on the phone app, pick a settings category and fold a
     section, close the app fully, reopen it: the same category and folds come back.
+- **Categories (2.9):** General (setup, What Follow-up changes, updates), Following (which workspaces, sending
+  fixes), Pull requests (how they ship, reviewer lists, the PR page, stats; its id stays `reviewers`, so older links
+  land there), Agents (With your agents: the question mode, the nudge, trust bypass, Wait for background jobs; then
+  Follow-up's own agents and What Follow-up used), New work, Chats & display, Sources.
+- **Settings name their host** (invariant 453, `settings-name-their-host`). Settings are per host: each host's copy of
+  Follow-up keeps its own, and Paseo opens them under Settings → Hosts → <host> → Plugins. When two hosts or more on
+  the page have Follow-up, every settings screen starts with "Settings for <host>" and a link per other host ("Open
+  settings for laptop", "(offline)" when Paseo can't reach it) that opens that host's settings on the same category,
+  through that host's own copy (`client/settings-host.tsx`: every copy registers on `globalThis` with its workspace
+  ids and its `open`; `followUpHosts` in `shared/settings-hosts.ts` places them). One host draws nothing. Once two
+  copies or more keep settings the same, the line says so instead ([below](#the-same-on-every-host)).
 - **The settings screen.** `client/settings.tsx` (categories), `client/settings-shell.tsx` (collapsible blocks) and
   `shared/settings-nav.ts` (categories, summaries, saved view state). `client/settings-screens.ts` registers them
   with Paseo (`settings-link-lands-on-its-category`):
@@ -129,7 +170,7 @@
 
 ## Feature switches
 
-One switch per big feature (invariant 242, `one-switch-per-big-feature`). First-run setup asks three of them in its Features group (Dispatch, Compass, the Overseer: the ones that start
+One switch per big feature (invariant 242, `one-switch-per-big-feature`). First-run setup asks three of them in its Features group (Dispatch, Sources, the Assistant: the ones that start
 agents or model calls), through the same `follow.set-feature`. The registry is `shared/features.mjs`: each
 feature's id, label, where its switch is stored (the field it always had, so nothing is migrated), its default, the
 agent tools it takes away while off, and its **gates**: every kind of background work and every surface that asks the
@@ -140,21 +181,24 @@ follow the Display feed, so a switch flipped anywhere takes effect live without 
 | Feature | Switch | Off stops |
 | --- | --- | --- |
 | Dispatch | Display `enable_dispatch`, top of Settings → Dispatch | `dispatch:run` (start, preview, sources; a queued dispatch waits and goes once it's on), `dispatch:home` (Home's rows), ⌘K's item, its key, the sidebar row, Home's + Dispatch and the dialog's host, `openNew`, the toast following a dispatch (`dispatch:toast`: it stops reading and goes), Start… on suggestions, the queue and the Since lines; tools `dispatch`, `dispatch_sources` |
-| Compass | Display `enable_compass`, top of Settings → Compass | `compass:read` (the morning and daytime reads, the queue sweep, the inputs' daily check, Read now, the plan's read, Retry/Check/Preview, Settings asking mcpproxy on open), `compass:inputs` (every input AI priority reads), `compass:show` (notes, suggestions, Nobody's-on-it rows, reason lines, the Since block, the Overseer's Compass block), `compass:note`, the panel's Why it matters; tools `compass_find`, `read_compass`, `compass_note`, `why_suggested`, `brief_chat_search`, `sweep_queue` |
-| Overseer | Display `enable_overseer`, its row in Settings → Agents | `overseer:run` |
+| Sources (id `compass`) | Display `enable_compass`, top of Settings → Sources; a fresh install starts off (written once) and turning a source on turns it on ([morning-brief.md](morning-brief.md#setup-by-conversation)); while off, onboarding's row is setup's Set up link | `compass:read` (the morning and daytime reads, the queue sweep, the inputs' daily check, Read now, the plan's read, Retry/Check/Preview, Settings asking the source host on open), `compass:inputs` (every input AI priority reads), `compass:show` (notes, suggestions, Nobody's-on-it rows, reason lines, the Since block, the Assistant's Compass block), `compass:note`, the panel's Why it matters; tools `compass_find`, `read_compass`, `compass_note`, `why_suggested`, `brief_chat_search` (`regenerate_day` and its old name `sweep_queue` stay: Regenerate with Compass off reads nothing and calls no model) |
+| Assistant | Display `enable_overseer`, its row in Settings → Agents | `overseer:run` |
 | AI priority | Display `enable_ranker` (unset: the install's default) | `ranker:run` |
 | Summaries | Display `enable_summaries` | `summaries:run` (invariant 242); tool `workspace_about` |
 | Progress runs | agents.json `enable_outside_runs` | `progress:read` |
+| Issue triage (id `issues`) | Display `enable_issues`, top of its section in Settings → Pull requests; **off by default** | `issues:read` (the Issues tab's read, every decision and Undo: zero GitHub issue reads while off, invariant 1012), `issues:tab` (the tab); tools `triage_issues`, `decide_issue` ([prs.md](prs.md#issues)) |
 | Wait for background jobs | agents.json `enable_wait` | `wait:run` |
+| Coordination tips | agents.json `enable_coordination_tips`, Settings → Agents under Wait for background jobs | `coordination:note` (the tip in `update_obligation`'s reply), `coordination:load` (the load line in `sync_workspace`'s reply; task owners, quiet hand-offs and the load counts stay on, [workspaces.md](workspaces.md#tasks-obligations)) |
 
 - **One switch, one write path.** Settings (`FeatureSwitch`, the first card of the feature's section, with
-  `FeatureBody` muting the rest while it's off; the job rows' switches in Settings → Agents), the usage page and the
+  `FeatureBody` muting the rest while it's off, but not while anything inside is live: a recording's bar raises
+  `useLiveInside` from `client/live-inside.ts`, and a focused field counts too; the job rows' switches in Settings → Agents), the usage page and the
   agent action `set_feature` (planned, then confirmed) all call `follow.set-feature`; `follow.features` (and the
   `features` action) reads every state with what it does and what off stops. The older per-feature writes
   (`set_display`'s fields, `set_wait_for_jobs`, `set_outside_runs`) still work and land in the same field.
 - **Off keeps everything.** Settings, sources, notes, actions, rules and queued dispatches are kept; on again picks
   up where it was. The settings under a switch that's off stay editable, so a feature can be set up first.
-- **Findable.** Settings search indexes each `FeatureSwitch` by its registry label and what it does (`scripts/settings-index.mjs`), so "Compass" or "turn off Dispatch" lands on the switch.
+- **Findable.** Settings search indexes each `FeatureSwitch` by its registry label and what it does (`scripts/settings-index.mjs`), so "Sources" or "turn off Dispatch" lands on the switch.
 - **Settings stay reachable to agents.** Off takes only the tools that do the feature's work; reading and changing its
   settings (`compass`, `set_compass`, `dispatch_actions`, `set_dispatch_settings`…) still work.
 - **Not a big feature:** PR statistics is off until a repository is turned on (per repository, nothing runs before),
@@ -163,6 +207,45 @@ follow the Display feed, so a switch flipped anywhere takes effect live without 
 - Guarded by `tests/off-means-fully-off.test.ts`: each gate is called where the registry says, each guarded call
   (`compass.tick()`, `linearQueue.tick()`, `briefSources!.set(`, the dispatch retry's kick…) has its gate in the 8
   lines above it, no unregistered gate is called, off refuses and on resumes.
+
+## When agents get no Follow-up tools
+
+Paseo decides per session whether an agent gets plugin tools (Paseo 0.21+ says so in each session's capabilities).
+When a session gets none, the agent's system prompt (or its instructions tool) and the note in Settings → Agents say
+why, with the fix, in the same words (`shared/provider-support.ts` `toolsOffWhy` and `toolsOffText`, text keys
+`settings.toolPolicy.why.*`). Follow-up tells the reasons apart from Paseo's `config.json` and the session:
+
+| Reason | How Follow-up knows | Fix it names |
+| --- | --- | --- |
+| The host's Enable tools is off | `daemon.tools.enabled: false` (or the legacy `daemon.mcp.enabled` / `injectIntoAgents: false`) | Paseo Settings → this host → Agent tools → Enable tools |
+| Paseo tools are off for that provider | `agents.providers.<id>.paseoTools.enabled: false` (exact id) | Remove it, or set it to true, in `~/.paseo/config.json` |
+| The provider takes no MCP servers | the session's `mcpServers` is false | Pi: update to 0.99 or later, or install pi-mcp-adapter; others: use a provider that takes them |
+| The agent opened before Paseo could serve it tools | nothing else explains it, and the provider takes Paseo's tools through Paseo's agent endpoint (not Claude Code or Oh My Pi, which get them natively: `NATIVE_TOOL_PROVIDERS`) | Start a new agent |
+| None of these | the config is read and on, the session takes MCP, the provider is native | Says the settings are on; start a new agent, and send us the Paseo version if it still has none. Never a setting (`real-cause-or-none`) |
+
+Several can hold at once; each is listed in that order. When nothing Follow-up can read says which (the config can't
+be read, or an older host doesn't say whether the session takes MCP), the note lists every reason it couldn't rule out,
+numbered in the order to check them. Paseo picks a session's tools when it opens, so every fix ends with starting a
+new agent.
+
+Paseo 0.21.x turns a session's tools off in these places (`resolveSessionToolSupport`, agent-manager.ts), and only
+these: the host's Enable tools; the provider's `paseoTools`; the provider has neither native Paseo tools nor MCP; the
+agent endpoint not up yet when the session opened; a session that isn't interactive (Follow-up skips those); and, from
+0.21.5, Paseo's own helper agents (commit messages, PR text, branch names: `internal`), which open as interactive with
+every setting on. A helper agent isn't the developer's: `server/tools-off-open.ts` waits until Paseo's snapshot shows
+the agent (a new agent has none yet when its session opens; it reads again after 1, 3, 10 and 30 seconds) and records
+the provider's row and the card only for one that isn't internal (`tools-off-is-the-developers-agent`). A session that
+got its tools is recorded at once, and a late record never overwrites a newer session's.
+
+The developer also sees it where they look (`shared/tools-off.ts`, `client/tools-off.tsx`): the first time a session
+opens without Follow-up's tools, Home shows a notice in the one-time notices' slot and that agent's chat gets a card
+(`server/tools-off-cards.ts`: once per agent, after it loads; `tools-off-cards.json`; never with Cards in chats off),
+both naming the provider, the reason and its fix in the words above, with Settings (Settings → Agents) and Read. Read on
+either closes both: Display `notices_seen["tools-off:<provider>:<reasons>"]` (a provider id too long for 60 characters is
+cut and ends in a digest of the whole id), which an agent writes with `set_display`;
+`agent_settings` returns each provider whose last session got none as `toolsOff`, with that key. A new reason is a new
+key, so it shows again; a session that gets the tools takes its provider off the list. A session Follow-up gave only its
+stdio bridge (Paseo's tools off in the config) counts as none when it takes no MCP servers.
 
 ## Search
 
@@ -231,8 +314,8 @@ First, pick where it lives:
 
 ## Getting started (onboarding)
 
-- **Files.** `shared/onboarding.ts` defines the pages (`ONBOARDING_STEPS`: intro, the welcome page, and setup, the one
-  step; `stepSchema` reads 2.6's saved steps, `LEGACY_STEPS`, as setup), install detection and the checks schema. `server/onboarding.ts` holds `OnboardingStore`
+- **Files.** `shared/onboarding.ts` defines the pages (`ONBOARDING_STEPS`: intro, the welcome page; connect; choose;
+  `stepSchema` reads 2.7-2.8's `setup` and 2.6's saved steps, `LEGACY_STEPS`, as connect), install detection and the checks schema. `server/onboarding.ts` holds `OnboardingStore`
   (`onboarding.json`) and `ReadinessChecks`.
 - **Fresh or existing install** is decided once, before anything writes state. A host with any Follow-up data is
   existing and only gets an offer.
@@ -242,31 +325,48 @@ First, pick where it lives:
   - GitHub (optional, `works-without-github`): `GithubSetup.check()` (`server/github-setup.ts`), then the signed-in
     login over the in-process client (`restAs(null, "user")`). Missing or signed out is an `off` row with the install
     link (`fix.url`, drawn as Get the GitHub CLI) and `gh auth login` to copy, never a failure;
+  - GitLab (optional, 2.9): `glab auth status` (`glabSetupStatus`, `server/gitlab-hosts.ts`). Signed in is `ok`;
+    missing or signed out is an `off` row that says it's only for merge requests on GitLab (`glabCheck`);
   - the provider snapshot;
   - Paseo's `config.json`;
   - the count of `hook-state/native-*.json`.
-- **The one step** (`setup-asks-only-what-must-be-chosen`, invariant 243, `SetupStep` in `client/onboarding.tsx`) has
-  five parts: What Follow-up needs (the checks), In your chats (Cards in chats, Composer pill, Ask agents to state what
-  they need, Trust bypass agents), On its own, with your model usage (Follow every workspace, Auto-send repairs, then
-  the Summaries and AI priority job rows, `SETUP_JOBS`, each with its cost, `ROLE_COST`; AI priority starts off on a
-  fresh install, `rankerEnabled`), On the pull request (optional: Send to Paseo's card, the same one Settings →
-  Chats & display shows, [prs.md](prs.md#setting-it-up)), Use Follow-up as your sidebar (optional, invariant 289: a
-  picture of Paseo's Settings → Sidebar and the place to pick, only on a Paseo with sidebar views and only while
-  Follow-up isn't the sidebar; Paseo gives plugins no way to switch it), and one line per Settings
-  category saying what's there (Following, Agents, General with "updates install on their own", Chats & display).
-  Shipping, reviewers, the update mode, the other agents' models and the sidebar's Dispatch row are Settings only.
+- **The pages** (`setup-pages-one-job-each`, invariant 435, `client/onboarding.tsx`):
+  - Welcome: what Follow-up is, What it adds (`ADDS` in `client/setup-dialog.tsx`: to your agents, to your chats, to
+    your pull requests) and how to undo it (`UNDO_LINE`). What's new is linked only on an upgrade's setup.
+  - Connect, What Follow-up needs: the checks above (`setupChecks`: the agent tools row only when the tools fail; the
+    working fallback through an extra process is a note in Settings and `onboarding_checks`, not on this page).
+  - Choose, What Follow-up may do on its own: With your agents (Send fixes to agents on their own, applied to every
+    followed workspace; Ask agents to say what they need; Approve prompts for agents in Bypass or Full access, off on
+    a fresh install, `trustBypassEnabled`; While a question is open) and In the background (Follow every workspace,
+    Summaries as a switch with its cost, `ROLE_COST`; Updates: Install automatically or Tell me first).
+  - Done: what is now true, Try next (Home, the pill, search) and More you can turn on: Dispatch, the Assistant,
+    Sources, Send to Paseo ([prs.md](prs.md#setting-it-up)) and, on a Paseo with sidebar views while Follow-up isn't
+    the sidebar, Follow-up as your sidebar with a picture of where to pick it (invariant 289). Each row opens its
+    Settings spot.
+  - Skip, on every screen size, keeps the defaults and writes nothing. Finish saves the Updates choice through
+    `follow.set-updates` only when no mode is saved yet (`finishSavesUpdates`, invariant 436).
+  Models, AI priority, shipping, reviewer lists, cards and the pill are Settings only.
+- **Works well with** (`works-well-with-is-optional`, invariant 917): setup's last step (`works`) and Settings →
+  General show one list, `WorksWellList` (`client/works-well.tsx`), of the Paseo plugins Follow-up recommends:
+  Navigator (`paseo-switcher`) and Smart Session (`smart-session`), `WORKS_WELL` in `shared/works-well.ts`. One card per
+  plugin that isn't installed: its icon and name, what it adds with Follow-up (worded from its own README), its state
+  (`absent`, `installing`, `installed`, `unknown`: an unreadable plugin list is never absent) and Install, which is
+  Paseo's own plugin install of its npm package (`installPluginSource`, the path Send to Paseo's Install takes), or, only
+  where this Paseo can't, the `paseo plugin install npm:<package>` command. No state line for a plain absent card. A plugin already installed when the list opened never shows;
+  one installed from it reads Installed until the page closes (`worksWellCards`). The step is in the list only while
+  one plugin isn't installed (`setupSteps`), so setup counts 1 of 5, or 1 of 4 when both are there; a saved `works`
+  step whose page left resumes on Send to Paseo (`stepOn`). Settings' section goes the same way. The worker reads
+  Paseo's shared plugin list (`server/works-well.ts`, 10 s cache, answers within 300 ms) only when the list is on
+  screen, every 2 s only while an install it started runs; nothing is in Needs you, Home or a notice. Agents:
+  `recommended_plugins` and the planned `install_recommended`, whose confirm becomes an Approve/Decline row
+  (invariant 310). Guarded by `tests/works-well.test.ts`; renders: `scripts/screenshots.mjs --only works-well`.
 - **Choices** write through the same RPCs and settings document the Settings screen uses (`CHOICE_WRITES`).
-- **Setup's step and Settings → Agents share one component.** `client/job-rows.tsx` (`JobRows`) renders both;
-  setup passes `brief` (Q161), so each helper is one line (`JobLine`: its name, the model it will use, Change, which
-  opens the same pickers, and its switch), plus a line only when it can't run;
+- **Settings → Agents' job rows** come from one component, `client/job-rows.tsx` (`JobRows`);
   `shared/job-rows.ts` decides what each row says (`jobRow`: what the job does, the current pick, the Recommended
   chip, the need line, an amber line when the saved provider can't run here), the header (`jobsHeader`, with Use
   recommended) and what Use recommended saves (`recommendedEntry`: provider, model and effort only; limits and
-  schedule stay). The surfaces differ only in which jobs they list (`SETUP_JOBS`: Summaries and AI priority; `SETTINGS_ORDER`: every role), Settings' per-row More
-  (Permissions, limits, AI priority's schedule, Reset to defaults) and setup's `preselect`, which fills in a
-  recommendation only for a job with nothing saved whose default can't run here. `tests/job-rows.test.ts` fails if
-  either surface grows row content of its own.
-- **No empty step** (`every-setup-step-has-something-to-do`, invariant 119): there is one step, and its checks name
+  schedule stay). Setup shows no job rows. `tests/job-rows.test.ts` fails if Settings grows row content of its own.
+- **No empty step** (`every-setup-step-has-something-to-do`, invariant 119): Connect's checks name
   only what applies here (no provider row for one the developer lacks, GitHub as optional).
 - **Providers in the checks:** a provider Paseo is still loading is `pending` ("still checking"), and the step asks
   again (`fresh`) every 3 s for up to a minute; with no provider at all there's one `warn` row, Agents, saying to set
@@ -291,8 +391,9 @@ First, pick where it lives:
   settled record left on its welcome page with no recorded restart (`repairReopened`). The rules are
   `shared/setup-popup.ts`; the frame, welcome and done pages are `client/setup-dialog.tsx`; the session (which surface
   draws it, the done page) is `client/setup-ui.ts`. The desktop dialog keeps one height, so steps never resize it.
-- **RPCs:** `follow.onboarding`, `follow.set-onboarding`, `follow.onboarding-checks`. **Tools:**
-  `onboarding_status`, `onboarding_checks`, `set_onboarding`. **UI:** `client/onboarding.tsx` (the steps),
+- **RPCs:** `follow.onboarding`, `follow.set-onboarding`, `follow.onboarding-checks`, `follow.works-well`,
+  `follow.install-recommended`. **Tools:** `onboarding_status`, `onboarding_checks`, `set_onboarding`,
+  `recommended_plugins`, `install_recommended`. **UI:** `client/onboarding.tsx` (the steps), `client/works-well.tsx`,
   `client/setup-gate.tsx`, `client/setup-dialog.tsx`.
 
 ## Release notes, What's new and updates
@@ -330,6 +431,39 @@ First, pick where it lives:
   approves plain tool permissions that Claude Code still prompts for (compound `cd … && git`, writes under `.git/`,
   and so on). Each approval is logged, redacted, to `trust-bypass.jsonl`.
 - **What it never answers:** questions, plan approval, MCP elicitation or auth, or any other mode.
-- **The switch.** Display `enable_trust_bypass`, on by default.
+- **The switch.** Display `enable_trust_bypass`. Unset reads the install kind (`trustBypassEnabled`, 2.9): off on a
+  fresh install, where setup's Choose page asks it, and on for an upgrade, as before; a saved value always wins.
 - **RPC:** `follow.trust-bypass`, today's count and the recent approvals (tool `trust_bypass_status`).
 - **Tests:** `tests/trust-bypass.test.ts` and `npm run test:trust` (a real daemon, in CI).
+
+## The same on every host
+
+Invariant 481 (`your-settings-are-the-same-on-every-host`). With Follow-up on two hosts or more, your settings are the
+same on every host without a Sync button: change one anywhere (Settings, an agent's tool, a host that was offline) and
+the others take it the next time the app sees them.
+
+- **What is copied.** Every stored settings field has a kind in `SETTING_SCOPE` (`shared/settings-sync.ts`):
+  - *Yours*: Display (every switch, both sorts, Home's arrangement and filters, the pane widths, keys, language,
+    notices closed), the question mode, Following's switches (Follow every workspace, Auto-send for new workspaces,
+    the active window, repairs at once), Agents (each role's provider, model, effort and mode; Wait; Progress runs),
+    Pull requests' workflows and the rule for new repositories, default reviewers, Dispatch's actions and the no-team
+    rule, and updates' mode, channel and What's new.
+  - *Per project*, keyed by the repository: Following's project switches, a repository's workflow and reviewers,
+    Dispatch's team rules and base branches. A project only one host has stays there.
+  - *Never copied*: a workspace's own exceptions (it lives on one host), where reports go, the project Dispatch last
+    used, sign-ins and providers (the machine's), and the settings of the jobs that run with the Assistant (saved to
+    its host, invariant 478).
+- **How.** Each worker stamps a field when it changes (`settings-sync.json`: a hash, when, which host; never the
+  value). The app reads every copy's fields (`follow.settings-feed`, pushed on change) and writes each field's newest
+  value where it differs, per field, keeping that stamp. A host still on a default takes yours silently.
+- **The first meeting.** Fields saved before 2.9 have no stamp. Where two hosts set one differently, nothing is copied
+  until you pick: Settings and Home show "dev-box and laptop have N settings set differently", each host's value (open
+  for three or fewer, else See what differs; values that read the same say "set differently"), and Keep dev-box's
+  settings · Keep laptop's settings. The first is the host that follows the most workspaces, and the card says so.
+  An agent reads it with `settings_hosts` and picks with `use_host_settings` (planned, then confirm).
+- **Settings' top line** reads "Follow-up on dev-box and laptop · Settings are the same on both." During the first
+  meeting it shows the title only, since the card says the rest. A host on an older Follow-up keeps its own settings,
+  says so, and keeps its "Open settings for" link; an offline host "gets your changes when it's back".
+- **Agents** set settings on their own host as before (`set_display`, `set_agent_setting`, ...); the change reaches
+  the others through the app.
+

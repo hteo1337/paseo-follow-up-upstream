@@ -1,0 +1,1 @@
+- Telegram pairing now guides you with a one-tap link and clear bot replies, the pairing code never reaches the Assistant, a lone message goes in about 3 s instead of 30, and a failed reaction is tried again.

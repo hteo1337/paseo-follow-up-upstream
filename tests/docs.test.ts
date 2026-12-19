@@ -25,7 +25,9 @@ const EXEMPT: Record<string, string> = {
 
 async function corpus(): Promise<string> {
   const docs = (await readdir("docs")).filter(f => f.endsWith(".md")).map(f => join("docs", f));
-  return (await Promise.all(["AGENTS.md", ...docs].map(f => readFile(f, "utf8")))).join("\n");
+  // The invariants are part of AGENTS.md, one file each (scripts/invariants.mjs); the generated index isn't a doc.
+  const invariants = (await readdir("invariants")).filter(f => f.endsWith(".md") && f !== "INDEX.md").map(f => join("invariants", f));
+  return (await Promise.all(["AGENTS.md", ...docs, ...invariants].map(f => readFile(f, "utf8")))).join("\n");
 }
 const named = (text: string, name: string) => text.includes("`" + name + "`") || new RegExp("`[^`\\n]*\\b" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b[^`\\n]*`").test(text);
 

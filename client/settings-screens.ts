@@ -1,3 +1,4 @@
+import { english, type Tr } from "../shared/i18n";
 import { createElement, useEffect, type ComponentType } from "react";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { FOLLOW_UP_ICON } from "./follow-up-icon";
@@ -52,12 +53,12 @@ function TabReveal({ screen: Screen, tab, ...props }: PluginSurfaceProps & { cat
   return createElement(Screen, props);
 }
 
-export function createSettings(client: Pick<PluginClientContext, "addSettingsScreen" | "openSettings">, Screen: SettingsScreenComponent, store: KeyValue = deviceStorage) {
+export function createSettings(client: Pick<PluginClientContext, "addSettingsScreen" | "openSettings">, Screen: SettingsScreenComponent, store: KeyValue = deviceStorage, tr: Tr = english) {
   const native = hasNativeSettingsTabs(client);
   const removers = native
     ? SETTINGS_CATEGORIES.map(cat => client.addSettingsScreen({ id: screenId(cat.id), title: cat.title, icon: cat.icon,
       Component: (props: PluginSurfaceProps) => createElement(TabReveal, { ...props, category: cat.id, screen: Screen, tab: screenId(cat.id) }) }))
-    : [client.addSettingsScreen({ id: SETTINGS_SCREEN, title: "Follow-up", icon: FOLLOW_UP_ICON, Component: (props: PluginSurfaceProps) => createElement(Screen, props) })];
+    : [client.addSettingsScreen({ id: SETTINGS_SCREEN, title: tr("settings.navigation.followUp"), icon: FOLLOW_UP_ICON, Component: (props: PluginSurfaceProps) => createElement(Screen, props) })];
   /** `category` may be anything a caller passes (a press event too): only a known category counts. */
   const open = (category?: unknown) => {
     if (isCategory(category)) writeCategory(category, store);

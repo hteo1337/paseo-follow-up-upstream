@@ -25,17 +25,17 @@ export class ValueFeed<E> {
   private key(value: E) { return this.o.key ? this.o.key(value) : JSON.stringify(value); }
 
   /**
-   * Serves one subscriber: the current value at once, then each change, until `signal` aborts. Never throws. The first
+   * Serves one subscriber: the current value at once, then each change, until the returned cleanup runs (a subscription's
+   * cleanup, server/subscription.ts). Never throws; a second cleanup does nothing. The first
    * value goes out through the same pass as every change (a-delta-feed-heals-itself, invariant 290): a first read of
    * its own could resolve after a change's newer read and land last, leaving the subscriber on the older value.
    */
-  serve(push: Push<E>, signal: AbortSignal): void {
-    if (signal.aborted) return;
+  serve(push: Push<E>): () => void {
     const sub = { push, key: null as string | null };
     this.subs.add(sub);
     if (this.subs.size === 1) this.o.onFirst?.();
-    signal.addEventListener("abort", () => { if (this.subs.delete(sub) && !this.subs.size) this.o.onLast?.(); }, { once: true });
     void this.changed();
+    return () => { if (this.subs.delete(sub) && !this.subs.size) this.o.onLast?.(); };
   }
 
   /** Something the value is made of may have changed. Calls during a read coalesce into one more read. */
@@ -85,14 +85,13 @@ export class WorkspacesFeed {
   /**
    * `patch`: the client applies changes inside an entry (invariant 253); an older client gets whole entries. The first
    * answer goes out through the one pass, like every change (a-delta-feed-heals-itself, invariant 290), so it never
-   * lands after a newer one.
+   * lands after a newer one. Served until the returned cleanup runs.
    */
-  serve(since: number | undefined, push: Push<WorkspacesEvent>, signal: AbortSignal, opts: { patch?: boolean } = {}): void {
-    if (signal.aborted) return;
+  serve(since: number | undefined, push: Push<WorkspacesEvent>, opts: { patch?: boolean } = {}): () => void {
     const sub = { push, revision: since, error: null as string | null, readsAt: this.now(), patch: !!opts.patch, first: true };
     this.subs.add(sub);
-    signal.addEventListener("abort", () => { this.subs.delete(sub); }, { once: true });
     void this.changed();
+    return () => { this.subs.delete(sub); };
   }
 
   changed(opts: { readsNow?: boolean } = {}): Promise<void> {

@@ -1,15 +1,34 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import type { ViewStyle } from "react-native";
-import type { PrTone } from "../shared/attention";
+import type { PrTone } from "../shared/pr-tone";
 
 export type Theme = PluginHostProps["theme"];
 export type Colors = Theme["colors"];
 
+/** A colour's red, green and blue (0-255); its alpha, if any, is `alphaOf`'s. */
 function channels(color: string): number[] | null {
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
-  if (hex) return (hex[1].length === 3 ? [...hex[1]].map(d => d + d) : hex[1].match(/../g)!).map(d => parseInt(d, 16));
+  const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color.trim());
+  if (hex) {
+    const digits = hex[1].length <= 4 ? [...hex[1]].map(d => d + d) : hex[1].match(/../g)!;
+    return digits.slice(0, 3).map(d => parseInt(d, 16));
+  }
   const fn = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(color);
   return fn ? fn.slice(1, 4).map(Number) : null;
+}
+
+/**
+ * A colour's own opacity (0-1): rgba()/hsla()'s fourth value or #rgba/#rrggbbaa's last digits, else 1. Paseo 0.21's
+ * `border` is translucent (rgba(255, 255, 255, 0.07) on dark), so an alpha laid over it has to scale this one.
+ */
+export function alphaOf(color: string): number {
+  const c = color.trim();
+  const hex = /^#(?:[0-9a-f]{4}|[0-9a-f]{8})$/i.exec(c);
+  if (hex) return parseInt(c.length === 5 ? c[4]! + c[4]! : c.slice(7, 9), 16) / 255;
+  const fn = /^(?:rgb|hsl)a?\((.*)\)$/i.exec(c);
+  const parts = fn ? fn[1].split(/\s*[,/]\s*|\s+/).filter(Boolean) : [];
+  if (parts.length < 4) return 1;
+  const a = parseFloat(parts[3]!) / (parts[3]!.endsWith("%") ? 100 : 1);
+  return Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1;
 }
 
 /** Light when the page ground is bright; unknown colours count as dark, Paseo's default. */
@@ -61,9 +80,22 @@ export function contrast(a: string, b: string): number | null {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** Text that reads on a filled color (a numbered box's badge): near-black on a light fill, white on a dark one. */
+export function inkOn(color: string): string {
+  const rgb = channels(color); if (!rgb) return "#1b1b1b";
+  const [r, g, b] = rgb.map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.18 ? "#1b1b1b" : "#ffffff";
+}
+
+/**
+ * `color` at `alpha` of its own opacity. A translucent colour keeps its weight: half of Paseo 0.21's dark border
+ * (rgba(255, 255, 255, 0.07)) is 0.035 white, never 0.5 white (fu-prs-dark-1215: near-white row dividers).
+ */
 export function withAlpha(color: string, alpha: number): string {
   const rgb = channels(color);
-  return rgb ? `rgba(${rgb.join(", ")}, ${alpha})` : color;
+  if (!rgb) return color;
+  const a = Math.round(alphaOf(color) * alpha * 1000) / 1000;
+  return `rgba(${rgb.join(", ")}, ${a})`;
 }
 
 /**

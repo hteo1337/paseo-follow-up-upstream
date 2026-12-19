@@ -2,6 +2,7 @@ import { realPrError } from "./pr-error";
 import { z } from "zod";
 import { SCALE } from "./scale";
 import { numberOfKey, parsePrRef as forgePrRef, repoOfKey, fullRefOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Wait for checks (docs/wait-for-checks.md): an agent asks Follow-up to tell it when a PR's checks finish, ends its
@@ -12,7 +13,6 @@ import { numberOfKey, parsePrRef as forgePrRef, repoOfKey, fullRefOf } from "./f
 
 /** How long a watch lasts when the agent doesn't say (like Wait's job limit). */
 export const WATCH_DEFAULT_MS = 3 * 60 * 60_000;
-export const WATCH_MAX_MS = 12 * 60 * 60_000;
 /**
  * "All passed" needs the head to have been quiet this long, or checks seen running on it: right after a push GitHub
  * can list a head with no check suites yet, which reads as "nothing running" for a few seconds.
@@ -26,10 +26,16 @@ export const WATCH_SETTLE_MS = 60_000;
  * hearing "no checks ran" 10 min after its push, from reads the watch already makes (a probe ~ 1/33 point).
  */
 export const WATCH_NO_CHECKS_MS = 10 * 60_000;
+/**
+ * A required check whose newest run was cancelled, with nothing running, ends a wait only after the head has been quiet
+ * this long (invariant 855): a newer run that cancels an older one lists its own jobs a few seconds later, and until then
+ * every check reads cancelled (2026-12-15, the "3 checks failed" notice). A timeout or a hand-cancel stays cancelled.
+ */
+export const WATCH_CANCELLED_SETTLE_MS = 3 * 60_000;
 /** At most this many open watches per agent: a watch per PR of the biggest stack fits (pr-scale-lists-batch-not-throw); this only stops a runaway loop. */
 export const WATCHES_PER_AGENT = SCALE.perWorkspace;
 
-export const checkWatchSchema = z.object({
+export const checkWatchSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(200),
   agentId: z.string().min(1).max(200),
   workspaceId: z.string().min(1).max(200),
@@ -42,19 +48,18 @@ export const checkWatchSchema = z.object({
   answering: z.boolean().default(false),
   /** A head on which checks were seen running: they finished on that head, so "all passed" needs no settle wait. */
   runningHead: z.string().nullable().default(null),
-});
+}));
 export type CheckWatch = z.infer<typeof checkWatchSchema>;
-export const checkWatchFileSchema = z.object({ version: z.literal(1), watches: z.array(checkWatchSchema).default([]) });
-export type CheckWatchFile = z.infer<typeof checkWatchFileSchema>;
+export const checkWatchFileSchema = lazySchema(() => z.object({ version: z.literal(1), watches: z.array(checkWatchSchema).default([]) }));
 
 export type WatchedPr = {
   key: string; repo: string; number: number; error: string | null;
   snapshot: {
     url: string; state: "OPEN" | "MERGED" | "CLOSED"; head: string; conflict: boolean; complete: boolean; observedAt: string;
-    failedChecks: string[]; otherFailedChecks?: string[]; checksPending: boolean; checksRunning?: boolean; checksHead?: string | null; checksSeen?: number;
+    failedChecks: string[]; otherFailedChecks?: string[]; cancelledChecks?: string[]; checksPending: boolean; checksRunning?: boolean; checksHead?: string | null; checksSeen?: number;
   } | null;
 };
-export type VerdictKind = "passed" | "failed" | "merged" | "closed" | "conflict" | "expired" | "gone";
+export type VerdictKind = "passed" | "failed" | "cancelled" | "merged" | "closed" | "conflict" | "expired" | "gone";
 export type Verdict = { kind: VerdictKind; prKey: string; head: string | null; failed: string[]; text: string };
 
 const short = (sha: string | null | undefined) => sha ? sha.slice(0, 7) : "unknown";
@@ -62,7 +67,7 @@ const checksUrl = (pr: WatchedPr) => pr.snapshot?.url ? `${pr.snapshot.url.repla
 export const WATCH_HEADER = "Follow-up checks";
 
 /** The message (or the tool's immediate answer) for a verdict: one header line, then what happened and what to do. */
-export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: string[]; pending?: boolean; running?: boolean; none?: boolean } = {}): string {
+export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: string[]; cancelled?: string[]; pending?: boolean; running?: boolean; none?: boolean } = {}): string {
   const name = fullRefOf(pr.repo, pr.number);
   const head = short(pr.snapshot?.head);
   const link = checksUrl(pr);
@@ -71,7 +76,13 @@ export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: 
       return `${WATCH_HEADER} ${name}: all checks passed on ${head}.${extra.pending ? " A required check hasn't reported yet, so GitHub may still block the merge." : ""}`;
     case "failed": {
       const failed = extra.failed ?? [];
-      return `${WATCH_HEADER} ${name}: ${failed.length} check${failed.length === 1 ? "" : "s"} failed on ${head}: ${failed.join(", ")}.${extra.running ? " Others are still running." : ""}${link ? ` Details: ${link}` : ""}`;
+      const cancelled = extra.cancelled?.length ? ` Cancelled: ${extra.cancelled.join(", ")}.` : "";
+      return `${WATCH_HEADER} ${name}: ${failed.length} check${failed.length === 1 ? "" : "s"} failed on ${head}: ${failed.join(", ")}.${cancelled}${extra.running ? " Others are still running." : ""}${link ? ` Details: ${link}` : ""}`;
+    }
+    case "cancelled": {
+      const cancelled = extra.cancelled ?? [];
+      const one = cancelled.length === 1;
+      return `${WATCH_HEADER} ${name}: ${cancelled.length} check${one ? "" : "s"} cancelled on ${head}: ${cancelled.join(", ")}, and no newer run of ${one ? "it" : "them"} is running (a time limit or a manual cancel). It isn't a failure; rerun ${one ? "it" : "them"} with rerun_checks if ${one ? "it" : "they"} should pass.${link ? ` Details: ${link}` : ""}`;
     }
     case "merged": return `${WATCH_HEADER} ${name}: merged.`;
     case "closed": return `${WATCH_HEADER} ${name}: closed without merging.`;
@@ -89,6 +100,8 @@ export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: 
  * - merged, closed, a merge conflict: at once.
  * - check results read for a commit other than the head (`checksHead`): nothing yet, keep waiting.
  * - a required check failed: at once (the agent has to fix it whatever else runs); other failures once nothing runs.
+ * - a required check cancelled with no newer run, no failure and nothing running: "cancelled", once the head has been
+ *   quiet WATCH_CANCELLED_SETTLE_MS (a newer run lists its own jobs within seconds of cancelling the older one).
  * - no check that counts on the head: "no checks ran", only after WATCH_NO_CHECKS_MS quiet.
  * - all finished and none failed: "passed", once checks were seen running on this head or the head has been quiet
  *   WATCH_SETTLE_MS (`quietSince`: when the PR's content last changed, or null when unknown).
@@ -108,10 +121,13 @@ export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: 
   // checks-belong-to-the-current-head: results read for another commit say nothing about this head; keep waiting.
   if (s.checksHead && s.checksHead !== s.head) return keep();
   const running = s.checksRunning ?? s.checksPending;
-  if (s.failedChecks.length) return end("failed", pr, { failed: [...s.failedChecks, ...(s.otherFailedChecks ?? [])], running });
+  const cancelled = s.cancelledChecks ?? [];
+  if (s.failedChecks.length) return end("failed", pr, { failed: [...s.failedChecks, ...(s.otherFailedChecks ?? [])], cancelled, running });
   if (running) return watch.runningHead === s.head ? keep() : keep({ ...watch, runningHead: s.head });
   const others = s.otherFailedChecks ?? [];
-  if (others.length) return end("failed", pr, { failed: others });
+  if (others.length) return end("failed", pr, { failed: others, cancelled });
+  // A cancelled required check with nothing newer is a final answer, once a newer run had time to list its jobs.
+  if (cancelled.length) return quietSince !== null && now - quietSince >= WATCH_CANCELLED_SETTLE_MS ? end("cancelled", pr, { cancelled, failed: cancelled }) : keep();
   // No check on this head yet (just pushed, CI not started): never "passed" on an empty head until the long quiet.
   if (s.checksSeen === 0) return quietSince !== null && now - quietSince >= WATCH_NO_CHECKS_MS ? end("passed", pr, { none: true }) : keep();
   const settled = watch.runningHead === s.head || quietSince !== null && now - quietSince >= WATCH_SETTLE_MS;

@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { SettingsSkeleton } from "./settings-skeleton";
+import { ActivityLink, canOpenActivity } from "./activity-link";
 import { useKept } from "./kept";
 import { openLinkQuietly } from "./open-link";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useSettings } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { displayPreferences } from "../shared/display";
 import { OUTSIDE_RUNS_GUIDE, runNotice } from "../shared/outside-run";
 import { READ_WORD } from "../shared/read";
@@ -11,7 +14,7 @@ import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, Se
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentSettingsRpc, dismissUpdateNoticeRpc, installUpdateRpc, retryMoveRpc, setUpdatesRpc, updatesRpc } from "../shared/contracts";
 import { moveLine } from "../shared/plugin-move";
-import { MODE_HINT, MODE_LABEL, UPDATE_MODES, WHATS_NEW_LABEL, channelHint, checkedText, copyCommand, statusCopy, versionMark, whatsNewHint, type StatusAction, type UpdateMode, type UpdatesChange, type UpdatesView } from "../shared/updates";
+import { MODE_HINT, MODE_LABEL, REINSTALL_COMMAND, UPDATE_MODES, WHATS_NEW_LABEL, channelHint, checkedText, copyCommand, selfUpdates, sourceLine, statusCopy, updatesDisabledHint, versionMark, whatsNewHint, type StatusAction, type UpdateMode, type UpdatesChange, type UpdatesView } from "../shared/updates";
 import type { SettingsCategory } from "../shared/settings-nav";
 import type { Channel } from "../shared/version";
 import { Button, errorText, space, text, useNow, type Theme } from "./kit";
@@ -22,6 +25,10 @@ import { OptionCard } from "./questions";
 import { OptionList } from "./option-list";
 import { ReleaseNotesSheet, VersionNotes, releaseNotesKey, updatesKey } from "./release-notes";
 import { useInstalledVersion } from "./install-scope";
+import { useSettingsSyncState } from "./settings-sync";
+import { useText } from "./i18n";
+import { seenFleetLine } from "../shared/hosts-card";
+import { hoverTitle } from "./hover-title";
 
 export { updatesKey };
 
@@ -54,19 +61,23 @@ export function UpdateNotice({ theme, compact, openSettings }: { theme: Theme; c
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={t.label}>{title}</Text>
         <Text style={t.meta}>{confirm ? "Some agents are mid-turn. Open agent chats lose Follow-up's tools until you reopen them; their work and history are kept." : detail}</Text>
+        {/* Details → : the Update check job on Follow-up activity, with why the install failed and when it tries again. */}
+        {rolled && <ActivityLink theme={theme} touch={compact} title="Details →" section="jobs" testID="follow-up-update-details" />}
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={rolled ? "Dismiss" : "Not now"} hitSlop={8} onPress={() => run.mutate(() => dismiss({ id: n.id }))}
+      <Pressable {...hoverTitle(rolled ? "Dismiss" : "Not now")} accessibilityRole="button" accessibilityLabel={rolled ? "Dismiss" : "Not now"} hitSlop={8} onPress={() => run.mutate(() => dismiss({ id: n.id }))}
         style={state => ({ width: compact ? 44 : 32, height: compact ? 44 : 32, marginTop: compact ? -12 : -6, marginRight: compact ? -12 : -8, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: state.pressed ? c.surface2 : "transparent" })}>
         <Icon name="X" size={14} color={c.foregroundMuted} />
       </Pressable>
     </View>
-    <View style={{ flexDirection: "row", gap: 8, paddingLeft: 25 }}>
+    {/* A rolled-back notice has one way on: Details → above (Activity's Update check row), or, where Activity can't
+        open, this button to Settings' update history. Never both. */}
+    {(!rolled || !canOpenActivity()) && <View style={{ flexDirection: "row", gap: 8, paddingLeft: 25 }}>
       {rolled ? <Button title="Details" theme={theme} compact={compact} onPress={() => openSettings("general")} />
         : confirm ? <>
           <Button title="Install now" theme={theme} compact={compact} loading={run.isPending} onPress={() => run.mutate(() => install({ version: n.version, anyway: true }))} />
           <Button title="Cancel" kind="ghost" theme={theme} compact={compact} onPress={() => setConfirm(false)} />
         </> : <Button title="Install" theme={theme} compact={compact} loading={run.isPending} onPress={() => run.mutate(async () => { const v = await install({ version: n.version }); if (v.phase.kind === "waiting" && v.phase.busy) setConfirm(true); return v; })} />}
-    </View>
+    </View>}
   </View>;
 }
 
@@ -138,7 +149,8 @@ function StatusCard({ view, theme, compact, onWhatsNew }: { view: UpdatesView; t
     "install-anyway": { title: "Install now anyway", onPress: () => setConfirm(true) },
     retry: { title: "Try again", onPress: () => run.mutate(() => install({ version })) },
     "copy-details": { title: "Copy details", onPress: () => void copyText(`${s.title}\n${s.detail}`).then(() => toast.show("Copied"), () => toast.error("Couldn't copy")) },
-    "copy-command": { title: "Copy install command", onPress: () => void copyText(copyCommand(version)).then(() => toast.show("Copied. Run it on the computer running Paseo."), () => toast.error("Couldn't copy")) },
+    "copy-command": { title: "Copy install command", onPress: () => void copyText(copyCommand(version, view.installKind)).then(() => toast.show("Copied. Run it on the computer running Paseo."), () => toast.error("Couldn't copy")) },
+    "copy-reinstall": { title: "Copy command", onPress: () => void copyText(REINSTALL_COMMAND).then(() => toast.show("Copied. Run it on the computer running Paseo."), () => toast.error("Couldn't copy")) },
     "view-npm": { title: "View on npm", onPress: () => openLinkQuietly(`https://www.npmjs.com/package/paseo-follow-up/v/${encodeURIComponent(version)}`) },
     "whats-new": { title: "What's new", onPress: onWhatsNew },
   };
@@ -152,7 +164,7 @@ function StatusCard({ view, theme, compact, onWhatsNew }: { view: UpdatesView; t
         <Text style={t.meta}>{confirm ? "Open agent chats lose Follow-up's tools until you reopen them. Their work and history are kept." : s.detail}</Text>
       </View>
     </View>
-    {(confirm || s.primary || s.secondary.length > 0 || view.installKind === "npm") && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 8, marginTop: 10, paddingLeft: 26 }}>
+    {(confirm || s.primary || s.secondary.length > 0 || selfUpdates(view.installKind)) && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 8, marginTop: 10, paddingLeft: 26 }}>
       {/* Phones: one full-width button per row, so a ghost button below a bordered one doesn't float. */}
       <View style={compact ? { flexDirection: "column", alignItems: "stretch", gap: 8 } : { flexDirection: "row", flexWrap: "wrap", gap: 8, flex: 1 }}>
         {confirm ? <>
@@ -163,13 +175,14 @@ function StatusCard({ view, theme, compact, onWhatsNew }: { view: UpdatesView; t
           {s.secondary.map((a, i) => <Button key={a} title={act[a].title} kind={i === 0 && !s.primary ? "secondary" : "ghost"} theme={theme} compact={compact} loading={a === "check" && checking} onPress={act[a].onPress} />)}
         </>}
       </View>
-      {view.installKind === "npm" && <Text style={[t.small, compact ? null : { textAlign: "right" }]}>{checkedText(view.checkedAt, now)}</Text>}
+      {selfUpdates(view.installKind) && <Text style={[t.small, compact ? null : { textAlign: "right" }]}>{checkedText(view.checkedAt, now)}</Text>}
     </View>}
     {pending.length > 0 && (p.kind === "available" || p.kind === "waiting" || p.kind === "untrusted") && <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: c.border, gap: 8, paddingLeft: 26 }}>
       <Text style={t.small}>{`What's in ${pending[0]!.version}`}</Text>
       <VersionNotes note={pending[0]!} theme={theme} max={6} />
       {pending.length > 1 && <Text style={t.small}>{`and ${pending.length - 1} earlier version${pending.length === 2 ? "" : "s"} since yours`}</Text>}
     </View>}
+    <SourceLine view={view} theme={theme} compact={compact} />
   </View>;
 }
 
@@ -187,6 +200,15 @@ function MoveLine({ view, theme, compact }: { view: UpdatesView; theme: Theme; c
   </View>;
 }
 
+/** A registry install's one line on what installing an update changes (invariant 468). Nothing for other installs. */
+function SourceLine({ view, theme, compact }: { view: UpdatesView; theme: Theme; compact: boolean }) {
+  const t = text(theme.colors);
+  const line = sourceLine(view);
+  if (!line) return null;
+  // Inside the status card, on its text column (the 16 px icon plus its 10 px gap), so it reads as the card's own note.
+  return <Text style={[t.small, { marginTop: compact ? 12 : 10, paddingLeft: 26 }]}>{line}</Text>;
+}
+
 const HISTORY_RESULT: Record<string, string> = { updated: "Updated", "rolled-back": "Rolled back", failed: "Failed", skipped: "Skipped" };
 const stamp = (at: number) => { const d = new Date(at); return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
@@ -194,36 +216,41 @@ const stamp = (at: number) => { const d = new Date(at); return `${d.toLocaleDate
  * Settings → General's updates: the status card (version, last check, Check now, what's available or went wrong),
  * the two settings, all release notes and the history. Opening it asks npm at most once a minute, never when Off.
  */
-export function UpdatesSections({ theme, compact }: { theme: Theme; compact: boolean }) {
+export function UpdatesSections({ theme, compact, hostLabel }: { theme: Theme; compact: boolean; hostLabel?: string }) {
   const c = theme.colors; const t = text(c);
   const query = useUpdates("settings");
+  // the-hosts-card-updates-every-host-to-one-version (invariant 493): with two hosts or more the Hosts card above
+  // lists every host; the status here is this host's, and the mode and channel are the same on every host (481).
+  // With the other host offline its copy leaves the page; what this host last saw still says there are several.
+  const fleet = useSettingsSyncState(); const tr = useText();
+  const multi = !!hostLabel && (fleet.synced.length + fleet.older.length >= 2 || !!seenFleetLine(query.data?.hosts ?? null));
   const write = useRpc(setUpdatesRpc); const cache = useQueryClient(); const toast = useToast();
   // What's new: every version in one scroll, opened at the newest, from the status card or Release notes.
   const [sheet, setSheet] = useKept("updates:whats-new", false);
   // The What's new gate reads the switch from the release notes view, so a change refreshes that too.
   const save = useMutation({ mutationFn: (input: UpdatesChange) => write(input), onSuccess: (v, input) => { cache.setQueryData(updatesKey, v); if (input.enable_whats_new != null) void cache.invalidateQueries({ queryKey: releaseNotesKey }); }, onError: e => toast.error(errorText(e)) });
   const view = query.data;
-  if (query.isLoading) return <Spinner color={c.foregroundMuted} size={16} label="Loading updates" />;
+  if (query.isLoading) return <SettingsSkeleton rows={2} control="select" c={c} label="Loading updates" />;
   if (!view) return <SettingsSection title="Updates"><Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text></SettingsSection>;
+  const updatable = selfUpdates(view.installKind);
   return <View style={{ gap: 18 }}>
-    <SettingsSection title="Updates">
+    <SettingsSection title={!multi ? "Updates" : tr("settings.hosts.updatesOn", { host: hostLabel })}>
       <StatusCard view={view} theme={theme} compact={compact} onWhatsNew={() => setSheet(true)} />
       <MoveLine view={view} theme={theme} compact={compact} />
     </SettingsSection>
-    <SettingsSection title={view.installKind === "npm" ? "How Follow-up updates" : "Release notes"}>
+    <SettingsSection title={!multi ? "How Follow-up updates" : tr("settings.hosts.howEvery")}>
       <SettingsCard>
-        {view.installKind === "npm" && <>
-        <SettingsSelect<UpdateMode> label="When a new version is out" hint={MODE_HINT[view.mode]} value={view.mode} disabled={save.isPending}
+        {/* Never hidden (invariant 469): an install that can't update itself shows both, disabled, with why. */}
+        <SettingsSelect<UpdateMode> label={!multi ? "When a new version is out" : tr("settings.hosts.modeEvery")} hint={updatable ? MODE_HINT[view.mode] : updatesDisabledHint(view)} value={view.mode} disabled={!updatable || save.isPending}
           options={UPDATE_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onValueChange={mode => save.mutate({ mode })} />
-        <SettingsSelect<Channel> label="Channel" hint={channelHint(view)} value={view.channel} disabled={save.isPending}
+        <SettingsSelect<Channel> label="Channel" hint={updatable ? channelHint(view) : updatesDisabledHint(view)} value={view.channel} disabled={!updatable || save.isPending}
           options={[{ value: "stable", label: "Stable" }, { value: "beta", label: "Beta" }]}
           onValueChange={channel => save.mutate({ channel }, { onSuccess: () => toast.show(channel === "stable" ? "Switched to Stable. Nothing changes until a newer stable is out." : "Switched to Beta. The next check looks for betas.") })} />
-        </>}
         <SettingsSwitch label={WHATS_NEW_LABEL} hint={whatsNewHint(view.enable_whats_new)} value={view.enable_whats_new} disabled={save.isPending} onValueChange={enable_whats_new => save.mutate({ enable_whats_new })} />
         <SettingsAction label="Release notes" hint={`Every version up to ${view.version}, newest first.`} actionLabel="See all" onPress={() => setSheet(true)} />
       </SettingsCard>
     </SettingsSection>
-    {view.installKind === "npm" && view.history.length > 0 && <Disclosure id="updates.history" title="Update history" summary={`${HISTORY_RESULT[view.history[0]!.result]} ${stamp(view.history[0]!.at)}`} defaultOpen={false} theme={theme} compact={compact}>
+    {updatable && view.history.length > 0 && <Disclosure id="updates.history" title="Update history" summary={`${HISTORY_RESULT[view.history[0]!.result]} ${stamp(view.history[0]!.at)}`} defaultOpen={false} theme={theme} compact={compact}>
       {view.history.slice(0, 10).map((h, i) => <View key={i} style={{ paddingHorizontal: compact ? 16 : 14, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, gap: 2 }}>
         <Text style={t.meta}>{`${stamp(h.at)} · ${h.from} → ${h.to} · ${HISTORY_RESULT[h.result]}`}</Text>
         {h.reason && <Text style={t.small}>{h.reason}</Text>}
@@ -248,18 +275,21 @@ export function UpdatesStep({ theme, compact }: { theme: Theme; compact: boolean
   const write = useRpc(setUpdatesRpc); const cache = useQueryClient(); const toast = useToast();
   const save = useMutation({ mutationFn: (input: { mode?: UpdateMode; channel?: Channel }) => write(input), onSuccess: v => cache.setQueryData(updatesKey, v), onError: e => toast.error(errorText(e)) });
   const view = query.data;
-  if (query.isLoading) return <Spinner color={c.foregroundMuted} size={16} label="Loading updates" />;
+  if (query.isLoading) return <SettingsSkeleton rows={1} control="none" c={c} label="Loading updates" />;
   if (!view) return <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text>;
-  if (view.installKind !== "npm") return <Text style={t.body}>Updates are managed by your checkout. Pull and rebuild to update.</Text>;
+  const updatable = selfUpdates(view.installKind);
+  const why = updatable ? null : statusCopy(view, Date.now()).detail;
   return <View style={{ gap: 12 }}>
+    {why && <Text style={t.meta}>{why}</Text>}
     <OptionList c={c} radio label="Updates">
-      {SETUP_CARDS.map(card => <OptionCard key={card.mode} theme={theme} compact={compact} label={MODE_LABEL[card.mode]} consequence={card.hint} recommended={card.mode === "auto"}
-        selected={view.mode === card.mode} disabled={save.isPending} onPress={() => view.mode !== card.mode && save.mutate({ mode: card.mode })} />)}
+      {SETUP_CARDS.map(card => <OptionCard key={card.mode} theme={theme} compact={compact} label={MODE_LABEL[card.mode]} consequence={card.hint} recommended={updatable && card.mode === "auto"}
+        selected={view.mode === card.mode} disabled={!updatable || save.isPending} onPress={() => view.mode !== card.mode && save.mutate({ mode: card.mode })} />)}
     </OptionList>
     <SettingsCard>
-      <SettingsSelect<Channel> label="Channel" hint={channelHint(view)} value={view.channel} disabled={save.isPending}
+      <SettingsSelect<Channel> label="Channel" hint={updatable ? channelHint(view) : updatesDisabledHint(view)} value={view.channel} disabled={!updatable || save.isPending}
         options={[{ value: "stable", label: "Stable" }, { value: "beta", label: "Beta" }]} onValueChange={channel => save.mutate({ channel })} />
     </SettingsCard>
+    {sourceLine(view) && <Text style={t.small}>{sourceLine(view)}</Text>}
     <Text style={t.small}>Follow-up only installs versions npm confirms were built from github.com/tomgrin10/paseo-follow-up.</Text>
   </View>;
 }

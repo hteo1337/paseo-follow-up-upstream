@@ -1,9 +1,14 @@
 // Types for the parts of server/mcp.mjs the worker imports (the file itself stays plain JS: it ships as the stdio bridge).
 export type ToolTuple = [name: string, description: string, method: string, properties: Record<string, unknown>, required: string[]];
 export type ToolSchema = { name: string; description: string; inputSchema: { type: "object"; properties: Record<string, unknown>; required: string[]; additionalProperties: false }; annotations: Record<string, boolean> };
+/** Invariant 921: the once-per-role notice that leads a bridge tool result, or null. */
+export function restartLead(): Promise<string | null>;
 export const tools: ToolTuple[];
 export const actionTools: ToolTuple[];
 export const overseerTools: ToolTuple[];
+export function overseerList(list?: ToolTuple[], off?: string[]): ToolTuple[];
+export const SETUP_ACTIONS: string[];
+export const OVERSEER_ACTIONS: string[];
 export function toolList(recovery?: boolean, contributor?: boolean, brief?: boolean, briefOnly?: boolean, actions?: boolean, off?: string[]): ToolTuple[];
 export function schemas(list: ToolTuple[], workflows?: "graphite" | "github" | "gitlab" | "mixed" | null): ToolSchema[];
 export function validate(value: unknown, schema: unknown, path?: string): void;
@@ -19,7 +24,8 @@ export function describeAction(name: string, description: string, workflows: "gr
 /** The action lookup (agent-tools-by-role): find_action and run_action. */
 export const lookupTools: ToolTuple[];
 /** Which tools each kind of agent lists, and which actions it may run ("all" through the lookup). */
-export const ROLE_TOOLS: Record<"main" | "contributor" | "recovery" | "untracked", { tools: string[]; actions: "all" | string[] }>;
+export const ROLE_TOOLS: Record<"main" | "contributor" | "recovery" | "untracked" | "linked", { tools: string[]; actions: "all" | string[] }>;
+export function linkedTools(): ToolTuple[];
 export function callableTools(recovery?: boolean, contributor?: boolean, brief?: boolean, briefOnly?: boolean, actions?: boolean, off?: string[]): ToolTuple[];
 export function roleActions(role: "main" | "contributor" | "recovery" | "untracked", actions: boolean): string[];
 export function findActions(input: { query?: string; names?: string[] }, callable: ToolTuple[], workflows?: "graphite" | "github" | "gitlab" | "mixed" | null): { actions: Array<Record<string, unknown>>; unknown?: string[]; note?: string; next?: string };

@@ -1,0 +1,3 @@
+- The Pull requests page's pane has the PR's ⋯ menu in its header, on a phone too, so Copy link, Mark as draft, the merge queue and the other row actions are there while the PR is open.
+- Picking reviewers starts with the people Follow-up suggests (the ones last asked on that repository) when nothing is saved, on the Pull requests page and in a workspace's PR sheet alike.
+- The pane's waiting line names the ask about that PR when its workspace has one.

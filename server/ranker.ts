@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
+import { linearKeysIn } from "../shared/about";
 import { createHash } from "node:crypto";
-import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { mkdir } from "node:fs/promises";
@@ -11,7 +9,7 @@ import { claudeArgs, claudeRunner, type AiJobs, type RunInput } from "./ai-jobs"
 import { NoSourceError, sourceDirectory, type SourceDirectory } from "./source-tools";
 import { parseEvents, parseMail, rangeArgs } from "../shared/brief-sources";
 import {
-  damped, emptyReasons, fillReasons, workspaceInputs, healthLine, inRankWindow, RANK_STRICT, REASON_SYSTEM, reasonInputs, reasonReplySchema, stableInputs, rankPrompt, rankReplySchema, RANK_SYSTEM, rankWorkstream, toPriorities,
+  damped, emptyReasons, fillReasons, rankChatSince, RANK_READS, workspaceInputs, healthLine, inRankWindow, RANK_STRICT, REASON_SYSTEM, reasonInputs, reasonReplySchema, stableInputs, rankPrompt, rankReplySchema, RANK_SYSTEM, rankWorkstream, toPriorities,
   type NotStarted, type RankAsked, type RankEvent, type RankInputs, type RankIssue, type RankMessage, type RankPlanning, type RankReview, type RankSource, type SourceHealth,
 } from "../shared/ranker";
 import type { Priority } from "../shared/priorities";
@@ -22,16 +20,14 @@ import { canonicalArtifactUrl } from "../shared/morning-brief";
 import { ARTIFACT_READ } from "./job-guard";
 import { clockFor, BRIEF_SETTINGS_DEFAULT, priorityName, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 
-import { ghAccounts, githubApi, type AccountReads } from "./github-api";
+import { ghAccounts } from "./github-api";
 import { isGithubOff } from "../shared/github-setup";
-import { prKeyOf } from "../shared/forge";
-const exec = promisify(execFile);
 
 /** The inputs' fingerprint: equal means the model would see the same material. */
 export const inputsHash = (inputs: RankInputs) => createHash("sha256").update(stableInputs(inputs)).digest("hex").slice(0, 32);
 /**
  * What decides whether the model runs again: the inputs, plus who ranks and how (provider, model, effort, the
- * prompt). Switching the ranker to another model in Settings → Agents re-ranks at the next run.
+ * prompt). Switching the ranker to another model in Settings -> Agents re-ranks at the next run.
  */
 export const rankKey = (inputs: RankInputs, role: Pick<RankerRole, "provider" | "model" | "thinking">) =>
   createHash("sha256").update(stableInputs(inputs)).update(JSON.stringify([role.provider, role.model, role.thinking, RANK_SYSTEM, RANK_STRICT, REASON_SYSTEM])).digest("hex").slice(0, 32);
@@ -39,11 +35,11 @@ export const rankKey = (inputs: RankInputs, role: Pick<RankerRole, "provider" | 
 // ---------- role ----------
 
 /**
- * The ranker's provider, model and limits, from the ranker role in Settings → Agents. These defaults match its
+ * The ranker's provider, model and limits, from the ranker role in Settings -> Agents. These defaults match its
  * ROLE_DEFAULTS.ranker and fill any limit the role leaves unset. Never a hardcoded model at the call site.
  */
 export type RankerRole = { provider: string; model: string | null; thinking: string | null; dailyCap: number; maxPromptChars: number | null; cadenceMinutes: number };
-export const RANKER_ROLE_DEFAULT: RankerRole = { provider: "claude", model: "sonnet", thinking: null, dailyCap: 24, maxPromptChars: 60_000, cadenceMinutes: 60 };
+export const RANKER_ROLE_DEFAULT: RankerRole = { provider: "claude", model: "sonnet", thinking: null, dailyCap: 24, maxPromptChars: 120_000, cadenceMinutes: 60 };
 
 // ---------- sources ----------
 
@@ -59,12 +55,12 @@ export type RankSources = {
   compass?(): Promise<RankCompassNote[]>;
   /** Unread mail since `since` (ms), when the mail source is on (off until turned on); `now` is the ranker's clock. */
   mail?(since: number, now: number): Promise<RankMessage[]>;
-  github(): Promise<RankReview[]>;
+  /** Open review requests (invariant 373: the Pull requests page's search, shared). `fresh`: Retry's read. */
+  github(o?: { fresh?: boolean }): Promise<RankReview[]>;
   /** The CPO's plan, read once a day at most (the caller caches). Null when there's no plan to read. */
   planning(url: string): Promise<RankPlanning | null>;
 };
 
-const str = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : null;
 
 /** The Morning brief's queue as the ranker reads it: an issue with its change since the last workday. */
 export function rankIssue(i: QueueIssue & { change: string | null }): RankIssue {
@@ -72,7 +68,7 @@ export function rankIssue(i: QueueIssue & { change: string | null }): RankIssue 
 }
 
 /**
- * `slack_search_public_and_private` in concise form: "1. DM with Tom, Dana Levi - Dana Levi: text… 2026-11-09 18:12:18 IST".
+ * `slack_search_public_and_private` in concise form: "1. DM with Tom, Dana Levi - Dana Levi: text... 2026-11-09 18:12:18 IST".
  * The developer's own messages and bots are dropped.
  */
 export function parseSlackSearch(text: string, self: string | null): RankMessage[] {
@@ -81,25 +77,15 @@ export function parseSlackSearch(text: string, self: string | null): RankMessage
   for (const m of body.matchAll(/(?:^|\n)\s*\d+\.\s+([\s\S]*?)(?=\n\s*\d+\.\s|\n*$)/g)) {
     const item = m[1].replace(/\\n/g, " ").replace(/\s+/g, " ").trim();
     const at = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?(?: [A-Z]{2,4})?)\s*$/.exec(item);
-    const rest = at ? item.slice(0, at.index).trim() : item;
+    // A result's permalink, when the search gives one: the ask's evidence link (invariant 472), never part of its text.
+    const link = /\s*(https:\/\/[^\s]+\/archives\/[^\s]+)\s*/.exec(at ? item.slice(0, at.index) : item);
+    const rest = (at ? item.slice(0, at.index) : item).replace(link?.[0] ?? "\u0000", " ").trim();
     const head = /^(.*?),\s*([^:]{1,80}?)\s*-\s*([^:]{1,80}?):\s*([\s\S]*)$/.exec(rest);
-    const where = head ? head[1] : "Slack"; const who = head ? head[3].trim() : null; const msg = (head ? head[4] : rest).replace(/…$/, "").trim();
+    const where = head ? head[1] : "Slack"; const who = head ? head[3].trim() : null; const msg = (head ? head[4] : rest).replace(/\u2026$/, "").trim();
     if (!msg || (who && self && who.toLowerCase() === self.toLowerCase()) || /^(GitHub|Linear|Graphite|Jira|Sentry|Datadog|Slackbot)\b/i.test(who ?? "")) continue;
-    out.push({ where, who, text: msg, at: at ? at[1] : null });
+    out.push({ where, who, text: msg, at: at ? at[1] : null, ...(link ? { url: link[1] } : {}) });
   }
   return out;
-}
-
-/** `gh search prs --review-requested=@me --json number,title,url,repository,author`. */
-export function parseReviewRequests(stdout: string): RankReview[] {
-  let j: unknown; try { j = JSON.parse(stdout); } catch { return []; }
-  // REST `search/issues` ({items}) or `gh search prs --json` (an array).
-  const list = Array.isArray(j) ? j : Array.isArray((j as { items?: unknown })?.items) ? (j as { items: unknown[] }).items : [];
-  return list.flatMap(raw => {
-    const r = raw as { number?: unknown; title?: unknown; url?: unknown; html_url?: unknown; repository_url?: unknown; repository?: { nameWithOwner?: unknown; name?: unknown }; author?: { login?: unknown }; user?: { login?: unknown } };
-    const repo = str(r.repository?.nameWithOwner) ?? str(r.repository?.name) ?? /\/repos\/([^/]+\/[^/]+)$/.exec(str(r.repository_url) ?? "")?.[1] ?? null;
-    return typeof r.number === "number" && repo && str(r.title) ? [{ repo, number: r.number, title: str(r.title)!, url: str(r.html_url) ?? str(r.url), author: str(r.author?.login) ?? str(r.user?.login) }] : [];
-  });
 }
 
 export const planReplySchema = z.object({
@@ -107,7 +93,7 @@ export const planReplySchema = z.object({
   // Items as objects, or plain lines (models sometimes flatten them); anything else is dropped, not fatal.
   items: truncated(z.union([
     z.object({ level: z.string().trim().min(1).max(30).catch("item"), title: z.string().trim().min(1).max(300), keys: z.array(z.string().trim().max(30)).max(10).catch([]).default([]) }),
-    z.string().trim().min(1).max(300).transform(title => ({ level: "item", title, keys: title.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? [] })),
+    z.string().trim().min(1).max(300).transform(title => ({ level: "item", title, keys: linearKeysIn([title]) })),
   ]).nullable().catch(null), 120).transform(items => items.filter((i): i is { level: string; title: string; keys: string[] } => !!i).slice(0, 80)),
 });
 export const PLAN_SYSTEM = "You read one Claude artifact with the Artifact tool, action \"read\" only, and summarise its planning content. Never call the Artifact tool with any other action (never publish, update, delete, comment or share). Reply with one JSON object only: {\"title\": string|null, \"items\": [{\"level\": \"initiative|project|milestone|issue\", \"title\": string, \"keys\": [Linear keys like ACME-123]}]}. Focus on this week; at most 60 items. Never include share keys, links or raw HTML.";
@@ -127,24 +113,22 @@ export const planArgs = (input: RunInput) => {
 /** The Artifact tool needs CLAUDE_CODE_ARTIFACT=1, and Claude Code drops it when nonessential traffic is off. */
 export const PLAN_ENV = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "" };
 
-/** Moved to shared/morning-brief.ts (Settings → Morning brief owns the plan link); kept here for older imports. */
+/** Moved to shared/morning-brief.ts (Settings -> Morning brief owns the plan link); kept here for older imports. */
 export { canonicalArtifactUrl };
 
-type Run = (command: string, args: string[], timeoutMs: number, env?: Record<string, string>) => Promise<string>;
-/** A source the developer turned off in Settings → Morning brief: the ranker reads it as "off", not failed. */
+/** A source the developer turned off in Settings -> Morning brief: the ranker reads it as "off", not failed. */
 export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
 /** The brief's switches for one source: whether it's on, and which mcpproxy servers it may read. */
 export type SourceGate = (id: "chat" | "calendar" | "mail" | "github") => Promise<{ on: boolean; allowed?: (server: string) => boolean }>;
-const runFile: Run = async (command, args, timeout, env) => (await exec(command, args, { timeout, maxBuffer: 4 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) })).stdout;
 
 /** Every github.com account `gh` is logged in to: review requests can sit on a work account that isn't the active one. */
 export { ghAccounts };
 
 /** The live sources: read-only mcpproxy calls, in-process GitHub reads, and one Artifact read for the plan. */
-export function liveRankSources(jobs: AiJobs, opts: { run?: Run; tools?: SourceDirectory; gate?: SourceGate; github?: AccountReads; slackSelf?: string | null; slackUser?: string | null; model?: () => Promise<string | null>; /** The `claude` command the plan reader runs (tests: a fake provider). */ claude?: string; queue?: { forRanker(): Promise<(QueueIssue & { change: string | null })[]> } } = {}): RankSources {
-  const run = opts.run ?? runFile;
-  // The chat, calendar and mail servers are whichever have those recipes' tools (nothing-built-in-about-a-workplace).
-  const tools = opts.tools ?? sourceDirectory(run);
+export function liveRankSources(jobs: AiJobs, opts: { /** The source directory (tests: one over a fake run); the worker's one by default (one-source-host-chain). */ tools?: SourceDirectory; gate?: SourceGate; /** The one review-requested reader (index.server.ts: the Pull requests page's search, invariant 373). */ reviews?: (o: { fresh?: boolean }) => Promise<RankReview[]>; slackSelf?: string | null; slackUser?: string | null; model?: () => Promise<string | null>; /** The `claude` command the plan reader runs (tests: a fake provider). */ claude?: string; queue?: { forRanker(): Promise<(QueueIssue & { change: string | null })[]> } } = {}): RankSources {
+  // The chat, calendar and mail servers are whichever have those recipes' tools (nothing-built-in-about-a-workplace),
+  // read through the worker's one host chain (one-source-host-chain).
+  const tools = opts.tools ?? sourceDirectory();
   const gate = async (id: Parameters<SourceGate>[0], label: string) => {
     const g = await opts.gate?.(id) ?? { on: id !== "mail" };
     if (!g.on) throw new SourceOffError(label);
@@ -161,7 +145,7 @@ export function liveRankSources(jobs: AiJobs, opts: { run?: Run; tools?: SourceD
     async slack(since) {
       const allowed = await gate("chat", "Chat");
       const after = new Date(since).toISOString().slice(0, 10);
-      const base = { limit: 20, response_format: "concise", sort: "timestamp", include_context: false, natural_language_query: "" };
+      const base = { limit: RANK_READS.chatPerSearch, response_format: "concise", sort: "timestamp", include_context: false, natural_language_query: "" };
       const search = async (args: Record<string, unknown>) => parseSlackSearch(await tools.call("chat", "messages", { ...base, ...args }, { reason, timeoutMs: 60_000, allowed }), opts.slackSelf ?? null);
       const dms = await search({ filters: `is:dm after:${after}` });
       // The developer's own chat id, from the chat tool's description.
@@ -180,31 +164,16 @@ export function liveRankSources(jobs: AiJobs, opts: { run?: Run; tools?: SourceD
     async mail(since, now) {
       const allowed = await gate("mail", "Mail");
       const days = Math.max(1, Math.ceil((now - since) / 86_400_000));
-      return parseMail(await tools.call("mail", "messages", { query: `is:unread to:me newer_than:${days}d`, q: `is:unread to:me newer_than:${days}d`, limit: 20, maxResults: 20 }, { reason, timeoutMs: 30_000, allowed }))
+      return parseMail(await tools.call("mail", "messages", { query: `is:unread to:me newer_than:${days}d`, q: `is:unread to:me newer_than:${days}d`, limit: RANK_READS.mail, maxResults: RANK_READS.mail }, { reason, timeoutMs: 30_000, allowed }))
         .map(m => ({ where: "mail", who: m.from, text: m.subject, at: m.at }));
     },
-    async github() {
-      // Each logged-in account's own review requests (a work account is often not the active one).
-      // In process (worker-reads-github-in-process): the account list and each account's token are resolved once
-      // and cached; the searches are HTTPS.
+    async github(o = {}) {
+      // One review-requested search (invariant 373): the Pull requests page's, shared (server/pr-inbox.ts
+      // reviewRequests: its copy under 10 minutes old, else that same search once, every gh account). A failed read
+      // throws, so the source says failed, never "no requests"; GitHub off throws its own error, read as off.
       await gate("github", "GitHub");
-      const gh = opts.github ?? githubApi();
-      // GitHub off (works-without-github): the source is off, not failed.
-      const accounts = await gh.accounts().catch(e => { if (isGithubOff(e)) throw e; return [] as string[]; });
-      // REST search: `gh search prs` goes through GraphQL search, whose secondary limit a busy work account hits often
-      // (it then read as "no review requests").
-      const search = async (account: string | null) => parseReviewRequests(JSON.stringify(await gh.restAs(account, "search/issues?q=" + encodeURIComponent("is:pr is:open archived:false review-requested:@me") + "&per_page=30")));
-      if (accounts.length <= 1) return search(accounts[0] ?? null);
-      const seen = new Set<string>(); const out: RankReview[] = []; let read = 0; let failed = 0;
-      for (const user of accounts) {
-        try {
-          for (const r of await search(user)) { const k = prKeyOf(r.repo, r.number); if (!seen.has(k)) { seen.add(k); out.push(r); } }
-          read++;
-        } catch { failed++; /* the others still count */ }
-      }
-      // An account that couldn't search may hold the requests: none found plus a failure is a failure, not "none".
-      if (!read || (failed && !out.length)) throw new Error(`${failed} gh account(s) couldn't search review requests.`);
-      return out;
+      if (!opts.reviews) throw new SourceOffError("GitHub");
+      return opts.reviews(o);
     },
     async planning(url) {
       const model = (await opts.model?.()) ?? "sonnet";
@@ -236,7 +205,7 @@ export const rankerStateSchema = z.object({
   /** Each ranked workspace's last score and the fingerprint of its own inputs, for damping. */
   prev: z.record(z.string(), z.object({ score: z.number(), fp: z.string() })).default({}),
   slackSince: z.number().nullable(),
-  /** Each failed source's one-line error from the last run (Settings → Morning brief shows it under the source). */
+  /** Each failed source's one-line error from the last run (Settings -> Morning brief shows it under the source). */
   errors: z.record(z.string(), z.string()).default({}),
   planning: z.object({ url: z.string(), at: z.string(), value: z.object({ title: z.string().nullable(), url: z.string().nullable(), items: z.array(z.object({ level: z.string(), title: z.string(), keys: z.array(z.string()) })) }) }).nullable(),
   /**
@@ -271,7 +240,7 @@ export type RankerDeps = {
   /** Where the developer's day is (the brief's clock). Default: the host's zone and its usual week. */
   clock?: () => Promise<Clock>;
   now?: () => number;
-  /** The brief's windows (Settings → Morning brief): chat hours, and calendar days from the start of today. */
+  /** The brief's windows (Settings -> Morning brief): chat hours, and calendar days from the start of today. */
   windows?: () => Promise<{ chatHours: number; calendarDays: number }>;
   /** Why a source failed (one short line). Defaults to console.warn, the daemon log. */
   log?: (line: string) => void;
@@ -287,7 +256,7 @@ const RESTAMP_MS = 4 * 3_600_000;
  */
 export class Ranker {
   private running: Promise<RankResult> | null = null;
-  /** Whether a ranking is running now (Settings → General waits for it). */
+  /** Whether a ranking is running now (Settings -> General waits for it). */
   isRunning(): boolean { return this.running != null; }
   /** A run started or finished (the Home feed pushes the ranker's status). */
   onRunChange: () => void = () => {};
@@ -296,7 +265,7 @@ export class Ranker {
   private clock(): Promise<Clock> { return this.d.clock?.() ?? Promise.resolve(clockFor(BRIEF_SETTINGS_DEFAULT, null)); }
   private get path() { return join(this.d.directory, "ranker.json"); }
   /**
-   * Read a plan now (Settings → Morning brief, `set_brief_plan`'s dry run): one artifact read, kept as the ranker's
+   * Read a plan now (Settings -> Morning brief, `set_brief_plan`'s dry run): one artifact read, kept as the ranker's
    * plan for the day, so the next ranking doesn't read it again.
    */
   async readPlan(url: string): Promise<RankPlanning> {
@@ -371,7 +340,9 @@ export class Ranker {
     // cached for the day. Workstreams come from Follow-up's in-memory directory, no daemon request.
     // The whole chat window every run, so equal inputs hash equal; the read time is kept for the log.
     const slackSince = started;
-    const chatSince = started - windows.chatHours * 3_600_000;
+    // Back to the start of the last workday (a Monday reads Friday's asks), at least the setting, at most a week.
+    const chatSince = rankChatSince(started, clock, windows.chatHours);
+    const chatHours = Math.round((started - chatSince) / 3_600_000);
     const asks = await this.d.sources.asks?.().catch(() => [] as RankAsked[]) ?? [];
     const compass = await this.d.sources.compass?.().catch(() => [] as RankCompassNote[]) ?? [];
     const [rows, linear, slack, github, calendar, mail] = await Promise.all([
@@ -396,7 +367,7 @@ export class Ranker {
     const rankCalendar: RankEvent[] = withEnds.map(({ end: _end, ...e }) => e);
     const todayKey = today.day;
     const calendarKept: RankerState["calendar"] = health.calendar === "ok" ? { day: todayKey, at: new Date(started).toISOString(), events: withEnds } : s.calendar?.day === todayKey ? s.calendar : null;
-    const inputs: RankInputs = { workstreams: rows.map(rankWorkstream), linear, slack, github, planning, ...(rankCalendar.length ? { calendar: rankCalendar } : {}), ...(mail.length ? { mail } : {}), ...(asks.length ? { asks } : {}), ...(compass.length ? { compass } : {}), ...(windows.chatHours !== 48 ? { chatHours: windows.chatHours } : {}) };
+    const inputs: RankInputs = { workstreams: rows.map(rankWorkstream), linear, slack, github, planning, ...(rankCalendar.length ? { calendar: rankCalendar } : {}), ...(mail.length ? { mail } : {}), ...(asks.length ? { asks } : {}), ...(compass.length ? { compass } : {}), ...(chatHours !== 48 ? { chatHours } : {}) };
     const hash = rankKey(inputs, role);
     const inputsMs = this.now() - started;
     const last = (l: Partial<NonNullable<RankerState["last"]>> & { ok: boolean }): NonNullable<RankerState["last"]> => ({ trigger, costUsd: null, durationMs: this.now() - started, skipped: null, error: null, provider: role.provider, inputTokens: null, outputTokens: null, top: null, retried: false, timing: null, ...l });
@@ -421,16 +392,29 @@ export class Ranker {
       return base({ skipped: "cap", health, healthLine: healthLine(health) });
     }
 
-    const maxPromptChars = role.maxPromptChars ?? 60_000;
+    const maxPromptChars = role.maxPromptChars ?? 120_000;
     const previous = Object.entries(s.prev).map(([id, p]) => ({ id, score: p.score }));
     const prompt = rankPrompt(inputs, day, maxPromptChars, previous, clock.timeZone);
     const modelStart = this.now();
     // Claude follows the rules as written; other models get the reason rule restated at the end.
     const system = role.provider === "claude" ? RANK_SYSTEM : RANK_SYSTEM + RANK_STRICT;
     const usageTrigger = trigger === "schedule" ? "schedule" as const : trigger === "manual" ? "developer" as const : "agent" as const;
-    let r = await this.d.jobs.run({ name: "rank", trigger: usageTrigger, outside: true, prompt, system, schema: rankReplySchema, provider: role.provider, model: role.model ?? undefined, thinking: role.thinking, maxPromptChars, maxOutputChars: 40_000, timeoutMs: 240_000 });
+    const ask = (name: string) => this.d.jobs.run({ name, trigger: usageTrigger, outside: true, prompt, system, schema: rankReplySchema, provider: role.provider, model: role.model ?? undefined, thinking: role.thinking, maxPromptChars, maxOutputChars: 40_000, timeoutMs: 240_000 });
     const add = (a: number | null | undefined, b: number | null | undefined) => a == null && b == null ? null : (a ?? 0) + (b ?? 0);
+    let r = await ask("rank");
     let cost = r.costUsd, inTok = r.inputTokens ?? null, outTok = r.outputTokens ?? null, retried = false;
+    // A reply that isn't usable JSON even after repair, or whose every item was bad, is asked once more
+    // (ranker-reply-kept-item-by-item); a second failure fails the run.
+    const unusable = (x: typeof r) => x.ok ? x.value.priorities.length === 0 && (x.value.invalid ?? 0) > 0 : x.reason === "invalid-json" || x.reason === "invalid-shape";
+    if (unusable(r)) {
+      retried = true;
+      const again = await ask("rank-retry");
+      cost = add(cost, again.costUsd); inTok = add(inTok, again.inputTokens); outTok = add(outTok, again.outputTokens);
+      r = again;
+      if (r.ok && unusable(r)) r = { ok: false, reason: "invalid-shape", error: "Every ranked item was missing its workspace or score.", costUsd: r.costUsd, durationMs: r.durationMs };
+    }
+    // Items dropped for a missing id or score: the rest stand; the count goes to the log.
+    if (r.ok && r.value.invalid) (this.d.log ?? console.warn)(`[follow-up] ranker: dropped ${r.value.invalid} ranked item(s) without a workspace or score.`);
     // Reasons missing (Codex at low effort left most empty): one small follow-up for just those workspaces, with only
     // their material, asking only for reasons. The first reply's scores stand. Still empty after it: Paseo's own fact.
     const modelMs = this.now() - modelStart; const reasonsStart = this.now();

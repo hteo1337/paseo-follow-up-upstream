@@ -70,7 +70,7 @@ test("one-ask-one-item: the reported sequence: a brief reporting the task blocke
   assert.deepEqual(linked.createdIds, []);
   const after = items(w, { questionIds: linked.questionIds, kind: "action" });
   assert.equal(after.asks, 1, "one item: the card, carrying the brief's context");
-  assert.deepEqual(after.cards, [{ kind: "question", questionId: q.id, brief: true, expanded: true }]);
+  assert.deepEqual(after.cards, [{ kind: "question", questionId: q.id, expanded: true }]);
   holds(w);
 });
 
@@ -83,7 +83,7 @@ test("one-ask-one-item: a brief is never hidden by a card it isn't about, even o
   assert.deepEqual(unrelated.questionIds, [], "the merge ask isn't about the layout card");
   const shown = items(w, { questionIds: unrelated.questionIds, kind: "action" });
   assert.equal(shown.asks, 2, "both show: the merge brief and the task's card");
-  assert.deepEqual(shown.cards, [{ kind: "brief" }, { kind: "question", questionId: q.id, brief: false, expanded: true }]);
+  assert.deepEqual(shown.cards, [{ kind: "brief" }, { kind: "question", questionId: q.id, expanded: true }]);
   // The same turn's brief that reports the card in other words still folds (the lower same-turn bar).
   const x = empty();
   blocked(x);

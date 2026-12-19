@@ -1,13 +1,16 @@
 import type { NeedItem } from "./attention";
 import { pointedQuestions, type Question } from "./questions";
 import { repairBriefPrs, reviewersBriefPr, type Brief } from "./brief";
+import { askEnded, type AskCopy } from "./ask-ended";
+type AskQuestion = { id: string; answer?: unknown; closed?: unknown };
 
 /**
  * What one surface's Needs you block shows (the workspace panel, Home's detail pane): one "Needs you · N" frame whose
  * first items are the asks, then one row per other decision. An open question is canonical and renders exactly once:
  *
- *  - the agent's open brief that points at questions (`questionIds`, set by needs_you) becomes the first of those
- *    questions' cards, carrying the brief's context. The brief's own card is never drawn beside it;
+ *  - the agent's open brief that points at questions (`questionIds`, set by needs_you) becomes those questions' cards,
+ *    first. Each card shows only its question: the brief's ask and context never ride on it, and its own card is
+ *    never drawn beside it (one-needs-you-item-per-ask, shared/one-ask.ts);
  *  - a brief that points at no open question keeps its own card, unless every question it points at is settled (it
  *    is resolving);
  *  - every other open question gets the same card. The first question card is open, the rest are collapsed headers
@@ -24,26 +27,35 @@ import { repairBriefPrs, reviewersBriefPr, type Brief } from "./brief";
  */
 export type AskCard =
   | { kind: "brief" }
-  | { kind: "question"; questionId: string; /** This card carries the open brief's context. */ brief: boolean; expanded: boolean };
+  /** A question card shows only that question's own fields: never the brief's ask or context (one-needs-you-item-per-ask). */
+  | { kind: "question"; questionId: string; expanded: boolean };
 
 export type NeedsBlock = { cards: AskCard[]; rows: NeedItem[]; count: number; /** The row a folded brief rides on (its Send or reviewers row): it carries the brief's context. */ foldedInto?: string };
 
 /** `items`: needsYou(w) (or the snooze-aware activeNeeds). `brief`: the agent's open brief this surface would show, or null. */
 export type BlockBrief = { questionIds: readonly string[]; kind?: string; prKey?: string; moves?: readonly { kind: string; prKey?: string | null }[]; source?: string; factsPr?: string | null; ask?: string };
-export function needsYouBlock(items: readonly NeedItem[], brief: BlockBrief | null, questions: readonly Pick<Question, "id" | "answer" | "closed">[] = []): NeedsBlock {
+/**
+ * `copy`: the questions this surface holds, as the workspace copy (lite or whole) or its question list; required, so a
+ * caller can't drop briefs by omitting it. null: no question data (a check over items alone), nothing has ended.
+ */
+export function needsYouBlock(items: readonly NeedItem[], brief: BlockBrief | null, copy: AskCopy | readonly AskQuestion[] | null): NeedsBlock {
+  const asks: AskCopy | null = Array.isArray(copy) ? { questions: copy as readonly AskQuestion[] } : copy as AskCopy | null;
   const open = items.filter((i): i is Extract<NeedItem, { kind: "question" }> => i.kind === "question").map(i => i.questionId);
   const linked = brief ? brief.questionIds.filter((id, i, all) => open.includes(id) && all.indexOf(id) === i) : [];
   // Every question the brief points at is answered or withdrawn: the brief is resolving (briefQuestionsEvent), so the
   // answered question never comes back as the brief's own card while the server catches up.
-  const resolving = !!brief?.questionIds.length && brief.questionIds.every(id => questions.some(q => q.id === id && (q.answer || q.closed)));
+  // Read against a lite copy too: a question in settledQuestions has ended; one in neither list hasn't arrived yet (askEnded).
+  const resolving = !!brief?.questionIds.length && brief.questionIds.every(id => askEnded(asks, id));
   const reviewersPr = brief?.kind ? reviewersBriefPr(brief as { kind: string }) : null;
   const repairPrs = brief ? repairBriefPrs(brief) : null;
-  const into = (reviewersPr ? items.find(i => i.kind === "reviewers" && i.prKey === reviewersPr) : undefined)
+  // A reviewers row folded into a group (alike-asks-are-one-row) takes the brief with it: the group asks that PR too.
+  const asksReviewers = (i: NeedItem): boolean => (i.kind === "reviewers" && i.prKey === reviewersPr) || (i.kind === "group" && i.members.some(asksReviewers));
+  const into = (reviewersPr ? items.find(asksReviewers) : undefined)
     ?? (repairPrs ? items.find(i => i.kind === "send" && (i.prKeys ?? []).some(repairPrs)) : undefined);
   const folded = !!into;
   const cards: AskCard[] = brief && !linked.length && !resolving && !folded ? [{ kind: "brief" }] : [];
   const order = [...linked, ...open.filter(id => !linked.includes(id))];
-  order.forEach((questionId, i) => cards.push({ kind: "question", questionId, brief: questionId === linked[0], expanded: i === 0 }));
+  order.forEach((questionId, i) => cards.push({ kind: "question", questionId, expanded: i === 0 }));
   const rows = items.filter(i => i.kind !== "question");
   return { cards, rows, count: cards.length + rows.length, ...(into && !linked.length && !resolving ? { foldedInto: into.key } : {}) };
 }
@@ -55,7 +67,7 @@ export function needsYouBlock(items: readonly NeedItem[], brief: BlockBrief | nu
 export function onceViolation(items: readonly NeedItem[], briefs: readonly (BlockBrief | null)[]): string | null {
   const open = items.filter(i => i.kind === "question").map(i => (i as Extract<NeedItem, { kind: "question" }>).questionId);
   for (const brief of briefs) {
-    const block = needsYouBlock(items, brief);
+    const block = needsYouBlock(items, brief, null);
     const shown = block.cards.flatMap(c => c.kind === "question" ? [c.questionId] : []);
     const label = brief ? `brief → [${brief.questionIds.join(", ")}]` : "no brief";
     for (const id of open) {

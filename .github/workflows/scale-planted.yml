@@ -1,0 +1,58 @@
+name: Scale planted
+
+# planted-steps-are-caught: how often the test:scale gate (budget plus the same-runner round) catches a planted +10, +15
+# and +20 MB. Each job runs test:scale on one runner the way verify reads it, plain, +10, +15, +20 (scale-check --retain-mb),
+# then the same-runner round as CI runs it (base, head, base, head, all fresh) for +10 against plain and plain against
+# plain, interleaved: base, +10, plain, base, +10, plain.
+# scripts/scale-planted.mjs starts it (--start) and prints the catch-rate table (--verdict --run <id>). Rerun it whenever a
+# budget is re-derived; the PR that moves a budget carries the table. Never part of a PR's checks, and its runs are not
+# ci.yml's, so scale-readings never counts them as gate readings.
+run-name: scale planted ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "The tree whose gate to measure (a full sha, usually main's head)"
+        required: true
+
+# Read-only token: it reads the repository and nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.sha }}
+  cancel-in-progress: false
+
+jobs:
+  planted:
+    runs-on: ubuntu-latest
+    # Ten test:scale runs (~11 min each) and an install.
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        n: [1, 2, 3, 4]
+    # follow-up-leaves-runner-headroom: every probe and planted run shares two runner slots (a FIFO queue each), so
+    # measurements never take more than two of the account's 20 concurrent jobs, however many are started.
+    concurrency:
+      group: follow-up-probe-runner-${{ contains(fromJSON('[1, 3]'), matrix.n) && 'a' || 'b' }}
+      queue: max
+    name: planted (${{ matrix.n }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      # The same CLIs as verify (ci.yml): the scale check drives a real (isolated) Paseo daemon.
+      - run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
+      # A run over its budget still prints its scale-diag line; the table reads the line, not the exit code.
+      - name: Plain and planted runs
+        run: |
+          scale() { if [ "$1" = 0 ]; then npm run test:scale; else npm run test:scale -- --retain-mb "$1"; fi 2>&1 | grep -E 'scale-diag|MB, budget' || true; }
+          for mb in 0 10 15 20; do echo "PLANTED-RUN $mb"; scale "$mb"; done
+          for step in "base 0" "head 10" "head 0" "base 0" "head 10" "head 0"; do echo "PLANTED-ROUND $step"; scale "${step#* }"; done

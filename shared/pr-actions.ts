@@ -2,16 +2,22 @@ import { checksState } from "./pr-status";
 import { z } from "zod";
 import { idSchema, textSchema } from "./model";
 import type { ListPr as Pr, ListSnapshot as Snapshot, ListWorkspace as Workspace } from "./list";
-import { forgeOf, githubRepoSchema, refOf, prRef } from "./forge";
+import { findPr, forgeOf, githubRepoSchema, prRef, refOf, sameRepo } from "./forge";
+import { inQueue, prQueueState, repoQueueSchema } from "./merge-queue";
+export { prQueue, prQueueState } from "./merge-queue";
+import { lazySchema } from "./lazy-schema";
+import { english } from "./i18n";
 
-export const prActionKind = z.enum(["merge", "enable_mwr", "disable_mwr"]);
-export const actionPrSchema = z.object({ key: idSchema, repo: z.string(), number: z.number(), title: z.string(), head: z.string(), parent: idSchema.nullable(), base: z.string(), trunk: z.string(), blockers: z.array(z.string()) });
+export const prActionKind = lazySchema(() => z.enum(["merge", "enable_mwr", "disable_mwr"]));
+export const actionPrSchema = lazySchema(() => z.object({ key: idSchema, repo: z.string(), number: z.number(), title: z.string(), head: z.string(), parent: idSchema.nullable(), base: z.string(), trunk: z.string(), blockers: z.array(z.string()) }));
 /** `via` and `method` (GitHub mode; GitLab passes a method only when the repository has one saved): who merges, and with which merge method, so the confirmation can say so. */
-export const actionPlanSchema = z.object({ id: idSchema, workspaceId: idSchema, target: idSchema, kind: prActionKind, expiresAt: z.string(), prs: z.array(actionPrSchema), blockers: z.array(z.string()), via: z.enum(["graphite", "github", "gitlab"]).optional(), method: z.enum(["squash", "merge", "rebase"]).optional(), mergeQueue: z.boolean().optional() });
+export const actionPlanSchema = lazySchema(() => z.object({ id: idSchema, workspaceId: idSchema, target: idSchema, kind: prActionKind, expiresAt: z.string(), prs: z.array(actionPrSchema), blockers: z.array(z.string()), via: z.enum(["graphite", "github", "gitlab"]).optional(), method: z.enum(["squash", "merge", "rebase"]).optional(), mergeQueue: z.boolean().optional(),
+  /** The merge queue the merge goes through (invariant 829), and `pending`: refused only because an earlier request is still unconfirmed. */
+  queue: repoQueueSchema.optional(), pending: z.boolean().optional() }));
 export type ActionPlan = z.infer<typeof actionPlanSchema>;
 export type PrActionKind = z.infer<typeof prActionKind>;
 
-export const browserPrSchema = z.object({ repo: githubRepoSchema(), number: z.number().int().positive(), head: z.string().min(1), state: z.enum(["OPEN", "MERGED", "CLOSED"]), mergeWhenReady: z.boolean(), merging: z.boolean() });
+export const browserPrSchema = lazySchema(() => z.object({ repo: githubRepoSchema(), number: z.number().int().positive(), head: z.string().min(1), state: z.enum(["OPEN", "MERGED", "CLOSED"]), mergeWhenReady: z.boolean(), merging: z.boolean() }));
 export type BrowserPr = z.infer<typeof browserPrSchema>;
 /**
  * The most PRs one browser exchange command (and its result) carries: a DoS bound on the untrusted browser side, which
@@ -34,19 +40,19 @@ export function prRefs(refs: readonly string[], shown = 8): string {
   const head = refs.slice(0, shown).join(", ");
   return refs.length > shown ? `${head} +${refs.length - shown} more` : head;
 }
-export const browserCommandSchema = z.object({ id: idSchema, nonce: idSchema, expiresAt: z.string(), op: z.enum(["read", "enable_mwr", "disable_mwr"]), repo: githubRepoSchema(), prs: z.array(z.object({ number: z.number().int().positive(), head: z.string(), trunk: z.string() })).min(1).max(BROWSER_BATCH) });
+export const browserCommandSchema = lazySchema(() => z.object({ id: idSchema, nonce: idSchema, expiresAt: z.string(), op: z.enum(["read", "enable_mwr", "disable_mwr"]), repo: githubRepoSchema(), prs: z.array(z.object({ number: z.number().int().positive(), head: z.string(), trunk: z.string() })).min(1).max(BROWSER_BATCH) }));
 export type BrowserCommand = z.infer<typeof browserCommandSchema>;
-export const browserResultSchema = z.object({ id: idSchema, nonce: idSchema, outcome: z.enum(["completed", "failed", "uncertain"]), prs: z.array(browserPrSchema).max(BROWSER_BATCH).default([]), applied: z.array(z.number().int().positive()).max(BROWSER_BATCH).default([]), error: z.string().max(500).default("") });
+export const browserResultSchema = lazySchema(() => z.object({ id: idSchema, nonce: idSchema, outcome: z.enum(["completed", "failed", "uncertain"]), prs: z.array(browserPrSchema).max(BROWSER_BATCH).default([]), applied: z.array(z.number().int().positive()).max(BROWSER_BATCH).default([]), error: z.string().max(500).default("") }));
 export type BrowserResult = z.infer<typeof browserResultSchema>;
-export const browserExchangeSchema = z.object({ clientId: idSchema, ready: z.boolean(), acceptJobs: z.boolean().default(true), results: z.array(browserResultSchema).max(10).default([]), repositories: z.array(browserPrSchema.shape.repo).max(100).default([]) });
-export const browserStatusSchema = z.object({ ready: z.boolean(), reason: z.string().nullable() });
+export const browserExchangeSchema = lazySchema(() => z.object({ clientId: idSchema, ready: z.boolean(), acceptJobs: z.boolean().default(true), results: z.array(browserResultSchema).max(10).default([]), repositories: z.array(browserPrSchema.shape.repo).max(100).default([]) }));
+export const browserStatusSchema = lazySchema(() => z.object({ ready: z.boolean(), reason: z.string().nullable() }));
 /**
  * `merge`, on a submitted merge only: how far it got. "merged" (GitHub merged every PR), "queued" (the merge queue took
  * the bottom PR), "requested" (Graphite took the request; its result comes later). Absent: nothing claims a merge.
  */
-export const mergeStageSchema = z.enum(["merged", "queued", "requested"]);
+export const mergeStageSchema = lazySchema(() => z.enum(["merged", "queued", "requested"]));
 export type MergeStage = z.infer<typeof mergeStageSchema>;
-export const actionResultSchema = z.object({ state: z.enum(["submitted", "failed", "uncertain"]), result: textSchema, merge: mergeStageSchema.optional() });
+export const actionResultSchema = lazySchema(() => z.object({ state: z.enum(["submitted", "failed", "uncertain"]), result: textSchema, merge: mergeStageSchema.optional() }));
 
 /**
  * For every PR at once: the lowest unmerged PR under it (its downstack, the PRs one click would merge with it) that
@@ -56,6 +62,8 @@ export const actionResultSchema = z.object({ state: z.enum(["submitted", "failed
  */
 export function downstackScan<P extends Pr>(prs: P[], ok: (p: P) => boolean): (key: string) => P | null | "unreadable" {
   const byKey = new Map<string, P>(); for (const p of prs) if (!byKey.has(p.key)) byKey.set(p.key, p);
+  // A parent named in another case of its repository's name is that PR (invariant 418).
+  for (const p of prs) if (!byKey.has(p.key.toLowerCase())) byKey.set(p.key.toLowerCase(), p);
   const memo = new Map<string, P | null | "unreadable">();
   return (target: string) => {
     if (memo.has(target)) return memo.get(target)!;
@@ -64,8 +72,8 @@ export function downstackScan<P extends Pr>(prs: P[], ok: (p: P) => boolean): (k
     let key: string | null = target; let base: P | null | "unreadable" = null;
     while (key !== null) {
       if (onChain.has(key)) { base = "unreadable"; break; }
-      const pr = byKey.get(key);
-      if (!pr || chain.length && pr.repo !== chain.at(-1)!.repo) { base = "unreadable"; break; }
+      const pr: P | undefined = byKey.get(key) ?? byKey.get(key.toLowerCase());
+      if (!pr || chain.length && !sameRepo(pr.repo, chain.at(-1)!.repo)) { base = "unreadable"; break; }
       if (memo.has(key)) {
         // A known PR below: its answer, plus the PR itself (the memo holds what is under it, not the PR).
         const known = memo.get(key)!;
@@ -88,12 +96,14 @@ export function downstack<P extends Pr>(prs: P[], target: string): P[] {
   // One index per call, never a find per step: callers walk every PR's downstack, so a find made a 520-PR stack cubic
   // (2.5 s of one Home build; invariant a-check-costs-linear-in-its-workspace).
   const byKey = new Map<string, P>(); for (const p of prs) if (!byKey.has(p.key)) byKey.set(p.key, p);
+  // A parent named in another case of its repository's name is that PR (invariant 418).
+  for (const p of prs) if (!byKey.has(p.key.toLowerCase())) byKey.set(p.key.toLowerCase(), p);
   let key: string | null = target; let repo: string | null = null;
   while (key) {
     if (seen.has(key)) throw new Error("This stack has a parent cycle. Reconcile its tracking before merging.");
     seen.add(key);
-    const pr = byKey.get(key);
-    if (!pr || repo && pr.repo !== repo) throw new Error("A downstack PR is outside this workspace's inventory. Reconcile ownership before merging.");
+    const pr: P | undefined = byKey.get(key) ?? byKey.get(key.toLowerCase());
+    if (!pr || repo && !sameRepo(pr.repo, repo)) throw new Error("A downstack PR is outside this workspace's inventory. Reconcile ownership before merging.");
     repo = pr.repo;
     if (pr.snapshot?.state !== "MERGED") selected.push(pr);
     key = pr.parent;
@@ -154,17 +164,81 @@ export function githubBlocker(s: Snapshot): string | null {
  * What stands between a PR and Merge, each a noun phrase (P3-18): the PR sheet reads them after "Merge opens when it
  * clears:", and the Merge confirm lists them, so "Required checks failed" read as a sentence where a thing was due.
  */
+/**
+ * The branch a stack lands on: its bottom PR's base when that is the default branch, or a branch no open PR has as its
+ * head (a long-lived integration branch such as `dev`). Null while the base is another PR's branch or isn't known yet.
+ * The default branch is one landing branch, not the only one (invariant 419).
+ */
+export function landingBranch(s: { base?: string; trunk?: string; baseIsPr?: boolean; baseMerged?: BaseMerged } | null | undefined): string | null {
+  if (!s?.base || s.baseMerged) return null;
+  return s.base === s.trunk || s.baseIsPr === false ? s.base : null;
+}
+
+/** A base branch that is a merged PR's branch: that PR and the branch it merged into (Retarget's destination). */
+export type BaseMerged = { number: number; into: string };
+type RefPr = { number?: unknown; state?: unknown; headRefName?: unknown; headRefOid?: unknown; baseRefName?: unknown };
+type BaseRefNode = { target?: { oid?: unknown } | null; associatedPullRequests?: { nodes?: RefPr[] | null } | null; mergedPrs?: { nodes?: RefPr[] | null } | null } | null | undefined;
+/**
+ * Whether a PR's base is a merged PR's branch (invariant 1014, `a-pr-never-merges-into-a-merged-branch`): no open PR
+ * owns it, and a merged PR had it as head and the branch's tip is still that PR's merged head. A long-lived branch such
+ * as `dev` that once merged through a PR has moved on since, so it stays a landing branch (invariant 419). One rule for
+ * every read that asks (GitHub's full read, the Pull requests page's read): both ask `baseRef { target { oid }
+ * associatedPullRequests(states: [OPEN]) mergedPrs: associatedPullRequests(states: [MERGED]) }`. Null when not read.
+ */
+export function mergedBase(pr: { number?: unknown; baseRefName?: unknown; baseRef?: BaseRefNode }, trunk: string | null | undefined): BaseMerged | null {
+  const ref = pr.baseRef; const base = typeof pr.baseRefName === "string" ? pr.baseRefName : "";
+  const tip = typeof ref?.target?.oid === "string" ? ref.target.oid : "";
+  if (!ref || !base || !tip || !trunk || base === trunk) return null;
+  if ((ref.associatedPullRequests?.nodes ?? []).some(p => p?.state !== "MERGED" && p?.state !== "CLOSED" && p?.number !== pr.number)) return null;
+  const merged = (ref.mergedPrs?.nodes ?? []).find(p => p?.number !== pr.number && p?.headRefOid === tip && typeof p?.number === "number" && typeof p?.baseRefName === "string" && p.baseRefName !== base);
+  return merged ? { number: merged.number as number, into: merged.baseRefName as string } : null;
+}
+/**
+ * What `mergedBase` reads beyond the open PRs a read already asks for, inside `baseRef { … }`: the branch's tip and the
+ * last merged PRs that had it as head. A few nodes of plain fields: no REST call, no extra request.
+ */
+export const MERGED_BASE_FIELDS = "target{oid} mergedPrs:associatedPullRequests(first:3,states:[MERGED],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number headRefOid baseRefName}}";
+/** Merge's refusal on such a PR, in the words its row, sheet and confirm use. */
+export const baseMergedLine = (b: BaseMerged, repo: string) => english("prs.baseMerged.blocker", { pr: refOf(repo, b.number), branch: b.into });
+/** What the Pull requests page shows beside its Retarget button: what happened, never the action again. */
+export const baseMergedStatus = (b: BaseMerged, repo: string) => english("prs.baseMerged.status", { pr: refOf(repo, b.number) });
+
+/**
+ * The bottom of the stack holding `key`: walking down its tracked parents, merged ones included. Null on a cycle.
+ */
+export function stackRoot<P extends Pick<Pr, "key" | "parent">>(prs: readonly P[], key: string): P | null {
+  let pr = findPr(prs, key) ?? null; const seen = new Set<string>();
+  while (pr?.parent) {
+    if (seen.has(pr.key)) return null;
+    seen.add(pr.key);
+    const parent = findPr(prs, pr.parent);
+    if (!parent) break;
+    pr = parent;
+  }
+  return pr;
+}
+/**
+ * Where the stack holding `key` lands: `landingBranch` of its bottom PR, merged or not. A child whose parents merged
+ * lands where they did, never on a merged parent's branch, which outlives it and then belongs to no open PR (invariant 419).
+ */
+export const stackLanding = (prs: readonly { key: string; parent: string | null; snapshot?: Parameters<typeof landingBranch>[0] }[], key: string): string | null => landingBranch(stackRoot(prs, key)?.snapshot);
+
 export function mergeBlockers(pr: Pr): string[] {
   const s = pr.snapshot;
   if (realPrError(pr.error) || !s?.complete) return ["An unread PR status (refresh it)"];
   if (s.state !== "OPEN") return [s.state === "MERGED" ? "Already merged" : "PR is closed"];
   const blockers: string[] = [];
   const github = forgeMerges(s);
+  // First: no other blocker matters while a merge would land in a dead branch (invariant 1014).
+  if (s.baseMerged) blockers.push(baseMergedLine(s.baseMerged, pr.repo));
   if (s.draft) blockers.push("Draft status");
   if (github ? !githubApproved(s) : s.reviewDecision !== "APPROVED") blockers.push(github && s.reviewDecision === "CHANGES_REQUESTED" ? "Requested changes" : "A missing approval");
   if (s.conflict) blockers.push("Merge conflicts");
   if (s.failedChecks?.length) blockers.push("Failed required checks");
+  // Not failed, but GitHub still blocks the merge until it runs again (invariant 855).
+  if (s.cancelledChecks?.length) blockers.push("Cancelled required checks");
   if (s.checksPending) blockers.push(checksState(s) === "not-started" ? "Required checks yet to start" : "Pending required checks");
+  if (!github && inQueue(prQueueState(pr))) blockers.push("Already in the merge queue");
   if (github) { if (s.inMergeQueue) blockers.push("Already in the merge queue"); const g = githubBlocker(s); if (g) blockers.push(g); }
   else if (!graphiteReady(s.graphiteMergeStatus)) blockers.push(graphiteBlocker(s.graphiteMergeStatus));
   return blockers;

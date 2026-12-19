@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BATCH_PREFIXES, RECOVERY_TITLES } from "./legacy";
 import { imageRefSchema, MAX_IMAGES } from "./images";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The message queue (server/message-queue.ts): every message Follow-up sends to an agent is saved here before anything
@@ -22,7 +23,6 @@ export type QueueKind = typeof QUEUE_KINDS[number];
  * - sent, cancelled: settled; kept only in the file's short tail.
  */
 export const QUEUE_STATES = ["queued", "sending", "uncertain", "failed", "sent", "cancelled"] as const;
-export type QueueState = typeof QUEUE_STATES[number];
 
 /**
  * Paseo 0.17.2+ (#10483): `sendMessage` returns an AgentMessageReceipt. `deliveryStatus: "queued"` means Paseo took the
@@ -30,11 +30,11 @@ export type QueueState = typeof QUEUE_STATES[number];
  * turn (Follow-up asks to steer; a provider that can't fell back, e.g. to interrupt); `guidance` is Paseo's note.
  * Older hosts return nothing, and nothing changes there.
  */
-export const deliveryReceiptSchema = z.object({
+export const deliveryReceiptSchema = lazySchema(() => z.object({
   deliveryStatus: z.string().max(40).optional(),
   activeTurnBehavior: z.string().max(40).optional(),
   guidance: z.string().max(400).optional(),
-});
+}));
 export type DeliveryReceipt = z.infer<typeof deliveryReceiptSchema>;
 /** The receipt a send returned, kept only when it says something (a 0.17.1 send returns undefined or {}). */
 export function deliveryReceipt(value: unknown): DeliveryReceipt | null {
@@ -46,7 +46,7 @@ export function deliveryReceipt(value: unknown): DeliveryReceipt | null {
   return Object.keys(r).length ? r : null;
 }
 
-export const queueItemSchema = z.object({
+export const queueItemSchema = lazySchema(() => z.object({
   /** Stable per message: the same answer is always the same item (answer:<ws>:<Qn>:<messageId>, brief:<agent>:<answerId>). */
   id: z.string().min(1).max(400),
   kind: z.enum(QUEUE_KINDS),
@@ -61,6 +61,12 @@ export const queueItemSchema = z.object({
   images: z.array(imageRefSchema).max(MAX_IMAGES).default([]),
   /** Ledger sender for this part: "developer" or "agent:<id>"; absent is Follow-up's own. */
   by: z.string().max(100).optional(),
+  /**
+   * The Paseo agent that sends this part, when it isn't Follow-up itself: the Assistant's own agent for its forwards
+   * (assistant-forwards-come-from-the-assistant), so the chat shows Paseo's "Sent by" bubble. Never shares an envelope
+   * with a part of another sender.
+   */
+  from: z.string().max(200).optional(),
   priority: z.enum(["now", "idle"]).default("now"),
   state: z.enum(QUEUE_STATES),
   /** Tries that never left (unreachable, no agent): they never end in failed. */
@@ -85,20 +91,20 @@ export const queueItemSchema = z.object({
   receipt: deliveryReceiptSchema.nullable().default(null),
   createdAt: z.string(),
   settledAt: z.string().nullable().default(null),
-});
+}));
 export type QueueItem = z.infer<typeof queueItemSchema>;
 export type QueueItemInput = z.input<typeof queueItemSchema>;
 /** A new message: createdAt defaults to now. */
 export type NewQueueItem = Omit<QueueItemInput, "createdAt"> & { createdAt?: string };
 
-export const queueFileSchema = z.object({
+export const queueFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   items: z.array(queueItemSchema).default([]),
   /** The newest settled items (text dropped), for follow_queue_list. */
   recent: z.array(queueItemSchema).default([]),
   /** One-time moves into the queue (answers from state.json, the old outbox in inbox.json). */
   migrations: z.array(z.string()).default([]),
-});
+}));
 export type QueueFile = z.infer<typeof queueFileSchema>;
 
 /**
@@ -107,7 +113,7 @@ export type QueueFile = z.infer<typeof queueFileSchema>;
  */
 export const ENVELOPE_SEPARATOR = "\n\n---\n\n";
 /** The headers a part starts with, any version's spelling (shared/legacy.ts keeps 1.x's). */
-export const PART_HEADERS: readonly string[] = ["Follow-up answer ", ...BATCH_PREFIXES.map(p => `${p} `), ...RECOVERY_TITLES.map(t => `${t} `), "From the developer via Overseer:"];
+export const PART_HEADERS: readonly string[] = ["Follow-up answer ", ...BATCH_PREFIXES.map(p => `${p} `), ...RECOVERY_TITLES.map(t => `${t} `), "From the developer via the Assistant:", "From the developer via Overseer:"];
 export const envelopeText = (parts: readonly string[]) => parts.join(ENVELOPE_SEPARATOR);
 /**
  * An item's place in its envelope (invariant 36, answers first): the developer's answers (Q and brief answers), then
@@ -229,13 +235,13 @@ export function queueItemStop(item: Pick<QueueItem, "state" | "nextAt" | "reason
 /** A message Follow-up couldn't deliver that has no card of its own (an Overseer forward, a report) raises Needs you after this long queued, or at once when Failed. */
 export const MESSAGE_STUCK_MS = 10 * 60_000;
 /** An item as follow.queue-list and follow_queue_list show it: no message text, only its first line. */
-export const queueViewSchema = z.object({
+export const queueViewSchema = lazySchema(() => z.object({
   id: z.string(), kind: z.enum(QUEUE_KINDS), workspaceId: z.string().nullable(), agentId: z.string().nullable(),
   state: z.enum(DELIVERY_STATES), reason: z.string().nullable(), nextAt: z.string().nullable(), to: z.string().nullable(),
   createdAt: z.string(), settledAt: z.string().nullable(), preview: z.string(),
   /** Paseo 0.17.2+: what Paseo did with the send (null on older hosts). */
   receipt: deliveryReceiptSchema.nullable().default(null),
-});
+}));
 export type QueueView = z.infer<typeof queueViewSchema>;
 export function queueView(item: QueueItem): QueueView {
   return { id: item.id, kind: item.kind, workspaceId: item.ref.workspaceId ?? (item.key.startsWith("agent:") ? null : item.key), agentId: item.to ?? item.envelope?.to ?? item.ref.agentId ?? null,

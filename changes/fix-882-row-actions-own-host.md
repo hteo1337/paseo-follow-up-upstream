@@ -1,0 +1,1 @@
+- With several hosts, Read, Reply, Make a task and Ask again on another host's answer, and every other action on its row, now act on that host instead of failing with "No question".

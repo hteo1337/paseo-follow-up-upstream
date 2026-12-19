@@ -3,6 +3,7 @@ import { finishedTask } from "./finished";
 import { obligationSchema, prObjectSchema, idSchema, textSchema, type Obligation, type State, type Workspace } from "./model";
 import { workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
 import { specSchema } from "./spec";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * A workspace's Follow-up state as it leaves one host and arrives on another (`follow.workspace-export`,
@@ -10,7 +11,7 @@ import { specSchema } from "./spec";
  * never names the caller (follow-up-stays-generic).
  *
  * What travels, by mode (`a-moved-workspace-keeps-its-follow-up-state`):
- * - **move**: the goal, tracking and Auto-send, every task (timed ones keep their time), the PRs it follows (without their
+ * - **move**: the goal, tracking and Auto-send, the Important mark (invariant 319), every task (timed ones keep their time), the PRs it follows (without their
  *   GitHub snapshot: the destination reads them fresh), the spec and the linked items. The source's open tasks are then
  *   marked moved (`movedTo`), never "Didn't go out · the workspace was archived", and nothing fires twice.
  * - **copy**: the linked items only. Tasks and PRs stay with the source, which keeps working them; a copy that took them
@@ -21,21 +22,23 @@ import { specSchema } from "./spec";
  * dropped from where it is optional; the main agent must be in the map, or the import refuses.
  */
 export const WORKSPACE_BUNDLE_VERSION = 1;
-const MODE = z.enum(["move", "copy"]);
+const MODE = lazySchema(() => z.enum(["move", "copy"]));
 export type TransferMode = z.infer<typeof MODE>;
-const exportedPrSchema = prObjectSchema.omit({ snapshot: true, error: true });
-export const workspaceBundleSchema = z.object({
+const exportedPrSchema = lazySchema(() => prObjectSchema.omit({ snapshot: true, error: true }));
+export const workspaceBundleSchema = lazySchema(() => z.object({
   version: z.literal(WORKSPACE_BUNDLE_VERSION),
   mode: MODE,
   workspace: z.object({
     title: textSchema, goal: textSchema, mainAgentId: idSchema, repo: z.string().nullable().optional(),
     contributorAgentIds: z.array(idSchema).optional(), enable_tracking: z.boolean(), enable_auto_sends: z.boolean(),
+    /** Marked important (invariant 319): a move keeps the mark. Absent from a bundle an older Follow-up wrote: not important. */
+    important: z.boolean().optional(),
   }),
   tasks: z.array(obligationSchema),
   prs: z.array(exportedPrSchema),
   spec: specSchema.nullable(),
   links: workspaceLinksSchema.pick({ items: true, excluded: true }),
-});
+}));
 export type WorkspaceBundle = z.infer<typeof workspaceBundleSchema>;
 /** A bundle from another host: a version this Follow-up doesn't read is refused in words, never half-applied. */
 export function parseBundle(raw: unknown): WorkspaceBundle {
@@ -58,7 +61,8 @@ export function exportBundle(w: Workspace | undefined, links: WorkspaceLinks | u
     version: WORKSPACE_BUNDLE_VERSION, mode,
     workspace: { title: w?.title ?? fallbackTitle, goal: w?.goal ?? fallbackTitle, mainAgentId: w?.mainAgentId ?? "none", repo: w?.repo ?? null,
       ...(move && w!.contributorAgentIds ? { contributorAgentIds: w!.contributorAgentIds } : {}),
-      enable_tracking: move ? w!.enable_tracking : false, enable_auto_sends: move ? w!.enable_auto_sends : false },
+      enable_tracking: move ? w!.enable_tracking : false, enable_auto_sends: move ? w!.enable_auto_sends : false,
+      ...(move && w!.important ? { important: true } : {}) },
     // A task already moved away isn't this host's to carry on.
     tasks: move ? w!.obligations.filter(o => !o.movedTo) : [],
     prs: move ? w!.prs.map(({ snapshot: _s, error: _e, ...pr }) => pr) : [],
@@ -108,6 +112,7 @@ export function importWorkspace(state: State, input: ImportInput): Omit<ImportRe
   const contributors = map.list(bundle.workspace.contributorAgentIds);
   if (contributors?.length) w.contributorAgentIds = contributors;
   w.enable_tracking = bundle.workspace.enable_tracking; w.enable_auto_sends = bundle.workspace.enable_auto_sends;
+  if (bundle.workspace.important) w.important = { at, by: "transfer" };
   w.obligations = bundle.tasks.map(o => remapTask(o, map));
   w.prs = bundle.prs.map(({ registeredAgentId, ...pr }) => { const id = map.optional(registeredAgentId); return { ...pr, ...(id ? { registeredAgentId: id } : {}), snapshot: null, error: null }; });
   w.spec = bundle.spec;

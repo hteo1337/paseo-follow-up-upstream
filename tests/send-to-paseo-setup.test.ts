@@ -138,10 +138,11 @@ test("send-to-paseo setup: server id and install source", async () => {
   assert.equal(installSource(SEND_TO_PASEO_SOURCE, { FOLLOW_UP_SEND_TO_PASEO_SOURCE: "/tmp/stub" }), "/tmp/stub");
 });
 
-test("send-to-paseo setup: the card is setup's last group and a Settings section; never in Needs you or Home", () => {
+test("send-to-paseo setup: its own setup page and Settings show the one card; never in Needs you or Home (invariant 451)", () => {
   const onboarding = readFileSync("client/onboarding.tsx", "utf8");
   const display = readFileSync("client/display.tsx", "utf8");
-  assert.match(onboarding, /title="On the pull request"[\s\S]*<SendToPaseoCard /);
-  assert.match(display, /title="On pull requests"[\s\S]*<SendToPaseoCard [^>]*quiet/);
+  assert.match(onboarding, /<SendToPaseoCard theme=\{theme\} compact=\{compact\}/, "setup's Send to Paseo page sets it up in place");
+  assert.doesNotMatch(onboarding, /title: "Send to Paseo"/, "Done no longer links out for it");
+  assert.match(display, /title=\{tr\("settings\.display\.onPullRequests"\)\}[\s\S]*<SendToPaseoCard [^>]*quiet/);
   for (const file of ["client/home.tsx", "server/inbox.ts", "shared/inbox.ts"]) assert.doesNotMatch(readFileSync(file, "utf8"), /send-to-paseo"|SendToPaseo/, `${file} never shows it`);
 });

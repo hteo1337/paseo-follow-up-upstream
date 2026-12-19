@@ -9,6 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as contracts from "../shared/contracts";
 import { workspaceSchema, type State, type Workspace } from "../shared/model";
+import { unwrapLazySchema } from "../shared/lazy-schema";
 import { TOOL_BUDGET } from "../shared/paged";
 import { agentView } from "../shared/history";
 import { actionTools, compact, lookupTools, overseerTools, tools } from "../server/mcp.mjs";
@@ -26,8 +27,9 @@ type Contract = { name: string; output: unknown };
 const RPCS = new Map<string, Contract>((Object.values(contracts) as unknown[]).filter((x): x is Contract => !!x && typeof x === "object" && typeof (x as Contract).name === "string" && "output" in (x as object)).map(c => [c.name, c]));
 
 /** The schemas of a workspace's growing lists: a contract whose output reaches one of them embeds workspace data. */
-const LISTS = new Set<unknown>((["prs", "obligations", "questions", "batches", "prActions"] as const).flatMap(k => { const s = workspaceSchema.shape[k] as any; return [s, s.element, s.unwrap?.(), s.unwrap?.().element]; }).filter(Boolean));
+const LISTS = new Set<unknown>((["prs", "obligations", "questions", "batches", "prActions"] as const).flatMap(k => { const s = workspaceSchema.shape[k] as any; return [s, s.element, s.unwrap?.(), s.unwrap?.().element].map(unwrapLazySchema); }).filter(Boolean));
 function embedsWorkspace(schema: any, seen = new Set<unknown>()): boolean {
+  schema = unwrapLazySchema(schema); // a lazySchema stand-in and the schema it built are the same schema (invariant 894)
   if (!schema || typeof schema !== "object" || seen.has(schema)) return false;
   seen.add(schema);
   if (LISTS.has(schema)) return true;
@@ -114,11 +116,12 @@ const MEASURED: Partial<Record<AgentTool, Record<string, unknown>>> = {
   set_auto_send: { workspace: "WS", value: true }, clear_hold: { workspace: "WS" }, workspace_about: { workspaceId: "WS" },
 };
 const NO_WORKSPACE: Record<string, string> = {
+  request_secrets: "the names asked, already open or declined (at most 8) and one line; never a workspace",
   make_main_agent: "a claim receipt: the target agent and the rules checked", add_reviewers: "the PRs named in the call", merge: "the PRs named in the call",
   enable_merge_when_ready: "the PRs named in the call", disable_merge_when_ready: "the PRs named in the call", send_repairs: "one batch's receipt",
-  retry_batch: "control receipt, measured as set_auto_send", add_repair: "control receipt, measured as set_auto_send", inbox_list: "inbox rows, bounded in tests/bounded-tools.test.ts", read: "inbox rows named in the call", sign_off: "inbox rows named in the call",
+  retry_batch: "control receipt, measured as set_auto_send", add_repair: "control receipt, measured as set_auto_send", rerun_checks: "a rerun result per PR named in the call", inbox_list: "inbox rows, bounded in tests/bounded-tools.test.ts", read: "inbox rows named in the call", sign_off: "inbox rows named in the call",
   snooze: "inbox rows named in the call", snooze_workspace: "one workspace's snooze", set_finish_flags: "agents named in the call", set_priorities: "priority rows, one per workspace",
-  agent_settings: "settings", display_settings: "settings", set_display: "settings", ai_rename: "a title", pin_workspace: "one flag", dispatch: "one dispatch plan",
+  agent_settings: "settings", display_settings: "settings", set_display: "settings", question_settings: "settings", set_question_mode: "settings", ai_rename: "a title", pin_workspace: "one flag", mark_important: "one flag", use_sidebar_view: "one request stamp", dispatch: "one dispatch plan", pr_send_to_agent: "one dispatch plan",
   // Overseer tools answer from Home's model and one agent's digest: a row per workspace, never a workspace's lists.
   workstreams: "Home rows, one per workspace", agent_digest: "one agent's last steps (default 10)", route_candidates: "a score per workspace",
   send_to_agent: "a send receipt", start_workspace: "a dispatch receipt", rerank: "ranker state",

@@ -2,17 +2,21 @@
   "id": "follow-up",
   "name": "Follow-up",
   "icon": "assets/icon.png",
-  "description": "Every agent, one inbox. Follow-up brings what all your coding agents need from you into one ranked list, and follows their work through merge, deploy and after.",
+  "description": "Every agent, one inbox. Follows every workspace your coding agents work in until it's done: one list of what needs you.",
   "media": [
     "docs/screenshots/follow-up-slide-1-cover.png",
-    "https://cdn.jsdelivr.net/gh/tomgrin10/paseo-follow-up@4b3fc08b7c8176d751c83c37ca471f61db4001ec/docs/screenshots/follow-up-demo-v2.mp4",
+    "https://cdn.jsdelivr.net/gh/tomgrin10/paseo-follow-up@1bb255922d5fe15ba5090b2aed42dace8597b455/docs/screenshots/follow-up-demo-v2.mp4",
     "docs/screenshots/follow-up-slide-2-decision.png",
     "docs/screenshots/follow-up-slide-3-overseer.png",
     "docs/screenshots/follow-up-slide-4-repairs.png",
     "docs/screenshots/follow-up-slide-5-deploy.png",
-    "docs/screenshots/follow-up-slide-6-catch-up.png"
+    "docs/screenshots/follow-up-slide-6-catch-up.png",
+    "docs/screenshots/follow-up-slide-7-prs.png"
   ],
   "requirements": {
     "paseo": ">=0.15.0"
+  },
+  "serverHeap": {
+    "maxSemiSpaceMb": 8
   }
 }

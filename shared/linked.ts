@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { classifyUrl } from "./about";
+import { classifyUrl, keysFromBranch } from "./about";
 import { githubIssueOfUrl, githubIssueUrl, prKeyOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Linked items (1.4.0-beta.28): the verified things a workspace's work is about (Linear issues, Slack threads, Claude
@@ -28,7 +29,7 @@ export const RETRY_MS = [3_600_000, 6 * 3_600_000, 24 * 3_600_000] as const;
 export const TEAMS_TTL_MS = 24 * 3_600_000;
 
 const short = (n: number) => z.string().max(n);
-export const linkedItemSchema = z.object({
+export const linkedItemSchema = lazySchema(() => z.object({
   key: short(300),
   kind: z.enum(LINKED_KINDS),
   url: short(2000).nullable(),
@@ -41,22 +42,22 @@ export const linkedItemSchema = z.object({
   firstSeen: z.string(),
   lastSeen: z.string(),
   checkedAt: z.string().nullable().default(null),
-});
+}));
 export type LinkedItem = z.infer<typeof linkedItemSchema>;
 /** `item`: what was removed, so Undo brings it back as it was. */
-const exclusionSchema = z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null) });
+const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null) }));
 /**
  * `strong`: seen in a tool receipt, the developer's words, the goal or a PR. A key only an agent's prose mentions is
  * weak and waits for a second sighting (`seen` ≥ 2) before Linear is asked.
  */
-const candidateSchema = z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true) });
-export const workspaceLinksSchema = z.object({
+const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true) }));
+export const workspaceLinksSchema = lazySchema(() => z.object({
   items: z.array(linkedItemSchema).default([]),
   excluded: z.array(exclusionSchema).default([]),
   candidates: z.array(candidateSchema).default([]),
-});
+}));
 export type WorkspaceLinks = z.infer<typeof workspaceLinksSchema>;
-export const linkedFileSchema = z.object({
+export const linkedFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   workspaces: z.record(z.string(), workspaceLinksSchema).default({}),
   /** Keys Linear said don't exist, with when: never checked again (oldest dropped past the cap). */
@@ -65,7 +66,7 @@ export const linkedFileSchema = z.object({
   teams: z.object({ keys: z.array(z.string()), at: z.string() }).nullable().default(null),
   daily: z.object({ date: z.string(), count: z.number().int() }).nullable().default(null),
   migrations: z.array(z.string()).default([]),
-});
+}));
 export type LinkedFile = z.infer<typeof linkedFileSchema>;
 export const emptyLinkedFile = (): LinkedFile => ({ version: 1, workspaces: {}, rejected: {}, teams: null, daily: null, migrations: [] });
 export const emptyWorkspaceLinks = (): WorkspaceLinks => ({ items: [], excluded: [], candidates: [] });
@@ -353,4 +354,56 @@ export function linkedSearchIndex(file: LinkedFile): Record<string, { key: strin
     if (ws.items.length) out[workspaceId] = ws.items.map(i => ({ key: i.key, kind: i.kind, title: i.title }));
   }
   return out;
+}
+
+// ---------- a PR's issues (the Pull requests page's pane, invariant 376) ----------
+
+/** The pane's Linked: at most this many issues. */
+export const PR_ISSUES_MAX = 3;
+export type PrIssueLink = { kind: "issue" | "linear"; key: string; title: string | null; url: string | null; status: string | null; tone: LinkedItem["statusTone"] };
+const asIssue = (i: LinkedItem): PrIssueLink => ({ kind: i.kind as "issue" | "linear", key: i.key, title: i.title, url: i.url, status: i.status, tone: i.statusTone });
+/**
+ * The Linear team prefixes Follow-up knows: Linear's own team list when it was read, plus the prefix of every Linear
+ * item it holds ("ACME" for ACME-12). The only prefixes a branch word or a free-text key may have once any are known.
+ */
+export function knownTeams(file: LinkedFile | null): string[] {
+  const out = new Set<string>(file?.teams?.keys ?? []);
+  for (const ws of Object.values(file?.workspaces ?? {})) for (const i of ws.items) if (i.kind === "linear") { const m = /^([A-Z][A-Z0-9]{1,9})-\d+$/.exec(i.key); if (m) out.add(m[1]!); }
+  return [...out];
+}
+/** The Linear workspace's address from any Linear item Follow-up already knows ("https://linear.app/acme"). */
+function linearBase(file: LinkedFile | null): string | null {
+  for (const ws of Object.values(file?.workspaces ?? {})) for (const i of ws.items) {
+    const m = i.kind === "linear" && i.url ? /^(https:\/\/linear\.app\/[^/]+)\/issue\//.exec(i.url) : null;
+    if (m) return m[1]!;
+  }
+  return null;
+}
+/**
+ * What a PR is about, from what Follow-up already has (never a read of its own): the GitHub issues the PR closes (they
+ * ride the pane's one request), the Linear keys in its branch, and the issues its workspace linked. A branch key reads
+ * its title, state and URL from any workspace's linked item with that key; one nobody linked still opens, at the
+ * Linear workspace's address another item gives, or shows as plain words when none does. Each key once, closing
+ * issues first, at most PR_ISSUES_MAX.
+ */
+export function prIssueLinks(o: { file: LinkedFile | null; workspace: string | null; branch: string; closing?: readonly PrIssueLink[] }): PrIssueLink[] {
+  const out = new Map<string, PrIssueLink>();
+  const add = (i: PrIssueLink) => { if (!out.has(i.key) && out.size < PR_ISSUES_MAX) out.set(i.key, i); };
+  for (const i of o.closing ?? []) add(i);
+  const all = Object.entries(o.file?.workspaces ?? {});
+  const known = (key: string) => (o.workspace ? o.file?.workspaces[o.workspace]?.items.find(i => i.key === key) : undefined) ?? all.flatMap(([, ws]) => ws.items).find(i => i.key === key);
+  const base = linearBase(o.file);
+  // A key the developer removed from the owning workspace stays out, even while the branch still names it.
+  const removed = new Set((o.workspace ? o.file?.workspaces[o.workspace]?.excluded ?? [] : []).map(e => e.key));
+  // A branch word is a key only when its team's prefix is on a real Linear item Follow-up holds: "kai/change-2210"
+  // looks like CHANGE-2210, but no team CHANGE exists, so it's left out rather than linked to an issue nobody has.
+  const teams = new Set(knownTeams(o.file));
+  for (const key of keysFromBranch(o.branch)) {
+    if (removed.has(key) || !teams.has(key.split("-")[0]!)) continue;
+    const item = known(key);
+    add(item ? asIssue(item) : { kind: "linear", key, title: null, url: base ? `${base}/issue/${key}` : null, status: null, tone: null });
+  }
+  const own = o.workspace ? o.file?.workspaces[o.workspace]?.items ?? [] : [];
+  for (const i of own) if (i.kind === "linear" || i.kind === "issue") add(asIssue(i));
+  return [...out.values()];
 }

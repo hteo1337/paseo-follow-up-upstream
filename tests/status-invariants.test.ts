@@ -294,3 +294,42 @@ test("fixture (2026-12-05, harness Move): a-moved-workspace-keeps-its-follow-up-
   const old = workspace({ archived: true, obligations: [{ ...timed, movedTo: { host: "dev-box", at: new Date(clock).toISOString() }, trigger: { ...timed.trigger!, notSent: "the workspace was archived" } }] });
   assert.match(inv.check(old, clock) ?? "", /Didn't go out/);
 });
+
+test("fixture (2026-12-10, report 2): only-the-developers-pr-is-repaired catches a queued repair for a teammate's PR", () => {
+  const theirs = snapshot({ mine: false, conflict: true, threads: [{ id: "T1", updatedAt: "2026-01-01T09:00:00Z", by: "acme-dev", own: true }] });
+  const queued = { id: "b1", state: "pending" as const, createdAt: new Date(clock).toISOString(), tasks: [{ key: "review:example/app#1", kind: "review" as const, target: "example/app#1", title: "Use /fix-pr for example/app#1", fingerprint: "f" }] };
+  const w = workspace({ prs: [pr({ snapshot: theirs })], batches: [queued as any] });
+  assert.ok(violations(w, clock).some(v => v.id === "only-the-developers-pr-is-repaired"));
+  assert.ok(!violations(workspace({ prs: [pr({ snapshot: theirs })] }), clock).some(v => v.id === "only-the-developers-pr-is-repaired"));
+});
+
+test("fixture (2026-12-10, report 1): an answered change request on the developer's PR waits on the reviewer", () => {
+  const answered = snapshot({ mine: true, reviewDecision: "CHANGES_REQUESTED", changesRequested: { at: "2026-01-01T09:00:00Z", commit: "first-head", by: "acme-reviewer" },
+    threads: [{ id: "T1", updatedAt: "2026-01-01T09:30:00Z", by: "acme-reviewer", answered: true }] });
+  const ids = violations(workspace({ prs: [pr({ snapshot: answered })] }), clock).map(v => v.id);
+  assert.ok(!ids.includes("an-answered-change-request-waits-on-the-reviewer"), ids.join(", "));
+  assert.ok(!ids.includes("own-comments-are-never-fix-work"), ids.join(", "));
+});
+
+test("fixture (2026-12-14, a restack held by the hourly pace): a-merged-parent-restacks-at-once and a-held-send-says-since-when hold for a paced restack", () => {
+  const parent = pr({ key: "acme/app#41", number: 41, snapshot: snapshot({ state: "MERGED" }) });
+  const child = pr({ key: "acme/app#42", number: 42, parent: "acme/app#41", snapshot: snapshot({ base: "b41" }) });
+  const restack: Batch = { id: "b", messageId: "m", tasks: [{ key: "restack:acme/app#42", kind: "restack", target: "acme/app#42", title: "Reconcile stack parent after acme/app#41 merged", fingerprint: "f" }], state: "pending", createdAt: new Date(clock).toISOString(), sentAt: null, settledAt: null, attempts: 1, result: "", recipientAgentId: null, contextPath: null, activityAt: null, acknowledgmentError: null, recoveryHandoffs: [] };
+  const w = workspace({ enable_auto_sends: true, prs: [parent, child], batches: [restack], sendWait: "paced" });
+  const now = clock + 10 * 60_000;
+  assert.deepEqual(violations(w, now).filter(v => ["a-merged-parent-restacks-at-once", "a-held-send-says-since-when"].includes(v.id)), []);
+  // The same paced wait for a conflict repair is held, and its line says since when.
+  const conflict = workspace({ enable_auto_sends: true, prs: [pr({ snapshot: snapshot({ conflict: true }) })], sendWait: "paced",
+    batches: [{ ...restack, tasks: [{ key: "conflict:example/app#1", kind: "conflict", target: "example/app#1", title: "Resolve merge conflicts on example/app#1", fingerprint: "f" }] }] });
+  assert.deepEqual(violations(conflict, now).filter(v => v.id === "a-held-send-says-since-when"), []);
+});
+
+test("fixture (2026-12-16, closed-PR audit): closed-prs-are-settled holds for a merge-triggered task after a PR closed unmerged", () => {
+  const inv = INVARIANTS.find(i => i.id === "closed-prs-are-settled")!;
+  const closedPr = pr({ key: "acme/app#7", repo: "acme/app", number: 7, snapshot: snapshot({ state: "CLOSED" }) });
+  const t: Obligation = { id: "t1", title: "Verify the rollout", status: "waiting", afterPrs: ["acme/app#7"], evidence: "", enable_follow_up: true, revision: 0, trigger: { event: "merge", delayDays: 0 } };
+  assert.equal(inv.check(workspace({ prs: [closedPr], obligations: [t] }), clock), null);
+  // A merged PR beside it stays a merge as before.
+  const merged = pr({ key: "acme/app#8", repo: "acme/app", number: 8, snapshot: snapshot({ state: "MERGED", mergedAt: new Date(clock).toISOString() }) });
+  assert.equal(inv.check(workspace({ prs: [closedPr, merged], obligations: [{ ...t, afterPrs: ["acme/app#8"] }] }), clock), null);
+});

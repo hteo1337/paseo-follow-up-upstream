@@ -1,5 +1,7 @@
+import { recommendedById } from "./works-well";
 import { z } from "zod";
 import type { Alert } from "./alerts";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Agent actions that install, update, download or start code from outside Follow-up wait for the developer
@@ -21,14 +23,21 @@ export type OutsideCode = {
 
 const FOLLOW_UP_NPM = "paseo-follow-up from npm";
 
-/** RPC name → what the call would run, or null when this input installs or starts nothing (a setting turned off). */
+/** RPC name -> what the call would run, or null when this input installs or starts nothing (a setting turned off). */
 export const OUTSIDE_CODE: Readonly<Record<string, (input: Record<string, unknown>) => OutsideCode | null>> = {
   "follow.set-up-send-to-paseo": i => i.action === "install"
     ? { what: "Install and start Send to Paseo", from: "send-to-paseo from npm" }
     : { what: "Start Send to Paseo again", from: "send-to-paseo, already in Paseo" },
+  // Works well with (shared/works-well.ts): Install puts a recommended plugin from npm into Paseo and starts it.
+  "follow.install-recommended": i => { const p = recommendedById(String(i.pluginId ?? "")); return { what: `Install and start ${p?.name ?? "a recommended plugin"}`, from: `${p?.pkg ?? String(i.pluginId ?? "")} from npm` }; },
   "follow.install-update": i => ({ what: `Install Follow-up ${typeof i.version === "string" ? i.version : ""}`.trim(), from: FOLLOW_UP_NPM }),
   "follow.retry-move": () => ({ what: "Reinstall Follow-up under its new plugin id", from: FOLLOW_UP_NPM }),
-  // Settings → General: only a change that lets Follow-up install versions on its own, or newer ones, needs approval.
+  // Setup's connect (invariant 340): a stdio server is a command Claude Code will start, so an agent's confirm asks; a
+  // remote server (a URL) starts nothing on the host.
+  "follow.source-connect": i => typeof i.command === "string" && i.command
+    ? { what: `Add ${typeof i.name === "string" ? i.name : "a server"} to Claude Code`, from: [i.command, ...(Array.isArray(i.args) ? i.args : [])].join(" ").slice(0, 120) }
+    : null,
+  // Settings -> General: only a change that lets Follow-up install versions on its own, or newer ones, needs approval.
   "follow.set-updates": i => {
     const parts = [i.mode === "auto" ? "install updates on its own" : null, i.channel === "beta" ? "take beta versions" : null].filter(Boolean);
     return parts.length ? { what: `Let Follow-up ${parts.join(" and ")}`, from: FOLLOW_UP_NPM } : null;
@@ -45,7 +54,7 @@ export function outsideCode(rpc: string, input: unknown): OutsideCode | null {
 export const APPROVAL_TTL_MS = 24 * 3_600_000;
 export const APPROVALS_MAX = 10;
 
-export const approvalSchema = z.object({
+export const approvalSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
   /** The agent tool and the RPC it runs, with the input it checked at the dry run. */
   tool: z.string().max(80),
@@ -59,11 +68,11 @@ export const approvalSchema = z.object({
   expiresAt: z.string(),
   /** The last Approve's failure, shown on the row; the request stays so the developer can try again or decline. */
   failed: z.string().max(300).nullable().default(null),
-});
+}));
 export type Approval = z.infer<typeof approvalSchema>;
 
-export const approvalActInput = z.strictObject({ id: z.string().min(1).max(80), decision: z.enum(["approve", "decline"]) });
-export const approvalActOutput = z.object({ ok: z.boolean(), gone: z.boolean().optional(), text: z.string() });
+export const approvalActInput = lazySchema(() => z.strictObject({ id: z.string().min(1).max(80), decision: z.enum(["approve", "decline"]) }));
+export const approvalActOutput = lazySchema(() => z.object({ ok: z.boolean(), gone: z.boolean().optional(), text: z.string() }));
 
 const KEY_PREFIX = "approval/";
 /** Follow-up's own source id on the Needs-you rows it shares with other plugins' asks. */
@@ -71,7 +80,7 @@ export const APPROVAL_SOURCE = "follow-up";
 
 /**
  * A request as a Home-level Needs-you row (the same row other plugins' asks use, shared/alerts.ts): its title says what
- * runs, its line where the code comes from, then who asked ("send-to-paseo from npm · asked by “Release helper”"), so a
+ * runs, its line where the code comes from, then who asked ("send-to-paseo from npm · asked by "Release helper""), so a
  * line cut short still shows the source. Its buttons are Approve and Decline (client/alert-rows.tsx,
  * `approvalIdOf`), never the generic action, so `alert_action` can't press it for an agent.
  */

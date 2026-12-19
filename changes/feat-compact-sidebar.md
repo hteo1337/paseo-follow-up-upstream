@@ -1,0 +1,1 @@
+- Follow-up can take one sidebar row instead of four: Follow-up's row, with buttons for Catch up, Dispatch, Pull requests and Settings that keep their counts. Turn on One row in Settings → Chats & display → In the sidebar.

@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { harness, spawnDaemon } from "./harness.mjs";
 import { harnessEnv, harnessConfig } from "./harness-env.mjs";
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 await harness();
 const exec = promisify(execFile);
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -37,6 +38,7 @@ try {
   const pack = arg("--pack") ? resolve(arg("--pack")) : join(root, JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 120000 })).stdout)[0].filename);
   const plugin = join(root, "follow-up"); await fs.mkdir(plugin);
   await exec("tar", ["-xzf", pack, "--strip-components=1", "-C", plugin]);
+  await linkRuntimeDeps(plugin);
   for (const name of ["source", "target"]) {
     const dir = join(root, name), home = join(dir, "home"); await fs.mkdir(home, { recursive: true });
     const port = await freePort(), url = `ws://127.0.0.1:${port}/ws`;

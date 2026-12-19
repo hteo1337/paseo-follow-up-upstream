@@ -1,7 +1,8 @@
+import { useText } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Platform, View } from "react-native";
 import { Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { workspaceAboutRpc } from "../shared/contracts";
 import { pendingPollMs, shortFooter, summaryDisplay, summaryLine, type AboutView } from "../shared/about";
@@ -9,7 +10,7 @@ import { errorText } from "../shared/errors";
 import { Button, text, type Theme } from "./kit";
 import { useReducedMotion } from "./motion";
 import { useTick } from "./home-data";
-import { useSummariesOn } from "./display";
+import { useSummariesOn } from "./display-store";
 
 export const aboutKey = (workspaceId: string) => ["follow-up", "about", workspaceId] as const;
 
@@ -48,6 +49,7 @@ export function useSummary(workspaceId: string) {
  * neither. Plain, selectable, muted, at most three lines. No label, no control, no spinner.
  */
 export function SummaryLine({ workspace, theme, compact, lead = false }: { workspace: { id: string; title: string; goal: string }; theme: Theme; compact: boolean; lead?: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const { view } = useSummary(workspace.id);
   const line = summaryLine(summaryDisplay(view, Date.now()), workspace);
@@ -69,7 +71,7 @@ export function SummaryLine({ workspace, theme, compact, lead = false }: { works
   const style = [t.body, { color: lead ? c.foreground : c.foregroundMuted }];
   return <Animated.View style={{ opacity: fade }}>
     <Text selectable numberOfLines={3} style={style}
-      accessibilityLabel={line.kind === "summary" ? `Summary: ${line.text}` : undefined}
+      accessibilityLabel={line.kind === "summary" ? tr("app.about.summary", { summary: line.text }) : undefined}
       {...(Platform.OS === "web" ? { title: line.text } as object : {})}>{line.text}</Text>
   </Animated.View>;
 }
@@ -79,6 +81,7 @@ export function SummaryLine({ workspace, theme, compact, lead = false }: { works
  * `workspace_about` with refresh=true does the same.
  */
 export function SummaryRow({ workspaceId, theme, compact }: { workspaceId: string; theme: Theme; compact: boolean }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const { query, view, rewrite, rewriting, on } = useSummary(workspaceId);
   useTick(60_000);
@@ -86,14 +89,14 @@ export function SummaryRow({ workspaceId, theme, compact }: { workspaceId: strin
   if (!on) return null;
   const d = summaryDisplay(view, Date.now());
   const busy = rewriting || d.pending;
-  const line = query.error ? `Couldn't load the summary: ${errorText(query.error)}`
+  const line = query.error ? tr("app.about.couldnTLoadTheSummary", { error: errorText(query.error) })
     : d.footer ? shortFooter(d.footer)
-    : d.failed ? "Couldn't write a summary"
-    : d.pending ? "Writing a summary…" : "No summary yet";
-  const action = busy ? "Rewriting…" : d.failed ? "Try again" : d.sentence ? "Rewrite" : "Write summary";
+    : d.failed ? tr("app.about.couldnTWriteASummary")
+    : d.pending ? tr("app.about.writingASummary") : tr("app.about.noSummaryYet");
+  const action = busy ? tr("app.about.rewriting") : d.failed ? tr("app.about.tryAgain") : d.sentence ? tr("app.about.rewrite") : tr("app.about.writeSummary");
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 36 }}>
     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-      <Text style={t.label}>Summary</Text>
+      <Text style={t.label}>{tr("app.about.summary2")}</Text>
       <Text numberOfLines={1} accessibilityRole={d.failed || query.error ? "alert" : undefined} style={t.meta}
         {...(Platform.OS === "web" && d.footer ? { title: d.footer } as object : {})}>{line}</Text>
     </View>

@@ -82,7 +82,7 @@ test("keys never fire while typing, except More context's ask; ⌘↵ follows th
 
 test("Home's own keys are off while Catch up shows: its list isn't mounted and / doesn't reach for its search", async () => {
   const home = await readFile(join(ROOT, "client/home.tsx"), "utf8");
-  assert.match(home, /useSlashToFocus\(omnibox, params\.view !== "log" && params\.view !== "catchup" && params\.view !== "stats" && params\.view !== "queue"\)/, "/ never reaches for Home's search under Catch up, the log, PR stats or the Linear queue");
+  assert.match(home, /useSlashToFocus\(omnibox, params\.view !== "log" && params\.view !== "catchup" && params\.view !== "stats" && params\.view !== "usage" && params\.view !== "queue"\)/, "/ never reaches for Home's search under Catch up, the log, PR stats or the Linear queue");
   assert.match(home, /if \(params\.view === "catchup"\) return <View/, "Catch up replaces Home's list, so the list walk's keys aren't mounted");
   const screen = await readFile(join(ROOT, "client/catch-up.tsx"), "utf8");
   assert.match(screen, /\{MODE\.keysHint\(finished\)\}/, "the hint line is MODE.keysHint");
@@ -121,7 +121,7 @@ test("the keys sheet lists only keys that act: each action has a case, and no ca
   for (const a of listed) assert.ok(handled.has(a), `${a} is on the keys sheet but the screen's handler has no case for it`);
   for (const a of handled) assert.ok(listed.has(a as never) || a === "rail-down", `the handler's ${a} isn't on the keys sheet`);
   // Every early return in a case tests a control the case looked up (or the host's dictation, which `needs` filters).
-  const allowed = /^!(?:click\(|[a-z]\w*$|hostDictation\(\)$)/;
+  const allowed = /^!(?:click\(|[a-z]\w*$|hostDictation\(\)$|dictationOn\(\)$)/;
   for (const p of parts) for (const m of p.code.matchAll(/if \((.+?)\) return;/g)) {
     assert.match(m[1].trim(), allowed, `${p.actions[0]} returns on ${m[1]}: a listed key must act whenever its control is on the card`);
   }

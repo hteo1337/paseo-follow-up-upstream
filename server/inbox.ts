@@ -1,3 +1,4 @@
+import type { TurnLoad } from "./turn-load";
 import { realPrError } from "../shared/pr-error";
 import { withLiveStatus } from "../shared/agent-load";
 import { prLink } from "../shared/presentation";
@@ -14,22 +15,27 @@ import { BackgroundAgents } from "./background-agents";
 import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
+import { countStates } from "../shared/agent-tree";
 import { AGENT_TREE_MAX, besideAlert, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
-import { configuredReviewers, reviewerLabel, withoutAuthor } from "../shared/reviewers";
+import { suggestedReviewers } from "../shared/reviewers";
 import { classify, compactionOnly, finishedReply, turnPrompt, type Sources } from "./inbox-classifier";
+import { changingTurn } from "./turn-end";
 import { isCompactCommand } from "../shared/status";
 import { STALE_BRIEF } from "../shared/errors";
 import type { Question } from "../shared/questions";
-import { OFFLINE_FINISH, askExpired, briefAnswer, briefReply, briefAsks, briefAnswers, briefOrigin, briefQuestionsEvent, briefStep, pickBrief, shouldReopen, validPick, wholeBrief, type Brief, type BriefEvent, type BriefKind, type BriefSources, type NeedsYouRecord, type PrState } from "../shared/brief";
+import { OFFLINE_FINISH, askExpired, cardHoldsRow, briefAnswer, briefReply, briefAsks, briefAnswers, briefOrigin, briefQuestionsEvent, sealedStep, pickBrief, shouldReopen, validPick, wholeBrief, type Brief, type BriefEvent, type BriefKind, type BriefSources, type NeedsYouRecord, type PrState } from "../shared/brief";
 import { OTHER_LABEL, isOther } from "../shared/questions";
 import { foldPointerBrief } from "../shared/needs-block";
+import { quotaResetsAt, quotaStop, type QuotaHint } from "../shared/quota-stop";
+import type { Family, Usage } from "../shared/usage";
 import { cacheAge } from "../shared/cache-age";
 import { repoOfKey, refOf } from "../shared/forge";
+import { developersPr, threadsToFix } from "../shared/pr-ownership";
 // The brief answer texts live with the brief (shared, so the status invariants build the same message).
 export { briefAnswer, briefAnswers } from "../shared/brief";
 
@@ -99,8 +105,8 @@ export class InboxStore {
    * a-mutation-copies-only-what-it-changes (server/cow.ts): the mutation's draft copies an entry (or a top-level field)
    * only when the mutation reads it; untouched and unchanged entries keep their saved, frozen objects. Only what changed
    * is validated, nothing is written when nothing changed, and a write serialises the inbox once. 2026-11-13: every
-   * mutation structuredCloned, validated and stringified the whole inbox 4–5 times, 28% of the live worker's allocation
-   * under agent turns (RSS 315 → 405 MB).
+   * mutation structuredCloned, validated and stringified the whole inbox 4-5 times, 28% of the live worker's allocation
+   * under agent turns (RSS 315 -> 405 MB).
    */
   async mutate<T>(work: (state: InboxState) => T | Promise<T>): Promise<T> {
     const next = this.tail.then(async () => {
@@ -269,6 +275,11 @@ export type BriefHost = {
   sink(agentId: string, brief: Brief): Promise<void>;
   /** The newest valid needs_you call this agent made, if any. */
   call(agentId: string): Promise<NeedsYouRecord | null>;
+  /**
+   * invariant 905: the questions this agent asked since `since` (its turn's start) that are still open, as the needs_you
+   * record `questions: [...]` would make. Read only when the turn made no needs_you call. Null when there are none.
+   */
+  turnQuestions?(agentId: string, since: number, until: number, turnId: string | null): Promise<NeedsYouRecord | null>;
   /** The agent's newest open PR in a tracked workspace, with facts. */
   pr(agentId: string, event?: string | null): Promise<PrState | null>;
   /** Every open PR in the agent's tracked workspace, each with its own facts: a brief that links one shows that PR. */
@@ -290,9 +301,15 @@ export type BriefHost = {
    */
   sentByDeveloper?(agentId: string, text: string): Promise<void>;
 };
+/** A brief's sources plus the linked question ids of the record its `agent` came from (needs_you's, or the turn's own questions). */
+type TurnSources = BriefSources & { questionIds?: string[] };
 /** Sends one message to the brief's agent. */
 export type Send = (text: string, messageId: string) => Promise<void>;
 export type InboxOptions = {
+  /** The main agent's load (docs/coordination.md section 3): each root agent's turn start, by what started it. */
+  load?: TurnLoad;
+  /** Agent-started turns an hour from which a row carries its turn times for the developer's phrase (agents.json). */
+  loadThreshold?: () => Promise<number>;
   /** The inbox file's write window (INBOX_WRITE_MS in the worker; 0 writes through, for tests). */
   writeMs?: number;
   enabled: () => Promise<{ enable_inbox: boolean; enable_inbox_pr_closed: boolean }>;
@@ -310,6 +327,10 @@ export type InboxOptions = {
   overseer?: () => Promise<string | null>;
   /** Agents a live alert names (server/alerts.ts): their own paused inference steps aside (`besideAlert`, invariant 262). */
   alerted?: () => Promise<ReadonlySet<string>>;
+  /** Smart Session's usage read (server/usage.ts): a quota stop's reset time (invariant 494). Absent: "reset time unknown". */
+  usage?: () => Promise<Usage>;
+  /** Whether Session Guard protects this agent (Smart Session's `smart-session.guard.agent`): the quota row's hint line. */
+  quotaHint?: (agentId: string) => Promise<QuotaHint>;
 };
 /** Decides the brief step for one event from the entry before and after it. */
 export type BriefDecider = (prev: Entry, next: Entry, at: string) => BriefEvent | null;
@@ -408,7 +429,8 @@ export class Inbox {
     const e = state.entries[agentId];
     if (!e || !this.o.briefs) return;
     if (event.type === "create" && e.goneAt) return;
-    const result = briefStep(e.brief, event, at);
+    const result = sealedStep(e.brief, event, at, this.sealedBriefs.get(agentId) ?? null);
+    if (result.sealed) this.sealedBriefs.set(agentId, result.sealed);
     if (result.brief === e.brief) return;
     // Invariant 280: a card the agent's record_answer settled (its question, or "card") takes its row's finish flag
     // with it, since no developer message follows to clear it. Done and the card's Reply send one, which does.
@@ -431,6 +453,14 @@ export class Inbox {
     }
   }
 
+  /**
+   * Invariant 392: per agent, the id of the brief a later turn sealed (`sealedStep`). In memory, never in the brief, so
+   * sealing writes nothing; after a worker restart the next turn start seals again.
+   */
+  private sealedBriefs = new Map<string, string>();
+  /** Invariant 392: a later turn sealed this brief, so its chat row is never re-appended (`BriefTimeline`). */
+  sealed(agentId: string, briefId: string): boolean { return this.sealedBriefs.get(agentId) === briefId; }
+
   /** The current turn per agent, from turn starts, so a needs_you call is matched to the turn it was made in. */
   /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281). */
   private turns = new Map<string, { turnId: string | null; at: number; asked?: boolean }>();
@@ -441,26 +471,36 @@ export class Inbox {
   }
   currentTurn(agentId: string): { turnId: string | null; at: number } | null { return this.turns.get(agentId) ?? null; }
 
-  /** The sources every brief has: the agent's needs_you for this turn and its PR state. */
-  private async sources(agentId: string, since: number | null, turnId: string | null): Promise<Pick<BriefSources, "agent" | "askedAt" | "pr" | "prs">> {
+  /**
+   * The sources every brief has: the agent's needs_you for this turn and its PR state. A turn that made no needs_you
+   * call but asked questions that are still open has those questions as its ask (invariant 905,
+   * a-turn-s-questions-are-its-ask), so whatever brief the turn would otherwise get (the fallback, a PR card) links
+   * them and the chat draws the question card. `questionIds` is the record's, for the brief's links. `until` is when
+   * the turn ended (or the event happened), taken before any read: a later turn can start while these reads wait, and
+   * what it states or asks is its own, never this turn's.
+   */
+  private async sources(agentId: string, since: number | null, turnId: string | null, until = this.now()): Promise<TurnSources> {
     const b = this.o.briefs;
     if (!b) return {};
     const [record, pr, prs] = await Promise.all([b.call(agentId).catch(() => null), b.pr(agentId).catch(() => null), b.prs?.(agentId).catch(() => []) ?? []]);
-    const current = record && (turnId && record.turnId === turnId || since !== null && record.at >= since) ? record : null;
-    return { agent: current?.call ?? null, ...(current ? { askedAt: new Date(current.at).toISOString() } : {}), pr, prs };
+    const stated = record && (turnId && record.turnId === turnId || since !== null && record.at >= since && record.at <= until) ? record : null;
+    const current = stated ?? (since !== null ? await b.turnQuestions?.(agentId, since, until, turnId).catch(() => null) ?? null : null);
+    return { agent: current?.call ?? null, ...(current ? { askedAt: new Date(current.at).toISOString(), questionIds: current.questionIds ?? [] } : {}), pr, prs };
   }
 
   /** A decider that creates a brief, flagged when the event's reason is newly on the entry. */
-  private async creator(agentId: string, turnId: string | null, suffix: string, reason: Reason | null, content: BriefSources, keepUnflagged = false, quiet = false): Promise<BriefDecider> {
+  private async creator(agentId: string, turnId: string | null, suffix: string, reason: Reason | null, content: TurnSources, keepUnflagged = false, quiet = false, standing = false): Promise<BriefDecider> {
     const picked = pickBrief(content);
     const workspaceId = await this.o.briefs?.workspaceId?.(agentId).catch(() => null) ?? null;
-    const questionIds = picked.source === "agent" ? (await this.o.briefs?.call(agentId).catch(() => null))?.questionIds ?? [] : [];
+    const questionIds = picked.source !== "agent" ? [] : content.questionIds ?? (await this.o.briefs?.call(agentId).catch(() => null))?.questionIds ?? [];
     return (_prev, next, at) => {
       const flagged = !!reason && !!next.needs?.reasons.some(r => r.reason === reason && r.at === at) && !next.goneAt;
       if (!flagged && !(keepUnflagged && picked.source === "agent")) return null;
       // F7: a quiet finish never replaces an older ask that still needs the developer; its card stays. An older brief
       // that asks nothing ("No ask stated", an earlier done) is replaced: the newest brief decides (newest-brief-decides).
-      if (quiet && next.needs && next.brief?.state === "open" && next.brief.flagged && briefAsks(next.brief, next)) return null;
+      // needs-you-only-after-a-changing-turn: a turn that stated nothing and changed nothing (`standing`) was never nudged
+      // to call needs_you, so the older ask is still its report: it stays, as after a quiet finish.
+      if ((quiet || standing) && next.needs && next.brief?.state === "open" && next.brief.flagged && briefAsks(next.brief, next)) return null;
       return { type: "create", id: `brief:${turnId ?? at}${suffix}`, turnId, content: picked, flagged, seq: next.seq, questionIds, workspaceId };
     };
   }
@@ -504,6 +544,7 @@ export class Inbox {
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     const prompt = turnPrompt(items);
     const sender = prompt.from ?? await classify(prompt.message, agent.id, at, this.o.sources);
+    this.o.load?.record(agent.id, sender, at);
     // Only the developer's own message answers the open brief. Another agent's message, Follow-up's prompts, a
     // continuation after compaction or a schedule start a turn but leave the card open: its questions still are.
     // A developer's /compact asks for a compaction, not an answer: the ask stays open (a-compaction-is-not-a-finish).
@@ -517,13 +558,17 @@ export class Inbox {
     // the agent can tell whether they answered; the worker notes it so this turn's end can name what is still open.
     if (answers && this.o.briefs?.replied) {
       const b = (await this.store.snapshot()).entries[root.rootId]?.brief;
-      // A card without stored questions is named as "card" (record_answer id "card").
-      const asks = b?.state === "open" && b.kind !== "done" && b.kind !== "error" && b.kind !== "paused" && b.kind !== "permission";
+      // A card without stored questions is named as "card" (record_answer id "card"), only while it asks: the one rule
+      // recordReply takes it by (cardHoldsRow). The fallback card ("It didn't say what it needs from you") asks nothing
+      // (invariant 21), so a message after it notes nothing to record (no-record-answer-loop, invariant 432).
+      const asks = cardHoldsRow(b);
       if (b) await this.o.briefs.replied(root.rootId, !asks ? [] : b.questionIds.length ? b.questionIds : ["card"]).catch(() => undefined);
     }
   }
 
   async turnEnded(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }, outcome: { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string }, turnId: string | null): Promise<void> {
+    // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
+    const endedAt = this.now();
     this.live.delete(agent.id);
     if (!await this.on()) return;
     if (await this.background(agent.id)) return;
@@ -546,7 +591,7 @@ export class Inbox {
     const asked = !!this.turns.get(agent.id)?.asked;
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
     this.turns.delete(agent.id);
-    const stated = await this.sources(agent.id, since, turnId);
+    const stated = await this.sources(agent.id, since, turnId, endedAt);
     if (outcome.kind === "completed") {
       const items = await (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
       // A turn that only compacted (/compact, Smart Session's request, a provider's auto-compaction) is not the agent
@@ -560,8 +605,15 @@ export class Inbox {
       const status = await this.settledStatus(agent.id);
       const quiet = finishIsQuiet(stated.agent?.kind ?? null, status);
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
-      const brief = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet);
+      const standing = !stated.agent && !changingTurn(items);
+      const brief = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, standing);
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, quiet, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
+    } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
+      // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
+      // flag and no error brief, so Needs you and Catch up skip it; the row waits under Waiting on others.
+      const provider = quotaStop(outcome.error.message, (agent as { provider?: string }).provider)!;
+      const resetsAt = await this.quotaReset(provider);
+      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard: "waiting", detail: one(outcome.error.message), quota: { provider, resetsAt } } }]);
     } else if (outcome.kind === "failed") {
       const message = outcome.error.message || "Turn failed";
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "failed", detail: one(message) }, brief: await this.creator(root.rootId, turnId, "", "error", { ...stated, error: { message } }) }]);
@@ -904,7 +956,7 @@ export class Inbox {
     return open.flatMap(({ agentId, brief }) => askExpired(brief!, ended) ? [{ agentId, event: { type: "ask_ended" as const, briefId: brief!.id } }] : []);
   }
 
-  /** #8–#10 from Follow-up's own PR observations. The first pass only primes dedupe keys. */
+  /** #8-#10 from Follow-up's own PR observations. The first pass only primes dedupe keys. */
   /** Main agents whose workspace has a working or waiting task: their declared wait (liveFlag `waiting`). */
   private waitingMains = new Set<string>();
   async observeFollowUp(follow: FollowState): Promise<void> {
@@ -956,7 +1008,7 @@ export class Inbox {
     ]);
   }
 
-  /** CI red or review threads on an idle agent (#8–9): refresh the open brief's facts, or make an S5 brief. */
+  /** CI red or review threads on an idle agent (#8-9): refresh the open brief's facts, or make an S5 brief. */
   private async prBrief(agentId: string, event: InboxEvent): Promise<BriefDecider | undefined> {
     if (!this.o.briefs || (event.type !== "ci" && event.type !== "review" && event.type !== "reviewers")) return undefined;
     const reason = event.type;
@@ -1135,7 +1187,7 @@ export class Inbox {
    */
   async recordReply(agentId: string): Promise<Brief> {
     const b = (await this.store.snapshot()).entries[agentId]?.brief;
-    if (!b || b.state !== "open" || b.kind === "done") throw new Error("You have no open card to record an answer on. record_answer with id \"card\" settles your own open needs_you card after the developer answered it in chat.");
+    if (!b || !cardHoldsRow(b)) throw new Error("You have no open card to record an answer on. record_answer with id \"card\" settles your own open needs_you card after the developer answered it in chat.");
     if (b.questionIds.length) throw new Error(`Your card asks ${b.questionIds.join(", ")}: call record_answer with that question's id instead.`);
     const appends: { agentId: string; brief: Brief }[] = [];
     const at = this.iso();
@@ -1228,6 +1280,21 @@ export class Inbox {
     return (await this.alerted()).has(agentId) ? besideAlert({ needs: null, brief }).brief : brief;
   }
 
+  /** A quota stop's reset (invariant 494): from Smart Session's usage read, null when it can't say. */
+  private async quotaReset(provider: Family): Promise<string | null> {
+    try { const u = await this.o.usage?.(); return u?.available ? quotaResetsAt(u.accounts, provider, this.now()) : null; } catch { return null; }
+  }
+  /** The quota row's hint, cached a minute per agent; "none" when Follow-up can't tell. */
+  private hints = new Map<string, { at: number; hint: QuotaHint }>();
+  private async quotaHintFor(agentId: string): Promise<QuotaHint> {
+    const hit = this.hints.get(agentId);
+    if (hit && cacheAge(this.now(), hit.at) < 60_000) return hit.hint;
+    let hint: QuotaHint = "none";
+    try { hint = await this.o.quotaHint?.(agentId) ?? "none"; } catch { hint = "none"; }
+    this.hints.set(agentId, { at: this.now(), hint });
+    return hint;
+  }
+
   /** Agents a live alert names; empty when there is no source or it fails (the native read then stands). */
   private async alerted(): Promise<ReadonlySet<string>> {
     try { return await this.o.alerted?.() ?? new Set(); } catch { return new Set(); }
@@ -1254,6 +1321,7 @@ export class Inbox {
     const briefStats = briefShare(state, this.now());
     const overseerId = await this.o.overseer?.().catch(() => null) ?? null;
     const now = this.now();
+    const loadAt = this.o.load && this.o.loadThreshold ? await this.o.loadThreshold().catch(() => null) : null;
     // Stale-while-revalidate: answer from the last directory snapshot and refresh after; the client polls this list, so
     // the next poll carries the fresh one. Only the very first list waits, briefly (tests/rpc-ack.test.ts).
     if (!this.cache || cacheAge(now, this.cache.at) > LIST_FRESH_MS) void this.refreshDirectory().catch(() => undefined);
@@ -1274,6 +1342,15 @@ export class Inbox {
     const rootsPer = new Map<string, number>();
     for (const { agent } of roots.values()) if (agent.workspaceId) rootsPer.set(agent.workspaceId, (rootsPer.get(agent.workspaceId) ?? 0) + 1);
     const alerted = await this.alerted();
+    // Invariant 494: each quota-stopped root agent's reset (kept once known) and hint, read only for those rows.
+    const quotas = new Map<string, NonNullable<InboxRow["quota"]>>();
+    for (const { agent } of roots.values()) {
+      const q = state.entries[agent.id]?.quota;
+      if (!q || agent.status === "closed" || ["running", "initializing"].includes(agent.status)) continue;
+      const resetsAt = q.resetsAt ?? await this.quotaReset(q.provider);
+      if (resetsAt && !q.resetsAt) await this.store.mutate(s => { const e = s.entries[agent.id]; if (e?.quota && !e.quota.resetsAt) e.quota.resetsAt = resetsAt; }).catch(() => undefined);
+      quotas.set(agent.id, { provider: q.provider, resetsAt, hint: await this.quotaHintFor(agent.id) });
+    }
     const row = (agent: AgentInfo, delegatedFrom: string | null, e: Entry | undefined): InboxRow => {
       const turn = this.turns.get(agent.id);
       // A worker started mid-turn (a reload, an update) never saw this turn start: the prompt that started it (Paseo's
@@ -1295,6 +1372,9 @@ export class Inbox {
       brief: live.brief,
       turnStartedAt,
       ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
+      ...(quotas.has(agent.id) ? { quota: quotas.get(agent.id)! } : {}),
+      // The developer's load phrase (coordination section 3): only at or above the threshold, counted on the client's clock.
+      ...(loadAt !== null && this.o.load!.counts(agent.id, now).agents >= loadAt ? { load: { threshold: loadAt, ...this.o.load!.times(agent.id, now)! } } : {}),
       };
     };
     const rows: InboxRow[] = [];
@@ -1306,7 +1386,7 @@ export class Inbox {
       if (e?.goneAt) continue;
       if (agent.status === "closed" && !e?.needs) continue; // §2.5
       const running = ["running", "initializing"].includes(agent.status) || this.waiting.has(agent.id);
-      if (e?.needs || e?.signedOffAt && now - Date.parse(e.signedOffAt) < DAY || running || e && !e.enable_finish_flags) rows.push(row(agent, delegatedFrom, e));
+      if (e?.needs || quotas.has(agent.id) || e?.signedOffAt && now - Date.parse(e.signedOffAt) < DAY || running || e && !e.enable_finish_flags) rows.push(row(agent, delegatedFrom, e));
     }
     const unsorted = state.unsorted?.flatMap(id => { const r = roots.get(id); return r && id !== overseerId && r.agent.status !== "closed" && !state.entries[id]?.needs ? [row(r.agent, r.delegatedFrom, state.entries[id])] : []; }) ?? null;
     const batch = state.batchUndo && Date.parse(state.batchUndo.expires) > now ? { at: state.batchUndo.at, count: state.batchUndo.entries.length || (state.batchUndo.unsorted?.length ?? 0) } : null;
@@ -1431,15 +1511,18 @@ export function followUpEvents(follow: FollowState, enablePrClosed: boolean): { 
       const agentId = pr.registeredAgentId ?? w.mainAgentId;
       // The agent is already repairing: its own turn end will flag when it's done.
       const repairing = w.batches.some(b => (b.recipientAgentId ?? w.mainAgentId) === agentId && ["sending", "sent"].includes(b.state) && !b.settledAt);
+      // Someone else's PR (invariant 381): its checks, threads and conflicts are its author's, never "to fix" here.
+      const fixes = developersPr(s);
+      const toFix = threadsToFix(s);
       if (s.state === "OPEN") {
-        if (s.failedChecks.length) events.push({ agentId, event: { type: "ci", dedupeKey: `${pr.key}:${s.head}:checks`, detail: `${refOf(pr.repo, pr.number)} ${s.failedChecks.slice(0, 3).join(", ")}`, suppressed: repairing || automatic } });
-        if (s.threads.length) events.push({ agentId, event: { type: "review", dedupeKey: `${pr.key}:threads:${s.threads.map(t => t.id).sort().join(",")}`, detail: `${s.threads.length} review thread${s.threads.length === 1 ? "" : "s"} to fix on ${refOf(pr.repo, pr.number)}`, suppressed: repairing || automatic } });
-        if (s.conflict) events.push({ agentId, event: { type: "review", dedupeKey: `${pr.key}:conflict:${s.head}`, detail: `Merge conflict to fix on ${refOf(pr.repo, pr.number)}`, suppressed: repairing || automatic } });
+        if (fixes && s.failedChecks.length) events.push({ agentId, event: { type: "ci", dedupeKey: `${pr.key}:${s.head}:checks`, detail: `${refOf(pr.repo, pr.number)} ${s.failedChecks.slice(0, 3).join(", ")}`, suppressed: repairing || automatic } });
+        if (toFix.length) events.push({ agentId, event: { type: "review", dedupeKey: `${pr.key}:threads:${toFix.map(t => t.id).sort().join(",")}`, detail: `${toFix.length} review thread${toFix.length === 1 ? "" : "s"} to fix on ${refOf(pr.repo, pr.number)}`, suppressed: repairing || automatic } });
+        if (fixes && s.conflict) events.push({ agentId, event: { type: "review", dedupeKey: `${pr.key}:conflict:${s.head}`, detail: `Merge conflict to fix on ${refOf(pr.repo, pr.number)}`, suppressed: repairing || automatic } });
         // Reviewers are the developer's job, and don't wait for threads or CI. Skipped only while a reviewer request
         // or merge is already in flight for this PR (so a second request isn't asked for while GitHub catches up).
         if (reviewersAskStands(pr, w))
           events.push({ agentId, event: { type: "reviewers", dedupeKey: `${pr.key}:reviewers`, detail: `${refOf(pr.repo, pr.number)}`, prKey: pr.key, url: prLink(pr).url,
-            names: withoutAuthor(configuredReviewers(pr.repo), s.reviewers?.author).map(reviewerLabel) } });
+            names: suggestedReviewers(pr.repo, s.reviewers?.author) } });
       } else if (enablePrClosed) {
         const event = prEndEvent(pr);
         if (event) events.push({ agentId, event });
@@ -1477,10 +1560,21 @@ export function subagentCounts(agents: readonly AgentInfo[]): SubagentCounts {
   const kids = childrenOf(agents); const out: SubagentCounts = {};
   for (const id of kids.keys()) {
     const all = descendants(kids, id, true);
-    if (all) out[id] = { live: descendants(kids, id), all };
+    if (!all) continue;
+    // the-agents-pill-counts-the-whole-tree: every level's states, not only the direct children's (Paseo's own pill).
+    const { all: _all, ...states } = countStates(descendantList(kids, id).map(treeFacts));
+    out[id] = { live: descendants(kids, id), all, ...(Object.keys(states).length ? { states } : {}) };
   }
   return out;
 }
+/** Every live (not archived) descendant, any depth, each once. */
+export function descendantList(kids: ReadonlyMap<string, readonly AgentInfo[]>, id: string): AgentInfo[] {
+  const seen = new Set<string>([id]); const todo = [id]; const out: AgentInfo[] = [];
+  while (todo.length) for (const k of kids.get(todo.pop()!) ?? []) if (!seen.has(k.id)) { seen.add(k.id); out.push(k); todo.push(k.id); }
+  return out;
+}
+/** What the tree's state rule reads off an agent (shared/agent-tree.ts `stateOf`). */
+export const treeFacts = (a: AgentInfo) => ({ status: a.status, backgroundWork: a.backgroundWork ?? 0, asking: !!a.pendingPermissionIds?.length });
 /** An agent's live descendants, depth first (each parent before its children), with their depth under it (1 = a child). */
 export function agentTree(agents: readonly AgentInfo[], rootId: string, cap = AGENT_TREE_MAX, all = true): AgentTreeNode[] {
   const kids = childrenOf(agents); const out: AgentTreeNode[] = []; const seen = new Set<string>([rootId]);
@@ -1490,7 +1584,8 @@ export function agentTree(agents: readonly AgentInfo[], rootId: string, cap = AG
     for (const a of kids.get(id) ?? []) {
       if (seen.has(a.id) || out.length >= cap || !shown(a)) continue;
       seen.add(a.id);
-      out.push({ agentId: a.id, parentAgentId: id, depth, title: a.title?.trim() || null, status: a.status, workspaceId: a.workspaceId, lastActivityAt: a.updatedAt ?? null });
+      out.push({ agentId: a.id, parentAgentId: id, depth, title: a.title?.trim() || null, status: a.status, workspaceId: a.workspaceId, lastActivityAt: a.updatedAt ?? null,
+        ...(a.pendingPermissionIds?.length ? { permission: true } : {}), ...(a.backgroundWork ? { backgroundWork: a.backgroundWork } : {}) });
       walk(a.id, depth + 1);
     }
   };

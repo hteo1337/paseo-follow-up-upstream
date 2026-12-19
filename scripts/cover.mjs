@@ -7,7 +7,7 @@
 // bottom edge.
 //   - follow-up-slide-1-cover.png: the headline and the purpose line over Home's Follow-up pane, enlarged on a wider
 //     sheet so its rows still read at a README column's width, and kept lossless (no pngquant).
-//   - follow-up-slide-2…6: one feature each, a short headline and one plain line saying what it does for you, over that
+//   - follow-up-slide-2…7: one feature each, a short headline and one plain line saying what it does for you, over that
 //     feature's real element filling the sheet's width, cropped from an 8× render. Slide 6 is a phone screen, on a
 //     narrower sheet with phone corners.
 // An HTML composition rendered with headless Chromium. The sources come from `scripts/screenshots.mjs --only frames`
@@ -46,6 +46,7 @@ export const SLIDES = [
   { name: "4-repairs", headline: "Fixes go back|by themselves", line: "Failed checks, conflicts and review comments go to the agent that made the PR.", src: "slide-repairs" },
   { name: "5-deploy", headline: "It keeps|following up", line: "Tasks come due after the merge or the deploy, and go back to their agent.", src: "slide-deploy" },
   { name: "6-catch-up", headline: "Catch up|from your phone", line: "Inspired by Slack: a catch-up mode to swipe through every task that needs you.", src: "slide-catch-up", phone: true },
+  { name: "7-prs", headline: "Every PR|you're on", line: "One page sorted by what each needs from you. Approve, merge and review from there.", src: "slide-prs" },
 ];
 if (arg("--headline")) SLIDES[0].headline = arg("--headline");
 if (arg("--subline")) SLIDES[0].subline = arg("--subline");

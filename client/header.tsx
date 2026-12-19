@@ -1,3 +1,4 @@
+import { useText } from "./i18n";
 import type { ReactNode } from "react";
 import type { SettingsCategory } from "../shared/settings-nav";
 import { View } from "react-native";
@@ -25,11 +26,12 @@ export const STALE_MS = 10 * 60_000;
  * no buttons).
  */
 export function StackBar({ workspace, theme, height = 6, onOpen }: { workspace: Workspace; theme: Theme; height?: number; onOpen?: (key: string) => void }) {
+  const tr = useText();
   const bar = stackBar(workspace);
   if (!bar.total) return null;
   // The label says what the marks show, so a phone's bar (no per-mark buttons) still tells a screen reader what is red (failed checks or a conflict: the header's "to fix").
   const failing = bar.segments.filter(s => s.tone === "danger").length;
-  return <View accessibilityRole="progressbar" accessibilityLabel={`${prCountText(bar, true, changeNoun(workspace.prs.map(p => p.repo)).short)}${failing ? `, ${failing} to fix` : ""}`} accessibilityValue={{ min: 0, max: bar.total, now: bar.merged + bar.closed }}
+  return <View accessibilityRole="progressbar" accessibilityLabel={`${prCountText(bar, true, changeNoun(workspace.prs.map(p => p.repo)).short)}${failing ? tr("app.header.toFix", { total: failing }) : ""}`} accessibilityValue={{ min: 0, max: bar.total, now: bar.merged + bar.closed }}
     style={{ flexDirection: "row", gap: 2, height, borderRadius: height / 2, overflow: onOpen ? "visible" : "hidden" }}>
     {barMarks(bar.segments).map((s, i, marks) => {
       const paint = segmentPaint(theme.colors, s.tone);
@@ -39,7 +41,7 @@ export function StackBar({ workspace, theme, height = 6, onOpen }: { workspace: 
       const mark = Math.max(2, Math.round(height / 3));
       const line = paint.line ? <View style={{ width: "36%", minWidth: 6, height: mark, borderRadius: mark / 2, backgroundColor: paint.line }} /> : null;
       return onOpen
-        ? <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={s.count === 1 ? `Open ${changeNoun([repoOfKey(s.key)]).one} ${prRef(s.key)}` : `${s.count} ${changeNoun([repoOfKey(s.key)]).many}, ${refOf(repoOfKey(s.key), s.from)} to ${refOf(repoOfKey(s.key), s.to)}: open ${prRef(s.key)}`} hitSlop={{ top: 8, bottom: 8 }} onPress={() => onOpen(s.key)} style={state => [fill, (state as { hovered?: boolean }).hovered ? { opacity: 0.75 } : null]}>{line}</Pressable>
+        ? <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={s.count === 1 ? tr("app.header.open", { requestType: changeNoun([repoOfKey(s.key)]).one, reference: prRef(s.key) }) : tr("app.header.toOpen", { total: s.count, requestType: changeNoun([repoOfKey(s.key)]).many, first: refOf(repoOfKey(s.key), s.from), last: refOf(repoOfKey(s.key), s.to), reference: prRef(s.key) })} hitSlop={{ top: 8, bottom: 8 }} onPress={() => onOpen(s.key)} style={state => [fill, (state as { hovered?: boolean }).hovered ? { opacity: 0.75 } : null]}>{line}</Pressable>
         : <View key={s.key} style={fill}>{line}</View>;
     })}
   </View>;
@@ -79,6 +81,7 @@ export function WorkspaceHeader({ workspace: w, theme, compact, now, onSettings,
   /** Home's moves on this item (Sign off, Sign off & next, Later), last in the head. */
   moves?: ReactNode;
 }) {
+  const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const parts = headline(w, now);
   const live = headerLine(w, now);
@@ -90,7 +93,7 @@ export function WorkspaceHeader({ workspace: w, theme, compact, now, onSettings,
     {actions}
     {resize && <IconButton icon={resize.icon} label={resize.label} onPress={resize.onPress} theme={theme} compact={compact} />}
     {/* One gear per view (P2-9): with a More menu, Follow-up settings is in it. */}
-    {more ?? <IconButton icon="Settings" label="Follow-up settings" onPress={() => onSettings()} theme={theme} compact={compact} />}
+    {more ?? <IconButton icon="Settings" label={tr("app.header.followUpSettings")} onPress={() => onSettings()} theme={theme} compact={compact} />}
   </View>;
   const tail = <>
     {!(agentLines && (live.icon === "spinner" || live.icon === "sent")) && <View style={{ flexDirection: "row", gap: 6, marginTop: 2 }}>
@@ -104,10 +107,10 @@ export function WorkspaceHeader({ workspace: w, theme, compact, now, onSettings,
       <Text style={[t.meta, { flex: 1, color: c.statusWarning }]}>{notice}</Text>
     </View>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2, minHeight: compact ? 44 : 28 }}>
-      <Text numberOfLines={1} style={[t.small, { flexShrink: 1 }, stale && !w.githubOff ? { color: c.statusWarning } : null]}>{w.githubOff ? "Not checking GitHub" : checked ? `Checked ${ago(checked, now)}${stale ? " · may be out of date" : ""}` : "Checks GitHub every 15s"}</Text>
-      <IconButton icon="RefreshCw" label={w.githubOff ? "Check GitHub again" : "Refresh PR status"} onPress={onRefresh} theme={theme} compact={compact} disabled={refreshing} spinning={refreshing} />
+      <Text numberOfLines={1} style={[t.small, { flexShrink: 1 }, stale && !w.githubOff ? { color: c.statusWarning } : null]}>{w.githubOff ? tr("app.header.notCheckingGitHub") : checked ? tr("app.header.checked", { elapsed: ago(checked, now), warning: stale ? tr("app.header.mayBeOutOfDate") : "" }) : tr("app.header.checksGitHubEvery15s")}</Text>
+      <IconButton icon="RefreshCw" label={w.githubOff ? tr("app.header.checkGitHubAgain") : tr("app.header.refreshPRStatus")} onPress={onRefresh} theme={theme} compact={compact} disabled={refreshing} spinning={refreshing} />
       <View style={{ flex: 1 }} />
-      <Switch theme={theme} compact={compact} label="Auto-send" accessibilityLabel="Auto-send repairs" hint="Send repairs to the main agent on its own when the agent is idle. Off means each message waits for your click."
+      <Switch theme={theme} compact={compact} label={tr("app.header.autoSend")} accessibilityLabel={tr("app.header.autoSendRepairs")} hint={tr("app.header.sendRepairsToTheMainAgentOn")}
         value={w.enable_auto_sends} disabled={autoPending} onChange={onAuto} />
     </View>
     {moves}
@@ -116,7 +119,7 @@ export function WorkspaceHeader({ workspace: w, theme, compact, now, onSettings,
     {/* One bar: Home on the left, settings on the right. The host header above names the workspace,
         so the Summary (or the goal, until there is one) is the first line under it. */}
     <View style={{ flexDirection: "row", alignItems: "center", minHeight: 44, marginLeft: -14 }}>
-      <Button theme={theme} compact kind="ghost" icon="House" title="Home" accessibilityHint="Opens Follow-up Home with every workspace" onPress={onHome} />
+      <Button theme={theme} compact kind="ghost" icon="House" title={tr("app.header.home")} accessibilityHint={tr("app.header.opensFollowUpHomeWithEveryWorkspace")} onPress={onHome} />
       {/* The version sits with Home, as on Home's own title line, not beside the cog. */}
       <View style={{ marginLeft: 8 }}><VersionMark theme={theme} touch openSettings={onSettings} /></View>
       <View style={{ flex: 1 }} />

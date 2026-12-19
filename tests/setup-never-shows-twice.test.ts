@@ -5,30 +5,27 @@
 // a settled host record could sit on the welcome page again. Fixtures are fictional.
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Fragment, createElement as ce } from "react";
+import { Fragment } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { tempDir } from "./support/store-temp-dir";
 import { applyOnboarding, initialOnboarding, onboardingView, repairReopened, type OnboardingFile, type OnboardingView } from "../shared/onboarding";
 import { SETUP_CLOSED_KEY, finishSetupLine, setupPopup } from "../shared/setup-popup";
 import { OnboardingStore } from "../server/onboarding";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, o?: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
 const { SetupGate, resetSetupSession } = await import("../client/setup-gate");
 const { deviceStorage, setDeviceBackend, setViewStatus } = await import("../shared/settings-nav");
 
-const view = (over: Partial<OnboardingView> = {}): OnboardingView => ({ install: "fresh", status: "active", step: "setup", show: true, offer: false, holdsAutoSends: false, closed: false, reopened: false, ...over });
+const view = (over: Partial<OnboardingView> = {}): OnboardingView => ({ install: "fresh", status: "active", step: "connect", show: true, offer: false, holdsAutoSends: false, closed: false, reopened: false, ...over });
 const T0 = new Date("2031-04-02T08:00:00Z");
 const later = (min: number) => new Date(T0.getTime() + min * 60_000);
-const settledFile = (): OnboardingFile => ({ ...initialOnboarding("fresh", T0), status: "done", step: "setup", settledAt: later(5).toISOString(), updatedAt: later(5).toISOString() });
+const settledFile = (): OnboardingFile => ({ ...initialOnboarding("fresh", T0), status: "done", step: "connect", settledAt: later(5).toISOString(), updatedAt: later(5).toISOString() });
 
 // ---------- the rules ----------
 
@@ -42,7 +39,7 @@ test("never decides while this device's Close is still loading", () => {
 test("a Close made on any device keeps the popup away on every device", () => {
   assert.equal(setupPopup({ view: view({ closed: true }), closed: false, done: false }), "closed");
   assert.equal(setupPopup({ view: view({ closed: true }), closed: undefined, done: false }), "closed");
-  assert.deepEqual(finishSetupLine(view({ closed: true }), false), { label: "Finish setup", step: "setup" });
+  assert.deepEqual(finishSetupLine(view({ closed: true }), false), { label: "Finish setup", step: "connect" });
 });
 
 test("a settled setup goes back to under way only on an explicit restart", () => {
@@ -50,7 +47,7 @@ test("a settled setup goes back to under way only on an explicit restart", () =>
     const file = { ...settledFile(), status };
     for (const action of ["start", "close", "dismiss-offer"] as const)
       assert.equal(onboardingView(applyOnboarding(file, action, null, later(9)), later(9).getTime()).show, false, `${status} + ${action}`);
-    assert.equal(onboardingView(applyOnboarding(file, "step", "setup", later(9)), later(9).getTime()).show, false, `${status} + step`);
+    assert.equal(onboardingView(applyOnboarding(file, "step", "connect", later(9)), later(9).getTime()).show, false, `${status} + step`);
     const restarted = applyOnboarding(file, "restart", null, later(9));
     assert.equal(restarted.status, "active");
     assert.equal(restarted.reopenedAt, later(9).toISOString(), "a restart of a settled setup is recorded");
@@ -58,11 +55,11 @@ test("a settled setup goes back to under way only on an explicit restart", () =>
 });
 
 test("Close is the host's: kept on its step, cleared by Finish setup (start), Finish, Skip and Set up again", () => {
-  const open = { ...initialOnboarding("fresh", T0), status: "active" as const, step: "setup" as const };
+  const open = { ...initialOnboarding("fresh", T0), status: "active" as const, step: "connect" as const };
   const closed = applyOnboarding(open, "close", null, later(1));
-  assert.deepEqual([closed.status, closed.step, onboardingView(closed, later(1).getTime()).closed], ["active", "setup", true]);
+  assert.deepEqual([closed.status, closed.step, onboardingView(closed, later(1).getTime()).closed], ["active", "connect", true]);
   const resumed = applyOnboarding(closed, "start", null, later(2));
-  assert.deepEqual([resumed.status, resumed.step, resumed.closed], ["active", "setup", false], "Finish setup opens it on its step");
+  assert.deepEqual([resumed.status, resumed.step, resumed.closed], ["active", "connect", false], "Finish setup opens it on its step");
   for (const action of ["finish", "skip", "restart"] as const) assert.equal(applyOnboarding(closed, action, null, later(3)).closed, false, action);
   assert.equal(onboardingView({ ...closed, status: "done" }, later(4).getTime()).closed, false, "no Close once setup is over");
 });
@@ -71,7 +68,7 @@ test("Set up again closed without finishing puts the host back as it was, on eve
   for (const status of ["done", "skipped"] as const) {
     const reopened = applyOnboarding({ ...settledFile(), status }, "restart", null, later(9));
     assert.equal(onboardingView(reopened, later(9).getTime()).reopened, true);
-    const moved = applyOnboarding(reopened, "step", "setup", later(10));
+    const moved = applyOnboarding(reopened, "step", "connect", later(10));
     const closed = applyOnboarding(moved, "close", null, later(11));
     assert.deepEqual([closed.status, closed.closed, closed.reopenedFrom], [status, false, null], `${status}: back as it was, no Close left`);
     const v = onboardingView(closed, later(11).getTime());
@@ -80,7 +77,7 @@ test("Set up again closed without finishing puts the host back as it was, on eve
   }
   const finished = applyOnboarding(applyOnboarding(settledFile(), "restart", null, later(9)), "finish", null, later(12));
   assert.deepEqual([finished.status, finished.reopenedFrom], ["done", null], "finishing it again ends the reopen");
-  const first = applyOnboarding({ ...initialOnboarding("fresh", T0), status: "active", step: "setup" }, "close", null, later(1));
+  const first = applyOnboarding({ ...initialOnboarding("fresh", T0), status: "active", step: "connect" }, "close", null, later(1));
   assert.deepEqual([first.status, first.closed], ["active", true], "a first setup's Close keeps it under way, with Finish setup");
 });
 
@@ -92,7 +89,7 @@ test("repair: a settled setup back on its welcome page with no recorded restart 
   // Left alone: a recorded restart, a setup moved past its welcome page, one never settled, a fresh install.
   const keep = (file: OnboardingFile, why: string) => { const r = repairReopened(file); assert.equal(r?.status, file.status, why); assert.equal(r?.repaired, true); };
   keep({ ...reopened, reopenedAt: later(7).toISOString() }, "recorded restart");
-  keep({ ...reopened, step: "setup" }, "moved past the welcome page");
+  keep({ ...reopened, step: "connect" }, "moved past the welcome page");
   keep({ ...reopened, settledAt: null }, "never settled");
   assert.equal(repairReopened(initialOnboarding("fresh", T0)), null, "a new record needs no repair");
 });
@@ -112,9 +109,6 @@ test("the store repairs an older host record at worker start, and a restart afte
 
 // ---------- the gate, rendered (phone) ----------
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let current = view();
 rpc.reply = (name: string, input: unknown) => {
   if (name === "follow.onboarding") return current;
@@ -125,7 +119,6 @@ rpc.reply = (name: string, input: unknown) => {
   }
   if (name === "follow.onboarding-checks") return { checks: [], checkedAt: T0.toISOString() };
   if (name === "follow.pr-workflow") return { repos: [] };
-  // The one step draws the Summaries and AI priority job rows (SETUP_JOBS), so it reads the agent settings too.
   if (name === "follow.agent-settings") return { roles: [], invalid: [], catalog: null };
   if (name === "follow.updates") return { installKind: "git", phase: { kind: "idle" } };
   if (name === "follow.follow-settings") return { workspaces: [], enable_follow_every: true, enable_auto_sends_default: false };

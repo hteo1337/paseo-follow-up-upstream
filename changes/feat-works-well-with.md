@@ -1,0 +1,1 @@
+- Setup ends with an optional Works well with page, also in Settings → General: install Navigator or Smart Session in one click, and a plugin you already have doesn't show.

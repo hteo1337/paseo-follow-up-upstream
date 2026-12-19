@@ -1,27 +1,40 @@
+import { useText } from "./i18n";
+import { countedAlerts, isInvite } from "../shared/source-setup";
 import * as sdk from "@getpaseo/plugin/client";
 import type { PluginClientContext, PluginHostProps } from "@getpaseo/plugin/client";
-import { useCallback, useMemo, useState, useSyncExternalStore, type ComponentType } from "react";
+import { Component, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { assignHostSections, frameFloor, newestCopy, phoneEnd, type SidebarHost } from "../shared/sidebar-hosts";
+import { FleetCore, FleetFoot, useSections, withVanished, type SidebarSection } from "./fleet-view";
+export { forgetFleetMemory, registerSidebarSection, withVanished, type SidebarSection } from "./fleet-view";
+import { useToast } from "@getpaseo/plugin/client/ui";
+import { ROW_GONE, rowTarget } from "../shared/row-target";
 import { AlertRows } from "./alert-rows";
-import { Platform, View } from "react-native";
-import { displayValues } from "./display";
+import { Platform, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
+import { displayValues } from "./display-store";
 import { rowOpenSteps } from "../shared/display";
 import { dockBesideChat, runOpenSteps } from "./open-steps";
 import { Text } from "./text";
+import { useKeptDevice } from "./last-known-device";
+import { useSidebarModel } from "./kept-sidebar";
 import { UndoBar, useInbox, useSidebarViewMounted } from "./inbox";
 import { livePeekQuestion, useRowChipActions, type ChipRow } from "./row-chips";
 import { PeekHost } from "./turn-view";
 import { HomeList, OVERSEER_KEY, type OverseerRowState } from "./home-list";
 import { sidebarSelected, withAlpha } from "./theme";
-import { BADGE_TUCK, DisplayMenu, FilterAgainLine, FilterField, filterKey, FilterLine, LayoutNotice, OVERSEER_FIRST, StatusBadges, useListFilter } from "./home-chrome";
+import { BADGE_TUCK, DisplayMenu, FilterAgainLine, FilterField, filterKey, FilterLine, OVERSEER_FIRST, StatusBadges, useListFilter } from "./home-chrome";
+import { LayoutNotice } from "./layout-notice";
 import { searchFooter } from "../shared/search";
 import { homeViewFiltered, type ActiveWindow } from "../shared/home-arrange";
-import type { HomeGroupId } from "../shared/home";
-import { useArranged, useHomeCounts, useHomeModel, type HomeSources } from "./home-data";
+import { filterName } from "../shared/filters";
+import type { HomeGroupId, PaseoWorkspaceLite } from "../shared/home";
+import { HostWorkspaces, useArranged, useHomeCounts, useHomeModel, type HomeSources } from "./home-data";
 import { useRowMenu } from "./row-actions";
 import { RenameHost } from "./rename";
 import { resortHome, type Workstream } from "../shared/home";
-import { listOverseerRow, overseerRowTarget } from "../shared/overseer";
+import { listOverseerRow } from "../shared/overseer";
+import { withNeeds } from "../shared/daily-message";
 import type { SearchKey } from "./search-key";
+import { gestureNow } from "./gesture-clock";
 
 /**
  * Phase 2: Home's list as Paseo's sidebar (the same HomeList component Home uses). `addSidebarView` and the ref queries exist on Paseo main
@@ -41,6 +54,8 @@ type RefSdk = {
   useProjects(query?: { orderBy?: unknown }): readonly Ref[];
   useWorkspace(ref: Ref): { title: string | null; name: string; indicatorLabel?: string; pinnedAt?: string | null } | null;
   useProject(ref: Ref): { displayName: string } | null;
+  /** Every host the app knows (Paseo 0.19+); absent on older hosts, which then draw one host as before. */
+  useHosts?(): readonly SidebarHost[];
 };
 type SidebarViewHost = { addSidebarView(contribution: { id: string; title: string; description?: string; Component: ComponentType<SidebarViewProps> }): () => void };
 
@@ -56,19 +71,29 @@ export function sidebarViewHost(client: PluginClientContext): SidebarViewHost | 
  */
 let lastPress = { at: 0, modified: false };
 if (Platform.OS === "web") (globalThis as { document?: { addEventListener(t: string, f: (e: { metaKey?: boolean; ctrlKey?: boolean }) => void, capture?: boolean): void } }).document
-  ?.addEventListener("pointerdown", e => { lastPress = { at: Date.now(), modified: !!(e.metaKey || e.ctrlKey) }; }, true);
-const modifiedPick = () => lastPress.modified && Date.now() - lastPress.at < 1_000;
+  ?.addEventListener("pointerdown", e => { lastPress = { at: gestureNow(), modified: !!(e.metaKey || e.ctrlKey) }; }, true);
+const modifiedPick = () => lastPress.modified && gestureNow() - lastPress.at < 1_000;
 
 /**
- * `openOverseerHome`: Follow-up Home with the Overseer selected, where Start and Restart live. `openView`: a workspace's
+ * `openOverseer`: the Overseer panel on Follow-up's screen, full width. `openView`: a workspace's
  * view tab. `dockSide`: the workspace view in the side panel, beside a chat (invariant 135).
  */
 const noSubscribe = () => () => undefined;
+/** Kept rows (invariant 873) offer no menu until live data is in: every item acts on the stores. */
+const KEPT_MENU = { build: () => [], pick: () => undefined };
 const noLabel = () => null;
-export function inboxSidebarView(sources: HomeSources, openOverseerHome: () => void, openView: (workspaceId: string) => void, dockSide: (workspaceId: string) => void, searchKey?: SearchKey) {
-  return function NeedsYouSidebar(view: SidebarViewProps) {
+export function inboxSidebarView(own: HomeSources, openOverseer: () => void, ownView: (workspaceId: string) => void, ownDock: (workspaceId: string) => void, searchKey?: SearchKey) {
+  /**
+   * The list, bound to `src`: this copy's own sources with one host (today's view, unchanged), or every copy merged
+   * (one-list-covers-every-host). `hostId` keeps the refs to one host (a #627 section an older copy still mounts).
+   */
+  function NeedsYouBody({ view, hostId, src, foot }: { view: SidebarViewProps; hostId: string | null; src?: { sources: HomeSources; openView(id: string): void; dockSide(id: string): void }; foot?: ReactNode }) {
+  const tr = useText();
+    const sources = src?.sources ?? own, openView = src?.openView ?? ownView, dockSide = src?.dockSide ?? ownDock;
     const refs = sdk as unknown as RefSdk;
     useSidebarViewMounted();
+    // a-phone-open-draws-the-last-sidebar (invariant 873): on the phone the kept rows load from the device document here.
+    useKeptDevice();
     // The search key's label: its first press lands in the filter (the-search-key-tries-the-sidebar-filter-first).
     const keyLabel = useSyncExternalStore(searchKey?.subscribe ?? noSubscribe, searchKey?.label ?? noLabel, searchKey?.label ?? noLabel);
     // The sidebar keeps its own order (`sidebar_sort`): the shared model re-sorted, never rebuilt (resortHome).
@@ -76,54 +101,78 @@ export function inboxSidebarView(sources: HomeSources, openOverseerHome: () => v
     // Other plugins' Home-level rows (no workspace Follow-up tracks) head Needs you here as on Home, and count the same.
     const alerts = useSyncExternalStore(sources.extras.subscribe, sources.extras.alerts, sources.extras.alerts);
     const home = useHomeModel(sources);
-    const full = useMemo(() => resortHome(home, sidebarSort), [home, sidebarSort]);
+    const liveModel = useMemo(() => resortHome(home, sidebarSort), [home, sidebarSort]);
+    // a-phone-open-draws-the-last-sidebar (invariant 873): the rows this view drew last time, until every store behind
+    // the live model has its first answer; then the live model, in one swap. Kept rows open on a tap (they carry their
+    // ids); the row menu, chips and question peeks wait for live data.
+    const shown = useSidebarModel(sources, liveModel);
+    const full = shown.model;
     // Home's pinned Overseer row, the same state (one-row-everywhere); a filter keeps it only when it's about it.
     const overseerStatus = useSyncExternalStore(sources.extras.subscribe, sources.extras.overseer, sources.extras.overseer);
     const overseerInbox = useInbox(sources.inbox, () => sources.inbox.overseer());
+    // Today's message on the row (invariant 323): its title while idle, the ink dot until it's opened anywhere.
+    const daySig = useSyncExternalStore(sources.extras.subscribe, sources.extras.day, sources.extras.day);
+    // Its line carries what waits on the developer, the badge's number and words (#884, `withNeeds`).
+    const pillNeeds = useHomeCounts(sources).needs;
+    const day = daySig?.line ? { ...daySig, line: withNeeds(daySig.line, pillNeeds, tr) } : null;
     // "Filter workspaces": while it holds a query, Home's search results for it (sidebar-filter-uses-home-search). The
     // Overseer row, when the query is about it, is drawn first and is the first stop of the arrows and Enter.
-    const filter = useListFilter(full, sources, q => !!listOverseerRow(overseerStatus, overseerInbox, q));
+    const filter = useListFilter(full, sources, q => !!listOverseerRow(overseerStatus, overseerInbox, q, day));
     const model = full;
     const [filterFocused, setFilterFocused] = useState(false);
     // Display's Pinned (Paseo's own pins), grouping and filters, the same arrangement as Home (shared/home-arrange.ts).
-    const { arranged, view: display, facts, within } = useArranged(sources, model, "sidebar");
+    // A peek at everything while the filters stay on: this list's own, until Filter again (Home keeps its filters).
+    const [peek, setPeek] = useState(false);
+    const { arranged, view: display, facts, within } = useArranged(sources, model, "sidebar", peek);
     const setActive = useCallback((w: ActiveWindow) => sources.extras.setActive("sidebar", w), [sources.extras]);
+    const narrowKey = filterName(display);
+    useEffect(() => { setPeek(false); }, [narrowKey]);
     // The status badges: counts as the list shows them, and the one-group filter Home's strip sets.
     const [status, setStatus] = useState<HomeGroupId | null>(null);
-    const counts = useHomeCounts(sources, model, "sidebar");
+    const counts = useHomeCounts(sources, model, "sidebar", peek);
     const rank = useSyncExternalStore(sources.extras.subscribe, sources.extras.rank, sources.extras.rank);
-    const agents = refs.useAgents({});
-    const workspaces = refs.useWorkspaces({});
+    // Refs of this copy's own host only: another host may list a workspace or agent under the same id.
+    const agents = refs.useAgents(hostId ? { hosts: [hostId] } : {});
+    const workspaces = refs.useWorkspaces(hostId ? { hosts: [hostId] } : {});
     const agentRef = useMemo(() => new Map(agents.map(r => [r.id, r])), [agents]);
     const workspaceRef = useMemo(() => new Map(workspaces.map(r => [r.id, r])), [workspaces]);
-    const overseer: OverseerRowState | null = listOverseerRow(overseerStatus, overseerInbox, filter.query);
+    const overseer: OverseerRowState | null = listOverseerRow(overseerStatus, overseerInbox, filter.query, day);
     const overseerAgent = overseerStatus?.agentId ?? null;
     const touch = view.layout.compact;
+    // The window under the view's frame (FrameGuard): whether Paseo already bounds the view above its controls (invariant 413).
+    const [below, setBelow] = useState<number | null>(null);
+    const end = phoneEnd(below);
     const c = view.theme.colors;
-    const activeAgent = view.active.agent?.id ?? null;
-    const activeWorkspace = view.active.workspace?.id ?? null;
+    const mine = (r: Ref | null) => (r && (!hostId || r.hostId === hostId) ? r.id : null);
+    const activeAgent = mine(view.active.agent);
+    const activeWorkspace = mine(view.active.workspace);
     const selectedKey = useMemo(() => {
       if (overseer && activeAgent && activeAgent === overseerAgent) return OVERSEER_KEY;
       const all = [...full.byKey.values()];
       return all.find(s => activeAgent && s.agentId === activeAgent)?.key ?? all.find(s => activeWorkspace && s.workspaceId === activeWorkspace)?.key ?? null;
     }, [full, activeAgent, activeWorkspace, overseer, overseerAgent]);
+    const toast = useToast();
     const onSelect = useCallback((key: string) => {
       if (key === OVERSEER_KEY) {
-        // A live Overseer opens its chat like any row; Start and a failed restart need Home's Overseer pane.
-        const ref = overseerAgent ? agentRef.get(overseerAgent) : undefined;
-        if (overseer && overseerRowTarget(overseer.state) === "chat" && ref) view.navigation.openAgent(ref); else openOverseerHome();
+        // The Overseer panel, full width on Follow-up's screen (invariant 338): today's message, What's moving and the
+        // conversation. Open full in its header opens the native chat.
+        openOverseer();
         return;
       }
-      const s = full.byKey.get(key);
-      // An archived hit (as on Home's search): no live row, so its workspace's Follow-up view.
-      if (!s && key.startsWith("ws:")) { const workspace = workspaceRef.get(key.slice(3)); if (workspace) view.navigation.openWorkspace(workspace); openView(key.slice(3)); return; }
-      const agent = s?.agentId ? agentRef.get(s.agentId) : undefined;
-      const workspace = s?.workspaceId ? workspaceRef.get(s.workspaceId) : undefined;
-      if (!s) return;
+      // A row the model no longer has still opens what its key names, else says it's gone (invariant 390): a click
+      // never does nothing.
+      const target = rowTarget(key, k => full.byKey.has(k));
+      // An archived hit (as on Home's search), or a workspace row that left: its workspace's Follow-up view.
+      if (target.kind === "workspace") { const workspace = workspaceRef.get(target.id); if (workspace) view.navigation.openWorkspace(workspace); openView(target.id); return; }
+      if (target.kind === "agent") { const agent = agentRef.get(target.id); if (agent) view.navigation.openAgent(agent); else toast.show(ROW_GONE); return; }
+      if (target.kind === "gone") { toast.show(ROW_GONE); return; }
+      const s = full.byKey.get(target.key)!;
+      const agent = s.agentId ? agentRef.get(s.agentId) : undefined;
+      const workspace = s.workspaceId ? workspaceRef.get(s.workspaceId) : undefined;
       const steps = rowOpenSteps({ agentId: agent ? s.agentId : null, workspaceId: s.workspaceId }, displayValues()?.open_workspace_on, modifiedPick(), touch, dockBesideChat());
       if (steps.length) runOpenSteps(steps, { agent: () => agent && view.navigation.openAgent(agent), workspace: () => workspace && view.navigation.openWorkspace(workspace), view: openView, side: dockSide });
       else if (workspace) view.navigation.openWorkspace(workspace);
-    }, [full, agentRef, workspaceRef, view.navigation, overseer, overseerAgent, touch]);
+    }, [full, agentRef, workspaceRef, view.navigation, overseer, overseerAgent, touch, toast]);
     // The row menu, as on Home (rename among it). No omnibox here, so no Ask; Open and Answer go to the chat.
     const openKey = (s: Workstream) => onSelect(s.key);
     const menu = useRowMenu({ sources, openFull: openKey, openQuestion: openKey, overseerOn: false });
@@ -131,38 +180,137 @@ export function inboxSidebarView(sources: HomeSources, openOverseerHome: () => v
     const onChip = useRowChipActions(sources.inbox, useCallback((s: ChipRow) => onSelect(s.key), [onSelect]));
     // Read opens the question card as a sheet here: the sidebar is too narrow for a peek beside the row, and a row's own click opens its chat.
     const peekQuestion = useMemo(() => livePeekQuestion(sources.live), []);
-    if (!sources.inbox.enabled()) return <View style={{ padding: 12 }}><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>The Needs-you inbox is off. Turn it on in Follow-up's display settings.</Text></View>;
-    return <View style={{ flex: 1 }}>
-      <PeekHost where="panel" theme={view.theme} compact lines={false} questions={peekQuestion}>
-      <HomeList model={model} onChip={onChip} results={filter.results} activeResult={filter.active} onResult={item => onSelect(item.key)} overseerInResults overseerActive={filter.overseerActive}
+    if (!sources.inbox.enabled()) return <View style={{ padding: 12 }}><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{tr("app.sidebarView.theNeedsYouInboxIsOffTurn")}</Text></View>;
+    return <FrameGuard onBelow={touch ? setBelow : undefined}>
+      <PeekHost where="panel" theme={view.theme} compact lines={false} questions={shown.kept ? null : peekQuestion}>
+      <HomeList model={model} onChip={shown.kept ? undefined : onChip} results={filter.results} activeResult={filter.active} onResult={item => onSelect(item.key)} overseerInResults overseerActive={filter.overseerActive}
         // The keyboard cursor in the results: a light tint, lighter than the open chat's fill, on the sidebar's background.
-        activeBg={withAlpha(c.foreground, 0.06)} theme={view.theme} dense touch={touch} selectedKey={selectedKey} onSelect={onSelect} menu={menu} overseer={overseer} stackOverseer
+        activeBg={withAlpha(c.foreground, 0.06)} theme={view.theme} dense touch={touch}
+        // Phones: room after the last item for Paseo's floating controls, unless Paseo bounds the view above them (invariant 413).
+        endRoom={touch ? end.endRoom : undefined} selectedKey={selectedKey} onSelect={onSelect} menu={shown.kept ? KEPT_MENU : menu} overseer={overseer} stackOverseer
         arranged={arranged} view={display} facts={facts} filter={status}
         // Each open loads a chat and moves the main pane, so the keys move the focus and Enter opens.
         keys={{ mode: "focus", onOpen: onSelect }}
         // The open chat's row wears Paseo's own selected-item fill, so it reads like a selected native item.
         selectedBg={sidebarSelected(c)}
-        raised={<AlertRows theme={view.theme} compact={touch} stacked alerts={alerts} titleOf={id => sources.paseo.all().find(w => w.id === id)?.name ?? null} onDismissed={sources.extras.refreshQueue}
+        raised={<AlertRows theme={view.theme} compact={touch} stacked alerts={countedAlerts(alerts)} titleOf={id => sources.paseo.all().find(w => w.id === id)?.name ?? null} onDismissed={sources.extras.refreshQueue}
           openAgent={id => { const ref = agentRef.get(id); if (ref) view.navigation.openAgent(ref); }} />}
+        // The sources invite: last in Needs you, counted nowhere.
+        suggested={alerts.some(isInvite) ? <AlertRows theme={view.theme} compact={touch} stacked alerts={alerts.filter(isInvite)} titleOf={() => null} onDismissed={sources.extras.refreshQueue} /> : undefined}
         // Phones (2.7.0): a thin bar; the filter's and badges' 44 targets give it its rhythm, and the badges' box tucks into
         // the bottom padding, so the first workspace sits right under them.
         // One control row: the filter takes the width, the sort is an icon. A layout hint may sit below. zIndex keeps the
         // sort menu above the list on web, where every View is its own stacking context.
         top={<View style={{ zIndex: 10, paddingHorizontal: touch ? 12 : 8, paddingVertical: touch ? BADGE_TUCK : 6, borderBottomWidth: 1, borderBottomColor: c.border }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: touch ? 8 : 4 }}><FilterField theme={view.theme} filter={filter} dense={touch} step={sources.extras.filterStep} searchKey={keyLabel} onFocusChange={setFilterFocused} onEnter={key => onSelect(key === OVERSEER_FIRST ? OVERSEER_KEY : key)} />
-          <DisplayMenu theme={view.theme} mode={full.sort} onSort={sources.extras.setSidebarSort} view={display} onView={sources.extras.setView} projects={arranged.projects} labels={arranged.labels} rankedAt={full.rankedAt} touch={touch} rank={rank} onRerank={sources.extras.rankNow} active={within} onActive={setActive} /></View>
+          <DisplayMenu theme={view.theme} mode={full.sort} onSort={sources.extras.setSidebarSort} view={display} onView={sources.extras.setView} projects={arranged.projects} labels={arranged.labels} hosts={arranged.hosts} rankedAt={full.rankedAt} touch={touch} rank={rank} onRerank={sources.extras.rankNow} active={within} onActive={setActive} /></View>
           <FilterAgainLine theme={view.theme} keyLabel={filterKey(touch, sources.extras.filterStep, keyLabel)} shown={filterFocused} />
           {/* As on Home, a search lists past Display's filters, so their line steps aside while it shows. */}
-          {!filter.results && <FilterLine theme={view.theme} view={display} onView={sources.extras.setView} touch={touch} active={within} inactive={arranged.inactive} onActive={setActive} />}
+          {!filter.results && <FilterLine theme={view.theme} view={display} onView={sources.extras.setView} touch={touch} active={within} inactive={arranged.inactive} onActive={setActive} outside={arranged.outsideFilter} peek={peek} onPeek={setPeek} />}
           <LayoutNotice theme={view.theme} query={filter.layoutHint} dense={touch} />
           {/* Home hides its status strip while search results show; so does the sidebar. */}
           {!filter.results && <StatusBadges theme={view.theme} counts={counts} filter={status} onFilter={setStatus} touch={touch} />}
         </View>}
         // A search lists every workspace, archived ones and those Display's filters hide too, so the footer says so.
         footer={filter.results ? <Text style={{ color: c.foregroundMuted, fontSize: touch ? 13 : 11, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 32 }}>{searchFooter(homeViewFiltered(display) || within !== "any", touch)}</Text> : undefined} />
-      <View style={{ position: "absolute", left: 8, right: 8, bottom: 8 }}><UndoBar store={sources.inbox} theme={view.theme} touch={touch} /></View>
+      {foot}
+      <View style={{ position: "absolute", left: 8, right: 8, bottom: touch ? end.undo : 8 }}><UndoBar store={sources.inbox} theme={view.theme} touch={touch} /></View>
       <RenameHost theme={view.theme} compact={touch} />
       </PeekHost>
-    </View>;
-  };
+    </FrameGuard>;
+  }
+  const Body = NeedsYouBody as SidebarSection["Body"];
+  function OwnSidebar(view: SidebarViewProps) {
+    // one-list-covers-every-host (invariant 356): with two hosts or more, one list over every copy; one host, today's.
+    const hosts = withVanished((sdk as unknown as RefSdk).useHosts?.() ?? []);
+    // paseo-lists-come-from-the-host: this copy's workspaces from Paseo's client state, filtered to its own host.
+    const host = (view as { host?: { id?: string } }).host?.id ?? null;
+    return <><HostWorkspaces paseo={own.paseo} hostId={host} />{hosts.length > 1 ? <FleetList view={view} hosts={hosts} own={own} Body={NeedsYouBody} /> : <NeedsYouBody view={view} hostId={null} />}</>;
+  }
+  // The newest copy on the page draws the whole view; this copy draws itself when it is the newest.
+  const NeedsYouSidebar = (view: SidebarViewProps) => <SidebarHandoff view={view} self={NeedsYouSidebar} Self={OwnSidebar} />;
+  return Object.assign(NeedsYouSidebar, { Body });
 }
+
+/** The list's frame, measured: a frame with room gives the list its flex share, as before; a collapsed one (a desktop
+ * sidebar can hand the view a frame with no height, where a flex share is 0 and only the chips above the list show) gets
+ * a height of the list's own from the window (`frameFloor`), starting under Paseo's footer when that footer was laid out
+ * over the frame. The probe always measures the frame, never what it holds. `onBelow` gets the window's height under the
+ * frame's bottom after each layout (phones: whether Paseo bounds the view above its controls, `phoneEnd`). */
+export function FrameGuard({ children, onBelow }: { children: ReactNode; onBelow?: (below: number) => void }) {
+  const win = useWindowDimensions();
+  const probe = useRef<View>(null);
+  const [floor, setFloor] = useState<{ height: number; marginTop: number } | null>(null);
+  const floored = floor ? floor.height + floor.marginTop : null;
+  const onLayout = (e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (onBelow) {
+      const node = probe.current as unknown as { measureInWindow?: (cb: (x: number, y: number, w: number, height: number) => void) => void } | null;
+      node?.measureInWindow?.((_x, y, _w, height) => { if (Number.isFinite(y)) onBelow(Math.round(win.height - (y + (Number.isFinite(height) ? height : h)))); });
+    }
+    const put = (next: { height: number; marginTop: number } | null) => setFloor(f => (f === next || (f && next && f.height === next.height && f.marginTop === next.marginTop) ? f : next));
+    if (!frameFloor({ frame: h, top: 0, windowHeight: win.height, floored })) { put(null); return; }
+    const node = probe.current as unknown as { measureInWindow?: (cb: (x: number, y: number) => void) => void } | null;
+    const read = (top: number) => put(frameFloor({ frame: h, top, windowHeight: win.height, footerBottom: footerOver(node, top), floored }));
+    if (node?.measureInWindow) node.measureInWindow((_x, y) => read(y)); else read(0);
+  };
+  return <View ref={probe} testID="follow-up-frame" onLayout={onLayout} style={{ flex: 1, minHeight: 0 }}>
+    <View testID="follow-up-frame-list" style={floor ? { height: floor.height, marginTop: floor.marginTop } : { flex: 1, minHeight: 0 }}>{children}</View>
+  </View>;
+}
+/** Web: the bottom of Paseo's sidebar footer when it was laid out over the collapsed frame's top, else null. */
+function footerOver(node: unknown, top: number): number | null {
+  if (Platform.OS !== "web") return null;
+  try {
+    type El = { closest?(q: string): El | null; parentElement?: El | null; querySelector?(q: string): El | null; getBoundingClientRect(): { top: number; bottom: number } };
+    const el = node as El | null;
+    const frame = el?.closest?.('[data-testid="plugin-sidebar-view"]');
+    const foot = frame?.parentElement?.querySelector?.('[data-testid="sidebar-footer"]');
+    if (!foot) return null;
+    const r = foot.getBoundingClientRect();
+    return r.top < top + 200 && r.bottom > top ? r.bottom : null;
+  } catch { return null; }
+}
+
+/** Draws `Fallback` when what it holds throws; tries again when `resetKey` changes. */
+class HandoffBoundary extends Component<{ resetKey: string; fallback: ReactNode; children: ReactNode }, { failed: string | null }> {
+  state = { failed: null as string | null };
+  static getDerivedStateFromError() { return { failed: "error" }; }
+  componentDidCatch(error: unknown) { console.warn("[follow-up] the newest copy's sidebar view failed; this copy draws itself", error); }
+  componentDidUpdate(prev: { resetKey: string }) { if (prev.resetKey !== this.props.resetKey && this.state.failed) this.setState({ failed: null }); }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+/**
+ * Version handoff (one-list-covers-every-host): Paseo mounts the sidebar view from one copy, maybe an older one. Every
+ * copy registers its whole view with its version, and the mounted view draws the newest registered copy's view with the
+ * same props (`newestCopy`: semver precedence, a missing or unparsable version never wins, ties stay with the mounted
+ * copy, so no loop). A copy whose host left the page isn't eligible, so the next newest draws; a newest view that throws
+ * leaves this copy drawing itself, inside the boundary.
+ */
+export function SidebarHandoff({ view, self, Self }: { view: SidebarViewProps; self: ComponentType<SidebarViewProps>; Self: ComponentType<SidebarViewProps> }) {
+  const refs = sdk as unknown as RefSdk;
+  const hosts = refs.useHosts?.() ?? [];
+  const all = refs.useWorkspaces({});
+  const sections = useSections();
+  const online = hosts.filter(h => h.status === "online");
+  const placed = assignHostSections(online, all, [...sections].map(([key, s]) => ({ key, workspaceIds: s.workspaceIds(), knownHost: s.knownHost() })));
+  const onPage = new Set(placed.flatMap(p => (p.section ? [p.section] : [])));
+  const selfKey = [...sections].find(([, s]) => s.View === self)?.[0] ?? null;
+  const pick = newestCopy([...sections].map(([key, s]) => ({ key, version: s.version, eligible: key === selfKey || onPage.has(key) })), selfKey);
+  const Newest = pick && pick !== selfKey ? sections.get(pick)?.View : undefined;
+  if (!Newest || Newest === self) return <Self {...view} />;
+  return <HandoffBoundary resetKey={pick!} fallback={<Self {...view} />}><Newest {...view} /></HandoffBoundary>;
+}
+
+type BodyType = ComponentType<{ view: SidebarViewProps; hostId: string | null; src?: { sources: HomeSources; openView(id: string): void; dockSide(id: string): void }; foot?: ReactNode }>;
+
+/** Two hosts or more: every host's rows in one list, drawn by the mounted copy over the merged sources. */
+export function FleetList({ view, hosts, own, Body }: { view: SidebarViewProps; hosts: readonly SidebarHost[]; own: HomeSources; Body: BodyType }) {
+  return <FleetCore hosts={hosts} own={own} openView={noOpen} dockSide={noOpen}>{f => f.fleet
+    ? <Body view={view} hostId={null} src={{ sources: f.sources, openView: f.openView, dockSide: f.dockSide }} foot={foot(f.lines)} />
+    : <Body view={view} hostId={null} foot={foot(f.lines)} />}</FleetCore>;
+  function foot(lines: readonly string[]) { return lines.length ? <FleetFoot lines={lines} theme={view.theme} touch={view.layout.compact} /> : null; }
+}
+const noOpen = () => undefined;
+

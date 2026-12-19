@@ -14,7 +14,7 @@ export { isAskInput } from "./turn-checks.mjs";
 import { isAskInput, turnCalls } from "./turn-checks.mjs";
 import { mcpIdentity } from "./tool-name";
 import { MCP_SERVERS } from "./legacy";
-export { READ_ONLY_TOOL } from "./turn-checks.mjs";
+export { READ_ONLY_TOOL, readOnlyCall } from "./turn-checks.mjs";
 
 /** Follow-up's own tool, under any spelling (native, bridge, legacy server). Its asks are its own cards already. */
 export const FOLLOW_UP_TOOL = /(^|[._/])follow_[a-z_]+$|^wait_|^(?:mcp__)?follow-up(?:__|[.:/])/;

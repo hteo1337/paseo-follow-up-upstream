@@ -1,4 +1,4 @@
-import { finishedTask } from "../shared/finished";
+import { finishedTask, recordedSettled } from "../shared/finished";
 import { BATCH_PREFIX, RECOVERY_TITLE } from "../shared/legacy";
 import { createHash } from "node:crypto";
 import type { Task, Workspace, Batch } from "../shared/model";
@@ -8,8 +8,11 @@ import { clientEntry, paseoHome } from "./daemon";
 import { join } from "node:path";
 import { communicationReady } from "../shared/communication";
 import { taskSchedule } from "../shared/task-trigger";
+import { reportLine } from "./report-local";
+import { stackRoot } from "../shared/pr-actions";
+import { reachedDependency } from "../shared/task-due";
 import { isWorkspaceRoot, type WorkspaceAgent } from "./workspace-agent";
-import { addedChecks, mergedParent, personPart, repairable, reviewAsks, taskUpdate } from "../shared/send-decision";
+import { addedChecks, mergedParent, personPart, repairable, reviewAsks, taskUpdate, threadsToFix } from "../shared/send-decision";
 import { FIX_ONLY_LINE, type ReviewComments } from "../shared/pr-workflow";
 import { fullRefOf } from "../shared/forge";
 
@@ -27,14 +30,19 @@ export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = 
   for (const pr of w.prs) {
     // The same conditions taskGone (shared/send-decision.ts) reads: a task is yielded exactly while it isn't gone.
     if (!repairable(pr)) continue;
+    // pr-events-go-to-the-pr-owner: a coordinator's own workspace repairs its PR; this one sends nothing for it.
+    if (w.prRoutes?.[pr.key]) continue;
     const s = pr.snapshot!;
     if (s.conflict) add("conflict", pr.key, `Resolve merge conflicts on ${fullRefOf(pr.repo, pr.number)}`, [s.head, s.base, "conflict"]);
     // Review comments Off: no review-comment repair at all; the threads stay on the PR row for people.
     const comments = wording.reviewComments?.(pr.repo) ?? "reply";
     if (comments !== "off" && reviewAsks(s)) {
+      // Only the threads that are the agent's to fix (invariant 382): never the developer's own, never one answered.
+      // Each as { id, updatedAt } so the fingerprint is what it was before threads carried their authors.
+      const threads = threadsToFix(s).map(t => ({ id: t.id, updatedAt: t.updatedAt }));
       // a-person-part-is-a-person-item: the agent's count leaves out the part it said waits on a person (the PR row keeps all).
-      const n = s.threads.length - (s.threads.length > 1 && personPart(w, `review:${pr.key}`) ? 1 : 0);
-      const reason = s.threads.length ? `${n} open thread${n === 1 ? "" : "s"}` : "changes requested";
+      const n = threads.length - (threads.length > 1 && personPart(w, `review:${pr.key}`) ? 1 : 0);
+      const reason = threads.length ? `${n} open thread${n === 1 ? "" : "s"}` : "changes requested";
       const fix = wording.reviewFix ? wording.reviewFix(pr.repo) : "/fix-pr";
       // Fix only: the title asks for the fix and says people own every comment; no word of a reply reaches the agent.
       const title = comments === "fix"
@@ -42,8 +50,8 @@ export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = 
         : fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason})` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the unresolved threads, fix, push, then reply and resolve`;
       // Invariant 305: a change request with no open thread is the review itself, never the head, so the agent's own push
       // doesn't make the same review new work; a newer review is. Without the review's identity (older snapshots) the head stands in.
-      const identity = !s.threads.length && s.changesRequested ? ["changes-requested", s.changesRequested.at] : s.head;
-      add("review", pr.key, title, [identity, s.reviewDecision, [...s.threads].sort((a, b) => a.id.localeCompare(b.id))], s.threads.length ? s.threads.map(t => `${t.id}@${t.updatedAt}`).sort() : undefined);
+      const identity = !threads.length && s.changesRequested ? ["changes-requested", s.changesRequested.at] : s.head;
+      add("review", pr.key, title, [identity, s.reviewDecision, [...threads].sort((a, b) => a.id.localeCompare(b.id))], threads.length ? threads.map(t => `${t.id}@${t.updatedAt}`).sort() : undefined);
     }
     // Add to repairs (invariant 222, an-added-check-is-repaired): an optional check the developer added joins the PR's
     // checks repair while it fails. Without one the repair's title and fingerprint are what they always were.
@@ -51,15 +59,29 @@ export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = 
     if (s.failedChecks.length && !added.length) add("checks", pr.key, `Fix required checks on ${fullRefOf(pr.repo, pr.number)}: ${s.failedChecks.join(", ")}`, [s.head, s.failedChecks.slice().sort()]);
     else if (added.length) add("checks", pr.key, `Fix ${s.failedChecks.length ? "checks" : "optional checks"} on ${fullRefOf(pr.repo, pr.number)}: ${[...s.failedChecks, ...added].join(", ")}${s.failedChecks.length ? ` (${added.join(", ")} optional, added by the developer)` : " (added by the developer)"}`, [s.head, s.failedChecks.slice().sort(), added.slice().sort()]);
     const parent = mergedParent(w, pr);
-    if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${s.trunk} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with glab mr update --target-branch ${s.trunk} if GitLab didn't` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${s.trunk} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with gh pr edit --base ${s.trunk} if GitHub didn't` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
+    // Where the stack landed: the base of its bottom PR, past every merged parent, never a merged parent's own base
+    // (that may be another merged PR's branch, its copy not re-read after a retarget): the default branch or an
+    // integration branch (invariant 419).
+    const onto = (parent && stackRoot(w.prs, pr.key)?.snapshot?.base) || s.trunk;
+    if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with glab mr update --target-branch ${onto} if GitLab didn't` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with gh pr edit --base ${onto} if GitHub didn't` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
   }
   for (const o of followUpObligations(w)) {
     if (!o.enable_follow_up || !["pending", "waiting"].includes(o.status) || !communicationReady(o.communication)) continue;
-    if (taskSchedule(o, w, now).ready) add("obligation", o.id, o.title, [o.id, o.revision]);
+    const due = taskSchedule(o, w, now);
+    // closed-prs-are-settled: the message says the PR closed, so the agent never reads it as a merge or a deploy.
+    if (due.ready) add("obligation", o.id, due.closed ? `${o.title} (${due.label}, so it never ${o.trigger?.event === "deploy" ? "deploys" : "merges"}: decide whether the task still applies, then update or close it with evidence)` : o.title, [o.id, o.revision]);
+  }
+  // a-merged-dependency-reaches-its-agent (invariant 433): a task the main agent recorded as waiting on PRs that reached
+  // their stage joins the next message like a merge or deploy trigger's, with Auto-send, the hold, the active window and
+  // the archive checks of every repair. Its fingerprint is the fact, so it goes once; a new fact (a re-check) is new.
+  for (const o of followUpObligations(w)) {
+    if (tasks.some(t => t.key === `obligation:${o.id}`) || !communicationReady(o.communication)) continue;
+    const d = reachedDependency(o, w, now);
+    if (d) add("obligation", o.id, `${o.title} (${d.fact}: do it and close the task with evidence)`, [o.id, d.key]);
   }
   if ((w.prs.length || followUpObligations(w).length || w.inventory && w.inventory.syncedRevision >= w.inventory.revision) && !w.completion && !w.declaration && !w.runtimeBusy &&
       // Merged is permanent and a deploy is latched, so a status or probe hiccup never flips this (no create/cancel churn).
-      w.prs.every(pr => pr.snapshot?.complete && settled(pr) && deployState(pr, now) !== "not-deployed") &&
+      w.prs.every(pr => recordedSettled(pr) || pr.snapshot?.complete && settled(pr) && deployState(pr, now) !== "not-deployed") &&
       followUpObligations(w).every(o => finishedTask(o)))
     add("completion", w.id, "Verify the workspace is finished and declare Done", [w.prs.map(pr => [pr.key, pr.snapshot?.head, pr.disposition]), w.obligations.map(o => [o.id, o.revision, o.status])]);
   return tasks;
@@ -110,7 +132,9 @@ export function messageText(w: Workspace, batch: Pick<Batch, "tasks">): string {
     const part = personPart({ batches: before }, t.key);
     // Its own sentence after the item, quoted: inside the update's parentheses it read three colons deep, after "fix".
     const update = taskUpdate(before, t);
-    return `${i + 1}. ${t.title}${update ? ` (${update})` : ""}${part ? `. Leave this part for a person: "${part.text.replace(/\s+/g, " ").trim()}"` : ""}`;
+    // A plugin report (invariant 470): the task's own title stays short; the message says where its record is and that it's private.
+    const report = t.kind === "obligation" ? reportLine(w.obligations.find(o => o.id === t.target)) : null;
+    return `${i + 1}. ${t.title}${update ? ` (${update})` : ""}${report ? `: ${report}` : ""}${part ? `. Leave this part for a person: "${part.text.replace(/\s+/g, " ").trim()}"` : ""}`;
   }).join("\n");
 }
 

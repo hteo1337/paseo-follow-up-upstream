@@ -1,0 +1,1 @@
+- With Follow-up on two hosts, the Pull requests page lists every host's PRs once, and Send fix, Add to repairs and Open workspace go to the host whose workspace tracks the PR.

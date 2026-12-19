@@ -9,14 +9,14 @@ const items = (counts: Partial<Record<LinkedKind, number>>, spec = true) => [
   ...Object.entries(counts).flatMap(([kind, n]) => Array.from({ length: n! }, (_, i) => ({ key: `${kind}:${i}`, kind: kind as LinkedKind }))),
 ];
 
-test("349: one chip per source kind, in the old strip's order, the spec on its own and never counted", () => {
+test("651: one chip per source kind, in the old strip's order, the spec on its own and never counted", () => {
   const s = resourceStrip(items({ link: 6, linear: 9, issue: 13, slack: 21 }), null);
   assert.equal(s.spec?.key, "spec");
   assert.deepEqual(s.kinds.map(k => [k.kind, k.items.length]), [["linear", 9], ["slack", 21], ["issue", 13], ["link", 6]]);
   assert.equal(s.more, 0);
 });
 
-test("349: the strip is one line at the side panel's width; kinds that don't fit fold into one +N", () => {
+test("651: the strip is one line at the side panel's width; kinds that don't fit fold into one +N", () => {
   const many = items({ linear: 9, slack: 21, artifact: 4, doc: 7, issue: 13, link: 6 });
   for (const width of [368, 300, 240, 160]) {
     const s = resourceStrip(many, width);
@@ -30,7 +30,7 @@ test("349: the strip is one line at the side panel's width; kinds that don't fit
   assert.ok(resourceStrip(many, 240).folded.length > 0, "a narrow row folds");
 });
 
-test("349: the phone's bigger chips fold sooner; with no spec the kinds start at the edge", () => {
+test("651: the phone's bigger chips fold sooner; with no spec the kinds start at the edge", () => {
   const many = items({ linear: 9, slack: 21, artifact: 4, doc: 7, issue: 13, link: 6 });
   const phone = resourceStrip(many, 300, { phone: true });
   assert.ok(stripWidth(phone, true) <= 300);

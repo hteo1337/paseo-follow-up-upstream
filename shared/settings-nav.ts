@@ -1,5 +1,5 @@
 import { reviewerLabel, type ReviewerConfig, type ReviewerEntry } from "./reviewers";
-import { NEW_OF, NEW_WORK } from "./new-name";
+import { NEW_OF, NEW_ICON, NEW_WORK } from "./new-name";
 import { SETUP_CLOSED_KEY } from "./setup-popup";
 
 /**
@@ -10,17 +10,23 @@ import { SETUP_CLOSED_KEY } from "./setup-popup";
 export const SETTINGS_CATEGORIES = [
   // First and the default on a device that never picked one: setup, the installed version and its updates.
   { id: "general", title: "General", icon: "Settings2", blurb: "Updates, setup, version" },
-  { id: "following", title: "Following", icon: "Radar", blurb: "Projects, workspaces, auto-send" },
-  { id: "reviewers", title: "Reviewers", icon: "UserCheck", blurb: "Default and per-repo lists" },
-  { id: "agents", title: "Agents", icon: "Bot", blurb: "Questions, Overseer, models" },
-  { id: "new", title: NEW_WORK, icon: "SquarePlus", blurb: `${NEW_OF} actions, where work goes, bases` },
+  { id: "following", title: "Following", icon: "Radar", blurb: "Which workspaces, sending fixes" },
+  // Was Reviewers (2.9): everything about pull requests in one place. The id stays, so saved links and screen ids land here.
+  { id: "reviewers", title: "Pull requests", icon: "GitPullRequest", blurb: "How they ship, reviewers, the PR page, stats" },
+  { id: "agents", title: "Agents", icon: "Bot", blurb: "What it does with your agents, its own agents" },
+  { id: "new", title: NEW_WORK, icon: NEW_ICON, blurb: `${NEW_OF} actions, where work goes, bases` },
   { id: "display", title: "Chats & display", icon: "Inbox", blurb: "What it adds to chats, where it shows" },
   // Was Morning brief: the one place for what sets the developer's priorities (one-place-for-priority-inputs). The id
   // stays, so saved links and screen ids land here.
-  { id: "brief", title: "Compass", icon: "Compass", blurb: "What sets your priorities, this week's plan" },
+  { id: "brief", title: "Sources", icon: "Compass", blurb: "The tools your day is read from, what sets your priorities, this week's plan" },
 ] as const;
 export type SettingsCategory = typeof SETTINGS_CATEGORIES[number]["id"];
 export const DEFAULT_CATEGORY: SettingsCategory = "general";
+/**
+ * Where the Pull requests page's gear lands (invariant 427, `a-gear-lands-on-its-settings`): the settings index entry
+ * holding the page's own settings, per view, revealed in its category like a Settings search pick.
+ */
+export const PRS_SETTINGS = { list: "reviewers.pull-requests", stats: "reviewers.pr-statistics" } as const;
 export const isCategory = (v: unknown): v is SettingsCategory => typeof v === "string" && SETTINGS_CATEGORIES.some(c => c.id === v);
 export const categoryTitle = (id: SettingsCategory) => SETTINGS_CATEGORIES.find(c => c.id === id)!.title;
 
@@ -134,12 +140,6 @@ export const isViewKey = (key: string) => key === CATEGORY_KEY || key.startsWith
 const names = (list: readonly ReviewerEntry[], max = 3) => list.length <= max ? list.map(reviewerLabel).join(", ") : `${list.slice(0, max).map(reviewerLabel).join(", ")} +${list.length - max}`;
 /** Anything saved: then Reviewers starts collapsed, since it's set up. */
 export const reviewersConfigured = (config: Pick<ReviewerConfig, "defaults" | "repos">) => config.defaults.length > 0 || Object.values(config.repos).some(l => l.length > 0);
-/** "3 own lists · default: Omar, Lena", "No lists yet". Counts repositories with their own list. */
-export function reviewersSummary(config: Pick<ReviewerConfig, "defaults" | "repos">): string {
-  const own = Object.values(config.repos).filter(l => l.length > 0).length;
-  const parts = [own ? `${own} own list${own === 1 ? "" : "s"}` : "", config.defaults.length ? `default: ${names(config.defaults)}` : ""].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "No lists yet; Add reviewers opens a picker";
-}
 /** The folded Repositories block: "3 own lists · 2 on the default". */
 export function reposSummary(repos: readonly string[], config: Pick<ReviewerConfig, "repos">): string {
   const own = repos.filter(r => (config.repos[r] ?? []).length > 0).length;
@@ -183,10 +183,10 @@ export function projectsSummary(projects: readonly { enable_default_tracking: bo
 export const projectsOpenByDefault = (count: number) => count <= 6;
 export const workspacesOpenByDefault = (exceptions: number) => exceptions > 0;
 /**
- * The Following tab's line: "Following every workspace · 3 exceptions · Auto-send on for new workspaces". The default
+ * The Following tab's line: "Following every workspace · 3 exceptions · Fixes sent on their own in new workspaces". The default
  * applies to workspaces followed from now on, so the line says so: an existing workspace keeps its own switch (P2-4).
  */
 export function followingSummary(d: { enable_follow_every: boolean; enable_auto_sends_default: boolean; workspaces: readonly WorkspaceSetting[] }): string {
   const ex = d.workspaces.filter(w => isException(w, d.enable_auto_sends_default)).length;
-  return [d.enable_follow_every ? "Following every workspace" : "Following chosen projects", ex ? `${ex} exception${ex === 1 ? "" : "s"}` : "no exceptions", `Auto-send ${d.enable_auto_sends_default ? "on" : "off"} for new workspaces`].join(" · ");
+  return [d.enable_follow_every ? "Following every workspace" : "Following chosen projects", ex ? `${ex} exception${ex === 1 ? "" : "s"}` : "no exceptions", d.enable_auto_sends_default ? "Fixes sent on their own in new workspaces" : "Fixes wait for you in new workspaces"].join(" · ");
 }

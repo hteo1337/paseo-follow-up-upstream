@@ -1,3 +1,4 @@
+import { prState } from "./finished";
 import { checksState } from "./pr-status";
 import { searchRows } from "./search";
 import { sendingOf, type Sending } from "./sending";
@@ -8,7 +9,9 @@ import { HOME_GROUPS, buildHome, type HomeGroupId, type PaseoWorkspaceLite, type
 import type { InboxRow } from "./inbox";
 import type { ListWorkspace as Workspace } from "./list";
 import type { Priority } from "./priorities";
-import { refOf, prRef } from "./forge";
+import { githubRefsIn, prRef } from "./forge";
+import { keysFromBranch, linearKeyMatches, linearKeysIn } from "./about";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The Overseer (1.4.0-beta.0): one long-lived agent the developer talks to about the work and the other agents.
@@ -18,17 +21,20 @@ import { refOf, prRef } from "./forge";
 
 /** The label Follow-up puts on the Overseer agent. Discovery, tracking and the inbox counts skip agents carrying it. */
 export const OVERSEER_LABEL = "follow-up.overseer";
-export const OVERSEER_TITLE = "Overseer";
+export const OVERSEER_TITLE = "Assistant";
+/** The title versions before 2.8.0 gave its Paseo agent and workspace: matched to rename them, never shown. */
+export const LEGACY_OVERSEER_TITLE = "Overseer";
 /** Prefix on every task the Overseer forwards, so the receiving agent knows whose words they are. */
-export const FORWARD_PREFIX = "From the developer via Overseer:";
+export const FORWARD_PREFIX = "From the developer via the Assistant:";
 /**
  * Every prefix a forwarded message has carried. An earlier one named the developer; old transcripts keep that spelling,
  * so anything that recognises a forward checks all of them (isForwarded).
  */
-export const FORWARD_PREFIXES = [FORWARD_PREFIX, "From Tom via Overseer:"] as const;
+/** Before 2.8.0 the Assistant was called the Overseer: messages already in chats keep the old prefixes, still read as forwards. */
+export const FORWARD_PREFIXES = [FORWARD_PREFIX, "From the developer via Overseer:", "From Tom via Overseer:"] as const;
 export const isForwarded = (text: string) => FORWARD_PREFIXES.some(p => text.trimStart().startsWith(p));
 
-export const overseerStateSchema = z.object({
+export const overseerStateSchema = lazySchema(() => z.object({
   version: z.literal(1),
   agentId: z.string().nullable(),
   workspaceId: z.string().nullable(),
@@ -38,11 +44,11 @@ export const overseerStateSchema = z.object({
   /** Set when the last recreation failed, shown on the pinned row. */
   error: z.string().nullable().default(null),
   /**
-   * What it was created with (Settings → Agents). `key` is the setting it came from ("claude" = the default, newest
+   * What it was created with (Settings -> Agents). `key` is the setting it came from ("claude" = the default, newest
    * Opus); a different key offers a restart. Older states have none and count as the default.
    */
   agent: z.object({ key: z.string(), provider: z.string(), model: z.string(), thinking: z.string().nullable(), mode: z.string().nullable() }).nullable().optional(),
-});
+}));
 export type OverseerState = z.infer<typeof overseerStateSchema>;
 export const EMPTY_OVERSEER: OverseerState = { version: 1, agentId: null, workspaceId: null, startedAt: null, generation: 0, error: null };
 
@@ -50,7 +56,7 @@ export const isOverseerAgent = (labels: Readonly<Record<string, string>> | null 
 
 // ---------- workstreams: what the Overseer knows about every workspace ----------
 
-export type WorkstreamPr = { key: string; number: number; state: string; checks: "passed" | "failed" | "pending" | "not_started" | "unknown"; threads: number; url: string | null };
+export type WorkstreamPr = { key: string; number: number; state: string; checks: "passed" | "failed" | "pending" | "not_started" | "cancelled" | "unknown"; threads: number; url: string | null };
 export type WorkstreamRow = {
   workspaceId: string;
   /** The Home row this is (`agent:<id>` or `ws:<id>`): a ranked reason is shown on this row only. */
@@ -81,14 +87,34 @@ export type WorkstreamRow = {
   sending?: Sending | null;
 };
 
-const KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/g;
-export const linearKeys = (...texts: (string | null | undefined)[]): string[] =>
-  [...new Set(texts.flatMap(t => (t ?? "").toUpperCase().match(KEY) ?? []))];
+/** Linear team prefixes Follow-up knows (shared/linked.ts `knownTeams`); empty or absent when none are known yet. */
+export type Teams = readonly string[] | null | undefined;
+/** The Linear keys in some texts, through the one matcher (shared/about.ts `linearKeyMatches`, invariant 365). */
+export const linearKeys = (texts: readonly (string | null | undefined)[], teams?: Teams): string[] => linearKeysIn(texts, { teams });
+/**
+ * The GitHub issues and pull requests some texts name, as `owner/repo#N` in lower case: links, `owner/repo#N`, and a
+ * bare `#N` (kept as `#N`, which covers that number in any repository). The start gate's other kind of key: work from a
+ * GitHub issue has no Linear key, so an approval that knew only Linear keys could never cover it (invariant 417).
+ */
+export const workRefs = githubRefsIn;
+/** Every start key in some texts: Linear keys (upper case) and GitHub refs (`workRefs`). */
+const startKeys = (texts: readonly (string | null | undefined)[], teams?: Teams) => [...linearKeys(texts, teams), ...workRefs(texts)];
+/** A start's key as approvals hold it: a GitHub ref in lower case, a Linear key in upper case. */
+export const startKeyOf = (key: string) => /[/#]/.test(key) ? key.toLowerCase() : key.toUpperCase();
+/** Whether an approved key names this start's key: the same key, or a bare `#N` for that number. */
+const sameStart = (approved: string, key: string) => approved === key || (approved.startsWith("#") && key.endsWith(approved) && /[/]/.test(key));
+
+/** `text` without the Linear keys the matcher finds in it. */
+const withoutKeys = (text: string, teams?: Teams) => {
+  let out = text;
+  for (const m of linearKeyMatches(text, { teams }).reverse()) out = `${out.slice(0, m.at)} ${out.slice(m.at + m.length)}`;
+  return out;
+};
 
 const prChecks = (p: Workspace["prs"][number]): WorkstreamPr["checks"] => {
   const s = p.snapshot;
   if (!s?.complete) return "unknown";
-  return ({ failed: "failed", running: "pending", "not-started": "not_started", passed: "passed" } as const)[checksState(s)];
+  return ({ failed: "failed", running: "pending", "not-started": "not_started", cancelled: "cancelled", passed: "passed" } as const)[checksState(s)];
 };
 
 /**
@@ -133,7 +159,7 @@ function resting(r: WorkstreamRow, w: Workspace | undefined, now: number, window
 }
 
 function rowOf(s: Workstream, w: Workspace | undefined, p: PaseoWorkspaceLite | undefined, status: string | null): WorkstreamRow {
-  const prs = (w?.prs ?? []).map(pr => ({ key: pr.key, number: pr.number, state: pr.snapshot?.state ?? "unknown", checks: prChecks(pr), threads: pr.snapshot?.threads?.length ?? 0, url: pr.snapshot?.url ?? null }));
+  const prs = (w?.prs ?? []).map(pr => ({ key: pr.key, number: pr.number, state: prState(pr) ?? "unknown", checks: prChecks(pr), threads: pr.snapshot?.threads?.length ?? 0, url: pr.snapshot?.url ?? null }));
   const needs = s.group === "needs";
   return {
     workspaceId: s.workspaceId!, key: s.key, title: s.title, project: s.project, branch: p?.branch ?? null, group: s.group,
@@ -141,15 +167,15 @@ function rowOf(s: Workstream, w: Workspace | undefined, p: PaseoWorkspaceLite | 
     ask: needs ? [s.word, s.line].filter(Boolean).join(": ") || null : null, askKind: needs ? s.word : null,
     activity: needs ? null : s.line || null, activityAt: s.activityAt ?? s.at,
     priority: s.priority ? { score: s.priority.score, reason: s.priority.reason } : null,
-    keys: linearKeys(s.title, p?.branch, p?.pr?.title, ...(w?.prs ?? []).map(x => x.snapshot?.title)),
+    keys: [...new Set([...linearKeys([s.title, p?.pr?.title, ...(w?.prs ?? []).map(x => x.snapshot?.title)]), ...keysFromBranch(p?.branch)])],
     dormant: false,
   };
 }
 
 const clip = (text: string, max: number) => { const one = text.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
-const CHECK: Record<WorkstreamPr["checks"], string> = { passed: "✓", failed: "✗", pending: "…", not_started: "○", unknown: "?" };
+const CHECK: Record<WorkstreamPr["checks"], string> = { passed: "✓", failed: "✗", pending: "…", not_started: "○", cancelled: "⊘", unknown: "?" };
 
-/** One compact digest line for a workstream (≈ 25–40 tokens). */
+/** One compact digest line for a workstream (~ 25-40 tokens). */
 export function digestLine(r: WorkstreamRow): string {
   const prs = r.prs.filter(p => !["MERGED", "CLOSED"].includes(p.state)).slice(0, 3).map(p => `${prRef(p.key)}${CHECK[p.checks]}${p.threads ? ` ${p.threads}t` : ""}`);
   const merged = r.prs.filter(p => p.state === "MERGED").length;
@@ -200,16 +226,22 @@ export type DigestFile = {
   hash: string;
   /** Resting rows carry `resting` and a title-only line; the hook lists them in one compact line. */
   rows: { id: string; group: HomeGroupId; line: string; hash: string; resting?: true }[];
+  /** Presses on the Assistant's cards since its last turn, one line each (docs/assistant-cards.md). */
+  cards?: string[];
+  /** Each press's id, in `cards` order: the hook shows an id once, so a press carried into two turns is read once. */
+  cardIds?: string[];
   /**
    * Compass's block (compass-without-the-overseer): this week's plan and up to 12 live notes, `who · until · what ·
    * workspace or unplaced · note id`. Absent without a live note. The Overseer reads Compass here and through the
    * compass_* tools, never a source.
    */
   compass?: string[];
+  /** Display's filters in words ("Project: app"), when one is on. */
+  filter?: string;
 };
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 /** The digest file. Only meaningful fields go into the hash, so a ticking age never counts as a change. */
-export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, compass: readonly string[] = []): DigestFile {
+export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, compass: readonly string[] = [], filter: string | null = null, cards: readonly string[] = [], cardIds: readonly string[] = []): DigestFile {
   const ordered = orderRows(rows);
   const out = ordered.map(r => {
     if (r.dormant) { const line = `${clip(r.title, 50)} ws=${r.workspaceId}`; return { id: r.workspaceId, group: r.group, line, hash: hash(`rest|${line}`), resting: true as const }; }
@@ -217,8 +249,13 @@ export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, 
   });
   return {
     version: 1, agentId, at: new Date(now).toISOString(), total: ordered.length, needs: ordered.filter(r => r.group === "needs").length,
-    hash: hash(`${agentId}|${out.map(r => `${r.id}:${r.hash}`).join(",")}${compass.length ? `|c:${compass.join("\n")}` : ""}`), rows: out,
+    hash: hash(`${agentId}|${out.map(r => `${r.id}:${r.hash}`).join(",")}${compass.length ? `|c:${compass.join("\n")}` : ""}${filter ? `|f:${filter}` : ""}${cards.length ? `|k:${cards.join("\n")}` : ""}`), rows: out,
     ...(compass.length ? { compass: [...compass] } : {}),
+    // Display's filters (shared/filters.ts): what the developer is looking at; the Assistant still sees every workspace.
+    ...(filter ? { filter } : {}),
+    // What the developer pressed on the Assistant's own cards since its last turn (shared/card-prs.ts clickLine).
+    ...(cards.length ? { cards: [...cards] } : {}),
+    ...(cards.length && cardIds.length === cards.length ? { cardIds: [...cardIds] } : {}),
   };
 }
 
@@ -233,7 +270,8 @@ export type Candidate = { workspaceId: string; agentId: string | null; title: st
  * branch, words of the workspace name, words of its open ask, then recent activity as a tie-breaker.
  */
 export function scoreCandidates(ask: string, rows: WorkstreamRow[], now: number): Candidate[] {
-  const keys = linearKeys(ask);
+  // Any case: a key only counts when a workstream already holds it, so "the acme-12 one" finds ACME-12.
+  const keys = linearKeysIn([ask], { anyCase: true });
   const prNumbers = [...ask.matchAll(/(?:#|pull\/|pr\s*)(\d{1,6})\b/gi)].map(m => Number(m[1]));
   const tokens = new Set(words(ask));
   const lowered = ask.toLowerCase();
@@ -284,26 +322,33 @@ export function forwardedSender(input: { replyToAsk: boolean; targetFlagged: boo
 export const forwardText = (text: string) => `${FORWARD_PREFIX} ${text.trim()}`;
 
 /** A workspace name from a task: the Linear key first when there is one, then the first words, at most 60 chars. */
-export function workspaceTitleFor(task: string, key?: string | null): string {
-  const k = key ?? linearKeys(task)[0] ?? null;
-  const body = task.replace(KEY, "").replace(/\s+/g, " ").replace(/^[\s:,.-]+/, "").trim();
+export function workspaceTitleFor(task: string, key?: string | null, teams?: Teams): string {
+  const k = key ?? linearKeys([task], teams)[0] ?? null;
+  const body = withoutKeys(task, teams).replace(/\s+/g, " ").replace(/^[\s:,.-]+/, "").trim();
   const title = `${k ? `${k} ` : ""}${body.charAt(0).toUpperCase()}${body.slice(1)}`;
-  return clip(title, 60).replace(/[.…]+$/, "");
+  return clip(title, 60).replace(/[.\u2026]+$/, "");
 }
 /** A branch name from a title: lower-case words joined by dashes, at most 50 chars. */
 export function branchFor(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50).replace(/-+$/, "") || "overseer-task";
 }
 
-/** "Follow-up answer D1 (Which agent?): C — New workspace\nContinue…" as the developer sees it: "Answered: C · New workspace". */
+/** "Follow-up answer D1 (Which agent?): C - New workspace\nContinue..." as the developer sees it: "Answered: C · New workspace". */
 export function answerLine(text: string): string | null {
   // A message carrying several parts (shared/queue.ts) previews by its first, the answer.
   text = envelopeParts(text)[0] ?? text;
-  const m = /^Follow-up answer [A-Z]*\d+(?: \([^)]*\))?: ([A-Z])\s*[—-]\s*([^\n]+)/.exec(text.trim());
-  if (m) return `Answered: ${m[1]} · ${m[2].trim()}`;
-  // Several decisions answered together: each pick by its label, so the preview says what was decided.
+  // Several decisions answered together first (a card with one decision also carries its decision line, which the
+  // single-answer read would swallow into the label): each pick by its label, so the preview says what was decided.
   const several = parseAnswersMessage(text);
-  return several ? `Answered: ${several.answers.map((a, i) => `${i + 1}. ${a.choice ? `${a.choice} · ${a.label}` : "skipped"}`).join("; ")}` : null;}
+  if (several) return `Answered: ${several.answers.map((a, i) => `${i + 1}. ${a.choice ? `${a.choice} · ${a.label}` : "skipped"}`).join("; ")}`;
+  const single = parseAnswerMessage(text);
+  if (single) {
+    const detail = single.label ?? (single.words ? `"${single.words}"` : null);
+    return detail ? `Answered: ${single.choice} · ${detail}` : `Answered: ${single.choice}`;
+  }
+  const m = /^Follow-up answer [A-Z]*\d+(?: \(.+?\))?: ([A-Z])\s*[\u2014-]\s*([^\n]+)/.exec(text.trim());
+  return m ? `Answered: ${m[1]} · ${m[2].trim()}` : null;
+}
 
 // ---------- the Overseer's start gate (the-overseer-starts-what-the-developer-asked) ----------
 //
@@ -327,13 +372,14 @@ const ANAPHOR = /\b(it|this|that|these|those|them|both|all|each|one|ones|two|thr
 const NEGATION = /\b(don'?t|do not|doesn'?t|not|never|no need|hold off|wait|stop|skip|cancel|without)\b/;
 /** Polite and filler openers, stripped before reading the clause's verb. */
 const OPENER = /^(?:(?:and|also|then|so|ok(?:ay)?|hey|please|pls|now|just|alright|great|cool|thanks)\b[\s,]*|(?:can|could|would|will) (?:you|u)(?: please)?\b\s*|let'?s\b\s*|go ahead and\b\s*|(?:i'?d like|i want|i need|i'?d love) (?:you )?to\b\s*|(?:yes|yeah|yep|sure)\b[\s,]*)+/;
-/** A question about the state of things, not a request: "which open workspaces need me?", "how many agents…". */
+/** A question about the state of things, not a request: "which open workspaces need me?", "how many agents...". */
 const WH_QUESTION = /^(which|what|how|why|where|when|who|whose|is|are|was|were|does|did|has|have|had|am|should|shall|do (?:you|we|i|they))\b/;
 /** A whole message that says yes to the Overseer's proposal. */
 const YES = /^(?:yes|yeah|yep|yup|ya|y|sure|ok(?:ay)?|k|go(?: ahead| for it)?|do it|do (?:both|all|them|those|these|each)|both|all of them|all|approved?|start (?:it|them|both|all)|please do|sounds good|lgtm|ship it|go on|proceed|confirmed?)\b/;
 
-/** Clauses: sentences, lines, and "but"/";" breaks, lower-cased. */
-const clauses = (text: string) => text.toLowerCase().split(/[.!?;\n]+|,?\s+but\s+|,\s+(?=not\b)/).map(c => c.trim()).filter(Boolean);
+/** Clauses: sentences, lines, and "but"/";" breaks, lower-cased unless `keepCase` (keys are read in their own case). */
+// A sentence ends at punctuation before a space or the end, so a link's dots never split it (invariant 417).
+const clauses = (text: string, keepCase = false) => (keepCase ? text : text.toLowerCase()).split(/[.!?;]+(?=\s|$)|\n+|,?\s+but\s+|,\s+(?=not\b)/i).map(c => c.trim()).filter(Boolean);
 
 /** A clause that asks for new work: an imperative or polite request with a start verb and something to start. */
 function requests(clause: string): boolean {
@@ -346,19 +392,21 @@ function requests(clause: string): boolean {
   const [, verb, rest] = m;
   if (PARTICLE[verb] && !PARTICLE[verb].test(rest)) return false;
   // The verb's object, past particles, articles and counts: "spin up agents", "start a new workspace", "kick them off".
-  const object = rest.trim().split(/[\s,:]+/).find(w => !/^(up|off|on|a|an|the|new|some|more|another|\d+|two|three|separate|fresh|working)$/.test(w)) ?? "";
+  // One object for every kind of key: a word split at spaces and commas, its edge colons trimmed, so a link's own
+  // "://" stays whole. A key or a link later in the clause ("start the tests for #12") is not the object.
+  const object = rest.trim().split(/[\s,]+/).map(w => w.replace(/^:+|:+$/g, "")).find(w => w && !/^(up|off|on|a|an|the|new|some|more|another|\d+|two|three|separate|fresh|working)$/.test(w)) ?? "";
   if (WORKSPACE.test(object)) return true;
-  return STRONG.has(verb) && (new RegExp(`^${KEY.source}$`, "i").test(object) || ANAPHOR.test(object) || object === "work");
+  return STRONG.has(verb) && (linearKeyMatches(object, { anyCase: true }).length > 0 || workRefs([object]).length > 0 || ANAPHOR.test(object) || object === "work");
 }
 
 /** Keys named in clauses that say no ("not ACME-14", "skip ACME-14", "don't start ACME-14"). */
-const negatedKeys = (text: string) => clauses(text).filter(c => NEGATION.test(c)).flatMap(c => linearKeys(c));
+const negatedKeys = (text: string, teams?: Teams) => clauses(text, true).filter(c => NEGATION.test(c.toLowerCase())).flatMap(c => startKeys([c], teams));
 
 /** A card decision's pick that starts a workspace: "New workspace", or yes/start on a question about starting one. */
 const startsWork = (label: string | null, question: string) => !!label && (/\bnew (workspace|worktree|agent)s?\b/i.test(label) || (/^(yes|start|go|do it)\b/i.test(label) && /\b(start|new|workspace|worktree)\b/i.test(question)));
 
 /** A Follow-up answer from the Overseer's own card: exactly the decisions answered with a start pick. */
-function cardApproval(text: string): StartApproval | null | undefined {
+function cardApproval(text: string, teams?: Teams): StartApproval | null | undefined {
   const head = envelopeParts(text)[0] ?? text;
   if (!head.trim().startsWith(ANSWER_PREFIX)) return undefined;
   const several = parseAnswersMessage(head);
@@ -367,10 +415,10 @@ function cardApproval(text: string): StartApproval | null | undefined {
   if (!decisions.length) return undefined;
   const keys: string[] = []; const declined: string[] = []; let unnamed = false;
   for (const d of decisions) {
-    const named = linearKeys(d.question);
+    const named = startKeys([d.question], teams);
     // "Something else" in the developer's own words reads like a chat message about that decision.
     const words = d.choice === OTHER_LABEL ? (d.words ?? d.label?.replace(/^"|"$/g, "") ?? "") : "";
-    const own = words ? startApproval(words, d.question) : null;
+    const own = words ? startApproval(words, d.question, teams) : null;
     if ((d.choice !== OTHER_LABEL && startsWork(d.label, d.question)) || own) {
       const k = own?.keys ?? named;
       if (k.length) keys.push(...k); else unnamed = true;
@@ -385,14 +433,15 @@ function cardApproval(text: string): StartApproval | null | undefined {
  * what the Overseer said since the developer's previous message (its reply and its card): a bare "yes", or "spin
  * these up", approves the keys it named.
  */
-export function startApproval(message: string | null | undefined, proposal?: string | null): StartApproval | null {
+export function startApproval(message: string | null | undefined, proposal?: string | null, teams?: Teams): StartApproval | null {
   const m = (message ?? "").trim();
   if (!m) return null;
-  const card = cardApproval(m);
+  const card = cardApproval(m, teams);
   if (card !== undefined) return card;
-  const declined = negatedKeys(m);
-  const named = linearKeys(m).filter(k => !declined.includes(k));
-  const proposed = linearKeys(proposal).filter(k => !declined.includes(k));
+  const declined = negatedKeys(m, teams);
+  const named = startKeys([m], teams).filter(k => !declined.includes(k));
+  // What the Assistant proposed, of either kind: "start them" after a list of GitHub issues approves those issues.
+  const proposed = startKeys([proposal], teams).filter(k => !declined.includes(k));
   const parts = clauses(m);
   if (parts.some(requests)) {
     // Named keys win; "these"/"this"/"both" points at what the Overseer proposed; otherwise any work they described.
@@ -411,7 +460,7 @@ export function startApproval(message: string | null | undefined, proposal?: str
  * keys it names and the "start these" request itself, or null when nothing else is left. For a card answer, the note
  * the developer wrote on that key's decision. Never the Overseer's paraphrase of the issue: the agent reads it itself.
  */
-export function developerNote(message: string | null | undefined, key: string | null): string | null {
+export function developerNote(message: string | null | undefined, key: string | null, teams?: Teams): string | null {
   const m = (message ?? "").trim();
   if (!m) return null;
   const head = envelopeParts(m)[0] ?? m;
@@ -419,24 +468,24 @@ export function developerNote(message: string | null | undefined, key: string | 
     const several = parseAnswersMessage(head);
     const one = several ? null : parseAnswerMessage(head);
     const decisions = several?.answers ?? (one ? [{ question: one.title, choice: one.choice, label: one.label, words: one.words }] : []);
-    const d = decisions.find(d => key && linearKeys(d.question).includes(key.toUpperCase())) ?? (decisions.length === 1 ? decisions[0] : null);
+    const d = decisions.find(d => key && startKeys([d.question], teams).includes(startKeyOf(key))) ?? (decisions.length === 1 ? decisions[0] : null);
     const words = d ? d.words ?? (d.choice === OTHER_LABEL ? d.label?.replace(/^"|"$/g, "") ?? null : null) : null;
     return words?.trim() || null;
   }
-  const kept = m.split(/[.!?;\n]+|,\s*/).filter(f => {
+  const kept = m.split(/[.!?;]+(?=\s|$)|\n+|,\s*/).filter(f => {
     const lower = f.toLowerCase().trim();
     return !requests(lower) && !(YES.test(lower) && lower.replace(YES, "").replace(/[^a-z]+/g, "").length === 0);
-  }).map(f => f.replace(new RegExp(KEY.source, "gi"), " ").replace(/\s+/g, " ").replace(/^[\s:,&-]+|[\s:,&-]+$/g, "").replace(/^(and|also|then|but)\s+/i, "").trim())
+  }).map(f => withoutKeys(f, teams).replace(/\s+/g, " ").replace(/^[\s:,&-]+|[\s:,&-]+$/g, "").replace(/^(and|also|then|but)\s+/i, "").trim())
     .filter(f => /[a-z]/i.test(f) && !/^(and|or|for|these|those|them|both|all|please|thanks|thank you|asap|now)$/i.test(f));
   return kept.length ? kept.join(". ") : null;
 }
 
-/** Whether an approval covers a start with this key (null: a task with no Linear key). */
+/** Whether an approval covers a start with this key: a Linear key or a GitHub ref (null: work with neither). */
 export function approvalCovers(a: StartApproval, key: string | null): boolean {
-  const k = key?.toUpperCase() ?? null;
-  if (k && a.declined.includes(k)) return false;
+  const k = key ? startKeyOf(key) : null;
+  if (k && a.declined.some(d => sameStart(d, k))) return false;
   if (!a.keys) return true;
-  return !!k && a.keys.includes(k);
+  return !!k && a.keys.some(d => sameStart(d, k));
 }
 
 /**
@@ -448,9 +497,9 @@ export function startRefusal(a: StartApproval | null, key: string | null): strin
   const ask = `"Start ${what}?"`;
   const counts = "The developer's go-ahead counts in any form: their request in chat (\"start ACME-12\", \"create workspaces for these\"), \"yes\" to your proposal, or New workspace on your card.";
   if (!a) return `The developer's latest message doesn't ask for ${what}. ${counts} If they haven't asked, ask once in plain words, ${ask}, and wait for the answer.`;
-  const k = key?.toUpperCase() ?? null;
-  if (k && a.declined.includes(k)) return `The developer said no to ${k} (Skip or "not ${k}"). Don't start it; ask once, ${ask}, only if something changed.`;
-  return `The developer approved ${a.keys!.join(", ")}, not ${key ?? "work without one of those keys"}. Start only what they approved; pass the Linear key as linear_key. ${counts} If they want more, ask once, ${ask}.`;
+  const k = key ? startKeyOf(key) : null;
+  if (k && a.declined.some(d => sameStart(d, k))) return `The developer said no to ${k} (Skip or "not ${k}"). Don't start it; ask once, ${ask}, only if something changed.`;
+  return `The developer approved ${a.keys!.join(", ")}, not ${key ?? "work without one of those keys"}. Start only what they approved: a Linear issue by its key, a GitHub issue by its link. ${counts} If they want more, ask once, ${ask}.`;
 }
 
 /** True when the developer's latest message approves at least one new workspace (any key). */
@@ -464,14 +513,20 @@ export function approvesNewWorkspace(message: string | null | undefined, proposa
  */
 export const OVERSEER_INVITE = "Ask about any workspace or agent";
 /** The pinned row's state and line, from the Overseer's status and its own inbox row. Null: the Overseer is off. */
-export function overseerRowState(status: { enabled: boolean; agentId: string | null; error: string | null } | null, row: Pick<InboxRow, "status" | "needs" | "snooze" | "brief"> | null):
-  { state: "start" | "idle" | "running" | "asks" | "error"; line: string } | null {
+/**
+ * The pinned Overseer row: its state, its line and the day's dot (invariant 323). While it's idle or not started yet
+ * the line is today's message title (`daySignal`, shared/daily-message.ts); running, an ask and an error keep their own
+ * lines. The dot (ink) shows until the developer opens today's message on any device.
+ */
+export function overseerRowState(status: { enabled: boolean; agentId: string | null; error: string | null } | null, row: Pick<InboxRow, "status" | "needs" | "snooze" | "brief"> | null, day: { line: string; dot: boolean } | null = null):
+  { state: "start" | "idle" | "running" | "asks" | "error"; line: string; dot: boolean } | null {
   if (!status?.enabled) return null;
-  if (!status.agentId) return { state: "start", line: OVERSEER_INVITE };
-  if (status.error) return { state: "error", line: `Couldn't bring it back: ${status.error}` };
-  if (row && ["running", "initializing"].includes(row.status)) return { state: "running", line: "Working on your ask…" };
-  if (row?.brief?.state === "open" && row.brief.kind === "decision" && row.needs && !row.snooze) return { state: "asks", line: `Asks you · ${row.brief.ask}` };
-  return { state: "idle", line: OVERSEER_INVITE };
+  const dot = !!day?.dot;
+  if (!status.agentId) return { state: "start", line: day?.line ?? OVERSEER_INVITE, dot };
+  if (status.error) return { state: "error", line: `Couldn't bring it back: ${status.error}`, dot };
+  if (row && ["running", "initializing"].includes(row.status)) return { state: "running", line: "Working on your ask…", dot };
+  if (row?.brief?.state === "open" && row.brief.kind === "decision" && row.needs && !row.snooze) return { state: "asks", line: `Asks you · ${row.brief.ask}`, dot };
+  return { state: "idle", line: day?.line ?? OVERSEER_INVITE, dot };
 }
 
 /**
@@ -480,8 +535,8 @@ export function overseerRowState(status: { enabled: boolean; agentId: string | n
  * query is about it ("over", "asks", words of its line), the way Home's search keeps the Overseer reachable through
  * its Ask row; anything else hides it, so a filtered list shows only what matches.
  */
-export function listOverseerRow(status: Parameters<typeof overseerRowState>[0], row: Parameters<typeof overseerRowState>[1], query: string): (NonNullable<ReturnType<typeof overseerRowState>> & { ranges?: [number, number][] }) | null {
-  const o = overseerRowState(status, row);
+export function listOverseerRow(status: Parameters<typeof overseerRowState>[0], row: Parameters<typeof overseerRowState>[1], query: string, day: Parameters<typeof overseerRowState>[2] = null): (NonNullable<ReturnType<typeof overseerRowState>> & { ranges?: [number, number][] }) | null {
+  const o = overseerRowState(status, row, day);
   if (!o || !overseerMatches(o, query)) return null;
   const ranges = overseerLineRanges(o.line, query);
   return ranges.length ? { ...o, ranges } : o;
@@ -495,10 +550,10 @@ export function overseerLineRanges(line: string, query: string): [number, number
   for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) out.push([i, i + q.length]);
   return out;
 }
-/** An empty query, or one found in "Overseer" plus the row's line. */
+/** An empty query, or one found in "Assistant" (or its old name, "Overseer") plus the row's line. */
 export function overseerMatches(o: { line: string }, query: string): boolean {
   const q = query.trim().toLowerCase();
-  return !q || `overseer ${o.line}`.toLowerCase().includes(q);
+  return !q || `assistant overseer ${o.line}`.toLowerCase().includes(q);
 }
 /** What selecting the pinned row does where the list opens chats: a live Overseer opens its chat; Start and a
  * failed restart open Home's Overseer pane, where those controls live. */

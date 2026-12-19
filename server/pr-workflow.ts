@@ -1,4 +1,5 @@
 import { access, constants, readFile, stat } from "node:fs/promises";
+import { NO_QUEUE, resolveQueue, type MergeQueueSetting, type RepoQueue } from "../shared/merge-queue";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { graphiteAuthToken } from "./graphite";
@@ -68,7 +69,7 @@ export class PrWorkflowStore {
   private machine: { at: number; gtInstalled: boolean; signedIn: boolean } | null = null;
   private detected = new Map<string, Detected>();
   /**
-   * Repository (owner/name, lowercase) → local checkouts to look at, best first: the Paseo project's root, then the
+   * Repository (owner/name, lowercase) -> local checkouts to look at, best first: the Paseo project's root, then the
    * working directories of tracked workspaces with PRs there (a repository often has no project registered). Set by the server.
    */
   paths: () => Promise<Map<string, string[]>> = async () => new Map();
@@ -200,24 +201,34 @@ export class PrWorkflowStore {
     await this.machineState(false);
     for (const repo of new Set([...repos].map(repoKey))) await this.detect(repo).catch(() => undefined);
   }
-  /**
-   * `repos`: every repository the workspace touches (its PRs and its checkout). The agent is told it merges its own PRs
-   * (`noReview`) only when all of them are No review: one team repository among them keeps the team wording, since the
-   * hook text is per workspace, not per PR.
-   */
   /** The mode an agent is told for `repo`: "gitlab" for a GitLab project, else the repository's workflow. */
   agentMode(repo: string | null): AgentMode { return repo && forgeOf(repo) === "gitlab" ? "gitlab" : this.cachedWorkflow(repo); }
+  /**
+   * The workspace's agent text rules. `repo`: the workspace's main repository, `repos`: every repository it touches (its
+   * open PRs and its checkout). Each repository keeps its own rule (#796, invariant 818): a rule that differs across them
+   * is named per repository (`noReviewRepos`, `elsewhere`), never decided by one of them, so registering a PR in one
+   * repository never rewrites another's. One rule across them all: the same object as before, byte for byte.
+   */
   agentWorkflow(repo: string | null, repos: Iterable<string> = repo ? [repo] : []): AgentWorkflow {
-    const all = [...repos];
+    const all = [...new Set([...repos].map(repoKey))].sort();
     const comments = workspaceReviewComments((all.length ? all : [repo]).map(r => reviewCommentsFor(this.current(), r)));
+    const fixOf = (r: string | null) => commandName(reviewFixFor(this.current(), r));
     // "reply" is today's text, so it isn't written: scopes.json and the hook stay byte-for-byte what they were.
-    const workflow: AgentWorkflow = { mode: this.agentMode(repo), reviewFix: commandName(reviewFixFor(this.current(), repo)), ...(comments !== "reply" ? { reviewComments: comments } : {}) };
-    return all.length && all.every(r => repoReview(r) === "none") ? { ...workflow, noReview: true } : workflow;
+    const workflow: AgentWorkflow = { mode: this.agentMode(repo), reviewFix: fixOf(repo), ...(comments !== "reply" ? { reviewComments: comments } : {}) };
+    const main = repo ? repoKey(repo) : null;
+    const elsewhere = all.filter(r => r !== main).map(r => ({ repo: r, mode: this.agentMode(r), reviewFix: fixOf(r) })).filter(e => e.mode !== workflow.mode || e.reviewFix !== workflow.reviewFix);
+    if (elsewhere.length) workflow.elsewhere = elsewhere;
+    const none = all.filter(r => repoReview(r) === "none");
+    if (none.length && none.length === all.length) workflow.noReview = true;
+    else if (none.length) workflow.noReviewRepos = none;
+    return workflow;
   }
   reviewFix(repo: string | null): ReviewFix { return reviewFixFor(this.current(), repo); }
   reviewComments(repo: string | null): ReviewComments { return reviewCommentsFor(this.current(), repo); }
 
-  async view(repos: Iterable<string>, fresh = false, github: (repo: string) => RepoWorkflowView["github"] = () => null, canMerge: (repo: string) => boolean | null = () => null): Promise<PrWorkflowView> {
+  /** The developer's merge queue setting for a repository (invariant 829); null: detect. */
+  queueSetting(repo: string): MergeQueueSetting | null { return this.current().repos[repoKey(repo)]?.mergeQueue ?? null; }
+  async view(repos: Iterable<string>, fresh = false, github: (repo: string) => RepoWorkflowView["github"] = () => null, canMerge: (repo: string) => boolean | null = () => null, queue: (repo: string) => RepoQueue | null = () => null): Promise<PrWorkflowView> {
     const config = await this.read();
     void this.refreshLogins();
     const machine = await this.machineState(fresh);
@@ -225,10 +236,12 @@ export class PrWorkflowStore {
     for (const repo of [...new Set([...repos].map(repoKey))].sort()) {
       const d = await this.detect(repo, fresh, false);
       const { workflow, from } = workflowFor(config, repo);
+      const effective = resolveWorkflow(workflow.ship, d.workflow);
       rows.push({
-        repo, workflow: workflow.id, workflowFrom: from, setting: workflow.ship, inherits: from !== "repo", detected: d.workflow, effective: resolveWorkflow(workflow.ship, d.workflow),
+        repo, workflow: workflow.id, workflowFrom: from, setting: workflow.ship, inherits: from !== "repo", detected: d.workflow, effective,
         reason: d.reason, path: d.path, mergeMethod: workflow.mergeMethod, reviewFix: workflow.reviewFix, reviewComments: workflow.reviewComments, review: workflow.review,
         deploy: config.repos[repo]?.deploy ?? null, github: github(repo), canMerge: canMerge(repo),
+        queueSetting: config.repos[repo]?.mergeQueue ?? null, queue: settingsQueue(config.repos[repo]?.mergeQueue ?? null, queue(repo), !!github(repo)?.mergeQueue, effective === "graphite"),
       });
     }
     // A workflow's count: the known repositories on it, picked or by the rule.
@@ -236,4 +249,19 @@ export class PrWorkflowStore {
     const other = workflowById(config, config.rule.other);
     return { gt: { installed: machine.gtInstalled, signedIn: machine.signedIn }, workflows, rule: { ...config.rule }, logins: [...reviewRules().logins], default: other.ship, reviewFix: other.reviewFix, reviewComments: other.reviewComments, repos: rows };
   }
+}
+
+/**
+ * The Merge queue a Settings row shows (invariant 829), from the same rule the reads use (`resolveQueue`). `found` is
+ * the queue a PR read resolved: one an override since cleared resolved isn't detection, and a Graphite label counts
+ * only where the repository ships through Graphite. GitHub's own queue, which a "No queue" setting can't turn off,
+ * comes from GitHub's merge settings or a read that found it.
+ */
+export function settingsQueue(setting: MergeQueueSetting | null, found: RepoQueue | null, githubSays: boolean, graphite: boolean): RepoQueue | null {
+  const detected = found && found.from !== "setting" ? found : null;
+  const githubQueue = githubSays || detected?.kind === "github";
+  if (setting) return resolveQueue({ setting, githubQueue, graphite: false });
+  if (githubQueue) return resolveQueue({ githubQueue, graphite: false });
+  if (detected?.kind === "graphite" && !graphite) return NO_QUEUE;
+  return detected;
 }

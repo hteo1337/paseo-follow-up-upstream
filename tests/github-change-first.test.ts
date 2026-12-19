@@ -4,6 +4,7 @@ import { Github, fingerprint } from "../server/github";
 import type { GithubApi } from "../server/github-api";
 import { TICK_MS, POLL_IDLE_MS, RUNNING_FULL_MS, SAFETY_READ_MS, OBSERVATION_FRESH_MS, probeVerdict } from "../shared/poll";
 import { clock, pr } from "./fixtures";
+import { checkedApi } from "./support/checked-graphql";
 
 // Invariant github-reads-scale-with-change: Follow-up's GitHub reads scale with what changed, not with how many PRs it
 // tracks. 2026-11-19 live: 100 open PRs (96 in one repository) cost 4300-6400 GraphQL points an hour re-read in full,
@@ -15,7 +16,7 @@ type Row = {
 };
 /** A fake GitHub answering full reads (one point per PR, like GitHub's ~1.07) and probes (three requests per PR). */
 function fakeGithub(rows: Map<string, Row>) {
-  const calls = { full: 0, probes: 0, points: 0, fullPrs: [] as string[] };
+  const calls = { full: 0, probes: 0, points: 0, fullPrs: [] as string[], filesAsked: [] as string[] };
   const counts = (r: Row) => [
     ...(r.running ? [{ state: "IN_PROGRESS", count: r.running }] : []), ...(r.success ? [{ state: "SUCCESS", count: r.success }] : []), ...(r.failure ? [{ state: "FAILURE", count: r.failure }] : []),
   ];
@@ -30,7 +31,7 @@ function fakeGithub(rows: Map<string, Row>) {
     reviewThreads: { pageInfo: { hasNextPage: false }, nodes: (r.threads ?? []).map(t => ({ ...t, comments: { nodes: [{ updatedAt: "2026-01-01T09:00:00Z" }] } })) },
     number, title: `PR ${number}`, url: `https://github.com/${repo}/pull/${number}`,
   });
-  const api: GithubApi = {
+  const api: GithubApi = checkedApi({
     async graphql(repo, query) {
       if (query.includes("r0:repository")) {
         calls.probes++;
@@ -48,6 +49,8 @@ function fakeGithub(rows: Map<string, Row>) {
         return { data: { rateLimit: { cost, remaining: 4000, resetAt: "2099-01-01T00:00:00Z", limit: 5000 }, ...data } };
       }
       calls.full++;
+      // coordination-lanes-follow-files: which PRs this read asked for their files, and the paths it answers.
+      for (const block of query.split(/(?=p\d+:pullRequest\()/).slice(1)) if (block.includes("files(first:100)")) calls.filesAsked.push(`${repo}#${/number:(\d+)/.exec(block)![1]}`);
       const repository: Record<string, unknown> = { defaultBranchRef: { name: "main", branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } };
       let prs = 0;
       for (const [, alias, number] of query.matchAll(/(p\d+):pullRequest\(number:(\d+)\)/g)) {
@@ -58,6 +61,7 @@ function fakeGithub(rows: Map<string, Row>) {
           reviewRequests: { pageInfo: { hasNextPage: false }, nodes: [] }, latestReviews: { pageInfo: { hasNextPage: false }, nodes: [] },
           baseRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] }, associatedPullRequests: { nodes: [] } },
           mergeCommit: null, mergedAt: null,
+          ...(calls.filesAsked.includes(`${repo}#${number}`) ? { files: { nodes: [{ path: `src/${row.head ?? "h1"}.ts` }] } } : {}),
           commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { checkRunCountsByState: counts(row), statusContextCountsByState: [], pageInfo: { hasNextPage: false }, nodes: nodes(row) } } } }] },
         };
       }
@@ -65,7 +69,7 @@ function fakeGithub(rows: Map<string, Row>) {
       return { data: { rateLimit: { cost: prs, remaining: 4000, resetAt: "2099-01-01T00:00:00Z", limit: 5000 }, repository } };
     },
     async rest() { return []; },
-  };
+  });
   return { api, calls };
 }
 function fleet(n: number, repos: number, patch: (i: number) => Row = () => ({})) {
@@ -252,4 +256,21 @@ test("fingerprint: core changes and check counts; null when a probe can't compar
   assert.ok(fingerprint({ ...base, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }), "no checks at all is comparable");
   assert.equal(probeVerdict(print, print, 0), "same");
   assert.equal(probeVerdict(print, print, SAFETY_READ_MS), "read");
+});
+
+test("coordination-lanes-follow-files: a PR's files are asked once per head, and a push a probe sees asks again", async () => {
+  const t = { now: clock };
+  const { rows, prs } = fleet(1, 1, () => ({ success: 2 }));
+  const f = fakeGithub(rows);
+  const github = new Github(undefined, undefined, undefined, f.api, () => t.now);
+  // The engine stores each read's snapshot on the PR; the next read sees it.
+  let stored = prs;
+  const tick = async (o: { hot?: Set<string> } = {}) => { const got = await github.observe(stored, { background: true, ...o }); stored = stored.map(p => ({ ...p, snapshot: got.get(p.key)?.snapshot ?? p.snapshot })); t.now += TICK_MS; };
+  for (let i = 0; i < 30; i++) await tick();
+  assert.deepEqual(f.calls.filesAsked, ["acme/app0#1"], "asked on the first read only, though the safety and settle reads ran again");
+  assert.deepEqual(stored[0].snapshot?.files, ["src/h1.ts"], "kept by the reads that didn't ask");
+  rows.get("acme/app0#1")!.head = "h2";
+  await tick({ hot: new Set(["acme/app0#1"]) });
+  assert.deepEqual(f.calls.filesAsked, ["acme/app0#1", "acme/app0#1"], "the probe saw the push: the full read asks");
+  assert.deepEqual(stored[0].snapshot?.files, ["src/h2.ts"]);
 });

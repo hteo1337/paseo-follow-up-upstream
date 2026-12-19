@@ -42,7 +42,7 @@ test("the vendored canvas is the kit's, checked in CI against the kit tag", asyn
 // Paseo 0.20's New Tab launcher lists every parameterless workspace panel by its title (#12327). Two panels named
 // "Follow-up" read as a duplicate row, so each workspace panel has its own title.
 test("workspace panels have distinct titles", async () => {
-  const titles = [...(await read("index.client.tsx")).matchAll(/addWorkspacePanel\(\{ id: \w+, title: "([^"]+)"/g)].map(m => m[1]);
+  const titles = [...(await read("index.client.tsx")).matchAll(/addWorkspacePanel\(\{ id: \w+, title: textNow\(\)\("([^"]+)"\)/g)].map(m => m[1]);
   assert.ok(titles.length >= 2, "both panels found");
   assert.equal(new Set(titles).size, titles.length, `duplicate panel titles: ${titles.join(", ")}`);
 });

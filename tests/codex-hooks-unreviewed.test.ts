@@ -42,7 +42,7 @@ test("sync-only-after-a-changing-turn: a turn of reads and schema loads isn't as
   const reads = [{ type: "user_message", text: "Why does the parser skip blank lines?" }, { type: "tool_call", name: "ToolSearch", callId: "c1" }, { type: "tool_call", name: "Read", callId: "c2" }];
   const text = turnEndCheck(input({ hooksRun: false, items: reads })).text ?? "";
   assert.doesNotMatch(text, /sync_workspace/);
-  assert.match(text, /follow_needs_you once/, "the needs_you nudge stays");
+  assert.doesNotMatch(text, /follow_needs_you once/, "nor the needs_you nudge (needs-you-only-after-a-changing-turn)");
 });
 
 test("a-hook-codex-doesnt-run-falls-back: the worker sends the message for that Codex agent", async () => {

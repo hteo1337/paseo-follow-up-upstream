@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Pasted images (every-agent-field-takes-images, docs/client.md#pasted-images). Every field that sends words to an agent
@@ -21,28 +22,28 @@ export function base64Bytes(data: string): number {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 /** An image the client or a tool hands the server: its bytes as base64. Capped from the base64 length. */
-export const imageUploadSchema = z.strictObject({
+export const imageUploadSchema = lazySchema(() => z.strictObject({
   name: z.string().trim().max(200).default("image"),
   mimeType: z.enum(IMAGE_TYPES),
   data: z.string().min(4).max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4).regex(BASE64, "Not base64 image data."),
 }).superRefine((v, ctx) => {
   const bytes = base64Bytes(v.data);
   if (bytes > MAX_IMAGE_BYTES) ctx.addIssue({ code: "custom", message: tooBig(v.name, bytes) });
-});
+}));
 export type ImageUpload = z.infer<typeof imageUploadSchema>;
 /** One message's images: the count and total size capped. */
-export const imageUploadsSchema = z.array(imageUploadSchema).max(MAX_IMAGES, `${MAX_IMAGES} images is the most one message takes.`).superRefine((list, ctx) => {
+export const imageUploadsSchema = lazySchema(() => z.array(imageUploadSchema).max(MAX_IMAGES, `${MAX_IMAGES} images is the most one message takes.`).superRefine((list, ctx) => {
   const total = list.reduce((n, i) => n + base64Bytes(i.data), 0);
   if (total > MAX_MESSAGE_IMAGE_BYTES) ctx.addIssue({ code: "custom", message: `These images add up to ${mb(total)}; the most one message takes is ${mb(MAX_MESSAGE_IMAGE_BYTES)}.` });
-});
+}));
 
 /** A stored image (server/image-store.ts): what queue.json and dispatch.json keep, never the bytes. */
-export const imageRefSchema = z.object({
+export const imageRefSchema = lazySchema(() => z.object({
   id: z.string().regex(/^[\w-]{8,80}$/),
   mimeType: z.enum(IMAGE_TYPES),
   bytes: z.number().int().min(0).max(MAX_IMAGE_BYTES),
   name: z.string().max(200),
-});
+}));
 export type ImageRef = z.infer<typeof imageRefSchema>;
 
 /** "1 image", "2 images": the count a summary line shows. */
@@ -75,18 +76,50 @@ export function sniffImageType(head: Uint8Array): ImageType | null {
 }
 
 /**
+ * An image's size in pixels from its header, without decoding it (PNG's IHDR, GIF's screen, JPEG's first SOF, WebP's
+ * VP8/VP8L/VP8X): what a box drawn over it needs. Null when the header doesn't say.
+ */
+export function imageSize(b: Uint8Array): { width: number; height: number } | null {
+  const type = sniffImageType(b.subarray(0, 16));
+  const u16 = (i: number, le = false) => le ? b[i]! | b[i + 1]! << 8 : b[i]! << 8 | b[i + 1]!;
+  const u24le = (i: number) => b[i]! | b[i + 1]! << 8 | b[i + 2]! << 16;
+  const ok = (width: number, height: number) => width > 0 && height > 0 ? { width, height } : null;
+  if (type === "image/png" && b.length >= 24) return ok((b[16]! << 24 | b[17]! << 16 | b[18]! << 8 | b[19]!) >>> 0, (b[20]! << 24 | b[21]! << 16 | b[22]! << 8 | b[23]!) >>> 0);
+  if (type === "image/gif" && b.length >= 10) return ok(u16(6, true), u16(8, true));
+  if (type === "image/jpeg") {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marker = b[i + 1]!;
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      // SOF0-15, less DHT (c4), JPG (c8) and DAC (cc): the frame header carries height then width.
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return ok(u16(i + 7), u16(i + 5));
+      i += 2 + u16(i + 2);
+    }
+    return null;
+  }
+  if (type === "image/webp" && b.length >= 30) {
+    const chunk = String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!);
+    if (chunk === "VP8 ") return ok(u16(26, true) & 0x3fff, u16(28, true) & 0x3fff);
+    if (chunk === "VP8L") { const bits = (b[21]! | b[22]! << 8 | b[23]! << 16 | b[24]! << 24) >>> 0; return ok((bits & 0x3fff) + 1, (bits >>> 14 & 0x3fff) + 1); }
+    if (chunk === "VP8X") return ok(u24le(24) + 1, u24le(27) + 1);
+  }
+  return null;
+}
+
+/**
  * What can take an image (server/image-support.ts decides; follow.image-support asks). `reason` is the field's line:
  * "<Provider> can't take images; remove them to send."
  */
-export const imageSupportSchema = z.object({ ok: z.boolean(), provider: z.string().nullable(), reason: z.string().nullable() });
+export const imageSupportSchema = lazySchema(() => z.object({ ok: z.boolean(), provider: z.string().nullable(), reason: z.string().nullable() }));
 export type ImageSupport = z.infer<typeof imageSupportSchema>;
-export const imageTargetSchema = z.discriminatedUnion("kind", [
+export const imageTargetSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("agent"), agentId: z.string().min(1).max(200) }),
   z.strictObject({ kind: z.literal("workspace"), workspaceId: z.string().min(1).max(200) }),
   z.strictObject({ kind: z.literal("overseer") }),
   /** New: the provider the chosen action or agent picker starts (claude, codex, or a plugin provider's id). */
   z.strictObject({ kind: z.literal("provider"), provider: z.string().min(1).max(200) }),
-]);
+]));
 export type ImageTarget = z.infer<typeof imageTargetSchema>;
 export const imageTargetKey = (t: ImageTarget) => t.kind === "agent" ? `agent:${t.agentId}` : t.kind === "workspace" ? `workspace:${t.workspaceId}` : t.kind === "provider" ? `provider:${t.provider}` : "overseer";
 export const cantTakeImages = (provider: string) => `${provider} can't take images; remove them to send.`;
@@ -117,4 +150,100 @@ export function attachmentImagePath(src: string): string | null {
   }
   if (path.split(/[\\/]/).some(seg => seg === ".." || seg === ".")) return null;
   return ATTACHMENT_PATH.test(path) ? path : null;
+}
+
+// ---------- SVG images in a PR's words (invariant 490, `every-comment-image-renders`) ----------
+
+/**
+ * Review bots draw their badges as SVG (a shields-style "severity: high", a "Fix with …" button). Pasted images stay
+ * raster (IMAGE_TYPES); an SVG is drawn only in the PR pane, and only one `safeSvg` passes: an allowlist of drawing
+ * elements, no event attribute, no script, no foreign content, no DOCTYPE or entity, and every reference (`href`,
+ * `url(…)`, a style's `@import`) points inside the file or at an inline raster. Anything else isn't drawn; its alt shows.
+ */
+const SVG_ELEMENTS = new Set(["svg", "g", "defs", "title", "desc", "symbol", "use", "lineargradient", "radialgradient", "stop", "clippath", "mask", "pattern", "marker",
+  "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan", "textpath", "image", "style", "switch",
+  "filter", "fegaussianblur", "feoffset", "femerge", "femergenode", "feflood", "fecomposite", "fecolormatrix", "feblend", "fedropshadow", "femorphology", "fecomponenttransfer", "fefunca", "fefuncr", "fefuncg", "fefuncb"]);
+const INNER_REF = /^\s*(?:#[\w.:-]*|data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]*)\s*$/i;
+const TAG = /<(\/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=>/"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/y;
+const ATTR = /([^\s=>/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g;
+// An XML character reference, `&#38;` or `&#x26;` (not a PR ref: shared/forge.ts reads those).
+const decodeRefs = (v: string) => v.replace(/&#(x?)([0-9a-f]+);?/gi, (_m, hex: string, n: string) => String.fromCodePoint((hex ? parseInt(n, 16) : Number(n)) || 32));
+/** Every `url(…)` in a value points inside the file, and nothing in it is a script URL or an import. */
+function innerOnly(value: string): boolean {
+  const v = decodeRefs(value).replace(/\\/g, "");
+  if (/javascript:|vbscript:|@import|expression\s*\(|-moz-binding|behavior\s*:/i.test(v.replace(/\s+/g, ""))) return false;
+  for (const m of v.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi)) if (!INNER_REF.test(m[2]!)) return false;
+  return true;
+}
+/** Whether an SVG document is safe to draw: see above. */
+export function safeSvg(text: string): boolean {
+  if (text.length > MAX_IMAGE_BYTES || !/<svg\b/i.test(text)) return false;
+  let i = 0; let root = false; let inStyle = false;
+  const s = text.replace(/^\uFEFF/, "");
+  const head = /^\s*(?:<\?xml\b[^>]*\?>\s*)?/.exec(s)![0].length; i = head;
+  while (i < s.length) {
+    if (s[i] !== "<") {
+      const next = s.indexOf("<", i); const words = s.slice(i, next < 0 ? s.length : next);
+      if (inStyle && !innerOnly(words)) return false;
+      if (/&(?!(?:amp|lt|gt|quot|apos|#x?[0-9a-f]+);)/i.test(words)) return false;
+      i = next < 0 ? s.length : next; continue;
+    }
+    if (s.startsWith("<!--", i)) { const end = s.indexOf("-->", i + 4); if (end < 0) return false; i = end + 3; continue; }
+    TAG.lastIndex = i;
+    const m = TAG.exec(s);
+    if (!m) return false; // a DOCTYPE, CDATA, processing instruction or a broken tag
+    const name = m[2]!.toLowerCase().replace(/^svg:/, "");
+    if (!SVG_ELEMENTS.has(name)) return false;
+    if (!m[1]) {
+      if (name === "svg") root = true;
+      for (const a of m[3]!.matchAll(ATTR)) {
+        const key = a[1]!.toLowerCase(); const value = a[2] ?? a[3] ?? "";
+        if (key.startsWith("on")) return false;
+        if ((key === "href" || key.endsWith(":href") || key === "src") && !INNER_REF.test(decodeRefs(value))) return false;
+        if (!innerOnly(value)) return false;
+      }
+      if (name === "style") inStyle = !m[4];
+    } else if (name === "style") inStyle = false;
+    i = TAG.lastIndex;
+  }
+  return root;
+}
+/** Whether bytes start like an SVG document (after a BOM, an XML declaration or comments). */
+export function looksLikeSvg(bytes: Uint8Array): boolean {
+  const head = ascii(bytes.subarray(0, 1024)).replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, "");
+  return /^\s*(?:<\?xml\b[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(head);
+}
+/** An SVG's drawn size from its root's width and height (px or plain numbers), else its viewBox. */
+export function svgSize(text: string): { width: number; height: number } | null {
+  const root = /<svg\b([^>]*)>/i.exec(text)?.[1] ?? "";
+  const num = (name: string) => { const v = new RegExp(`\\b${name}\\s*=\\s*["']\\s*([\\d.]+)\\s*(px)?\\s*["']`, "i").exec(root); return v ? Number(v[1]) : NaN; };
+  const box = /\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i.exec(root);
+  let width = num("width"); let height = num("height");
+  if (box) { const bw = Number(box[1]); const bh = Number(box[2]);
+    if (!(width > 0) && height > 0 && bh > 0) width = height * bw / bh;
+    else if (!(height > 0) && width > 0 && bw > 0) height = width * bh / bw;
+    else if (!(width > 0) && !(height > 0)) { width = bw; height = bh; } }
+  return width > 0 && height > 0 ? { width: Math.round(width), height: Math.round(height) } : null;
+}
+
+/** Bytes as text, one char a byte: enough to read an SVG's markup, which is ASCII where it counts. */
+const ascii = (b: Uint8Array) => { let out = ""; for (let i = 0; i < b.length; i++) out += String.fromCharCode(b[i]!); return out; };
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/** The first `max` bytes base64 stands for, without a platform decoder (the phone app has none it can count on). */
+export function base64Head(data: string, max: number): Uint8Array {
+  const out: number[] = []; let bits = 0; let acc = 0;
+  for (let i = 0; i < data.length && out.length < max; i++) {
+    const v = B64.indexOf(data[i]!); if (v < 0) continue;
+    acc = (acc << 6) | v; bits += 6;
+    if (bits >= 8) { bits -= 8; out.push((acc >> bits) & 0xff); }
+  }
+  return new Uint8Array(out);
+}
+/** A data URL image's size in pixels, from its header (raster) or its root (SVG): what decides a badge. */
+export function dataImageSize(dataUrl: string): { width: number; height: number } | null {
+  const m = /^data:(image\/[\w.+-]+);base64,/.exec(dataUrl);
+  if (!m) return null;
+  const data = dataUrl.slice(m[0].length);
+  if (m[1] === "image/svg+xml") return svgSize(ascii(base64Head(data, 4096)));
+  return imageSize(base64Head(data, 64 * 1024));
 }

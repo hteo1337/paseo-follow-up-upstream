@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { setOnboardingRpc } from "../shared/contracts";
 import type { OnboardingView } from "../shared/onboarding";
 import { View } from "react-native";
@@ -12,6 +12,7 @@ import { Setup, TITLES, onboardingKey, useOnboarding, type SetupDeps } from "./o
 import { ReleaseNotesSheet, useReleaseNotes } from "./release-notes";
 import { reopenSetup, resetSetupSession, setupClosed, setupSession, useSetupSession } from "./setup-ui";
 import { useViewVersion } from "./view-store";
+import { useHostOverlayClear } from "./layer";
 
 export { resetSetupSession };
 
@@ -44,13 +45,16 @@ export function SetupGate({ surface, theme, compact, deps = {} }: { surface: str
     if (decision === "open" && session.owner == null) setupSession.set({ owner: setupOwner(session.owner, surface) });
   }, [decision, session.owner, surface]);
   useEffect(() => () => { if (setupSession.get().owner === surface) setupSession.set({ owner: null }); }, [surface]);
+  // It opens by itself, so never over a host overlay (Paseo's plugin approval sheet, a host dialog): it waits, and steps
+  // aside while one opens over it (our-layers-never-fight-the-host, invariant 431).
+  const clear = useHostOverlayClear(decision === "open" && session.owner === surface && !!view);
   if (decision !== "open" || session.owner !== surface || !view) return null;
   const full: SetupDeps = {
     openSettings: deps.openSettings ?? (() => undefined), openHome: deps.openHome, name: notes?.name,
     whatsNew: notes ? { version: notes.version, open: () => setNotesOpen(true) } : null,
   };
   return <>
-    <Setup theme={theme} compact={compact} view={view} deps={full} />
+    <Setup theme={theme} compact={compact} view={view} deps={full} open={clear} />
     {notesOpen && <ReleaseNotesSheet theme={theme} compact={compact} onClose={() => setNotesOpen(false)} />}
   </>;
 }

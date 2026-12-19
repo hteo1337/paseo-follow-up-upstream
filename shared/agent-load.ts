@@ -11,14 +11,14 @@
  * permission-waiting agents are live by definition. Anything else is treated as unloaded: when in doubt,
  * don't wake it.
  */
-export type LoadSignals = { status: string; activeTurn?: unknown; pendingPermissions?: unknown[] | null; backgroundWork?: { count?: unknown } | null };
+export type LoadSignals = { status: string; activeTurn?: unknown; pendingPermissions?: unknown[] | null; backgroundWork?: { count?: unknown } | null; waitingOn?: unknown };
 export const LIVE_STATUSES = ["running", "initializing"];
 /**
  * Paseo 0.16 reports an agent's live background work (shells, tasks it started and ended its turn on) as
  * `backgroundWork: { count }` in fetch_agent and the agent list. Absent on 0.15, so 0 there. Anything but a positive
  * number reads as 0: `backgroundWork.list()` throws before an agent's first turn, and unknown is not busy here.
  */
-export type WorkSignals = { status: string; backgroundWork?: { count?: unknown } | null };
+export type WorkSignals = { status: string; backgroundWork?: { count?: unknown } | null; waitingOn?: unknown };
 /** Statuses with no live runtime: whatever background count the agent last reported is not work that will ever end. */
 export const DEAD_STATUSES = ["error", "closed"];
 export function backgroundCount(agent: WorkSignals | null | undefined): number {
@@ -28,13 +28,26 @@ export function backgroundCount(agent: WorkSignals | null | undefined): number {
   const n = agent.backgroundWork?.count;
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
 }
-/** Running for Follow-up: mid-turn, starting, or (0.16) with live background work. Status invariant background-work-is-running. */
-export const isLive = (agent: WorkSignals | null | undefined) => !!agent && (LIVE_STATUSES.includes(agent.status) || backgroundCount(agent) > 0);
-/** The status Follow-up acts on: an idle agent whose background work is still live reads "running" (no finished, no repairs). */
-export const liveStatus = (agent: WorkSignals) => !LIVE_STATUSES.includes(agent.status) && backgroundCount(agent) > 0 ? "running" : agent.status;
+/**
+ * What an agent still waits on after its turn ended (invariant 416, waiting-is-working): its live background work, or
+ * Paseo 0.21's `waitingOn` (that work plus the agents it awaits a finish from), whichever is larger. Paseo shows such an
+ * agent Waiting; its lifecycle status stays "idle". Before 0.21 `waitingOn` is absent, so this is `backgroundCount`.
+ */
+export function waitingCount(agent: WorkSignals | null | undefined): number {
+  if (!agent || DEAD_STATUSES.includes(agent.status)) return 0;
+  const n = agent.waitingOn;
+  return Math.max(backgroundCount(agent), typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
+}
+/** Paseo's workspace status for a workspace at work: running a turn, or (0.21) waiting on work its agents started. */
+export const workspaceBusy = (status: string | null | undefined) => status === "running" || status === "waiting";
+/** Running for Follow-up: mid-turn, starting, or waiting on work it started. Status invariants background-work-is-running and 416. */
+export const isLive = (agent: WorkSignals | null | undefined) => !!agent && (LIVE_STATUSES.includes(agent.status) || waitingCount(agent) > 0);
+/** The status Follow-up acts on: an idle agent still waiting on work it started reads "running" (no finished, no repairs). */
+export const liveStatus = (agent: WorkSignals) => !LIVE_STATUSES.includes(agent.status) && waitingCount(agent) > 0 ? "running" : agent.status;
 export function isLoaded(agent: LoadSignals | null | undefined): boolean {
   if (!agent) return false;
-  if (isLive(agent) || !!agent.pendingPermissions?.length) return true;
+  // Only signals of a runtime in memory: waiting on another agent (`waitingOn`) alone says nothing about this one's.
+  if (LIVE_STATUSES.includes(agent.status) || backgroundCount(agent) > 0 || !!agent.pendingPermissions?.length) return true;
   return agent.status !== "closed" && Object.prototype.hasOwnProperty.call(agent, "activeTurn") && agent.activeTurn !== undefined;
 }
 

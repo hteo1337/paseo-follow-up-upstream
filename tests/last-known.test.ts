@@ -4,7 +4,7 @@ import { z } from "zod";
 import { bundleStores, fakeHost, settle } from "./client-stores";
 import { listEntry } from "../shared/list";
 import { workspace as fixture } from "./fixtures";
-import { decodeLastKnown, encodeLastKnown, lastKnownAllowed, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_CHARS, routeHost } from "../shared/last-known";
+import { decodeLastKnown, encodeLastKnown, lastKnownAllowed, LAST_KNOWN_FORMAT, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_CHARS, LAST_KNOWN_PREFIX, routeHost } from "../shared/last-known";
 
 /**
  * a-client-restart-never-blanks-follow-up (invariant 213). Paseo stops and starts a plugin's client on a plugin reload
@@ -22,7 +22,7 @@ test("a kept record round-trips, and is refused when too large, too old, from th
   assert.equal(encodeLastKnown(null, NOW), null, "nothing held keeps nothing");
   assert.equal(decodeLastKnown(text, schema, NOW + LAST_KNOWN_MAX_AGE_MS + 1), null, "too old");
   assert.equal(decodeLastKnown(text, schema, NOW - 120_000), null, "kept in the future (a clock moved)");
-  assert.equal(decodeLastKnown(text.replace('"format":1', '"format":0'), schema, NOW), null, "another format");
+  assert.equal(decodeLastKnown(text.replace(`"format":${LAST_KNOWN_FORMAT}`, '"format":0'), schema, NOW), null, "another format");
   assert.equal(decodeLastKnown(text, z.object({ name: z.number() }), NOW), null, "a shape an update changed");
   assert.equal(decodeLastKnown("{not json", schema, NOW), null);
   assert.equal(lastKnownAllowed(1), true);
@@ -62,8 +62,8 @@ async function start(stores: Awaited<ReturnType<typeof bundleStores>>, paseo: Pa
 
 test("a restarted client draws the last client's list, Needs you, Home and header buttons before any feed answers", { timeout: 60_000 }, async () => {
   const stores = await bundleStores();
-  const g = globalThis as { sessionStorage?: Storage };
-  const before = g.sessionStorage; g.sessionStorage = memoryStorage();
+  const g = globalThis as { localStorage?: Storage };
+  const before = g.localStorage; g.localStorage = memoryStorage();
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   try {
     stores.clearLastKnown();
@@ -90,8 +90,11 @@ test("a restarted client draws the last client's list, Needs you, Home and heade
       // The feeds and Paseo's list then replace what was kept.
       second.host.push("follow.workspaces-feed", { revision: 5, full: true, workspaces: [workspace("w3", "Kiln schedule")], removed: [], error: null });
       answer(); mock.timers.tick(100); await settle();
+      // A surface mounts and hands over Paseo's client state (paseo-lists-come-from-the-host).
+      second.workspaces.adopt({ subscribe: () => () => undefined, getSnapshot: () => ({ workspaces: [{ id: "w2", name: "Harbor map" }] }) });
+      mock.timers.tick(100); await settle();
       assert.deepEqual(second.live.all().map(w => w.title), ["Kiln schedule"], "the feed's first event replaces the kept list");
-      assert.deepEqual(second.workspaces.all().map(w => w.name), ["Harbor map"], "a kept Paseo row the listing doesn't name is removed");
+      assert.deepEqual(second.workspaces.all().map(w => w.name), ["Harbor map"], "a kept Paseo row the host's state doesn't name is removed");
       assert.deepEqual([...second.buttons], ["w2"], "and its header button with it");
     } finally { await second.stop(); }
 
@@ -100,7 +103,7 @@ test("a restarted client draws the last client's list, Needs you, Home and heade
     const third = await start(stores, { entries: [], gate: new Promise<void>(() => undefined) });
     try { assert.deepEqual(third.live.all(), [], "with two clients alive nothing kept is drawn"); }
     finally { await third.stop(); other(); }
-  } finally { mock.timers.reset(); g.sessionStorage = before; }
+  } finally { mock.timers.reset(); g.localStorage = before; }
 });
 
 test("a record kept for one host is never drawn for another; with no host known, one host per page is assumed", () => {
@@ -118,9 +121,9 @@ test("a record kept for one host is never drawn for another; with no host known,
 
 test("switching hosts in one page never draws the last host's list, Needs you or Home under the new one", { timeout: 60_000 }, async () => {
   const stores = await bundleStores();
-  const g = globalThis as { sessionStorage?: Storage; location?: { pathname: string } };
-  const before = { storage: g.sessionStorage, location: g.location };
-  g.sessionStorage = memoryStorage();
+  const g = globalThis as { localStorage?: Storage; location?: { pathname: string } };
+  const before = { storage: g.localStorage, location: g.location };
+  g.localStorage = memoryStorage();
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   try {
     stores.clearLastKnown();
@@ -148,5 +151,116 @@ test("switching hosts in one page never draws the last host's list, Needs you or
     const again = await start(stores, { entries: [], gate: new Promise<void>(() => undefined) });
     try { assert.deepEqual(again.live.all().map(w => w.title), ["Lantern repair"], "the same host draws its own"); }
     finally { await again.stop(); }
-  } finally { mock.timers.reset(); g.sessionStorage = before.storage; g.location = before.location; }
+  } finally { mock.timers.reset(); g.localStorage = before.storage; g.location = before.location; }
+});
+
+/**
+ * a-phone-open-draws-the-last-sidebar (invariant 873). The records outlive the tab and the app: a new browser tab or a
+ * phone open (no sessionStorage there at all) draws the last sidebar on its first frame, then the feeds replace it.
+ */
+const feedRows = (host: ReturnType<typeof fakeHost>) => {
+  host.push("follow.workspaces-feed", { revision: 4, full: true, workspaces: [workspace("w1", "Lantern repair"), workspace("w2", "Harbor map")], removed: [], error: null });
+  host.push("follow.inbox-feed", { etag: "e7", enabled: true, rows: [{ agentId: "a1", workspaceId: "w1", title: "Check the lantern", workspaceTitle: "Lantern repair", multiRoot: false, status: "idle", delegatedFrom: null, resumesAt: null, lastActivityAt: null, needs: null, snooze: null, signedOffAt: null, undoable: false, seq: 1, muteTurn: false, enable_finish_flags: true }], unsorted: null, firstRun: false, batchUndo: null, signOffs: 0, error: null, overseer: null });
+};
+
+test("a new tab draws the last sidebar: the records live past the session (sessionStorage starts empty in a new tab)", { timeout: 60_000 }, async () => {
+  const stores = await bundleStores();
+  const g = globalThis as { sessionStorage?: Storage; localStorage?: Storage };
+  const before = { session: g.sessionStorage, local: g.localStorage };
+  g.sessionStorage = memoryStorage(); g.localStorage = memoryStorage();
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  try {
+    stores.clearLastKnown();
+    const first = await start(stores, { entries: [lite("w1", "Lantern repair"), lite("w2", "Harbor map")], gate: Promise.resolve() });
+    await settle(); feedRows(first.host); mock.timers.tick(100); await settle();
+    await first.stop();
+    // The next morning, a new tab (or the browser restarted): a fresh sessionStorage, the same device.
+    g.sessionStorage = memoryStorage();
+    mock.timers.setTime(NOW + 10 * 3600_000);
+    const second = await start(stores, { entries: [], gate: new Promise<void>(() => undefined) });
+    try {
+      assert.deepEqual(second.live.all().map(w => w.title).sort(), ["Harbor map", "Lantern repair"], "the tracked list draws on the first read");
+      assert.equal(second.inbox.rows().length, 1, "Needs you draws on the first read");
+      assert.deepEqual(second.workspaces.all().map(w => w.name).sort(), ["Harbor map", "Lantern repair"], "Paseo's rows draw on the first read");
+    } finally { await second.stop(); }
+  } finally { mock.timers.reset(); g.sessionStorage = before.session; g.localStorage = before.local; }
+});
+
+test("a phone open draws the last sidebar from the device document once it loads; the worker's answer wins over a late record", { timeout: 60_000 }, async () => {
+  const stores = await bundleStores();
+  const g = globalThis as { sessionStorage?: Storage; localStorage?: Storage };
+  const before = { session: g.sessionStorage, local: g.localStorage };
+  // Paseo's phone app: React Native, no web storage at all.
+  delete g.sessionStorage; delete g.localStorage;
+  stores.expectDeviceRecords(true); stores.resetDeviceRecords();
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  let saved: Record<string, string> = {};
+  try {
+    stores.loadDeviceRecords({});
+    stores.setDeviceSaver(records => { saved = records; });
+    const first = await start(stores, { entries: [lite("w1", "Lantern repair"), lite("w2", "Harbor map")], gate: Promise.resolve() });
+    await settle(); feedRows(first.host); mock.timers.tick(100); await settle();
+    await first.stop();
+    assert.ok(Object.keys(saved).every(k => k.startsWith(LAST_KNOWN_PREFIX)) && saved[LAST_KNOWN_PREFIX + "workspaces"], "the stop saved the device document");
+    const total = Object.values(saved).reduce((n, v) => n + v.length, 0);
+    assert.ok(total < 900_000, "within the one-entry cap");
+
+    // The app is closed and opened again: nothing loaded yet, the document is what the device kept.
+    stores.resetDeviceRecords();
+    const second = await start(stores, { entries: [], gate: new Promise<void>(() => undefined) });
+    try {
+      assert.deepEqual(second.live.all(), [], "nothing before the document loads");
+      stores.keepLastKnown();
+      assert.ok(saved[LAST_KNOWN_PREFIX + "workspaces"], "a keep before the document loaded never saves over it");
+      stores.loadDeviceRecords(saved); mock.timers.tick(100); await settle();
+      assert.deepEqual(second.live.all().map(w => w.title).sort(), ["Harbor map", "Lantern repair"], "the tracked list draws once the document is read");
+      assert.equal(second.inbox.rows().length, 1, "Needs you draws once the document is read");
+      assert.deepEqual(second.workspaces.all().map(w => w.name).sort(), ["Harbor map", "Lantern repair"], "Paseo's rows draw once the document is read");
+      second.host.push("follow.workspaces-feed", { revision: 5, full: true, workspaces: [workspace("w3", "Kiln schedule")], removed: [], error: null });
+      mock.timers.tick(100); await settle();
+      assert.deepEqual(second.live.all().map(w => w.title), ["Kiln schedule"], "the feed then replaces it");
+    } finally { await second.stop(); }
+
+    // A worker that answers before the document loads is never overwritten by the late record.
+    stores.resetDeviceRecords();
+    const third = await start(stores, { entries: [], gate: new Promise<void>(() => undefined) });
+    try {
+      third.host.push("follow.workspaces-feed", { revision: 9, full: true, workspaces: [workspace("w4", "Quarry log")], removed: [], error: null });
+      mock.timers.tick(100); await settle();
+      stores.loadDeviceRecords(saved); mock.timers.tick(100); await settle();
+      assert.deepEqual(third.live.all().map(w => w.title), ["Quarry log"], "the fresh answer stays");
+    } finally { await third.stop(); }
+  } finally {
+    mock.timers.reset(); stores.setDeviceSaver(null); stores.resetDeviceRecords(); stores.expectDeviceRecords(false);
+    g.sessionStorage = before.session; g.localStorage = before.local;
+  }
+});
+
+test("records are versioned, capped, and one host's at a time; the 2.9 session records are dropped", { timeout: 60_000 }, async () => {
+  const stores = await bundleStores();
+  const g = globalThis as { sessionStorage?: Storage; localStorage?: Storage; location?: { pathname: string } };
+  const before = { session: g.sessionStorage, local: g.localStorage, location: g.location };
+  g.sessionStorage = memoryStorage(); g.localStorage = memoryStorage();
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  try {
+    assert.ok(LAST_KNOWN_PREFIX.endsWith(":v2:"), "the key names its version");
+    g.sessionStorage.setItem("follow-up:last-known:workspaces", "{}");
+    stores.clearLastKnown();
+    g.location = { pathname: "/h/srv_harbor/workspace/w1" };
+    const a = await start(stores, { entries: [lite("w1", "Lantern repair")], gate: Promise.resolve() });
+    assert.equal(g.sessionStorage.getItem("follow-up:last-known:workspaces"), null, "the old session record is dropped on start");
+    stores.noteLastKnownHost("srv_harbor");
+    await settle(); feedRows(a.host); mock.timers.tick(100); await settle();
+    await a.stop();
+    assert.ok(g.localStorage.getItem(LAST_KNOWN_PREFIX + "workspaces")?.includes("srv_harbor"));
+
+    // Host change: once host B keeps something, host A's records are gone (not just hidden).
+    g.location = { pathname: "/h/srv_kiln/workspace/w7" };
+    const b = await start(stores, { entries: [lite("w7", "Kiln schedule")], gate: Promise.resolve() });
+    stores.noteLastKnownHost("srv_kiln");
+    try { await settle(); mock.timers.tick(100); await settle(); }
+    finally { await b.stop(); }
+    const left = Object.keys(Object.fromEntries(Array.from({ length: g.localStorage.length }, (_, i) => [g.localStorage!.key(i)!, 1])));
+    assert.ok(left.length > 0 && left.every(k => !g.localStorage!.getItem(k)!.includes("srv_harbor")), "no record of the last host is left");
+  } finally { mock.timers.reset(); g.sessionStorage = before.session; g.localStorage = before.local; g.location = before.location; }
 });

@@ -21,6 +21,13 @@ const GENERATED: Array<[source: string, generated: string, name: string]> = [
   ["server/update-watchdog.mjs", "server/update-watchdog-source.ts", "watchdogSource"],
 ];
 
+test("the generated files are never committed, so a source's conflict never doubles in its copy", () => {
+  // 2026-12-15: 5 of the day's 31 merged PRs touched server/*-source.ts, each a second copy of a source change.
+  const tracked = execFileSync("git", ["ls-files", "--", "server/*-source.ts"], { encoding: "utf8" }).trim();
+  assert.equal(tracked, "", "git rm --cached them: scripts/build.mjs makes them at install and test time");
+  for (const [, generated] of GENERATED) assert.doesNotThrow(() => execFileSync("git", ["check-ignore", "-q", generated]), `${generated} is in .gitignore`);
+});
+
 test("every server/*-source.ts is a known generated file", async () => {
   const found = (await readdir("server")).filter(f => f.endsWith("-source.ts")).map(f => `server/${f}`).sort();
   assert.deepEqual(found, GENERATED.map(([, generated]) => generated).sort());

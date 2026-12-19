@@ -5,20 +5,17 @@
 // strict native stand-in; fixtures are fictional. Since setup-never-shows-twice (invariant 244) Close is the host's.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFileSync } from "node:fs";
-import { Fragment, createElement as ce } from "react";
+import { Fragment } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { ONBOARDING_ACTIONS, type OnboardingView } from "../shared/onboarding";
 import { whatsNew, type ReleaseNote } from "../shared/changelog";
 import { SETUP_CLOSED_KEY, finishSetupLine, setupOwner, setupPopup } from "../shared/setup-popup";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, o?: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
 const { SetupGate, FinishSetupLine, resetSetupSession } = await import("../client/setup-gate");
 const { deviceStorage, setViewStatus } = await import("../shared/settings-nav");
@@ -32,16 +29,16 @@ const note = (version: string): ReleaseNote => ({ version, date: "2026-11-20", i
 
 test("a first install opens the popup; existing installs, upgrades and settled setups never do", () => {
   assert.equal(setupPopup({ view: view(), closed: false, done: false }), "open");
-  assert.equal(setupPopup({ view: view({ status: "active", step: "setup" }), closed: false, done: false }), "open");
+  assert.equal(setupPopup({ view: view({ status: "active", step: "connect" }), closed: false, done: false }), "open");
   for (const status of ["idle", "done", "skipped"] as const)
     assert.equal(setupPopup({ view: view({ install: "existing", status, show: false, holdsAutoSends: false }), closed: false, done: false }), "none", status);
   assert.equal(setupPopup({ view: undefined, closed: false, done: false }), "none", "nothing decides before the view loads");
 });
 
 test("Close puts the popup away; Home's Finish setup line names where setup stopped", () => {
-  const v = view({ status: "active", step: "setup" });
+  const v = view({ status: "active", step: "connect" });
   assert.equal(setupPopup({ view: v, closed: true, done: false }), "closed");
-  assert.deepEqual(finishSetupLine(v, true), { label: "Finish setup", step: "setup" });
+  assert.deepEqual(finishSetupLine(v, true), { label: "Finish setup", step: "connect" });
   assert.equal(finishSetupLine(v, false), null, "no line while the popup is open");
   assert.equal(finishSetupLine(view({ install: "existing", status: "done", show: false }), true), null, "no line once setup is over");
   assert.equal(SETUP_CLOSED_KEY, "follow-up.setup.closed");
@@ -79,9 +76,6 @@ test("every surface that can pop What's new can pop setup", () => {
 
 // ---------- the gate, rendered ----------
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let current = view();
 rpc.reply = (name: string, input: unknown) => {
   if (name === "follow.onboarding") return current;
@@ -92,6 +86,7 @@ rpc.reply = (name: string, input: unknown) => {
     if (action === "start") current = { ...current, closed: false };
     return current;
   }
+  if (name === "follow.works-well") return { plugins: [{ id: "paseo-switcher", name: "Navigator", line: "", state: "absent", detail: null }, { id: "smart-session", name: "Smart Session", line: "", state: "absent", detail: null }], canInstall: true, checkedAt: "2026-11-26T10:00:00.000Z" };
   if (name === "follow.onboarding-checks") return { checks: [], checkedAt: "2026-11-26T10:00:00.000Z" };
   if (name === "follow.pr-workflow") return { repos: [] };
   if (name === "follow.agent-settings") return { roles: [], invalid: [], catalog: null };
@@ -123,23 +118,23 @@ test("a first install pops the popup on whichever surface mounts first, once", a
 });
 
 test("Close keeps the step and tells the host (every device); Finish setup reopens there; Continue moves through the same RPC", async () => {
-  current = view({ status: "active", step: "setup" }); resetSetupSession(); deviceStorage.set(SETUP_CLOSED_KEY, null as never);
+  current = view({ status: "active", step: "connect" }); resetSetupSession(); deviceStorage.set(SETUP_CLOSED_KEY, null as never);
   // Home: the gate and its Finish setup line on one query cache, as in the app.
   const gate = await mount(createElement(Fragment, null, createElement(SetupGate, { surface: "home", theme, compact: desktop }), createElement(FinishSetupLine, { theme, compact: desktop })));
   const line = gate;
   assert.equal(dialogs(gate), 1);
-  assert.match(progress(gate) ?? "", /^Step 2 of \d+$/, "opens on the saved step");
+  assert.match(progress(gate) ?? "", /^Step 1 of 5$/, "opens on the saved step");
   const before = rpcCalls.filter(c => c.name === "follow.set-onboarding").length;
   await act(async () => { (pressable(gate, "Close")!.props.onPress as () => void)(); }); await tick();
   assert.equal(dialogs(gate), 0, "Close puts it away");
   assert.deepEqual(rpcCalls.filter(c => c.name === "follow.set-onboarding").slice(before).map(c => c.input), [{ action: "close" }], "Close tells the host, and nothing else: setup stays on its step");
-  assert.equal(current.step, "setup");
+  assert.equal(current.step, "connect");
   const open = pressable(line, "Finish setup");
   assert.ok(open, "Home shows Finish setup");
   await act(async () => { (open!.props.onPress as () => void)(); }); await tick();
   assert.equal(dialogs(gate), 1, "Finish setup opens the popup again");
-  assert.match(progress(gate) ?? "", /^Step 2 of \d+$/, "on the step it was left on");
-  // The one step is the last: its moves are Back (to the welcome page) and Finish, both through set-onboarding.
+  assert.match(progress(gate) ?? "", /^Step 1 of 5$/, "on the step it was left on");
+  // Connect moves Back (to the welcome page) and on to Choose, both through set-onboarding.
   await act(async () => { (pressable(gate, "Back")!.props.onPress as () => void)(); }); await tick();
   assert.deepEqual(rpcCalls.filter(c => c.name === "follow.set-onboarding").at(-1)?.input, { action: "step", step: current.step }, "a move is the same set-onboarding step agents send");
   await act(async () => { gate.unmount(); });

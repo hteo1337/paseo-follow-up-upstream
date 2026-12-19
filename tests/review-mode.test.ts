@@ -78,7 +78,7 @@ test("a-no-review-repo-never-asks-for-review-or-merge: every consumer reads agen
     (await readFile(file, "utf8")).split("\n").forEach((line, i) => {
       if (!/\.agentMerges\b/.test(line)) return;
       // register_pr's own write path stores the answer; it decides nothing.
-      if (file === "index.server.ts" && /existing\.agentMerges/.test(line) && /registerPrRpc|altered|existing\.agentMerges = agentMerges/.test(line)) return;
+      if ((file === "index.server.ts" || file === join("server", "register-pr.ts")) && /existing\.agentMerges/.test(line) && /registerPrRpc|altered|existing\.agentMerges = agentMerges/.test(line)) return;
       offenders.push(`${file}:${i + 1}`);
     });
   }
@@ -113,7 +113,7 @@ test("set_pr_workflow review: none and team move the repository to a workflow wi
   assert.equal(store.current().repos["example/app"].workflow, "agent-merges", "the one-field change picks the workflow that matches: Agent merges");
   assert.equal(store.agentWorkflow("example/app").noReview, true);
   assert.equal(store.agentWorkflow("example/web").noReview, undefined, "team repositories' agent text is unchanged");
-  // The hook text is per workspace: it says "merge your own PR" only when every repository the workspace touches is No review.
+  // "This repository has no review" only when every repository the workspace touches is No review; mixed names each (#796).
   assert.equal(store.agentWorkflow("example/app", ["example/app", "example/web"]).noReview, undefined, "one team repository keeps the team wording");
   assert.equal(store.agentWorkflow("example/web", ["example/app"]).noReview, true);
   const view = await store.view(["example/app", "example/web"]);

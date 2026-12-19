@@ -1,14 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import { register } from "node:module";
 import { createElement } from "react";
+import { act, create } from "./support/render";
 
 // open-work-survives-a-view-rebuild: Paseo rebuilds Follow-up's view when the window crosses 768 px (a rotate, a
 // resize), so every component mounts again. What the developer has open or typed must come back.
-register("./support/native/hooks.mjs", import.meta.url);
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { useKept, forgetKept } = await import("../client/kept");
 
 type Seen = { value: unknown; set: (v: unknown) => void };
@@ -59,6 +56,19 @@ test("open-work-survives-a-view-rebuild: a draft comes back, and a send that cle
   assert.equal((await mount("ask:w1", "")).out.value, "");
 });
 
+test("a-clear-before-close-is-kept: a value set just before the component unmounts is what a remount reads", async () => {
+  // Dispatch clears its words and closes in one go after a send. React runs a queued update only on the next render,
+  // and an unmounted component has none, so a write made inside the updater never happened and the sent words came back.
+  forgetKept();
+  const a = await mount("dispatch:query:", "");
+  await act(() => a.out.set("Investigate the flaky login test"));
+  await act(() => { a.out.set("Investigate the flaky login test, again"); a.out.set(""); a.unmount(); });
+  assert.equal((await mount("dispatch:query:", "")).out.value, "", "the cleared field stays cleared");
+  const b = await mount("dispatch:query:", "");
+  await act(() => { b.out.set("half typed"); b.out.set((v: unknown) => `${v as string}, then closed`); b.unmount(); });
+  assert.equal((await mount("dispatch:query:", "")).out.value, "half typed, then closed", "words not sent still come back");
+});
+
 /**
  * Every open sheet and every draft on the workspace surfaces lives in useKept, never in a component's useState. A
  * state named like one (below) declared with useState fails here; a new one that must stay local goes in EXEMPT with why.
@@ -72,6 +82,9 @@ const EXEMPT: Record<string, string> = {
   "new.tsx:picked": "Dispatch's highlighted row",
   // The peek's sheet is phones only: crossing 768 px leaves the phone layout, where it has no place.
   "turn-view.tsx:sheet": "the phone-only peek sheet",
+  "pr-link.tsx:sheet": "a PR link's long-press preview sheet: a peek, read-only, nothing typed in it",
+  // A filter inside an open menu: the menu itself closes on a rebuild, so its search text has nothing to come back to.
+  "pick-list.tsx:query": "a pick list's search, which lives and dies with its open menu",
 };
 
 test("open-work-survives-a-view-rebuild: no open sheet or draft is held in useState", async () => {

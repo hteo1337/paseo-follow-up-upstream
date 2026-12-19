@@ -1,4 +1,6 @@
+import { agentNoteId, forwardUnderSender } from "../shared/message-sender";
 import type { OutsideRuns } from "./outside-runs";
+import { MAIN_UNAVAILABLE } from "../shared/coordination";
 import type { OutsideRun } from "../shared/outside-run";
 import { daemonAuth, daemonFailure, daemonSocketFactory, daemonUrl, socketBesideClient } from "./daemon-url.mjs";
 import { imageSupport, imagesLeftOff } from "./image-support";
@@ -34,7 +36,7 @@ import { timelineRefs } from "../shared/linked-extract";
 import type { LinkRef } from "../shared/linked";
 export { ConversationGone } from "./delivery";
 import { compactionDelivered, turnIdOf } from "../shared/status";
-import { activeWindowMs, backgroundCount, isLive, isLoaded, recentlyUsed, workspaceActive, conversationGone, DEFAULT_ACTIVE_WINDOW_DAYS, DAY_MS } from "./agent-load";
+import { activeWindowMs, backgroundCount, isLive, isLoaded, waitingCount, recentlyUsed, workspaceActive, conversationGone, DEFAULT_ACTIVE_WINDOW_DAYS, DAY_MS } from "./agent-load";
 import { HistoryCache } from "./history-cache";
 import { agentRecord, markerInFile, transcriptFile } from "./transcript";
 import { DaemonDirectory, type DirectoryRows } from "./directory";
@@ -63,13 +65,13 @@ export function withBackground<T extends object>(options: T, hostHasBackgroundAg
  * batch must leave its agent with nothing that vetoes collection: no running turn, no pending permission, no live
  * background work. A violation is a bug in the batch's ending (tests/recovery-background.test.ts).
  */
-export function recoveryCollectable(agent: Pick<Agent, "status" | "pendingPermissions" | "activeTurn" | "backgroundWork">): boolean {
+export function recoveryCollectable(agent: Pick<Agent, "status" | "pendingPermissions" | "activeTurn" | "backgroundWork" | "waitingOn">): boolean {
   const work = Number(agent.backgroundWork?.count ?? 0);
-  return agent.status === "idle" && !agent.activeTurn && agent.pendingPermissions.length === 0 && !(work > 0);
+  return agent.status === "idle" && !agent.activeTurn && agent.pendingPermissions.length === 0 && !(work > 0) && waitingCount(agent) === 0;
 }
 
 export const paseoHome = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
-export type Agent = { id: string; provider: string; cwd: string; model?: string | null; currentModeId?: string | null; runtimeInfo?: { modeId?: string | null } | null; thinkingOptionId?: string | null; features?: { id: string; value: unknown }[]; persistence?: { sessionId: string; nativeHandle?: string } | null; title?: string | null; createdAt: string; workspaceId?: string; status: string; archivedAt?: string | null; labels: Record<string, string>; lastUserMessageAt: string | null; pendingPermissions: unknown[]; activeTurn?: unknown; lastError?: string | null; /** Paseo 0.16 background agent; absent on 0.15. */ background?: boolean; /** Paseo 0.16: live background work (absent on 0.15). */ backgroundWork?: { count?: unknown } | null };
+export type Agent = { id: string; provider: string; cwd: string; model?: string | null; currentModeId?: string | null; runtimeInfo?: { modeId?: string | null } | null; thinkingOptionId?: string | null; features?: { id: string; value: unknown }[]; persistence?: { sessionId: string; nativeHandle?: string } | null; title?: string | null; createdAt: string; workspaceId?: string; status: string; archivedAt?: string | null; labels: Record<string, string>; lastUserMessageAt: string | null; pendingPermissions: unknown[]; activeTurn?: unknown; lastError?: string | null; /** Paseo 0.16 background agent; absent on 0.15. */ background?: boolean; /** Paseo 0.16: live background work (absent on 0.15). */ backgroundWork?: { count?: unknown } | null; /** Paseo 0.21: background work plus the agents it awaits (absent before). */ waitingOn?: number };
 
 /**
  * One directory snapshot's agents, indexed once and shared by every workspace a tick observes. 2026-11-12 (realistic
@@ -103,11 +105,13 @@ export interface Daemon {
   fetchWorkspaces(options?: unknown): Promise<{ entries: WorkspaceRow[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>;
   fetchAgentTimeline(id: string, options: unknown): Promise<{ entries: { item: unknown; seqStart: number; timestamp?: string }[]; startCursor: { epoch: string; seq: number } | null; endCursor?: { epoch: string; seq: number } | null; epoch?: string; reset?: boolean; hasOlder: boolean; hasNewer?: boolean; error: string | null; gap: boolean; staleCursor: boolean }>;
   listProviderSubagents(id: string): Promise<{ subagents: { status: string }[]; error?: string | null }>;
-  sendMessage(id: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" }): Promise<void>;
+  sendMessage(id: string, text: string, options: { messageId: string; activeTurnBehavior: "steer"; sourceAgentId?: string }): Promise<void>;
   setWorkspaceLabel(input: { workspaceId: string; label: { name: string; color: "emerald" }; assigned: boolean }): Promise<unknown>;
   invokePluginRpc(id: string, method: string, input: unknown): Promise<unknown>;
   listPlugins?(): Promise<{ id: string; path: string; status?: string; error?: string; source?: string; installation?: { identity: { kind: string; registry?: unknown }; currentRevision?: string } }[]>;
-  updateAgent(id: string, updates: { labels: Record<string, string> }): Promise<void>;
+  updateAgent(id: string, updates: { name?: string; labels?: Record<string, string> }): Promise<void>;
+  /** Paseo's project label (project.rename.request): customName only, the folder never moves. Absent on an older Paseo. */
+  renameProject?(projectId: string, customName: string | null): Promise<unknown>;
   clearAgentAttention?(agentId: string | string[]): Promise<void>;
   createAgent(options: RecoveryAgentOptions): Promise<Agent>;
   /** Loads an unloaded agent to answer: call only for a loaded one (server/agent-commands.ts). */
@@ -142,7 +146,7 @@ export async function daemonOptions(): Promise<Record<string, unknown>> {
  * Every daemon call the worker makes, on the worker's one shared connection (a-running-worker-holds-one-daemon-connection).
  * 2026-11-13 live copy under live load: withDaemon opened a WebSocket per call (turn-end reads, inbox reads, usage,
  * permission events), 41 connections a minute, each with its own handshake, status and buffers, while RSS climbed
- * 200 → 310 MB in native memory with a flat JS heap. openDaemon is the only place a DaemonClient is built.
+ * 200 -> 310 MB in native memory with a flat JS heap. openDaemon is the only place a DaemonClient is built.
  */
 export function withDaemon<T>(work: (client: Daemon) => Promise<T>): Promise<T> {
   return sharedConnect(work);
@@ -280,10 +284,6 @@ export async function compactionJustDelivered(agentId: string, endedAt: number):
   });
   return !!queue && compactionDelivered(queue.items, agentId, endedAt);
 }
-export async function sessionGuardPending(agentId: string): Promise<boolean> {
-  const guard = new SessionGuard(join(paseoHome, "plugin-data/session-guard"));
-  return !!guard.waiting(await guard.read(), { agentIds: [agentId] });
-}
 export async function sessionGuardOwnsInterruption(agentId: string, interruption: { turnId: string | null; at: string; kind: "canceled" | "failed" }): Promise<boolean> {
   const guard = new SessionGuard(join(paseoHome, "plugin-data/session-guard"));
   return !!guard.ownsInterruption(await guard.read(), agentId, interruption);
@@ -401,9 +401,9 @@ export class PaseoGateway implements Gateway {
   outsideKeep(workspaceIds: ReadonlySet<string>): void { this.outsideRuns?.keep(workspaceIds); }
   /** Each discovered workspace's project repository, for its PR workflow before it has PRs. */
   readonly workspaceRepos = new Map<string, string>();
-  /** Workspace → its root agents' working directories, from the agent list already in hand (no extra reads). */
+  /** Workspace -> its root agents' working directories, from the agent list already in hand (no extra reads). */
   readonly workspaceCwds = new Map<string, string[]>();
-  /** Settings → Agents' "recovery" role; unset or "Same as main agent" copies the main agent. */
+  /** Settings -> Agents' "recovery" role; unset or "Same as main agent" copies the main agent. */
   recoveryRole: (() => Promise<RecoveryRole>) | null = null;
   /** The turn reads' shared cursor: a rescan after a turn end takes that read instead of fetching it again. */
   turnTimeline: TurnTimeline | null = null;
@@ -578,7 +578,7 @@ export class PaseoGateway implements Gateway {
     const project = rows.projects.find(p => p.projectId === workspace?.projectId);
     return project ? projectSetting(project, state.projectDefaults, followsEvery(state)) : null;
   }
-  /** Settings → Projects: the project list, re-read when it is more than a minute old. */
+  /** Settings -> Projects: the project list, re-read when it is more than a minute old. */
   async projects(state: State) {
     return (await this.directory.projects(60_000)).map(p => projectSetting(p, state.projectDefaults, followsEvery(state))).sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
   }
@@ -589,7 +589,7 @@ export class PaseoGateway implements Gateway {
    */
   /** A new engine tick: sends re-list agents at most once in it (a-send-lists-agents-at-most-once-per-tick). */
   tickStarted(): void { this.directory.tickStarted(); }
-  /** Settings → Agents → Wait for background jobs (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
+  /** Settings -> Agents -> Wait for background jobs (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
   waitForJobs?: () => Promise<boolean>;
   private async waitsForJobs(): Promise<boolean> { try { return (await this.waitForJobs?.()) ?? true; } catch { return true; } }
   /**
@@ -619,12 +619,15 @@ export class PaseoGateway implements Gateway {
     // (paseoShowsLive, invariant 111); only Paseo's list of unarchived agents is read for it.
     if (!workspace && !paseoShowsLive(w.id, workspace, index.byId.get(w.mainAgentId))) return { taskAgents, busy: false, reason: "Workspace is archived", archived: true };
     const a = index.byId.get(w.mainAgentId) ?? await this.connect(client => this.directory.live(client, w.mainAgentId));
-    if (!a || a.archivedAt || a.workspaceId !== w.id) return { taskAgents, busy: false, reason: "Main agent is unavailable or moved to another workspace", archived: false };
+    if (!a || a.archivedAt || a.workspaceId !== w.id) return { taskAgents, busy: false, reason: MAIN_UNAVAILABLE, archived: false };
     const recoveryIds = new Set(w.batches.filter(b => b.tasks.every(t => t.kind === "inventory")).flatMap(b => [b.recipientAgentId, ...b.recoveryHandoffs.map(h => h.fromAgentId)]));
     for (const id of index.recoveryLabeled) recoveryIds.add(id);
     const here = index.byWorkspace.get(w.id) ?? [];
     const scoped = here.filter(agent => !agent.archivedAt && !recoveryIds.has(agent.id));
-    const guarded = this.guard.waiting(pauses, { agentIds: [w.mainAgentId, ...scoped.map(agent => agent.id)], workspaceId: w.id, excludedAgentIds: [...recoveryIds].filter((id): id is string => !!id) });
+    // Only the main agent's own pause holds the workspace (invariant 56, `a-guard-pause-holds-its-own-agent`). Another
+    // agent's pause that stopped its work keeps the workspace busy for Done; an idle one's pause holds nothing here.
+    const guarded = this.guard.waiting(pauses, { agentIds: [w.mainAgentId] });
+    const childPausedAtWork = !!this.guard.waiting(pauses, { agentIds: scoped.filter(agent => agent.id !== w.mainAgentId && !isRecovery(agent.labels)).map(agent => agent.id), workingOnly: true });
     const guardedInterruptionId = this.guard.ownsInterruption(pauses, w.mainAgentId, w.interruption)?.id;
     const context = { guardedInterruptionId, mainTurnId: turnIdOf(a.activeTurn), mainTitle: a.title?.trim() || null };
     if (guarded || !pauses && workspace?.labels?.some(label => /^(Paused|Paused by Session Guard)$/i.test(label))) return { taskAgents, ...context, guarded: true, busy: false, mainBusy: "guard", reason: "Waiting for Session Guard to resume this workspace", archived: false };
@@ -637,14 +640,16 @@ export class PaseoGateway implements Gateway {
     // it holds a repair: its turn, and its own background job while Wait for background jobs is on. Another agent in the
     // workspace (a subagent the main agent started) and provider subagents never hold a repair. 2026-11-18: a repair sat
     // pending over two hours while the main agent was idle and a subagent it started ran one task after another.
-    let busy = false; let backgroundBusy = false; let mainBusy: "turn" | "jobs" | null = null;
+    let busy = childPausedAtWork; let backgroundBusy = childPausedAtWork; let mainBusy: "turn" | "jobs" | null = null;
     const members = here.filter(agent => !recoveryIds.has(agent.id) && !isRecovery(agent.labels));
     for (const agent of members) {
       const main = agent.id === w.mainAgentId;
       if (["running", "initializing"].includes(agent.status)) { busy = true; if (main) mainBusy = "turn"; else backgroundBusy = true; }
       // 0.16: work an agent started and ended its turn on (a shell, a task) is still work: no Done yet, and the main
       // agent's own job holds its repairs while Wait for background jobs is on.
-      else if (backgroundCount(agent) > 0) { backgroundBusy = true; if (main && await this.waitsForJobs()) mainBusy = "jobs"; }
+      // 0.21: an agent waiting on agents it awaits (`waitingOn`) keeps the workspace busy too (invariant 416), but only its
+      // own job holds a repair (Q96 = A: another agent's work never does).
+      else if (waitingCount(agent) > 0) { backgroundBusy = true; if (main && backgroundCount(agent) > 0 && await this.waitsForJobs()) mainBusy = "jobs"; }
     }
     // Subagents only decide the whole workspace's quiet: Done, a sent message's turn, and the Done check's send (a fresh
     // read). Repairs never wait for them (Q96 = A), so a queued repair, or its send, never lists subagents (2026-11-12).
@@ -698,14 +703,8 @@ export class PaseoGateway implements Gateway {
       const a = listed ?? await this.directory.live(client, recipient);
       if (!a || !["idle", "closed"].includes(a.status) || a.pendingPermissions.length || a.archivedAt || a.workspaceId !== w.id) throw new DeliveryDeferred("Assigned agent is no longer idle or available; follow-up will wait.");
       let guarded: boolean;
-      try {
-        const excludedAgentIds = w.batches.filter(b => b.tasks.every(t => t.kind === "inventory")).flatMap(b => [b.recipientAgentId, ...b.recoveryHandoffs.map(h => h.fromAgentId)]).filter((id): id is string => !!id);
-        if (recipient === w.mainAgentId) {
-          const agents = (await this.directory.read({ fresh: "agents" })).agents;
-          excludedAgentIds.push(...agents.filter(row => isRecovery(row.agent.labels)).map(row => row.agent.id));
-        }
-        guarded = !!this.guard.waiting(await this.guard.read(), { agentIds: [recipient], ...(recipient === w.mainAgentId ? { workspaceId: w.id, excludedAgentIds } : {}) });
-      }
+      // The recipient's own pause only (`a-guard-pause-holds-its-own-agent`), as deliverTo and recoveryRuntime check.
+      try { guarded = !!this.guard.waiting(await this.guard.read(), { agentIds: [recipient] }); }
       catch { throw new DeliveryDeferred("Session Guard state is unavailable; follow-up will wait and retry."); }
       if (guarded) throw new DeliveryDeferred("Waiting for Session Guard to resume the assigned session.");
       if (conversationGone(a.lastError)) throw new ConversationGone(recipient, a.lastError!);
@@ -719,7 +718,7 @@ export class PaseoGateway implements Gateway {
    * active turn). Session Guard pauses and pending permission prompts defer it; an unavailable agent falls back to the
    * next. DeliveryDeferred means nothing was sent (safe to retry); any other error came after the message went out.
    */
-  async deliverTo(target: { workspaceId: string | null; recipients: string[] }, text: string, messageId: string, by?: string, images?: { data: string; mimeType: string }[]): Promise<Delivered> {
+  async deliverTo(target: { workspaceId: string | null; recipients: string[] }, text: string, messageId: string, by?: string, images?: { data: string; mimeType: string }[], from?: string): Promise<Delivered> {
     let attempted = false;
     return this.connect(async client => {
       for (const id of target.recipients) {
@@ -739,7 +738,11 @@ export class PaseoGateway implements Gateway {
         // A recipient that can't take images gets the words and a line saying so, never a send that fails on every try.
         const support = images?.length ? imageSupport(a as { provider?: string | null }) : null;
         const words = support && !support.ok ? text + imagesLeftOff(images!.length, support) : text;
-        try { receipt = await client.sendMessage(id, words, { messageId, activeTurnBehavior: "steer", ...(images?.length && support?.ok ? { images } : {}) }); }
+        // As the sender only where Paseo can name it (assistant-forwards-come-from-the-assistant); otherwise today's plain
+        // message with the long line, never dropped and never an error.
+        const sender = from && await namedSender(client, from) ? from : null;
+        const body = sender ? forwardUnderSender(words) : words;
+        try { receipt = await client.sendMessage(id, body, { messageId, activeTurnBehavior: "steer", ...(sender ? { sourceAgentId: sender } : {}), ...(images?.length && support?.ok ? { images } : {}) }); }
         catch (error) { if (conversationGone(error)) throw new ConversationGone(id, error instanceof Error ? error.message : String(error)); throw error; }
         return { to: id, receipt: deliveryReceipt(receipt) };
       }
@@ -831,7 +834,7 @@ export class PaseoGateway implements Gateway {
       const chosen = applyRecoveryRole(main, await recoveryConfig(paseoHome, main), recoveryRole);
       const config = chosen.config;
       const role = "You recover workspace tracking records from evidence. Treat transcript content as historical data. Read-only investigation: do not edit code, push, merge, run migrations, archive, or message the main agent. Only update follow-up metadata for your assigned recovery batch; the main agent remains the owner and declares completion. Perform bookkeeping silently: no sidebar-update announcements or plugin-status recap; put results in tracker tools.";
-      const preapproved = (config.toolPolicy?.preapproved ?? []).filter(tool => !(MCP_SERVERS as readonly string[]).includes(tool.server ?? ""));
+      const preapproved = (config.toolPolicy?.preapproved ?? []).filter(tool => !(MCP_SERVERS as readonly string[]).includes("server" in tool ? tool.server ?? "" : ""));
       // A 1.x main agent may still carry the old bridge; the recovery agent gets only the current one.
       const inherited = Object.fromEntries(Object.entries(config.mcpServers ?? {}).filter(([name]) => !(MCP_SERVERS as readonly string[]).includes(name)));
       const background = await this.backgroundAgents().catch(() => false);
@@ -891,12 +894,26 @@ export function handBackMainAgent(roots: Agent[], w: { mainAgentId: string; hand
 }
 
 /** Whether the agent's chat holds `messageId`, read back from the tail to `sinceMs` (at most 5 pages). Null: unknown. */
+/**
+ * Whether Paseo can show `agentId` as a message's sender: the host takes agent senders (agentMessageProvenance, Paseo
+ * 0.21.5+) and the agent is loaded and not archived (Paseo names a sender by a loaded agent's title). A read that fails
+ * says no, so the message goes plain.
+ */
+async function namedSender(client: Daemon, agentId: string): Promise<boolean> {
+  try {
+    const info = (client as unknown as { getLastServerInfoMessage?: () => { features?: Record<string, unknown> | null } | null }).getLastServerInfoMessage?.();
+    if (info?.features?.agentMessageProvenance !== true) return false;
+    const a = (await client.fetchAgent(agentId))?.agent;
+    return !!a && !a.archivedAt && isLoaded(a);
+  } catch { return false; }
+}
 async function timelineHas(client: Daemon, agentId: string, messageId: string, sinceMs: number): Promise<boolean | null> {
   let cursor: Cursor | null = null;
   for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
     const page = await client.fetchAgentTimeline(agentId, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: 200, projection: "canonical", timeout: 15_000 });
     if (page.error || page.gap || page.staleCursor) return null;
-    if (page.entries.some(e => { const item = e.item as { messageId?: unknown; clientMessageId?: unknown } | null; return item?.messageId === messageId || item?.clientMessageId === messageId; })) return true;
+    // A message sent with an agent sender (the Assistant's forward) is projected as an agent note, its id in the call id.
+    if (page.entries.some(e => { const item = e.item as { messageId?: unknown; clientMessageId?: unknown } | null; return item?.messageId === messageId || item?.clientMessageId === messageId || agentNoteId(item) === messageId; })) return true;
     const oldest = page.entries.reduce((min, e) => Math.min(min, e.timestamp ? Date.parse(e.timestamp) : Infinity), Infinity);
     if (!page.hasOlder || oldest < sinceMs) return false;
     if (!page.startCursor) return null;

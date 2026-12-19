@@ -1,0 +1,2 @@
+- With an MCP endpoint set, the priority ranker, the Summary, Linked items and the Linear queue read through it too, and Settings counts their reads.
+- Home's sources line no longer keeps a failure after a later check or read of that source worked.

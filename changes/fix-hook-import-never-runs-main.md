@@ -1,0 +1,1 @@
+- Follow-up's agent hook acts only when an agent's turn runs it. Loading it from another program no longer leaves that program waiting for input that never comes.

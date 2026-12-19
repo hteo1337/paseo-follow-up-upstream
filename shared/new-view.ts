@@ -1,5 +1,5 @@
 import type { CompassPick } from "./dispatch";
-import { KIND_WORD, UNDO_WINDOW_MS, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
+import { UNDO_WINDOW_MS, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
 import type { LinearIssue } from "./linear-issues";
 import { NEW_WORK } from "./new-name";
 
@@ -78,7 +78,7 @@ function withSuggestions(rows: NewRow[], picks: readonly CompassPick[], routes: 
     if (routes[p.key]?.existing) continue;
     const listed = byKey.get(k);
     first.push(listed && listed.kind === "issue" ? { ...listed, reason: p.reason }
-      : { kind: "issue", id: p.key, key: p.key, title: p.title, icon: "Compass", state: "", age: "", route: routeText(routes[p.key]), tag: null, taken: false, reason: p.reason });
+      : { kind: "issue", id: p.key, key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(routes[p.key]), tag: null, taken: false, reason: p.reason });
   }
   const moved = new Set(first.map(r => r.id));
   return [...first, ...rows.filter(r => !moved.has(r.id))];
@@ -180,9 +180,12 @@ export type Bar =
  * The bar for a plan. Its order never changes (the first action is always ⌘↵, the green one; the second ⌥↵; the rest
  * under More, the third with ⌥⇧↵); an ambiguous project or any blocker disables every action and says why in one line.
  */
+/** The bar's reason while the plan is still read: ActionRow draws its buttons' shapes instead (invariant 819). */
+export const PLAN_READING = "Reading…";
+
 export function actionBar(plan: Pick<DispatchPlan, "actions" | "where" | "blockers" | "existing"> | null): Bar {
   const buttons = (plan?.actions ?? []).map((a, i): BarButton => ({ id: a.id, name: a.name, icon: actionIcon(a.icon), key: ACTION_KEYS[i] ?? null }));
-  const disabled = !plan ? "Reading…" : plan.where.how === "ambiguous" ? "Pick a project first; the actions start there." : plan.blockers[0] ?? null;
+  const disabled = !plan ? PLAN_READING : plan.where.how === "ambiguous" ? "Pick a project first; the actions start there." : plan.blockers[0] ?? null;
   if (plan?.existing) {
     // Open it takes ⌘↵, so starting another takes the next two chords.
     const others = buttons.map((b, i) => ({ ...b, key: ACTION_KEYS[i + 1] ?? null }));
@@ -196,10 +199,11 @@ export function actionBar(plan: Pick<DispatchPlan, "actions" | "where" | "blocke
  * project yet it is the key and "which project?" only: the agent, like From and the branch, fills in once a project is
  * picked (as on desktop), so the line never ends in an unlabelled name.
  */
-export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" | "agent"> & { agentPick?: DispatchPlan["agentPick"] } | null): string {
+/** `onHost`: "on dev-box" with Dispatch's Host row (invariant 505), after the project; null with one host. */
+export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" | "agent"> & { agentPick?: DispatchPlan["agentPick"] } | null, onHost: string | null = null): string {
   if (!plan) return "";
   const what = plan.source.key ?? plan.source.title;
-  const where = plan.where.projectName ? `${plan.where.projectName}${plan.base ? ` from ${plan.base.name}` : ""}` : "which project?";
+  const where = plan.where.projectName ? `${plan.where.projectName}${onHost ? ` ${onHost}` : ""}${plan.base ? ` from ${plan.base.name}` : ""}` : "which project?";
   // The agent and its mode: what starts, and with which permissions, is on screen before the click.
   const mode = plan.agentPick?.picked?.mode;
   return [what, where, plan.agent && plan.where.projectName ? `${plan.agent}${mode ? ` ${mode}` : ""}` : ""].filter(Boolean).join(" · ");
@@ -299,10 +303,11 @@ type KeyLike = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolea
  * (`lines`), then they move the caret. ⌘I shows the instructions, Esc closes. A held Enter never starts twice. Picking
  * closes the sheet, so there are no keys for a result.
  */
-export function newKey(e: KeyLike, mac: boolean, o: { editing: boolean; lines?: boolean; control?: boolean }): NewKey | null {
+export function newKey(e: KeyLike, mac: boolean, o: { editing: boolean; lines?: boolean; control?: boolean; list?: boolean }): NewKey | null {
   if (e.isComposing) return null;
   const mod = mac ? e.metaKey : e.ctrlKey;
-  if (e.key === "Escape") return "close";
+  // In a picker's search field (`list`, invariant 866) Escape is the list's: it clears the query, then closes the list.
+  if (e.key === "Escape") return o.list ? null : "close";
   if (mod && e.key.toLowerCase() === "i") return "instructions";
   if (e.key === "Enter") {
     if (e.repeat) return null;
@@ -338,9 +343,6 @@ export function keyTarget(t: FocusLike): { editing: boolean; control: boolean; l
   const control = !field && !editing && (CONTROL_TAGS.has(tag) || CONTROL_ROLES.has(role));
   return { editing, control, lines: field && !!t?.value?.includes("\n") };
 }
-
-/** The KIND_WORD for a source, for screen-reader labels. */
-export const kindWord = (kind: SourceKind) => KIND_WORD[kind];
 
 /**
  * The "which project" note: a heading, then the reason without the heading's question (resolveWhere's reasons start

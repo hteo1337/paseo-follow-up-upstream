@@ -251,7 +251,7 @@ test("a project that isn't a Git repository defaults to its folder, so the plan 
   assert.equal(git.takesWorktree, true);
 });
 
-test("the Overseer's gate blocks its dispatch with the gate's reason", async t => {
+test("the Assistant's gate blocks its dispatch with the gate's reason", async t => {
   const { service, fake } = await setup(t, { gate: async actor => actor.kind === "agent" ? "Ask the developer first." : null });
   await assert.rejects(service.dispatch({ source: "ACME-142", projectId: "web" }, { kind: "agent", agentId: "overseer-1", title: null }), /Ask the developer first/);
   await service.settle();
@@ -286,13 +286,21 @@ test("a saved built-in with the old pasted-body text reads as the current built-
   assert.equal(isEdited(actions.find(a => a.id === "pr")!), false, "never edited: no Edited badge, no Reset");
 });
 
-test("the gate sees the source's Linear key, so the Overseer's dispatch is scoped to what the developer approved", async t => {
+test("the gate sees the source's Linear key, so the Assistant's dispatch is scoped to what the developer approved", async t => {
   const seen: (string | null)[] = [];
   const { service } = await setup(t, { gate: async (actor, key) => { seen.push(key); return actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "ACME-142", projectId: "web" }, overseer)).blockers, []);
   assert.match((await service.preview({ source: "fix the flaky login test", projectId: "web" }, overseer)).blockers.join(), /not this/);
   assert.deepEqual(seen, ["ACME-142", null]);
+});
+
+test("417: the gate sees a GitHub issue's owner/repo#N, so the Assistant can start an issue the developer approved", async t => {
+  const seen: (string | null)[] = [];
+  const { service } = await setup(t, { gate: async (actor, key) => { seen.push(key); return actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null; } });
+  const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
+  assert.deepEqual((await service.preview({ source: "https://github.com/example/app/issues/12", projectId: "web" }, overseer)).blockers.filter(b => /approved/.test(b)), []);
+  assert.deepEqual(seen.map(k => k?.toLowerCase() ?? null), ["example/app#12"]);
 });
 
 test("actions: a written action is validated; a built-in hides but isn't deleted; reset-all restores", async t => {
@@ -420,4 +428,43 @@ test("only gitProjectRepo reads a project's repository: no other production modu
   assert.equal(worker.match(/await gitProjectRepo\(/g)?.length, 3, "Dispatch's projects, the PR workflow's paths and its repositories");
   // Every caller passes Paseo's projectKind: Settings' project rows carry none (2026-11-28, a git spawn per project).
   assert.equal(worker.match(/await gitProjectRepo\(\{ kind: p\.projectKind,/g)?.length, 3, "each call names the project's kind");
+});
+
+test("invariant 369: a dispatch's own pick is checked against Paseo's catalog, kept as ids, refused with a reason", async t => {
+  const asked: unknown[] = [];
+  const catalog = { error: null, fetchedAt: null, providers: [{ id: "codex", label: "Codex", available: true, reason: null, modes: [], defaultMode: null, models: [
+    { id: "lumen-9-pro", label: "Lumen 9 Pro", isDefault: true, thinking: [{ id: "xhigh", label: "Extra high", isDefault: false }] }] }] };
+  const { service } = await setup(t, {
+    catalog: async () => catalog,
+    agent: async action => { asked.push(action.agent); return { config: {}, label: "x", picked: action.agent ?? undefined }; },
+  });
+  const bad = await service.preview({ source: "ACME-142", projectId: "web", agent: { provider: "codex", model: "lumen-12" } });
+  assert.match(bad.blockers.join(" "), /Codex has no model "lumen-12"/);
+  const pick = { provider: "Codex", model: "Lumen 9 Pro", thinking: "extra high" };
+  const good = await service.preview({ source: "ACME-142", projectId: "web", agent: pick });
+  assert.deepEqual(good.blockers, []);
+  assert.deepEqual(asked.at(-1), { provider: "codex", model: "lumen-9-pro", thinking: "xhigh" });
+  const { record } = await service.dispatch({ source: "ACME-142", projectId: "web", agent: pick });
+  assert.deepEqual(record.agent, { provider: "codex", model: "lumen-9-pro", thinking: "xhigh" });
+  await assert.rejects(service.dispatch({ source: "ACME-142", projectId: "web", agent: { provider: "nimbus" } }), /No agent provider "nimbus"/);
+});
+
+test("invariant 369: a partial pick keeps the configured agent's rest, on the preview and the record", async t => {
+  const configured = { provider: "codex", model: "lumen-9-pro", mode: "full-access", thinking: "medium" };
+  const asked: unknown[] = [];
+  const catalog = { error: null, fetchedAt: null, providers: [{ id: "codex", label: "Codex", available: true, reason: null, modes: [], defaultMode: null, models: [
+    { id: "lumen-9-pro", label: "Lumen 9 Pro", isDefault: true, thinking: [{ id: "medium", label: "Medium", isDefault: true }, { id: "xhigh", label: "Extra high", isDefault: false }] },
+    { id: "lumen-9-mini", label: "Lumen 9 Mini", isDefault: false, thinking: [] }] }] };
+  const { service } = await setup(t, {
+    catalog: async () => catalog,
+    // The configured agent when the action has none of its own, as index.server.ts resolves it.
+    agent: async action => { asked.push(action.agent); return { config: {}, label: "x", picked: action.agent ?? configured, isDefault: !action.agent }; },
+  });
+  const thinking = await service.preview({ source: "ACME-142", projectId: "web", agent: { thinking: "extra high" } });
+  assert.deepEqual(thinking.blockers, []);
+  assert.deepEqual(asked.at(-1), { ...configured, thinking: "xhigh" });
+  await service.preview({ source: "ACME-142", projectId: "web", agent: { model: "Lumen 9 Mini" } });
+  assert.deepEqual(asked.at(-1), { provider: "codex", model: "lumen-9-mini", mode: "full-access" }, "mode kept; thinking the model lacks dropped");
+  const { record } = await service.dispatch({ source: "ACME-142", projectId: "web", agent: { thinking: "Extra high" } });
+  assert.deepEqual(record.agent, { ...configured, thinking: "xhigh" });
 });

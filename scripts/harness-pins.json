@@ -1,0 +1,6 @@
+{
+  "why": "The harness's live-agent pair (check-wait, agent-check-harness): Paseo 0.15.x is the last host without its own background work, so only there Follow-up's Wait attaches and its job cases run; 0.15's agent MCP speaks through 2025-11-25, and claude 2.1.220 is the newest CLI that never asks for 2026-07-28 (2.1.221 does). CI's pin (ci.yml) runs no real agent and stays as it is. Install: node ~/paseo-harness/tools/install-agent-clis.mjs scripts/harness-pins.json",
+  "paseo": "0.15.4",
+  "@anthropic-ai/claude-code": "2.1.220",
+  "@openai/codex": "0.162.1"
+}

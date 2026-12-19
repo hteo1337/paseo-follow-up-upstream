@@ -10,7 +10,8 @@ Every PR that changes something a user can see or feel adds one file here, named
 Write for the person using Follow-up: what changed for them, in plain words. Short. No PR numbers,
 file names or internal terms, no emoji, no em dashes. Pure refactors, tests and CI changes need no file.
 
-CI checks it (`scripts/check-release-note.mjs`, invariant `user-visible-change-has-a-note`): a PR that changes
+CI checks it in its own workflow, so a label change re-runs only this check (`.github/workflows/release-note.yml`,
+`scripts/check-release-note.mjs`, invariants `user-visible-change-has-a-note` and `release-note-check-runs-alone`): a PR that changes
 `server/`, `client/`, `shared/` or the entry files needs a fragment here, or the `no-release-note` label when users
 can't see or feel the change. Once a stable's curated section is on main, a PR for that release writes its line in
 CHANGELOG.md instead, since a fragment here would only reach the next release.

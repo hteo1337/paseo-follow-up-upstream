@@ -3,7 +3,6 @@ import { followUpObligations } from "./follow-up";
 import { waitsOnDeveloper } from "./model";
 import { ANSWERED_TASK, blockedLine, finishedTask, IN_NEEDS_YOU, linkedQuestion, taskStatus, type TaskAgents, type TaskStatus } from "./task-status";
 import { isStale, staleLabel, taskDue } from "./task-due";
-import { taskSchedule } from "./task-trigger";
 
 // ---------- the developer's view of the agent's tasks (invariant tasks-are-the-agent-s) ----------
 //
@@ -107,10 +106,6 @@ export function summaryParts(s: TaskSummary): { neutral: string; stale: string |
   return { neutral: parts.join(" · "), stale: s.stale ? `${s.stale} stale` : null };
 }
 
-/** The footer: where finished tasks went. Null when none finished. */
-export function finishedLine(s: TaskSummary): string | null {
-  return finishedParts(s)?.text ?? null;
-}
 
 /** The footer in two parts, so "in Activity" can be a link to the card where finished tasks are. */
 export function finishedParts(s: TaskSummary): { count: string; place: string; text: string } | null {

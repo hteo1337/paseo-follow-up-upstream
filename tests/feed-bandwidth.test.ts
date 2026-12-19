@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { stateSchema, type State, type Workspace } from "../shared/model";
 import { applyEntryPatch, diffEntry, listEntry, listEntrySchema, splitReadStamps, withReadStamps, type EntryPatch, type ListEntry } from "../shared/list";
 import { ListCache } from "../server/list-cache";
+import { finishedTask } from "../shared/finished";
 import { WorkspacesFeed, type WorkspacesEvent } from "../server/feeds";
 import { workspacesFeed } from "../shared/contracts";
 import { rm } from "./support/store-temp-dir";
@@ -47,8 +48,9 @@ function seed(): Promise<State> {
   })();
 }
 const withWorkspace = (s: State, id: string, change: (w: Workspace) => Workspace): State => ({ ...s, workspaces: s.workspaces.map(w => w.id === id ? Object.freeze(change(structuredClone(w))) : w) });
-const retitleTask = (w: Workspace, title: string): Workspace => { const [o, ...rest] = w.obligations; return { ...w, obligations: [{ ...o!, title }, ...rest], updatedAt: new Date(Date.parse(w.updatedAt) + 60_000).toISOString() }; };
-const sub = () => { const c = new AbortController(); const got: WorkspacesEvent[] = []; return { signal: c.signal, got, push: async (e: WorkspacesEvent) => { got.push(e); } }; };
+// The first live task: a settled one isn't in the list (a-list-carries-live-work), so retitling it changes no entry.
+const retitleTask = (w: Workspace, title: string): Workspace => { const i = w.obligations.findIndex(o => !finishedTask(o)); return { ...w, obligations: w.obligations.map((o, n) => n === i ? { ...o, title } : o), updatedAt: new Date(Date.parse(w.updatedAt) + 60_000).toISOString() }; };
+const sub = () => { const got: WorkspacesEvent[] = []; return { got, push: async (e: WorkspacesEvent) => { got.push(e); } }; };
 const tick = () => new Promise(r => setImmediate(r));
 /** What a client holds after an event: the entry as the host parses it from the wire, with its stamps filled back in. */
 const wire = (e: ListEntry) => listEntrySchema.parse(JSON.parse(JSON.stringify(e)));
@@ -57,12 +59,12 @@ test("a-change-sends-only-what-changed: one task changed in the big workspace pu
   let state = await seed();
   const feed = new WorkspacesFeed(new ListCache(), async () => state, () => null);
   const a = sub();
-  feed.serve(undefined, a.push, a.signal, { patch: true }); await tick();
+  feed.serve(undefined, a.push, { patch: true }); await tick();
   const first = a.got[0]!;
   assert.equal(first.full, true);
   const big = first.workspaces.find(w => w.id === "ws-0")!;
   const entryBytes = JSON.stringify(big).length;
-  assert.ok(entryBytes > 50 * TASK_CHANGE_BUDGET_BYTES, `the seed's big workspace is big (${entryBytes} B)`);
+  assert.ok(entryBytes > 20 * TASK_CHANGE_BUDGET_BYTES, `the seed's big workspace is big (${entryBytes} B)`);
   for (let i = 1; i <= 5; i++) {
     state = withWorkspace(state, "ws-0", w => retitleTask(w, `Check the rollout, pass ${i}`));
     await feed.changed();

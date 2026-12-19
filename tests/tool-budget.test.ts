@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as bridge from "../shared/agent-text.mjs";
-import { actionTools, callableTools, findActions, lookupTools, overseerTools, resolveAction, runTool, schemas, toolList, tools, type ToolTuple } from "../server/mcp.mjs";
+import { actionTools, callableTools, findActions, lookupTools, overseerList, overseerTools, resolveAction, runTool, schemas, toolList, tools, type ToolTuple } from "../server/mcp.mjs";
 import { attachableTools, availableTools } from "../server/native-tools";
 import { withSystemPrompt, type PromptDeps } from "../server/session-prompt";
 import { WAIT_TOOLS } from "../server/wait";
@@ -27,10 +27,12 @@ const ROLES = {
   recovery: [true, false, false, false, false],
   untracked: [false, false, true, true, true],
 } as const;
-const listed = (role: keyof typeof ROLES, overseer = false) => [...toolList(...ROLES[role]), ...(overseer ? overseerTools : [])];
+const listed = (role: keyof typeof ROLES, overseer = false) => { const l = toolList(...ROLES[role]); return [...l, ...(overseer ? overseerList(l) : [])]; };
 
 // Budgets in tokens, with room for a sentence or two. Raising one is a decision: say why in the PR.
-const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2500, nativeRoot: 6600 };
+// 2026-12-17, invariant 1001: overseer 2500 → 2550 for the `command` field on needs_you and update_obligation (~35
+// tokens): an action's command is a field so every surface can offer Copy and Open in terminal.
+const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2550, nativeRoot: 6600 };
 
 test("each role's tool list stays inside its token budget", () => {
   const measured = {
@@ -50,7 +52,8 @@ test("each role's tool list stays inside its token budget", () => {
 // block grammar). The per-tool cap is the largest tool after (update_obligation, two-thirds of it schema whose field
 // names can't change) with a little room; the description cap is the longest description after with a little room.
 // A budget is a ceiling, not a target; raising one is a decision: say why in the PR.
-const TOOL_BYTES = { total: 16_800, perTool: 2_800, description: 850 };
+// 2026-12-17, invariant 1001: total 16,800 → 17,000 for the same `command` field (~140 B over two tools).
+const TOOL_BYTES = { total: 17_000, perTool: 2_800, description: 850 };
 const sent = (t: { name: string; description: string; inputSchema: unknown }) => JSON.stringify({ name: `mcp__paseo__follow_${t.name}`, description: t.description, input_schema: t.inputSchema }).length;
 
 test("agent-text-has-one-home: a main agent's tool definitions stay inside their byte budget", () => {
@@ -70,7 +73,7 @@ test("no role lists the action long tail; every action stays callable by the rol
     assert.ok(list.includes("find_action") && list.includes("run_action"), `${role} has the lookup`);
     assert.deepEqual(names(callableTools(...ROLES[role])).filter(n => actionTools.some(t => t[0] === n)).sort(), names(actionTools).sort(), `${role} may still run every action`);
   }
-  assert.deepEqual(names(callableTools(...ROLES.contributor)).filter(n => actionTools.some(t => t[0] === n)).sort(), ["make_main_agent", "report_issue"]);
+  assert.deepEqual(names(callableTools(...ROLES.contributor)).filter(n => actionTools.some(t => t[0] === n)).sort(), ["agent_tree", "make_main_agent", "report_issue", "request_secrets"]);
   assert.deepEqual(names(callableTools(...ROLES.recovery)).filter(n => actionTools.some(t => t[0] === n) || n.endsWith("_action")), []);
   assert.ok(names(listed("contributor")).includes("run_action"), "a contributor reaches report_issue through the lookup");
   // Native: a session lists what its role could list for its lifetime; calls re-check the current role.
@@ -90,8 +93,15 @@ test("find_action finds by words, gives schemas by name and lists everything wit
   assert.equal(byName.actions[0]!.name, "merge"); assert.equal(byName.actions[0]!.destructive, true); assert.deepEqual(byName.unknown, ["nope"]);
   const all = findActions({}, callable);
   assert.equal(all.actions.length, actionTools.length);
-  assert.ok(JSON.stringify(all).length < 20_000, "the whole list stays a few thousand tokens");
-  assert.equal(findActions({}, callableTools(...ROLES.contributor)).actions.length, 2, "a contributor sees only its own two");
+  // 20,500 (was 20,000; 2026-12-14, invariant 470): set_report_destination took the list from 19,983 to ~20,090.
+  // 20,800 (was 20,500; 2026-12-16, the-agents-pill-counts-the-whole-tree): agent_tree took the list from ~20,420 to ~20,610.
+  // 21,200 (was 20,800; 2026-12-16, invariant 917): recommended_plugins + install_recommended on top of agent_tree.
+  // 21,300 (2026-12-17): the Telegram line's two actions (telegram_status, telegram_act; one act for its four buttons)
+  // took it to ~21,120.
+  // 21,500 (2026-12-17): telegram_send, the Assistant's answer on Telegram, took it to ~21,300.
+  // 21,800 (2026-12-17, secret requests): request_secrets adds ~250; an action, so it costs no role's list.
+  assert.ok(JSON.stringify(all).length < 21_800, "the whole list stays a few thousand tokens");
+  assert.equal(findActions({}, callableTools(...ROLES.contributor)).actions.length, 4, "a contributor sees only its own four");
 });
 
 test("run_action errors name the action and say how to find it", () => {
@@ -119,7 +129,7 @@ const SCAN: Record<string, { env: Record<string, string>; scope?: object; role: 
   "tracked main, stdio": { env: { FOLLOW_UP_TOOLS: "stdio", FOLLOW_UP_ROOT: "1", FOLLOW_UP_BRIEF: "claude", FOLLOW_UP_BACKGROUND_WORK: "1" }, scope: { role: "main", workspaceId: "w1" }, role: "main" },
   "contributor, native": { env: { FOLLOW_UP_TOOLS: "native", FOLLOW_UP_ROOT: "1", FOLLOW_UP_WAIT: "1" }, scope: { role: "contributor", workspaceId: "w1" }, role: "contributor", wait: true },
   "untracked root, native": { env: { FOLLOW_UP_TOOLS: "native", FOLLOW_UP_ROOT: "1", FOLLOW_UP_BRIEF: "claude" }, role: "untracked" },
-  "Overseer, native": { env: { FOLLOW_UP_TOOLS: "native", FOLLOW_UP_ROOT: "1", FOLLOW_UP_OVERSEER: "1", FOLLOW_UP_BRIEF: "claude" }, role: "untracked", overseer: true },
+  "Assistant, native": { env: { FOLLOW_UP_TOOLS: "native", FOLLOW_UP_ROOT: "1", FOLLOW_UP_OVERSEER: "1", FOLLOW_UP_BRIEF: "claude" }, role: "untracked", overseer: true },
 };
 // A recovery session gets no session text (the hook returns first; tests/session-prompt.test.ts), so it isn't scanned.
 // Named, not told: needs_you's text names ask_question only to say a question asked with it is already open.
@@ -182,9 +192,13 @@ for (const [name, s] of Object.entries(SCAN)) {
 // 2026-12-02, invariant 208 (agent-text-has-one-home): each rule said once, start in chars before → after:
 //   main 8,134 → 3,645 (~2034 → ~911 tokens) · contributor 3,135 → 1,838 · untracked 2,760 → 1,183 · Overseer 2,900 → 1,390
 // A budget is a ceiling with a little room; raising one is a decision: say why in the PR.
+// 2026-12-14, invariant 470: main 1000 → 1030 and contributor 520 → 550 for REPORT_LINE (~25 tokens: report plugin bugs
+// with the plugin's report tool, never gh issue create), which the developer asked for in every workspace's text.
 const TEXT_BUDGET = {
-  main: { start: 1000, perTurn: 0, resume: 0, stop: 200 },
-  contributor: { start: 520, perTurn: 0, resume: 0, stop: 100 },
+  // main 1030 → 1055 and contributor 550 → 575 (2026-12-16, secret requests): one "when X, call Y" line, since
+  // request_secrets is an action whose description an agent hasn't loaded when it first needs a key (~22 tokens).
+  main: { start: 1055, perTurn: 0, resume: 0, stop: 200 },
+  contributor: { start: 575, perTurn: 0, resume: 0, stop: 100 },
   untracked: { start: 350, perTurn: 0, resume: 0, stop: 120 },
   overseer: { start: 400, perTurn: null, resume: 0, stop: 0 },
 } as const;

@@ -1,3 +1,4 @@
+import { english, type Tr } from "./i18n";
 /**
  * Dictation in an answer field (dictated-text-lands-in-the-field): the host's usePaseoDictation (Paseo's
  * plugin API, when the host has it) turns speech into text, and the text goes into the same field the keyboard
@@ -73,3 +74,55 @@ export function insertDictated(words: string, text: string, selection?: { start:
   const fit = said.slice(0, room);
   return { words: before + lead + fit + trail + after, caret: before.length + lead.length + fit.length };
 }
+
+/**
+ * The paseo-dictation plugin's engine (dictation-boxes-use-the-local-engine, invariant 482). Follow-up's boxes dictate
+ * through that plugin's local socket when it's installed: one speech model in memory, every recording on disk before
+ * it's transcribed. The client records; the worker relays (server/dictation-engine.ts). Local only, never a cloud.
+ */
+/** The socket version that has what the boxes need: the caller's own recording id on `start`, and `warm`. */
+export const ENGINE_SOCKET_VERSION = 2;
+/** Shown in the dictation plugin's Settings next to each recording. */
+export const ENGINE_SOURCE = "follow-up";
+
+export type EngineRecordingState = "recording" | "transcribing" | "done" | "failed" | "cancelled";
+export type EngineRecording = { id: string; state: EngineRecordingState; text: string; pending: number; error?: string };
+
+/** The engine keeps a recording with its parts; the client needs only these. */
+export function engineRecording(raw: unknown): EngineRecording | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { id?: unknown; state?: unknown; text?: unknown; chunks?: unknown; pending?: unknown; error?: unknown };
+  if (typeof r.id !== "string" || typeof r.state !== "string") return null;
+  const states: readonly string[] = ["recording", "transcribing", "done", "failed", "cancelled"];
+  if (!states.includes(r.state)) return null;
+  const pending = typeof r.pending === "number" ? r.pending
+    : Array.isArray(r.chunks) ? r.chunks.filter(c => (c as { state?: unknown })?.state === "pending").length : 0;
+  return { id: r.id, state: r.state as EngineRecordingState, text: typeof r.text === "string" ? r.text : "", pending,
+    ...(typeof r.error === "string" && r.error ? { error: r.error } : {}) };
+}
+
+/** What the engine bar under a box says and offers, from the session's view (pure, so it's tested without a host). */
+export type EngineBarView = { tone: "live" | "muted" | "warning" | "danger"; clock: string | null; words: string; actions: ("cancel" | "done" | "retry" | "download" | "dismiss")[] };
+export function engineBar(v: { phase: string; text: string; seconds: number; pending: number; saved: boolean; message: string | null; ended?: string | null; offline?: boolean; unsaved?: boolean }, t: Tr = english): EngineBarView {
+  // A part this device couldn't keep, with the host out of reach, is the one thing a reload can lose: that warning
+  // outranks every other note (a mic that ended on its own says "What you said is kept"), and "Saved on this device"
+  // shows only when every part was kept.
+  const unsaved = !!(v.offline && v.unsaved) && (v.phase === "starting" || v.phase === "recording" || v.phase === "transcribing");
+  const lost = t("app.dictation.unsaved");
+  if (v.phase === "starting" || v.phase === "recording") {
+    const words = unsaved ? lost : v.message ?? (v.offline ? t("app.dictation.offline") : v.text ? tail(v.text) : v.phase === "starting" ? t("app.dictation.startingMic") : t("app.dictation.listening"));
+    return { tone: "live", clock: clock(v.seconds), words, actions: ["cancel", "done"] };
+  }
+  if (v.phase === "transcribing") {
+    // Why the mic stopped on its own comes first (it already says what was said is kept); then a dropped connection.
+    if (unsaved) return { tone: "warning", clock: null, words: lost, actions: [] };
+    if (v.ended) return { tone: "warning", clock: null, words: v.ended, actions: [] };
+    const words = v.offline ? t("app.dictation.offline") : !v.saved ? t("app.dictation.saving") : v.pending > 1 ? t("app.dictation.stillTranscribingParts", { parts: v.pending }) : t("app.dictation.stillTranscribing");
+    return { tone: "muted", clock: null, words, actions: [] };
+  }
+  if (v.phase === "failed") return { tone: "warning", clock: null, words: t("app.dictation.failed"), actions: ["retry", "download", "dismiss"] };
+  return { tone: "danger", clock: null, words: v.message ?? t("app.dictation.didntStart"), actions: ["dismiss"] };
+}
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+/** The end of the live text, so the newest words show in one line. */
+const tail = (s: string, max = 80) => { const t = s.replace(/\s+/g, " ").trim(); return t.length <= max ? t : `…${t.slice(t.length - max + 1).replace(/^\S*\s/, "")}`; };

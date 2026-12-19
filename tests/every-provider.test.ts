@@ -31,10 +31,10 @@ test("providerCaps: one model says what each provider gets", () => {
   assert.deepEqual(caps("opencode"), { hooks: false, instructions: "system-prompt", turnEnd: "event", wait: "detached", guard: "session" });
   assert.deepEqual(caps("copilot"), { hooks: false, instructions: "tool", turnEnd: "event", wait: "detached", guard: null });
   // A generic ACP agent under the developer's own id is ACP by Paseo's config; an id that extends a guarded provider
-  // is not assumed guarded (its command can be anything).
+  // is that provider (provider-kind-from-extends, #688): its jobs run its own command under the same guard.
   const config = { agents: { providers: { "acme-acp": { extends: "acp" }, "acme-oc": { extends: "opencode" } } } };
   assert.equal(caps("acme-acp", config).instructions, "tool");
-  assert.equal(caps("acme-oc", config).guard, null);
+  assert.equal(caps("acme-oc", config).guard, "session");
   assert.deepEqual(["claude", "codex", "pi", "opencode", "copilot", "omp", "kimi"].filter(guardedProvider), ["claude", "codex", "pi", "opencode"]);
 });
 
@@ -92,10 +92,11 @@ test("turn-end checks without a hook: the hook's checks, only when something is 
   assert.equal(turnEndCheck(base({ entry: { role: "recovery", workspaceId: "w1" }, items: [edit] })).text, null);
   assert.equal(turnEndCheck(base({ entry: null, items: [edit] })).text, null);
   // needs_you: main agents only, while the inbox's nudge is on, and not when it was called this turn.
-  assert.match(turnEndCheck(base({ nudge: true, items: [asked] })).text!, /call follow_needs_you once/);
+  assert.match(turnEndCheck(base({ nudge: true, items: [asked, edit] })).text!, /call follow_needs_you once/);
+  assert.equal(turnEndCheck(base({ nudge: true, items: [asked] })).text, null, "a words-only turn: no nudge (needs-you-only-after-a-changing-turn)");
   assert.match(turnEndCheck(base({ nudge: true, items: [{ type: "user_message", text: "Follow-up answer Q1 (B): ship it" }] })).text!, /follow_needs_you/, "the developer's answer from a card");
-  assert.equal(turnEndCheck(base({ nudge: true, items: [asked], needsYouAt: 3000 })).text, null);
-  assert.equal(turnEndCheck(base({ nudge: true, items: [asked], entry: { role: "contributor", workspaceId: "w1" } })).text, null);
+  assert.doesNotMatch(turnEndCheck(base({ nudge: true, items: [asked, edit], needsYouAt: 3000 })).text ?? "", /follow_needs_you/);
+  assert.doesNotMatch(turnEndCheck(base({ nudge: true, items: [asked, edit], entry: { role: "contributor", workspaceId: "w1" } })).text ?? "", /follow_needs_you/);
   // A hook nudges in-turn for free; here it costs a whole turn, so only a turn the developer started is nudged:
   // never a repair Follow-up sent, nor a turn whose prompt the read didn't reach (2026-11-26, check-install).
   const repair = { type: "user_message", text: "Follow-up batch b-1\n\n1. Resolve merge conflicts on example/app#1" };

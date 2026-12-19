@@ -1,4 +1,5 @@
 import { FINISH_WORD } from "../shared/status";
+import { IMPORTANT_STAR } from "../shared/home";
 import { useText } from "./i18n";
 import { allQuestions } from "../shared/outside-run";
 import { useKept } from "./kept";
@@ -13,23 +14,25 @@ import { usePagedList } from "./paged-list";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated, PanResponder, Platform, View } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { ImageField, useImageAttachments } from "./image-attach";
 import type { ImageUpload } from "../shared/images";
 import { useQuery } from "@tanstack/react-query";
 import { inboxBriefRpc } from "../shared/contracts";
-import { needsYou } from "../shared/attention";
 import { liveBrief } from "../shared/brief";
 import { age, snoozeUntil } from "../shared/inbox";
 import { laterChoices } from "../shared/row-menu";
 import { CATCH_UP_RAIL_DEFAULT, CATCH_UP_RAIL_MAX, CATCH_UP_RAIL_MIN } from "../shared/display";
 import { CATCH_UP_KEYS, MODE, catchUpKey, contextFor, keyLabel, deckCards, groupOf, needsSource, park, prevPos, applySwipe, swipeLock, swipeOutcome, settle as settleCard, startSession, statsOf, sync, type ContextRequest, type DeckCard, type Outcome, type Session } from "../shared/catch-up";
-import type { Workspace } from "../shared/model";
+import { ROW_ICONS } from "../shared/sidebar-rows";
 import type { ListWorkspace } from "../shared/list";
 import { bottomInset, Button, errorText, focusSoon, IconButton, SubmitScope, text, type Theme } from "./kit";
 import { glyphColor } from "./home-list";
+import { catchUpFilterLine } from "../shared/filters";
 import { useArranged, useHomeModel, type HomeSources } from "./home-data";
+import { ProjectMark, sectionProject } from "./project-icon";
+import { notedHost } from "./last-known";
 import { useInbox } from "./inbox";
 import { QuestionBody, QuestionDismissX, type SendReady } from "./questions";
 import { DismissReveal, useDismiss } from "./dismiss";
@@ -42,18 +45,20 @@ import { mergedColor, withAlpha, tint } from "./theme";
 import { RichText } from "./rich-text";
 import { QuestionTitle } from "./question-title";
 import { questionRefForAgent, questionSpoken } from "../shared/question-title";
-import { DisplaySplit, PermissionBlock, useAgentLive } from "./home";
+import { DisplaySplit } from "./display-split";
+import { PermissionBlock, useAgentLive } from "./agent-live";
 import { DockedPane } from "./docked-pane";
-import { hostDictation } from "./dictation";
+import { dictationOn, DictatedField } from "./dictation";
 import { ownsKey, surfaceVisible } from "../shared/list-keys";
 import { useReducedMotion } from "./motion";
 import { PRIMARY_FORM } from "./dock";
 import { MorePanel, MoveResult, ContextAnswer } from "./more-context";
 import { AnswerActions, AnswerView, ReplyForm, useQuestionActs, useReadAnswer } from "./your-questions";
 import { READ_WORD } from "../shared/read";
-import { questionLine, questionsByWorkspace } from "../shared/your-questions";
+import { questionsByWorkspace } from "../shared/your-questions";
 import { Field } from "./field";
 import { CardBoundary } from "./card-boundary";
+import { STABLE_GUTTER } from "./scroll-gutter";
 
 export { MorePanel, MoveResult, ContextAnswer };
 
@@ -123,7 +128,9 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
   const { inbox, live, extras } = deps.sources;
   const homeModel = useHomeModel(deps.sources);
   // The deck deals the rows Home's strip counts: Display's filters applied (useArranged, invariant 249).
-  const { arranged } = useArranged(deps.sources, homeModel);
+  // Under Display's filters it deals only what they keep; the end says how many wait outside (catchUpFilterLine).
+  const { arranged, view } = useArranged(deps.sources, homeModel);
+  const filterLine = catchUpFilterLine(view, arranged.outsideFilter);
   const model = useMemo(() => ({ ...homeModel, groups: arranged.byGroup }), [homeModel, arranged]);
   const rows = useInbox(inbox, () => inbox.rows());
   const version = useSyncExternalStore(live.subscribe, live.version, live.version);
@@ -213,7 +220,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
         // V: the card's mic (DictationField). No field open yet: Something else opens one first. Focus stays on the
         // mic, so V again stops it (in the field, V would be a letter).
         case "dictate": {
-          if (!hostDictation()) return;
+          if (!dictationOn()) return;
           const mic = () => inCard('[data-dictate] [role="button"]') ?? inCard('[data-dictate][role="button"]');
           const hit = (m: El | null) => { m?.click?.(); m?.focus?.(); };
           if (mic()) { hit(mic()); break; }
@@ -312,7 +319,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
   const progress = <View style={{ gap: 6, paddingHorizontal: compact ? 16 : 20, paddingTop: compact ? 8 : 14, paddingBottom: 10 }}>
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, minHeight: compact ? 44 : 32 }}>
       {/* Phones: the host header's ← is the only back control (DESIGN.md "One header"). */}
-      {!compact && <IconButton theme={theme} compact={compact} icon="X" label={`Leave ${MODE.name} (X)`} tooltip onPress={onExit} />}
+      {!compact && <IconButton theme={theme} compact={compact} icon="X" label={`Leave ${MODE.name} (X)`} onPress={onExit} />}
       <Text accessibilityRole="header" style={[t.title, { flex: 1 }]}>{finished || !total ? MODE.name : <>{MODE.name} <Text style={{ color: c.foregroundMuted, fontWeight: "400", fontVariant: ["tabular-nums"] }}>{MODE.progress(session.pos + 1, total).slice(MODE.name.length + 1)}</Text></>}</Text>
       {waitingChip}
       {!compact && <Pressable accessibilityRole="button" accessibilityLabel="Show the keys (S)" onPress={() => setKeysOpen(v => !v)}><Text style={t.small}>{MODE.keysHint(finished)}</Text></Pressable>}
@@ -329,7 +336,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
     </View>}
   </View>;
 
-  const body = finished || !card ? <Finished theme={theme} compact={compact} stats={stats} empty={!total} onHome={onExit}
+  const body = finished || !card ? <Finished theme={theme} compact={compact} stats={stats} empty={!total} filtered={filterLine} onHome={onExit}
       onSkipped={() => setSession(s => ({ ...s, pos: s.order.findIndex(k => s.outcomes[k] === "skipped"), lapped: true }))} />
     // The card on screen is the selected one: its x shows without hover (dismissing-anything-in-needs-you-sends-the-agent-nothing).
     : <DismissReveal.Provider value="always"><CardView key={card.key} card={card} w={w} theme={theme} compact={compact} deps={deps} navigation={navigation} gone={gone} more={more} setMore={setMore}
@@ -337,7 +344,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
       sameWorkspace={session.order.filter(k => cardOf(k)?.s.key === card.s.key)}
       onDone={() => settle("done")} onSkip={skip} onBack={session.pos > 0 ? back : undefined} onLater={() => settle("later")} /></DismissReveal.Provider>;
 
-  const rail = <ScrollView {...({ dataSet: { catchUpRail: "1" } } as object)} contentContainerStyle={{ paddingVertical: 8 }}>
+  const rail = <ScrollView style={STABLE_GUTTER} {...({ dataSet: { catchUpRail: "1" } } as object)} contentContainerStyle={{ paddingVertical: 8 }}>
     {railPage.shown.map((k, at) => {
       const i = (railPage.info?.from ?? 0) + at;
       const x = cardOf(k); if (!x) return null;
@@ -434,11 +441,21 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
   const head = <View style={{ gap: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <Icon name={cardIcon(card)} size={14} color={color} />
-      <Text numberOfLines={1} style={[t.meta, { flex: 1 }]}>
+      <Text numberOfLines={1} style={[t.meta, { flexShrink: 0, maxWidth: "60%" }]}>
         <Text style={{ color, fontWeight: "600" }}>{word}</Text>
         {/* one-age-per-ask: a question card is as old as its question, whatever its row's flag says. */}
-        {[cardAt ? agoText(age(cardAt, Date.now())) : "", s.project].filter(Boolean).map(x => ` · ${x}`).join("")}
+        {cardAt ? ` · ${agoText(age(cardAt, Date.now()))}` : ""}
+      </Text>
+      {/* The project with Paseo's own icon for it (project-rows-wear-paseo-s-icon, invariant 480); older Paseo: the name alone. */}
+      {s.project ? <View testID="follow-up-catch-up-project" style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
+        <Text style={t.meta}>·</Text>
+        <ProjectMark project={sectionProject([s], id => deps.sources.paseo.get(id), notedHost())} name={s.project} size={14} fallback={null} />
+        <Text numberOfLines={1} style={[t.meta, { flexShrink: 1 }]}>{s.project}</Text>
+      </View> : null}
+      <Text numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0 }]}>
         {sameWorkspace.length > 1 ? ` · ${nth + 1} of ${sameWorkspace.length} here` : ""}
+        {/* Important (invariant 319): the same quiet star Home's rows wear, in words here. */}
+        {s.important ? <Text testID="follow-up-important" style={{ color: c.foregroundMuted }}>{` ·${IMPORTANT_STAR} Important`}</Text> : null}
       </Text>
     </View>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -448,8 +465,7 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
     {full && <ReferencesLine workspace={full} theme={theme} compact={compact} />}
     {/* One muted line of pinned context (docs/compass.md): the note's own words, never a second reason. */}
     {compassLine && <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
-      <Icon name="Compass" size={12} color={c.foregroundMuted} />
-      <Text numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0, color: c.foregroundMuted }]}>{`Compass · ${compassLine}`}</Text>
+      <Text numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0, color: c.foregroundMuted, fontStyle: "italic" }]}>{compassLine}</Text>
     </View>}
   </View>;
 
@@ -488,7 +504,7 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
         <View style={{ marginTop: compact ? -4 : -1, marginRight: -5 }}><QuestionDismissX workspaceId={ws.id} questionId={q.id} theme={theme} compact={compact} onDismissed={onDone} dismiss={dismiss} /></View>
       </View>
       <QuestionBody key={q.id} workspace={ws} question={q} theme={theme} compact={compact} inline={false} dismissAt="host"
-        openAgent={id => navigation?.openAgent({ agentId: id })} onAnswered={onDone} onSendReady={setReady} dictate moreContext={false} />
+        openAgent={id => navigation?.openAgent({ agentId: id })} onAnswered={onDone} onSendReady={setReady} dictate="key" moreContext={false} />
     </View>
     : card.kind === "item" && card.item && full
     ? <View style={{ borderRadius: 10, borderWidth: 1, borderColor: withAlpha(c.statusWarning, 0.45), overflow: "hidden" }}>
@@ -531,13 +547,13 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
     : <View {...({ dataSet: { catchUpCardMoves: "1" } } as object)} style={{ flexDirection: "row", alignItems: "center", gap: compact ? 4 : 8, paddingHorizontal: compact ? 12 : 0, paddingTop: compact ? 10 : 4 }}>
     {/* Phones (P2-7): each icon move carries its name under it, as the labelled Skip beside it does. */}
     {compact ? <DockMove theme={theme} icon="ChevronLeft" caption="Back" label="Back" disabled={!onBack} onPress={() => onBack?.()} />
-      : <IconButton theme={theme} icon="ChevronLeft" label="Back (K or ←)" tooltip disabled={!onBack} onPress={() => onBack?.()} />}
+      : <IconButton theme={theme} icon="ChevronLeft" label="Back (K or ←)" disabled={!onBack} onPress={() => onBack?.()} />}
     {isAnswer ? null : compact ? <DockMove theme={theme} icon="Sparkles" caption="Context" label="More context" onPress={toggleMore} />
       : <View>{popover(moreBlock, "More context", 560)}<Tip label="More context (M)"><Button theme={theme} icon="Sparkles" title="More context" accessibilityHint="M" nativeID="catch-up-more" onPress={toggleMore} /></Tip></View>}
     {compact ? <DockMove theme={theme} icon="AlarmClock" caption={tr("moves.later")} label={tr("moves.later")} disabled={!s.agentId} onPress={toggleLater} />
-      : <View>{popover(laterBlock, tr("moves.later"), 380)}<IconButton theme={theme} icon="AlarmClock" label={tr("moves.laterKey")} tooltip disabled={!s.agentId} onPress={toggleLater} /></View>}
+      : <View>{popover(laterBlock, tr("moves.later"), 380)}<IconButton theme={theme} icon="AlarmClock" label={tr("moves.laterKey")} disabled={!s.agentId} onPress={toggleLater} /></View>}
     {compact ? <DockMove theme={theme} icon="MessageSquare" caption="Chat" label="Open chat" disabled={!navigation} onPress={openChat} />
-      : <IconButton theme={theme} icon="MessageSquare" label="Open chat (O)" tooltip disabled={!navigation} onPress={openChat} />}
+      : <IconButton theme={theme} icon="MessageSquare" label="Open chat (O)" disabled={!navigation} onPress={openChat} />}
     {!compact && <View style={{ flex: 1 }} />}
     {/* Two skips, named apart: this card (J), and the whole workspace (⇧J), shown only while it has more than one card left. */}
     {compact ? ready ? <DockMove theme={theme} icon="ArrowRight" caption="Skip" label={skipCardHint(noun)} onPress={onSkip} />
@@ -584,18 +600,20 @@ function BriefAsk({ s, theme, compact, deps, onDismissed }: { s: DeckCard["s"]; 
   return <BriefCard {...({ embedded: true, item: { data: b }, theme, layout: { compact }, agentId: s.agentId, deps: deps.briefDeps, onDismissed } as unknown as Parameters<typeof BriefCard>[0])} />;
 }
 
-export function Finished({ theme, compact, stats, empty, onHome, onSkipped }: { theme: Theme; compact: boolean; stats: ReturnType<typeof statsOf>; empty: boolean; onHome: () => void; onSkipped: () => void }) {
+export function Finished({ theme, compact, stats, empty, onHome, onSkipped, filtered = null }: { theme: Theme; compact: boolean; stats: ReturnType<typeof statsOf>; empty: boolean; onHome: () => void; onSkipped: () => void;
+  /** Under a filter: "Project: app. 2 more need you elsewhere." (catchUpFilterLine). */ filtered?: string | null }) {
   const c = theme.colors; const t = text(c, compact);
   // "All caught up" only when it is true: a skipped or waiting card means the developer is not, so the end says so.
   const caughtUp = !stats.skipped && !stats.waiting;
   const icon = caughtUp ? "Check" : stats.waiting ? "Hourglass" : "CornerUpRight";
   const tone = caughtUp ? c.statusSuccess : stats.waiting ? c.statusWarning : c.foregroundMuted;
   const line = [stats.done && `${stats.done} done`, stats.skipped && `${stats.skipped} skipped`, stats.later && `${stats.later} for later`, stats.gone && `${stats.gone} handled elsewhere`].filter(Boolean).join(" · ");
-  return <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 14 }}>
+  return <ScrollView style={STABLE_GUTTER} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 14 }}>
     <View style={{ width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: tint(tone, c) }}>
       <Icon name={icon} size={28} color={tone} />
     </View>
     <Text accessibilityRole="header" style={t.headline}>{empty ? MODE.empty : caughtUp ? MODE.finished : MODE.endOfDeck}</Text>
+    {!!filtered && <Text style={[t.body, { color: c.foregroundMuted, textAlign: "center", maxWidth: 420 }]}>{filtered}</Text>}
     {!!line && <Text style={[t.body, { color: c.foregroundMuted, textAlign: "center" }]}>{line}</Text>}
     {stats.waiting > 0 && <Text style={[t.body, { textAlign: "center" }]}>{`${MODE.waiting(stats.waiting)}. ${stats.waiting === 1 ? "It comes" : "They come"} back here when the answer is ready; Back reaches ${stats.waiting === 1 ? "it" : "them"} now.`}</Text>}
     {stats.done > 0 && <Text style={[t.meta, { textAlign: "center", maxWidth: 420 }]}>Your answers are on their way; agents pick them up as soon as they're free. Anything new shows in Needs you and the pill.</Text>}
@@ -622,7 +640,7 @@ export function KeysSheet({ theme, onClose, label = "Catch up keys", sections: g
     win.addEventListener?.("keydown", key);
     return () => win.removeEventListener?.("keydown", key);
   }, [onClose]);
-  const dictation = !!hostDictation();
+  const dictation = dictationOn();
   const sections = given ?? catchUpSections(dictation);
   const c = theme.colors; const t = text(c, false);
   const row = (k: KeySection["keys"][number], i: number) => <View key={`${k.key}-${i}`} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
@@ -632,7 +650,7 @@ export function KeysSheet({ theme, onClose, label = "Catch up keys", sections: g
   return <FloatingSurface modal={false} side="top-right" label={label} width={236 + keyWidth} onClose={onClose} style={{ padding: 16, gap: 12, borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 12 }}>
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Text style={[t.label, { flex: 1, fontWeight: "600" }]}>Keys</Text>
-      <IconButton theme={theme} compact={false} icon="X" label="Close the keys (S)" tooltip onPress={onClose} />
+      <IconButton theme={theme} compact={false} icon="X" label="Close the keys (S)" onPress={onClose} />
     </View>
     {sections.filter(s => s.keys.length).map(s => <View key={s.title} style={{ gap: 6 }}>
       <Text style={[t.small, { fontWeight: "600" }]}>{s.title}</Text>{s.keys.map(row)}
@@ -672,12 +690,12 @@ function DockMove({ theme, icon, caption, label, disabled = false, onPress }: { 
   </Pressable>;
 }
 
-export function CatchUpButton({ theme, compact, count, onPress, plain = false }: { theme: Theme; compact: boolean; count: number; onPress: () => void; plain?: boolean }): ReactNode {
+export function CatchUpButton({ theme, compact, count, onPress, plain = false, rows = false }: { theme: Theme; compact: boolean; count: number; onPress: () => void; plain?: boolean; /** Today's message: names the Needs-you rows it covers. */ rows?: boolean }): ReactNode {
   if (!count) return null;
   // plain: the morning brief's, beside a list that counts something else (MODE.buttonPlain).
-  const label = plain ? MODE.buttonPlainLabel : MODE.buttonLabel(count);
-  const button = <Button theme={theme} compact={compact} grow={compact} kind="primary" icon="Layers" title={plain ? MODE.buttonPlain : MODE.button(count)} accessibilityLabel={label} onPress={onPress} />;
-  return Platform.OS === "web" && !compact ? <View {...({ dataSet: { tooltip: label }, title: label } as object)}>{button}</View> : button;
+  const label = plain ? MODE.buttonPlainLabel : rows ? MODE.buttonNeedsLabel(count) : MODE.buttonLabel(count);
+  const button = <Button theme={theme} compact={compact} grow={compact} kind="primary" icon={ROW_ICONS.catchUp} title={plain ? MODE.buttonPlain : rows ? MODE.buttonNeeds(count) : MODE.button(count)} shortTitle={plain ? undefined : MODE.buttonShort(count)} accessibilityLabel={label} onPress={onPress} />;
+  return Platform.OS === "web" && !compact ? <View {...({ dataSet: { tooltip: label }, title: label } as object)} style={{ maxWidth: "100%", flexShrink: 1 }}>{button}</View> : button;
 }
 
 /** Tell the agent something with or without acting: a plain message, the detail pane's reply box in a line. */
@@ -692,8 +710,8 @@ function NoteRow({ theme, compact, agentId }: { theme: Theme; compact: boolean; 
     void agent.handle?.send(words.trim(), images ? { images } : undefined); setWords(""); img.clear();
   };
   return <ImageField model={img} theme={theme} compact={compact}><View {...PRIMARY_FORM} style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-    <Field accessibilityLabel="Tell the agent something" placeholder="Tell the agent something" placeholderTextColor={c.foregroundMuted} value={words} onChangeText={setWords} multiline
+    <DictatedField theme={theme} compact={compact} accessibilityLabel="Tell the agent something" placeholder="Tell the agent something" placeholderTextColor={c.foregroundMuted} value={words} onChangeText={setWords} multiline
       style={{ flex: 1, minHeight: compact ? 44 : 36, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, backgroundColor: c.surface0 }} />
-    <IconButton theme={theme} compact={compact} icon="Send" label="Send to the agent" tooltip={!compact} disabled={!words.trim() || !!img.blocked} onPress={send} />
+    <IconButton theme={theme} compact={compact} icon="Send" label="Send to the agent" disabled={!words.trim() || !!img.blocked} onPress={send} />
   </View></ImageField>;
 }

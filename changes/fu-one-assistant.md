@@ -1,0 +1,1 @@
+- With Follow-up on two hosts or more there is one Assistant, on one host (its header names it); only that host writes today's message and runs Compass, AI priority and PR statistics, so nothing runs twice.

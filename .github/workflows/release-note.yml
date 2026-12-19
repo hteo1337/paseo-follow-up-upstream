@@ -1,0 +1,46 @@
+name: Release note
+
+# user-visible-change-has-a-note (scripts/check-release-note.mjs), in its own workflow (release-note-check-runs-alone):
+# adding or removing the no-release-note label re-runs this ~10 s check, never ci.yml's verify and scale-live (two
+# runners for ~25 min each, on a 20-runner pool). Required next to them in the main merge gate ruleset.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited, ready_for_review]
+
+# Read-only token: the check reads the diff and the event's labels, nothing else.
+permissions:
+  contents: read
+
+# The newest event on a PR decides; an older run on it is cancelled.
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # The job id isn't the required check's name either: only the evaluated name below is, when the job runs.
+  note:
+    # follow-up-leaves-runner-headroom: a draft can't merge, so its pushes, labels and edits take no runner for this
+    # check; ready_for_review runs it. A skipped job reports under its name expression's raw text, never the required
+    # "release-note" (as scale-live.yml's, tests/scale-live-ready.test.ts), so a draft never shows a passing release-note.
+    name: ${{ github.event.pull_request.draft && 'release-note (not on drafts)' || 'release-note' }}
+    if: ${{ !github.event.pull_request.draft }}
+    # follow-up-leaves-runner-headroom: the seconds-long checks (release-note, the runner-headroom watch) share one slot,
+    # so Follow-up never holds more than its ten long-job slots plus this one (tests/runner-headroom.test.ts).
+    concurrency:
+      group: follow-up-short-runner
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The check never pushes: don't leave the token in .git/config.
+          persist-credentials: false
+          # The diff against the base branch needs its history.
+          fetch-depth: 0
+      # Plain node, no npm ci: the script uses only node's built-ins.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/check-release-note.mjs

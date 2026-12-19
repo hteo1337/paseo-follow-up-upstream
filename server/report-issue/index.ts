@@ -1,11 +1,12 @@
+// Vendored from paseo-plugin-kit v0.5.1-beta.2 (report-issue/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue <dir>`.
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { extname } from "node:path";
 import { z } from "zod";
-import { Redactor, looksSecret, type RedactionContext, type Replacement } from "./redact";
-import { FIELD_HELP, RECOMMENDED, REPORT_KINDS, REQUIRED, labelsFor, missingFields, newIssueUrl, plainTitle, renderBody, renderDiagnostics, slug, type Diagnostics, type DiagnosticsSection, type ReportFields, type ReportKind } from "./render";
-import { ASSETS_REPO, ReportAuthError, ReportRefusedError, addComment, assetPaths, createIssue, existingIssue, findDuplicates, ownRecentComments, ownRecentIssues, publicRepos, reportMarker, uploadAssets, whoAmI, type Duplicate, type Filed, type ReportGithub } from "./github";
+import { Redactor, looksSecret, type RedactionContext, type Replacement } from "./redact.ts";
+import { FIELD_HELP, RECOMMENDED, REPORT_KINDS, REQUIRED, labelsFor, missingFields, newIssueUrl, plainTitle, renderBody, renderDiagnostics, slug, type Diagnostics, type DiagnosticsSection, type ReportFields, type ReportKind } from "./render.ts";
+import { ASSETS_REPO, ReportAuthError, ReportRefusedError, addComment, assetPaths, createIssue, existingIssue, findDuplicates, ownRecentComments, ownRecentIssues, publicRepos, reportMarker, uploadAssets, whoAmI, type Duplicate, type Filed, type ReportGithub } from "./github.ts";
 
 /**
  * Report an issue: a plugin-agnostic module that lets an agent file a bug, feature request or feedback about a plugin
@@ -18,10 +19,10 @@ import { ASSETS_REPO, ReportAuthError, ReportRefusedError, addComment, assetPath
  * context only while someone is reporting. Nothing is added to hooks, instructions or session start.
  *
  * Calls:
- *   1. { kind, summary }                → the procedure and the fields this kind needs.
- *   2. { kind, title, …fields }         → missing fields (refused), or the dry run: the exact issue, likely
+ *   1. { kind, summary }                -> the procedure and the fields this kind needs.
+ *   2. { kind, title, ...fields }         -> missing fields (refused), or the dry run: the exact issue, likely
  *                                          duplicates, what was redacted, screenshot consent, and a planId.
- *   3. { confirm: true, planId, screenshot_consent } → files it (or comments on comment_on) and returns the link;
+ *   3. { confirm: true, planId, screenshot_consent } -> files it (or comments on comment_on) and returns the link;
  *                                          without GitHub auth, a prefilled new-issue link and the markdown to paste.
  */
 export type ReportPluginConfig = {
@@ -53,17 +54,39 @@ export type ReportPluginConfig = {
    * failed, so the plugin can show the outcome and close the place. Null: an ordinary caller, nothing changes.
    */
   session?: { of: (caller: string) => Promise<{ askTool: string } | null>; end: (caller: string, outcome: ReportOutcome) => Promise<void> };
+  /**
+   * Optional: a destination on this machine instead of GitHub (Follow-up: one of the developer's workspaces). `target()`
+   * names it, read on every call (null: GitHub as usual). With one set, a report keeps its interview but skips what
+   * exists only because GitHub is public (redaction, the dry run, confirm, screenshot consent): once the required
+   * fields are in, `deliver` gets the full local record and the reply says where it went. The plugin does the
+   * delivering and decides what a repeat is (`fingerprint`: the same kind and title). `destination: "github"` on the
+   * call still files on GitHub. Nothing about workspaces is known here.
+   */
+  local?: { target: () => Promise<{ label: string } | null>; deliver: (report: LocalReport) => Promise<LocalDelivery> };
   /** Reads a screenshot (tests inject one). */
   readFile?: (path: string) => Promise<Buffer>;
   now?: () => number;
 };
 
-/** How a report session ended: filed (the issue or comment's link; a prefilled link when there was no GitHub sign-in), cancelled or failed. */
-export type ReportOutcome = { state: "filed"; url: string; title: string } | { state: "link"; url: string; title: string } | { state: "cancelled" } | { state: "failed"; reason: string };
+/** How a report session ended: filed (the issue or comment's link; a prefilled link when there was no GitHub sign-in), delivered to the local destination, cancelled or failed. */
+export type ReportOutcome = { state: "filed"; url: string; title: string } | { state: "link"; url: string; title: string } | { state: "delivered"; where: string; title: string } | { state: "cancelled" } | { state: "failed"; reason: string };
+
+/**
+ * What a local destination receives: everything the report knows, unredacted, since it never leaves the machine.
+ * `fingerprint` is the same for the same kind and title (case and spacing aside), so a repeat can add an occurrence.
+ */
+export type LocalReport = {
+  caller: string; kind: ReportKind; title: string; fields: ReportFields; fingerprint: string;
+  diagnostics: Diagnostics;
+  subject: { id: string; local: Record<string, unknown>; section: DiagnosticsSection } | null;
+  screenshots: { path: string; description: string }[];
+};
+/** Where a local report went: the destination's words, the plugin's id for it, and whether it was a repeat. */
+export type LocalDelivery = { where: string; id: string; repeat: boolean; occurrences?: number };
 
 export const MAX_DESCRIPTION = 150;
 /** The tool's one-line description: the only standing context this feature costs. */
-export const reportToolDescription = (plugin: string) => `Report a bug, feature request or feedback about ${plugin} to its GitHub. Call with kind+summary first; the reply has the procedure.`;
+export const reportToolDescription = (plugin: string) => `Report a bug, feature request or feedback about ${plugin}. Call with kind+summary first; the reply has the procedure and where it goes.`;
 
 const kind = z.enum(REPORT_KINDS);
 const text = (max: number) => z.string().trim().max(max);
@@ -95,6 +118,8 @@ export const reportInputSchema = z.strictObject({
   /** A report session only: the developer said not to file it, or it can't be filed. */
   end: z.enum(["cancelled", "failed"]).optional(),
   reason: text(500).optional(),
+  /** Where it goes when the plugin has a local destination set: there (the default) or GitHub, only when the developer asks. */
+  destination: z.enum(["local", "github"]).optional(),
 });
 const subjectId = z.string().trim().min(1).max(200);
 export type ReportInput = z.infer<typeof reportInputSchema>;
@@ -109,6 +134,7 @@ export const reportToolProperties = {
   screenshot_consent: { type: "boolean" },
   end: { type: "string", enum: ["cancelled", "failed"] },
   reason: { type: "string" },
+  destination: { type: "string", enum: ["local", "github"] },
 } as const;
 /** The tool's properties with the subject's parameter, for a plugin that has one. */
 export const reportToolPropertiesFor = (subjectParam?: string) => subjectParam ? { ...reportToolProperties, [subjectParam]: { type: "string" } } : reportToolProperties;
@@ -129,7 +155,7 @@ type Plan = {
   comment: { number: number; url: string } | null;
   assetFolder: string;
   assetPaths: string[];
-  /** Same kind, title, fields and target → same fingerprint, across dry runs. Ends the filed body as a hidden marker. */
+  /** Same kind, title, fields and target -> same fingerprint, across dry runs. Ends the filed body as a hidden marker. */
   fingerprint: string;
 };
 
@@ -146,7 +172,8 @@ export class Reporter {
   private uncertain = new Set<string>();
   private visibility = new Map<string, { public: boolean; at: number }>();
   private now: () => number;
-  constructor(private c: ReportPluginConfig) { this.now = c.now ?? Date.now; }
+  private c: ReportPluginConfig;
+  constructor(c: ReportPluginConfig) { this.c = c; this.now = c.now ?? Date.now; }
 
   /** One tool call. `caller` is the agent, from the host (never an argument): a plan runs only for the agent that made it. */
   async run(caller: string, raw: unknown): Promise<Record<string, unknown>> {
@@ -160,10 +187,78 @@ export class Reporter {
     if (a.end) return this.end(caller, a.end, a.reason);
     if (a.confirm) return this.withEnd(caller, await this.confirm(caller, a));
     if (!a.kind) throw new Error(`${this.c.toolName}: give kind (bug, feature or feedback) and a one-line summary first.`);
+    const local = await this.localTarget(a.destination);
     const about = sid?.success ? await this.subject(sid.data) : null;
     const session = await this.c.session?.of(caller) ?? null;
-    if (!a.fields || !Object.keys(a.fields).length) return this.procedure(a.kind, a.summary, about, session);
+    if (!a.fields || !Object.keys(a.fields).length) return local ? this.localProcedure(local, a.kind, a.summary, about, session) : this.procedure(a.kind, a.summary, about, session);
+    if (local) return this.deliver(caller, local, a.kind, a.fields, about, session);
     return this.dryRun(caller, a.kind, a.fields, about, session);
+  }
+
+  /** The local destination this call goes to, or null for GitHub (none set, or destination="github"). */
+  private async localTarget(destination?: "local" | "github") {
+    if (destination === "github") return null;
+    const target = await this.c.local?.target() ?? null;
+    if (!target && destination === "local") throw new Error(`${this.c.toolName}: ${this.c.name} has no local destination set, so reports go to GitHub. Leave destination out.`);
+    return target;
+  }
+
+  /** Call 1 with a local destination: the interview, then one call that delivers. No GitHub, no redaction, no confirm. */
+  private localProcedure(target: { label: string }, k: ReportKind, summary?: string, about: Subject | null = null, session: { askTool: string } | null = null) {
+    const t = this.c.toolName;
+    const ask = session?.askTool;
+    const fields = (list: readonly (keyof ReportFields)[]) => Object.fromEntries(list.map(f => [f, FIELD_HELP[f]]));
+    const sub = about ? `, ${this.c.subject!.param}="${about.id}"` : "";
+    return {
+      stage: "procedure", destination: "local", deliversTo: target.label,
+      plugin: this.c.name, kind: k, ...(summary ? { summary } : {}),
+      howToCall: `${t}({ kind: "${k}"${sub}, fields: { ${REQUIRED[k].join(", ")}, … } }); the keys below go inside fields.`,
+      required: fields(REQUIRED[k]),
+      recommended: fields(RECOMMENDED[k]),
+      optional: { screenshots: "[{path, description}]: local image files, passed on as paths" },
+      procedure: [
+        `This report goes to ${target.label} on this machine, not to GitHub: nothing leaves the machine, so there is nothing to redact and no confirm step.`,
+        ask
+          ? `1. The developer isn't watching this chat. Ask with ${ask} (one question each) for anything required above that you don't already know; use their words.`
+          : `1. Get anything required above that you don't already know (from the developer, in one short message, if you must); use their words, don't invent steps or results.`,
+        `2. Inspect or reproduce it yourself where you can (${this.c.name}'s read tools, its state and logs) and put what you found in findings.`,
+        `3. Call ${t} with kind and fields: { …every key above }. It is delivered at once with ${this.c.name}'s full local record (versions, state, logs${about ? ", this subject" : ""}); the reply says where.`,
+        ask ? `4. Then stop: ${this.c.name} tells the developer and archives this workspace.` : `4. Tell the developer it was delivered, in one line.`,
+        `Only if the developer asks for GitHub: add destination="github" to every call; that path redacts and asks before filing.`,
+      ],
+      ...(about ? { subject: { id: about.id, local: about.local, note: `Pass ${this.c.subject!.param}="${about.id}" on every call; its local view travels with the report.` } } : {}),
+      next: `${ask ? `Ask the developer with ${ask} for what's missing` : "Get what's missing"}, then call ${t} with kind="${k}"${sub} and fields.`,
+    };
+  }
+
+  /** Call 2 with a local destination: refuse with what's missing, or hand the plugin the full record. */
+  private async deliver(caller: string, target: { label: string }, k: ReportKind, a: z.infer<typeof reportFieldsSchema>, about: Subject | null, session: { askTool: string } | null) {
+    const t = this.c.toolName;
+    const fields: ReportFields = Object.fromEntries(FIELDS.filter(f => a[f] !== undefined).map(f => [f, a[f]]));
+    const missing = missingFields(k, fields);
+    if (missing.required.length) {
+      return { stage: "missing", kind: k, missing: missing.required, help: Object.fromEntries(missing.required.map(f => [f, FIELD_HELP[f]])), next: `Get ${missing.required.join(", ")}, then call ${t} again with kind and every field in fields. Nothing was delivered.` };
+    }
+    const title = String(fields.title).trim().slice(0, 120);
+    const diagnostics = await this.c.diagnostics().catch((error: unknown): Diagnostics => ({ sections: [{ title: "Diagnostics", level: "versions", rows: [["Error", `couldn't collect: ${error instanceof Error ? error.message : String(error)}`]] }] }));
+    const fingerprint = localFingerprint(k, title);
+    let got: LocalDelivery;
+    try {
+      got = await this.c.local!.deliver({
+        caller, kind: k, title, fields: { ...fields, title }, fingerprint, diagnostics,
+        subject: about ? { id: about.id, local: about.local, section: about.section } : null,
+        screenshots: (a.screenshots ?? []).map(s => ({ path: s.path, description: s.description })),
+      });
+    } catch (error) {
+      throw new Error(`${t}: couldn't deliver it to ${target.label}: ${error instanceof Error ? error.message : String(error)}. Nothing was delivered; try again, or, if the developer wants it there, use destination="github".`);
+    }
+    const out = {
+      delivered: true, destination: "local", where: got.where, id: got.id, title, repeat: got.repeat, ...(got.occurrences ? { occurrences: got.occurrences } : {}),
+      next: got.repeat ? `It was already there: added as another occurrence (${got.occurrences ?? "another"}) to ${got.where}. Tell the developer in one line.` : `Delivered to ${got.where}. Tell the developer in one line.`,
+    };
+    if (!session) return out;
+    await this.c.session!.end(caller, { state: "delivered", where: got.where, title });
+    return { ...out, next: `${this.c.name} tells the developer and archives this workspace. Stop here; say nothing more.` };
   }
 
   /** A report session's way out without filing: the developer said no, or it can't be filed. Posts nothing. */
@@ -409,6 +504,9 @@ export class Reporter {
   }
 }
 
+/** The same kind and title, case and spacing aside: what a local destination counts as the same report. */
+export const localFingerprint = (k: ReportKind, title: string) => createHash("sha256").update(JSON.stringify([k, title.trim().replace(/\s+/g, " ").toLowerCase()])).digest("hex").slice(0, 12);
+
 const KIND_NAME: Record<ReportKind, string> = { bug: "bug report", feature: "feature request", feedback: "feedback" };
 /** The question a report session asks before filing: the issue in one line, the body to read, File it / Change it / Don't file it. */
 export function reportAsk(k: ReportKind, what: string, body: string, duplicates: number) {
@@ -448,4 +546,4 @@ export async function manualIssueLink(c: Pick<ReportPluginConfig, "name" | "repo
 }
 
 export { REPORT_KINDS, type Diagnostics, type DiagnosticsSection, type ReportKind, type ReportGithub, type RedactionContext };
-export { environment, LogRing } from "./diagnostics";
+export { environment, LogRing } from "./diagnostics.ts";

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
-import { LayoutCapture, type LayoutKey } from "../shared/layout-swap.mjs";
+import { LayoutCapture, type LayoutKey } from "../shared/layout-swap/index.mjs";
 
 /**
  * The physical keys typed into one field (web; invariant 283): every search box's `Field` with `onLayoutQuery` gets the

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { ALERT_SOURCES_MAX, actionFailure, alertId, alertLive, alertOrder, alertSchema, applySet, type Alert, type AttentionSetInput } from "../shared/alerts";
+import { ALERT_SOURCES_MAX, actionFailure, alertId, alertLive, alertOrder, alertSchema, applySet, linkReply, pressInput, withoutValue, type Alert, type AttentionSetInput } from "../shared/alerts";
 import type { State, Workspace } from "../shared/model";
 import type { PluginCallResult } from "./call-plugin/index";
 import { WriteBehind, type WriteHealth } from "./write-behind";
@@ -156,20 +156,49 @@ export class Alerts {
   }
 
   /**
-   * The row's button: calls `action.rpc` on `action.plugin` (the source itself) with `action.input`. Kept on the item:
-   * a failure (shown on the row), or nothing on success; the row stays until the plugin clears it.
+   * The row's button: calls `action.rpc` on `action.plugin` (the source itself) with `action.input`, plus the field's
+   * `value` under `field.name` when one was typed. Kept on the item: a failure (shown on the row), or nothing on
+   * success; the row stays until the plugin clears it. A link button (`opens: "link"`) answers the https url it got.
+   *
+   * The typed value is a secret, masked or not: it goes to the plugin and nowhere else. It is never kept on the item,
+   * written, logged or put in the text this returns; a plugin's error that echoes it reads "[hidden]".
    */
-  async act(source: string, key: string): Promise<{ ok: boolean; gone?: boolean; text: string }> {
+  async act(source: string, key: string, value?: string): Promise<{ ok: boolean; gone?: boolean; text: string; url?: string }> {
     // A row the developer pressed that is already gone (the plugin cleared it; their screen was behind) is an answer,
     // not an error: the surface refreshes and says so (a-delta-feed-heals-itself). 2026-12-06: it threw, and nothing showed.
     if (!await this.find(source, key)) return { ok: false, gone: true, text: GONE_TEXT };
     const { alert, workspaceId } = await this.plan(source, key);
     const action = alert.action!;
     if (action.plugin !== alert.source) throw new Error("A button may only call the plugin that sent it.");
-    const result = await this.callPlugin(action.plugin, action.rpc, action.input ?? {}, { timeoutMs: ALERT_ACTION_TIMEOUT_MS });
-    const failed = result.status === "ok" ? null : { at: new Date(this.now()).toISOString(), text: actionFailure(result, action.plugin) };
+    if (value !== undefined && !action.field) throw new Error(`${alert.title} takes no input; press it without one.`);
+    const typed = value?.trim() ? value : undefined;
+    const result = await this.callPlugin(action.plugin, action.rpc, pressInput(action, typed), { timeoutMs: ALERT_ACTION_TIMEOUT_MS });
+    const link = result.status === "ok" && action.opens === "link" ? linkReply(result.value, action.plugin, typed) : null;
+    const reason = result.status !== "ok" ? actionFailure(result, action.plugin) : link && link.url === null ? link.failed : null;
+    const failed = reason ? { at: new Date(this.now()).toISOString(), text: withoutValue(reason, typed).slice(0, 300) } : null;
     await this.serial(() => this.mark(alert, workspaceId, failed));
-    return failed ? { ok: false, text: failed.text } : { ok: true, text: `${action.label}: done. The row goes once ${action.plugin} sees it fixed.` };
+    if (failed) return { ok: false, text: failed.text };
+    if (link?.url) return { ok: true, url: link.url, text: `${action.label}: open ${link.url}` };
+    // Follow-up's own rows (secret requests) say what they did, from names and paths only.
+    const own = action.plugin === "follow-up" && result.status === "ok" ? (result.value as { text?: unknown } | null)?.text : undefined;
+    if (typeof own === "string") return { ok: true, text: withoutValue(own, typed) };
+    return { ok: true, text: `${action.label}: done. The row goes once ${action.plugin} sees it fixed.` };
+  }
+
+  /**
+   * After a Remove (not an Undo): tells the plugin when its action declares `dismissRpc` (the source only, like the
+   * button), and says in one sentence what the Remove did beyond hiding the row.
+   */
+  async tellRemoved(source: string, key: string, workspaceId: string | null): Promise<string | null> {
+    await this.load();
+    const a = workspaceId
+      ? (await this.workspaces.snapshot()).workspaces.find(w => w.id === workspaceId)?.alerts?.find(x => x.source === source && x.key === key)
+      : this.home.find(x => x.source === source && x.key === key);
+    if (!a || a.source === "follow-up") return null;
+    const rpc = a.action?.plugin === a.source ? a.action.dismissRpc : undefined;
+    if (!rpc) return `This only hides the row; ${a.source} still has it.`;
+    const result = await this.callPlugin(a.source, rpc, a.action!.input ?? {}, { timeoutMs: ALERT_ACTION_TIMEOUT_MS });
+    return result.status === "ok" ? `${a.source} was told to drop it.` : `This only hid the row: ${actionFailure(result, a.source)}`;
   }
   private async mark(target: Alert, workspaceId: string | null, failed: Alert["failed"]): Promise<void> {
     const same = (a: Alert) => a.source === target.source && a.key === target.key;

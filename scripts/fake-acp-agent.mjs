@@ -11,7 +11,7 @@
 //   - `prompt`: the prompt's text blocks;
 //   - `mcp`: on a prompt that names `follow_workspace_status`, the tools listed by every http MCP server it was given
 //     and the result of calling that tool on the server that lists it.
-// Used by scripts/check-any-provider.mjs.
+// Used by scripts/check-multi-host.mjs.
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 

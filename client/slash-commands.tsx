@@ -1,6 +1,7 @@
+import { useText } from "./i18n";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Platform, View } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { agentCommandsRpc } from "../shared/contracts";
 import { activeSlash, arrowOnScreen, filterCommands, listPlacement, listKey, nextIndex, offeredCommands, pickCommand, type AgentCommand, type CommandSource } from "../shared/agent-commands";
@@ -98,6 +99,7 @@ export type SlashModel = {
   selected: number;
   /** Shown in place of rows: still reading, or why there's nothing. */
   status: string | null;
+  reading?: boolean;
   pick(command: AgentCommand): void;
   hover(index: number): void;
   /** Where the list is drawn (set by SlashCommandList as it places itself), so ↑/↓ move the way the rows look. */
@@ -111,6 +113,7 @@ export type SlashModel = {
  * happens when the list first opens for an agent; later opens show the cached list at once and refresh it once a minute.
  */
 export function useSlashCommands({ agentId, text, setText, inputRef }: { agentId: string | null; text: string; setText: (next: string) => void; inputRef: RefObject<unknown> }): SlashModel {
+  const tr = useText();
   const rpc = useRpc(agentCommandsRpc) as unknown as Read;
   const readRef = useRef(rpc); readRef.current = rpc;
   // The caret, with the text it was read for: a caret read for other words isn't trusted, the end is used instead.
@@ -148,11 +151,11 @@ export function useSlashCommands({ agentId, text, setText, inputRef }: { agentId
   useEffect(() => setSelected(0), [query, open]);
   const index = Math.min(selected, Math.max(0, options.length - 1));
   const status = !open ? null
-    : !have || (have.pending && !have.commands.length && (have.tries ?? 0) < PENDING_TRIES) ? (reading || have ? "Reading the agent's commands" : "Couldn't read the agent's commands")
-    : have.source === "none" ? "Commands show once this agent is running. Send it a message or open its chat."
+    : !have || (have.pending && !have.commands.length && (have.tries ?? 0) < PENDING_TRIES) ? (reading || have ? tr("app.slashCommands.readingTheAgentSCommands") : tr("app.slashCommands.couldnTReadTheAgentSCommands"))
+    : have.source === "none" ? tr("app.slashCommands.commandsShowOnceThisAgentIsRunning")
     : !options.length ? (position === "inline"
-      ? (offeredCommands(have.commands, "inline").length ? `No skill matches /${query}` : "This agent has no skills to use mid-message")
-      : (have.commands.length ? `No command matches /${query}` : "This agent has no commands"))
+      ? (offeredCommands(have.commands, "inline").length ? tr("app.slashCommands.noSkillMatches", { query: query ?? "" }) : tr("app.slashCommands.thisAgentHasNoSkillsToUse"))
+      : (have.commands.length ? tr("app.slashCommands.noCommandMatches", { query: query ?? "" }) : tr("app.slashCommands.thisAgentHasNoCommands")))
     : null;
   const place = useRef<{ text: string; caret: number } | null>(null);
   // Picking replaces only the `/` word at the caret and keeps the rest of the message; the caret lands after it.
@@ -209,7 +212,7 @@ export function useSlashCommands({ agentId, text, setText, inputRef }: { agentId
     const node = inputRef.current as DomNode | null;
     setCaret({ at: e.nativeEvent.selection.end, text: typeof node?.value === "string" ? node.value : textRef.current });
   }, [inputRef]);
-  return { open, options, selected: index, status, pick, hover, side, onSelectionChange };
+  return { open, options, selected: index, status, reading: status === tr("app.slashCommands.readingTheAgentSCommands"), pick, hover, side, onSelectionChange };
 }
 
 const ROW = 36;
@@ -269,7 +272,7 @@ export function SlashCommandList({ model, theme, compact, anchor }: { model: Sla
   const edge = below ? { top: "100%" as const, marginTop: LIST_GAP } : { bottom: "100%" as const, marginBottom: LIST_GAP };
   const float = [{ position: "absolute" as const, left: 0, right: 0, ...edge, zIndex: 40, borderRadius: compact ? 12 : 10, backgroundColor: c.surface1, overflow: "hidden" as const }, floating(c)];
   if (model.status) return <View testID="slash-list" style={[...float, { flexDirection: "row", alignItems: "center", gap: 8, minHeight: rowHeight, paddingHorizontal: 12 }]}>
-    {model.status.startsWith("Reading") ? <Spinner color={c.foregroundMuted} size={12} label={model.status} /> : <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{model.status}</Text>}
+    {model.reading ? <Spinner color={c.foregroundMuted} size={12} label={model.status} /> : <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{model.status}</Text>}
   </View>;
   // Best match against the words: last above the box, first below it; the list opens scrolled to it.
   return <View testID="slash-list" style={float}><Rows model={model} theme={theme} compact={compact} rowHeight={rowHeight} viewport={place.height} below={below} /></View>;
@@ -280,6 +283,7 @@ const selectedFill = (c: Theme["colors"]) => isLight(c) ? withAlpha(c.foreground
 
 type Scroller = { scrollTo?(o: { y: number; animated: boolean }): void; scrollToEnd?(o: { animated: boolean }): void };
 function Rows({ model, theme, compact, rowHeight, viewport, below }: { model: SlashModel; theme: Theme; compact: boolean; rowHeight: number; viewport: number; below: boolean }) {
+  const tr = useText();
   const c = theme.colors;
   const rows = below ? model.options : [...model.options].reverse();
   const scroller = useRef<Scroller | null>(null);
@@ -297,7 +301,7 @@ function Rows({ model, theme, compact, rowHeight, viewport, below }: { model: Sl
     if (force || next !== offset.current) { offset.current = next; scroller.current?.scrollTo?.({ y: next, animated: false }); }
   };
   useEffect(() => reveal(false), [model.selected, rows.length, rowHeight, viewport, below]);
-  return <View accessibilityRole="list" accessibilityLabel="Agent commands">
+  return <View accessibilityRole="list" accessibilityLabel={tr("app.slashCommands.agentCommands")}>
     <ScrollView ref={scroller as never} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }} onContentSizeChange={() => { offset.current = null; reveal(true); }} scrollEventThrottle={32} style={{ maxHeight: viewport }} contentContainerStyle={{ paddingVertical: 4 }} keyboardShouldPersistTaps="always">
       {rows.map(cmd => {
         const i = model.options.indexOf(cmd);
@@ -311,7 +315,7 @@ function Rows({ model, theme, compact, rowHeight, viewport, below }: { model: Sl
           <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: "60%", color: c.foreground, fontSize: 13 }}>/{cmd.name}</Text>
           {!compact && !!cmd.argumentHint && <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: "30%", color: c.foregroundMuted, fontSize: 12, fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : undefined }}>{cmd.argumentHint}</Text>}
           <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{cmd.description}</Text>
-          {skill && <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>Skill</Text>}
+          {skill && <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{tr("app.slashCommands.skill")}</Text>}
         </Pressable>;
       })}
     </ScrollView>

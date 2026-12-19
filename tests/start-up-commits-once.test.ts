@@ -10,7 +10,7 @@ import { Store } from "../server/store";
  * pruning) commit inside one Store.batch, so state.json is scheduled and onChanged (scopes for every workspace, the
  * inbox's questions pass, the feeds) runs once for all of them, however many migrations there are. Each committed on
  * its own before: on a host that hasn't run them (an upgrade, and every cold start of test:scale's seed) each new
- * migration added a whole commit to the start-up peak. 2026-12-06/07: #562's drop-unsent-answers and a1e0a325's pointer
+ * migration added a whole commit to the start-up peak. 2026-12-06/07: #562's drop-unsent-answers and 770dd5ab's pointer
  * fold moved CI's judged peak 328 → 333-334 MB; a seed that already recorded drop-unsent-answers read 5 MB lower on the
  * same code.
  */

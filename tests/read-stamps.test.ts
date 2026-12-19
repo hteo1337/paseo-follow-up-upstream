@@ -58,8 +58,7 @@ test("read-stamps-never-count: the feed holds stamps-only pushes for READS_PUSH_
   let now = clock; let s = state(big(at(0)), small("w1", at(0)));
   const feed = new WorkspacesFeed(new ListCache(), async () => s, () => null, () => now);
   const got: { full: boolean; workspaces: { id: string; title: string }[]; reads: Record<string, unknown> }[] = [];
-  const c = new AbortController();
-  feed.serve(undefined, async e => { got.push(e as never); }, c.signal); await settle();
+  const stop = feed.serve(undefined, async e => { got.push(e as never); }); await settle();
   assert.equal(got.length, 1);
   // Probes every 15 s for most of a minute: nothing goes out.
   for (let t = 15_000; t < READS_PUSH_MS; t += 15_000) { now = clock + t; s = state(big(at(t)), small("w1", at(t))); await feed.changed(); }
@@ -74,7 +73,7 @@ test("read-stamps-never-count: the feed holds stamps-only pushes for READS_PUSH_
   now = clock + 45_000 + READS_PUSH_MS; s = state(big(at(105_000)), { ...small("w1", at(105_000)), title: "w1, renamed" }); await feed.changed();
   assert.equal(got.length, 3); assert.deepEqual(got[2]!.workspaces, []); assert.deepEqual(Object.keys(got[2]!.reads).sort(), ["w0", "w1"]);
   assert.ok(!("stampsOnly" in got[2]!), "the hold flag stays in the worker");
-  c.abort();
+  stop();
 });
 
 test("read-stamps-never-count: the client store fills stamps back in, and a stamps-only push touches only its workspace", { timeout: 60_000 }, async () => {

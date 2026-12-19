@@ -1,0 +1,3 @@
+- Agents can ask you for a secret, like an API key, instead of asking in chat: paste it into its row in Needs you and it is saved to a file on the agent's machine. The agent only gets the path.
+- Inspired by the [Blind Secrets](https://paseo.sh/plugins/grigoreo-fox/blind-secrets) plugin.
+- Settings → Agents sets how long those secrets stay on disk: 30 days by default, and never past the workspace's archive.

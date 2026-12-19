@@ -1,14 +1,16 @@
-import { prTone, sendAsk, stackOrder, type NeedItem, type PrTone } from "./attention";
+import { sendAsk, stackOrder, type NeedItem } from "./attention";
+import { prTone, type PrTone } from "./pr-tone";
 import type { Pr, Workspace } from "./model";
 import { subagentsOf, type InboxRow, type SubagentCounts } from "./inbox";
 import { workspaceNow, type NowRow } from "./now";
 import { rowChips, type RowChips } from "./row-chips";
 import { needsYouBlock, type BlockBrief } from "./needs-block";
+import type { AskCopy } from "./ask-ended";
 import { briefKey, flagAt, flagHeadline, isNewsOnly, HEADLINE_ICON, HEADLINE_TONE, HEADLINE_WORD, rowWord, workspaceHeadline, type HeadlineKey, type HeadlineTone } from "./headline";
 import type { BriefKind } from "./brief";
 import type { Question } from "./questions";
 import { ANSWERED_TASK } from "./task-status";
-import { finishedAgent, finishedPr, finishedTask } from "./finished";
+import { finishedAgent, finishedPr, finishedTask, prState } from "./finished";
 import type { LinkedViewItem } from "./linked";
 import type { SpecSource } from "./spec";
 import type { ContextRequest } from "./catch-up";
@@ -72,10 +74,12 @@ const STATE_RANK: PrTone[] = ["danger", "warning", "pending", "draft", "approved
  * `brief`: the main agent's open brief this surface shows (true: one with no question and no kind), or null.
  */
 export type NeedEntry = { kind: "permissions"; count: number } | { kind: "brief"; briefKind: BriefKind | null }
-  | { kind: "item"; item: NeedItem; /** This row carries the brief's context: the question it points at, or the Send or reviewers row it folded into. */ withBrief?: boolean }
+  | { kind: "item"; item: NeedItem; /** This row carries Follow-up's own PR brief's words: the Send or reviewers row it folded into. Never a question (one-needs-you-item-per-ask). */ withBrief?: boolean }
   /** An answer to the developer's own question they haven't opened (Your questions; Home's ANSWER_TIER row): last, never a blocker. */
   | { kind: "answer"; id: string; ask: string };
 export type EntriesExtra = { permissions: number; brief: BlockBrief | boolean | null; questions?: readonly (Pick<Question, "id" | "answer" | "closed"> & { taskId?: string | null })[];
+  /** The copy's lite marks (liteMarks): on the view's first frame a brief's question in neither list is on its way. */
+  lite?: Pick<AskCopy, "settled" | "settledQuestions">;
   /** This workspace's questions (Your questions, oldest first, as the store keeps them): the unread answers become rows. */
   answers?: readonly Pick<ContextRequest, "id" | "ask" | "state" | "readAt">[] };
 /**
@@ -95,11 +99,11 @@ export function needSubs(items: readonly NeedItem[]): Map<string, string> {
 }
 export function needsEntries(items: readonly NeedItem[], extra: EntriesExtra): NeedEntry[] {
   const brief: BlockBrief | null = extra.brief === true ? { questionIds: [] } : extra.brief || null;
-  const block = needsYouBlock(items, brief, extra.questions ?? []);
+  const block = needsYouBlock(items, brief, { questions: extra.questions ?? [], ...extra.lite });
   const asks: NeedEntry[] = block.cards.flatMap((c): NeedEntry[] => {
     if (c.kind === "brief") return [{ kind: "brief", briefKind: (brief?.kind as BriefKind | undefined) ?? null }];
     const item = items.find(i => i.kind === "question" && i.questionId === c.questionId);
-    return item ? [{ kind: "item", item, ...(c.brief ? { withBrief: true } : {}) }] : [];
+    return item ? [{ kind: "item", item }] : [];
   });
   // An unread answer is an update (updateEntry, invariant 281), never a Needs-you entry or count.
   return [...(extra.permissions ? [{ kind: "permissions" as const, count: extra.permissions }] : []), ...asks, ...block.rows.map(item => ({ kind: "item" as const, item, ...(item.key === block.foldedInto ? { withBrief: true } : {}) }))];
@@ -124,7 +128,9 @@ export function needsHeading(asks: number, updates: number): { title: "Needs you
 export const isUpdateRow = (r: { key: string }): boolean => r.key.startsWith("update:");
 type WalkRow = { key: string; section: string; open: { kind: string } };
 /** What the reader walks through Needs you (Previous/Next, the ask that takes a gone one's place): the asks, never the update. */
-export const readerAsks = <R extends WalkRow>(rows: readonly R[]): R[] => rows.filter(r => r.section === "needs" && r.open.kind !== "overview" && r.open.kind !== "questions" && !isUpdateRow(r));
+export const readerAsks = <R extends WalkRow>(rows: readonly R[]): R[] => rows.filter(r => r.section === "needs" && r.open.kind !== "overview" && !quietNeedsRow(r) && !isUpdateRow(r));
+/** Needs you's quiet rows, never an ask or a count: Your questions, and what waits on others (alike-asks-are-one-row). */
+export const quietNeedsRow = (r: { open: { kind: string } }): boolean => r.open.kind === "questions" || r.open.kind === "waiting";
 /**
  * The reader's "Needs you · 2 of 3": the rows of the open row's section, an update counted apart from the asks and
  * named "Updates" (invariant 281), so the header never counts news as a Needs-you item.
@@ -231,7 +237,7 @@ export function taskWord(status: string, waiting: boolean, answered: boolean): s
  */
 export function prTally(w: Pick<Workspace, "prs">): { open: number; merged: number; closed: number; total: number } {
   const open = w.prs.filter(p => !finishedPr(p)).length;
-  const closed = w.prs.filter(p => finishedPr(p) && p.snapshot?.state === "CLOSED").length;
+  const closed = w.prs.filter(p => prState(p) === "CLOSED").length;
   return { open, merged: w.prs.length - open - closed, closed, total: w.prs.length };
 }
 /** The tally in words: "14 open, 3 merged", "14 open, 3 merged, 1 closed", "All 17 merged", "No PRs registered yet". */
@@ -245,13 +251,13 @@ export function prTallyText(t: ReturnType<typeof prTally>): string {
 export function sectionSummary(s: IndexSection, w: Workspace, now: number, ctx: {
   rows: readonly (Pick<InboxRow, "agentId" | "status"> & Partial<NowRow>)[];
   /** Every agent's subagent counts (follow.inbox-list `subagents`, invariant 316): never read off the rows. */
-  subagents?: SubagentCounts; needs: readonly NeedItem[]; cards: readonly { freshness: { kind: string } }[]; resources?: number; resourcesAll?: number; permissions: number; brief: EntriesExtra["brief"]; questions?: EntriesExtra["questions"]; answers?: EntriesExtra["answers"];
+  subagents?: SubagentCounts; needs: readonly NeedItem[]; cards: readonly { freshness: { kind: string } }[]; resources?: number; resourcesAll?: number; permissions: number; brief: EntriesExtra["brief"]; questions?: EntriesExtra["questions"]; answers?: EntriesExtra["answers"]; lite?: EntriesExtra["lite"];
   tasks?: readonly (TaskRef & { status: string })[];
 }): SectionSummary {
   void now;
   switch (s) {
     case "needs": {
-      const entries = needsEntries(ctx.needs, { permissions: ctx.permissions, brief: ctx.brief, questions: ctx.questions, answers: ctx.answers });
+      const entries = needsEntries(ctx.needs, { permissions: ctx.permissions, brief: ctx.brief, questions: ctx.questions, answers: ctx.answers, lite: ctx.lite });
       if (!entries.length) return { count: 0, state: null, tone: "plain" };
       const stopped = ctx.needs.some(n => n.kind === "question" && n.state === "stopped");
       return { count: entries.length, state: stopped ? "an agent stopped for your answer" : needLook(entries[0]!).state, tone: "warning" };
@@ -263,9 +269,10 @@ export function sectionSummary(s: IndexSection, w: Workspace, now: number, ctx: 
       const unhandled = open.some(p => shownTone(p, w, now) === "danger");
       const look = open.filter(p => prTone(p) === "warning").length;
       const approved = open.filter(p => prTone(p) === "approved").length;
-      const state = fix ? `${fix} to fix` : look ? `${plural(look, "needs", "need")} a look` : approved ? `${approved} approved` : open.length ? "in review" : w.prs.length ? "all merged" : null;
-      // Open PRs only (invariant 271): a merged or closed PR is settled (finishedPr), behind "Show all N".
+      // Open PRs only (invariant 271): a merged or closed PR is settled (finishedPr), behind "Show all N". A live PR no
+      // read can see (a host Follow-up can't read) is open with its status unknown, never "all merged" (invariant 442).
       const live = prTally(w).open;
+      const state = fix ? `${fix} to fix` : look ? `${plural(look, "needs", "need")} a look` : approved ? `${approved} approved` : open.length ? "in review" : live ? "status unknown" : w.prs.length ? "all merged" : null;
       return { count: live, state, tone: unhandled ? "danger" : fix ? "plain" : look ? "warning" : "plain", ...(w.prs.length > live ? { all: w.prs.length } : {}) };
     }
     case "agents": {
@@ -288,7 +295,7 @@ export function sectionSummary(s: IndexSection, w: Workspace, now: number, ctx: 
     case "tasks": {
       const tasks = ctx.tasks ?? w.obligations ?? [];
       const open = tasks.filter(t => !finishedTask(t));
-      const entries = needsEntries(ctx.needs, { permissions: ctx.permissions, brief: ctx.brief, questions: ctx.questions });
+      const entries = needsEntries(ctx.needs, { permissions: ctx.permissions, brief: ctx.brief, questions: ctx.questions, lite: ctx.lite });
       const waiting = open.filter(t => taskWaitsOnYou(t, entries, ctx.questions ?? [])).length;
       return { count: open.length, state: waiting ? `${waiting} waiting on you` : open.length ? null : tasks.length ? "all done" : null, tone: waiting ? "warning" : "plain", ...(tasks.length > open.length ? { all: tasks.length } : {}) };
     }
@@ -317,7 +324,8 @@ export function stackRows(prs: readonly Pr[], toneOf: (p: Pr) => PrTone = prTone
     const look = tones.filter(t => t === "warning").length;
     const merged = tones.filter(t => t === "merged").length;
     // A GitLab stack spells its noun out ("2 merge requests"); GitHub keeps the "PRs" abbreviation.
-    const count = mine.every(p => forgeOf(p.repo) === "gitlab") ? plural(mine.length, changeNoun(mine.map(p => p.repo)).one, changeNoun(mine.map(p => p.repo)).many) : plural(mine.length, "PR");
+    const noun = changeNoun(mine.map(p => p.repo));
+    const count = mine.every(p => forgeOf(p.repo) === "gitlab") ? plural(mine.length, noun.one, noun.many) : plural(mine.length, noun.short, noun.shorts);
     const words = [count, fix ? `${fix} to fix` : look ? `${look} to look at` : merged === mine.length ? "all merged" : merged ? `${merged} merged` : null].filter(Boolean).join(" · ");
     return [{ kind: "stack", stack, prs: mine, worst, words }, i];
   });
@@ -343,13 +351,15 @@ export function keyIntent(k: { key: string; meta: boolean; ctrl: boolean; alt: b
 }
 
 /**
- * What is queued or sent for one PR, in a few plain words ("Restack queued", "Conflict fix and checks fix queued"):
+ * What is queued or sent for one PR, in a few plain words ("Restack queued", "Conflict fix and checks fix queued",
+ * "Restack waiting since 16:09" once its settle minute is over and it still waits, `waiting`):
  * the stack reader's and All's line under a PR. The instruction the agent gets reads in full only in the PR's reader.
  */
 const TASK_WORD: Record<string, string> = { conflict: "conflict fix", review: "review fix", checks: "checks fix", restack: "restack", obligation: "task", inventory: "cleanup", completion: "finish check" };
-export function queuedWords(tasks: readonly { kind: string; sent: boolean }[]): string | null {
+export function queuedWords(tasks: readonly { kind: string; sent: boolean }[], waiting?: string | null): string | null {
   const group = (sent: boolean) => [...new Set(tasks.filter(x => x.sent === sent).map(x => TASK_WORD[x.kind] ?? "repair"))];
-  const parts = [[group(true), "with the agent"], [group(false), "queued"]] as const;
+  // Invariant 463: a queued fix past its settle minute that still waits says since when ("Restack waiting since 16:09").
+  const parts = [[group(true), "with the agent"], [group(false), waiting || "queued"]] as const;
   const s = parts.filter(([w]) => w.length).map(([w, tail]) => `${w.length > 1 ? `${w.slice(0, -1).join(", ")} and ${w.at(-1)}` : w[0]} ${tail}`).join(" · ");
   return s ? s[0]!.toUpperCase() + s.slice(1) : null;
 }
@@ -412,11 +422,11 @@ export const showAllWords = (n: number) => `Show all ${n}`;
 export type DockTile = { key: "resources" | "cards" | "agents" | "prs" | "tasks"; label: string; icon: string; count: number | null; words: string | null; tone: SectionSummary["tone"]; muted: boolean };
 /**
  * The dock: one row in the index's order (invariant 272), Cards, Agents, PRs, Tasks, each only when its section has
- * something. A tile's words are its most urgent state; plain says none. Resources are the board's strip (invariant 349).
+ * something. A tile's words are its most urgent state; plain says none. Resources are the board's strip (invariant 651).
  */
 export function dockTiles(s: { prs: SectionSummary; tasks: SectionSummary; agents: number; cards: number }): DockTile[] {
   const urgent = (x: SectionSummary) => x.tone === "plain" ? null : x.state;
-  // One row, in the index's order, without Resources (the board's strip has them, invariant 349). A section with nothing
+  // One row, in the index's order, without Resources (the board's strip has them, invariant 651). A section with nothing
   // in it has no button (no "Cards 0", "PRs 0"); one whose items are all settled keeps it, with no count.
   const tile = (key: DockTile["key"], label: string, icon: string, x: SectionSummary): DockTile[] =>
     x.count || x.all ? [{ key, label, icon, count: x.count || null, words: urgent(x), tone: x.tone, muted: false }] : [];

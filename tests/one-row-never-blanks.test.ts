@@ -5,21 +5,17 @@
 // stand-in, with one item its code can't draw, and check the rest still draws. Every name is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { testQueryClient } from "./support/query-client";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown>; children?: unknown[] };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Root; act: (f: () => Promise<void>) => Promise<void> };
 const native = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; paseoHost: { set(api: unknown): void } };
 const handle = { status: "idle", current: () => null, refresh: async () => null, timeline: { refetch: async () => ({ entries: [] }) } };
 native.paseoHost.set({ agents: { ref: () => handle, get: () => null, subscribe: () => () => {}, list: () => [] } });
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { PanelWorkspace } = await import("../client/panel");
-const { publishDisplay } = await import("../client/display");
+const { publishDisplay } = await import("../client/display-store");
 const { workspace, pr, snapshot } = await import("./fixtures");
 const { setDropSender, resetDropReports } = await import("../client/drop-report");
 const { recordDrop, DROPS_KEPT } = await import("../server/client-drops");
@@ -30,9 +26,6 @@ const { join } = await import("node:path");
 const reports: unknown[] = [];
 setDropSender(async d => { reports.push(d); return { ok: true }; });
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const at = "2026-01-01T12:00:00Z";
 const question = (id: string, title: string) => ({ id, title, question: `${title} Which way should the acme export go?`, options: [{ letter: "A", label: "Resume from the cursor" }, { letter: "B", label: "Start over" }],
   recommend: "A", big: null, background: null, links: [], prKey: "example/app#731", taskId: null, taskRevision: null, askedBy: "main-agent", askedAt: at, mode: "decision", answer: null, closed: null, via: "ask" });

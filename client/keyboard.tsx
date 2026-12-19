@@ -7,6 +7,9 @@
 import { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, View, type KeyboardEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView as NativeScrollView, type ScrollViewProps, type StyleProp, type ViewStyle } from "react-native";
 import { ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
+import { PrLinkTheme } from "./pr-link-seam";
+import { STABLE_GUTTER } from "./scroll-gutter";
+import type { Theme } from "./theme";
 import { KEYBOARD_MIN, keyboardOverlap, revealFocused, revealPlan, roomOverlap, type DockNode } from "./dock";
 
 /** The keyboard: whether it is up, and its top edge in window coordinates (null when down or not over the page). */
@@ -88,7 +91,8 @@ export const useFieldRoom = () => ({ room: useContext(RoomContext), scroll: useC
  * view. Rooms nest: a field reports to the nearest, and an inner room under an outer one that already stopped finds
  * nothing covered. `compact` turns it on for the web; native always is.
  */
-export function KeyboardRoom({ compact, style, children }: { compact: boolean; style?: StyleProp<ViewStyle>; children: ReactNode }) {
+export function KeyboardRoom({ compact, style, theme, children }: { compact: boolean; style?: StyleProp<ViewStyle>; children: ReactNode;
+  /** The surface's theme, for what a link inside draws on its own (a PR link's preview, client/pr-link.tsx). */ theme?: Theme }) {
   const kb = useKeyboard(compact);
   const frame = useRef<View | null>(null);
   const [bottom, setBottom] = useState<number | null>(null);
@@ -128,7 +132,7 @@ export function KeyboardRoom({ compact, style, children }: { compact: boolean; s
   const onLayout = useCallback((_e: LayoutChangeEvent) => { if (kb.up) measure(); }, [kb.up, measure]);
   return <RoomContext.Provider value={room}>
     <View ref={frame} onLayout={onLayout} style={[{ flexGrow: 1, flexShrink: 1 }, style, overlap ? { paddingBottom: overlap } : null]}>
-      <View style={[{ flexGrow: 1, flexShrink: 1 }, lift ? { transform: [{ translateY: -lift }] } : null]}>{children}</View>
+      <View style={[{ flexGrow: 1, flexShrink: 1 }, lift ? { transform: [{ translateY: -lift }] } : null]}><PrLinkTheme theme={theme}>{children}</PrLinkTheme></View>
     </View>
   </RoomContext.Provider>;
 }
@@ -136,8 +140,9 @@ export function KeyboardRoom({ compact, style, children }: { compact: boolean; s
 /**
  * The SDK's ScrollView, telling the fields inside it how to scroll them into view. `revealRoom`: what stays clear
  * under a focused field (a docked pane keeps room for its Send). Use it for every scroll view that holds a Field.
+ * A vertical one keeps its scrollbar's room (STABLE_GUTTER, invariant 834).
  */
-export const ScrollView = forwardRef<NativeScrollView, ScrollViewProps & { revealRoom?: number }>(function ScrollView({ revealRoom = 0, onScroll, onLayout, onContentSizeChange, scrollEventThrottle, ...props }, ref) {
+export const ScrollView = forwardRef<NativeScrollView, ScrollViewProps & { revealRoom?: number }>(function ScrollView({ revealRoom = 0, onScroll, onLayout, onContentSizeChange, scrollEventThrottle, style, ...props }, ref) {
   const own = useRef<NativeScrollView | null>(null);
   const m = useRef({ offset: 0, content: 0, height: 0 });
   const setRef = useCallback((s: NativeScrollView | null) => {
@@ -150,8 +155,12 @@ export const ScrollView = forwardRef<NativeScrollView, ScrollViewProps & { revea
     maxOffset: () => Math.max(0, m.current.content - m.current.height),
     scrollTo: y => own.current?.scrollTo({ y, animated: true }),
   }), [revealRoom]);
+  // Worked out before the tag: the wrapper only passes a caller's sideways flag through, it never scrolls sideways
+  // itself (tests/strip-wraps.test.ts scans tags for one).
+  const sideways = props.horizontal === true;
+  const shown = sideways ? style : [STABLE_GUTTER, style];
   return <ScrollContext.Provider value={ctx}>
-    <HostScrollView {...props} ref={setRef} scrollEventThrottle={scrollEventThrottle ?? 100}
+    <HostScrollView {...props} style={shown} ref={setRef} scrollEventThrottle={scrollEventThrottle ?? 100}
       onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => { m.current.offset = e.nativeEvent.contentOffset.y; onScroll?.(e); }}
       onLayout={e => { m.current.height = e.nativeEvent.layout.height; onLayout?.(e); }}
       onContentSizeChange={(w, h) => { m.current.content = h; onContentSizeChange?.(w, h); }} />

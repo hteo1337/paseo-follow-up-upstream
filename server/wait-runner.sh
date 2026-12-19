@@ -37,15 +37,26 @@ cd "$working_directory" || exit 126
 job_limit=$(cat "$job_directory/timeout" 2>/dev/null || true)
 if [ -n "$job_limit" ] && command -v timeout >/dev/null 2>&1; then
   # The trap is set first, so a signal that lands before timeout has started is passed on once it has.
-  job_pid= job_stop=
-  trap 'job_stop=1; [ -n "$job_pid" ] && kill -TERM "$job_pid" 2>/dev/null' TERM INT HUP
+  job_pid= job_stop= job_trapped=
+  trap 'job_stop=1 job_trapped=1; [ -n "$job_pid" ] && kill -TERM "$job_pid" 2>/dev/null' TERM INT HUP
   timeout -k 30 "$job_limit" bash -c "$job_command" &
   job_pid=$!
   if [ -n "$job_stop" ]; then kill -TERM "$job_pid" 2>/dev/null; fi
-  wait "$job_pid"
-  job_status=$?
-  # A forwarded signal interrupts wait; keep waiting until timeout itself has exited, for its real status.
-  while kill -0 "$job_pid" 2>/dev/null; do wait "$job_pid"; job_status=$?; done
+  # A trapped signal interrupts wait (128+n), so wait again until a wait ends without one: that one returns timeout's
+  # real status. Never ask kill -0 whether the job is still there: dash reaps a finished child by itself at the next
+  # command boundary, so a job that exits right after the interruption is already gone, while wait still returns the
+  # status dash kept for it (a-stopped-job-keeps-its-own-exit).
+  # A signal that lands just after a wait returned the status makes the next wait ask for a job dash already handed
+  # back (127), so that answer keeps the status we have.
+  job_status=
+  while :; do
+    job_trapped=
+    wait "$job_pid"
+    job_wait=$?
+    if [ "$job_wait" -eq 127 ] && [ -n "$job_status" ]; then break; fi
+    job_status=$job_wait
+    [ -n "$job_trapped" ] || break
+  done
   # Some coreutils versions also exit 124 when timeout itself is signalled, so 124 means the limit only when nobody
   # stopped the job; a stopped job reports 143 (TERM), like the unbounded path.
   if [ -n "$job_stop" ]; then

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
-export const projectSchema = z.object({ id: z.string().min(1), name: z.string(), key: z.string(), path: z.string(), enable_default_tracking: z.boolean() });
+export const projectSchema = lazySchema(() => z.object({ id: z.string().min(1), name: z.string(), key: z.string(), path: z.string(), enable_default_tracking: z.boolean() }));
 export type ProjectSetting = z.infer<typeof projectSchema>;
 export type Project = { projectId: string; projectKey: string; projectDisplayName: string; projectCustomName?: string | null; projectRootPath: string; projectKind: string };
 

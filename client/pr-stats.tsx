@@ -1,20 +1,25 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRoutedRpc } from "./fleet";
 import { useKept } from "./kept";
+import { useViewChoice } from "./view-choice";
 import { PagedRows } from "./paged-list";
-import { ActivityIndicator, Platform, View } from "react-native";
+import { Platform, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import { AfterDelay, Skeleton, SkeletonText, Spinner, skeletonColor } from "./motion";
 import * as PluginClient from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { prStatsFeed, prStatsRpc } from "../shared/contracts";
 import { PERIODS, type Period } from "../shared/pr-stats";
-import { COLUMNS, columnMax, DEFAULT_SORT, durationWords, isSortKey, medianCell, PERIOD_LABELS, personLine, personWords, rangeWords, sortPeople, syncLine, teamFacts, type Person, type SortKey } from "../shared/pr-stats-page";
+import { COLUMNS, columnMax, STATS_TABLE, statsColumns, DEFAULT_SORT, durationWords, medianCell, PERIOD_LABELS, personLine, personWords, rangeWords, sortPeople, syncLine, teamFacts, type Person, type SortKey } from "../shared/pr-stats-page";
 import type { PrStatsOutput } from "../shared/pr-stats-settings";
 import { refOf } from "../shared/forge";
 import { Button, errorText, IconButton, PrLinkButton, space, text, useNow, type Theme } from "./kit";
 import { PrStatsSettings } from "./pr-stats-settings";
+import { RepoMenu, type RepoChoice } from "./repo-menu";
 import { Pressable, Text } from "./text";
 import { withAlpha } from "./theme";
+import { Disc } from "./pr-detail";
+import { STABLE_GUTTER } from "./scroll-gutter";
 
 /**
  * The PR stats page (Home's view `stats`, docs/pr-stats.md#the-page): the leaderboard. One row per person with
@@ -38,12 +43,25 @@ const useFeed: typeof PluginClient.useSubscription = typeof (PluginClient as { u
   ? PluginClient.useSubscription : (() => ({ status: "closed" as const })) as never;
 export const prStatsKey = (repo: string | null, period: string, person: string | null) => ["follow-up", "pr-stats", repo, period, person];
 
-export function StatsPage({ theme, compact, params, deps }: { theme: Theme; compact: boolean; params: StatsParams; deps: StatsDeps }) {
+/**
+ * `embedded`: drawn under the Pull requests page's header (its Stats switch), which already names the page and holds
+ * Settings, so the page's own Home link, title and gear are left out; Read GitHub now and a person's name stay.
+ */
+/** The Pull requests page's one repository (invariant 428): the page holds it and draws the picker in its header. */
+export type StatsRepoLink = { repo: string | null; onRepo: (repo: string) => void; onChoices: (x: { choices: RepoChoice[]; shown: string | null }) => void };
+
+export function StatsPage({ theme, compact, params, deps, embedded = false, link }: { theme: Theme; compact: boolean; params: StatsParams; deps: StatsDeps; embedded?: boolean; link?: StatsRepoLink }) {
   const c = theme.colors; const t = text(c, compact); const sp = space(compact);
-  const read = useRpc(prStatsRpc); const cache = useQueryClient();
-  const [repo, setRepo] = useState<string | null>(params.repo ?? null);
-  const [period, setPeriod] = useState<Period>(PERIODS.includes(params.period as Period) ? params.period as Period : "week");
-  const [sort, setSort] = useState<SortKey>(isSortKey(params.sort) ? params.sort : DEFAULT_SORT);
+  const read = useRoutedRpc(prStatsRpc); const cache = useQueryClient();
+  // Repository, period and sort are saved per developer (invariant 500); a link's own apply to its visit only.
+  const [ownRepo, setOwnRepo] = useViewChoice<string | null>("prs_repo", null, link ? null : params.repo);
+  // The page's repository, when it's one Stats reads (a list filter on a repository without stats reads the default).
+  const known = useRef<readonly string[] | null>(null);
+  const linked = link?.repo ?? null;
+  const repo = link ? (linked && (!known.current || known.current.includes(linked)) ? linked : null) : ownRepo;
+  const setRepo = link ? link.onRepo : setOwnRepo;
+  const [period, setPeriod] = useViewChoice<Period>("stats_period", "week", params.period);
+  const [sort, setSort] = useViewChoice<SortKey>("stats_sort", DEFAULT_SORT, params.sort);
   const [sheet, setSheet] = useKept<string | null>("pr-stats:sheet", null);
   const [refreshing, setRefreshing] = useState(false);
   // A phone opened on a person (its own screen): the drill-down is the page.
@@ -51,6 +69,9 @@ export function StatsPage({ theme, compact, params, deps }: { theme: Theme; comp
   const query = useQuery({ queryKey: prStatsKey(repo, period, person), queryFn: () => read({ ...(repo ? { repo } : {}), period, ...(person ? { person } : {}) }), placeholderData: prev => prev, staleTime: 60_000 });
   const out = query.data;
   const shown = out?.repo ?? null;
+  if (out) known.current = out.repos.map(r => r.repo);
+  const choices = useMemo(() => out?.repos.map(r => ({ value: r.repo, note: r.state === "paused" ? "paused" : undefined })) ?? null, [out?.repos]);
+  useEffect(() => { if (choices) link?.onChoices({ choices, shown }); }, [choices, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   // The feed: only while this page is on screen, for the repository it shows.
   const feed = useFeed(prStatsFeed, { repo: shown ?? "example/none" }, () => { void cache.invalidateQueries({ queryKey: ["follow-up", "pr-stats", shown] }); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-stats", null] }); });
   const live = !!shown && feed.status === "live";
@@ -67,20 +88,23 @@ export function StatsPage({ theme, compact, params, deps }: { theme: Theme; comp
   };
   const openPerson = (login: string) => compact ? deps.openStats({ repo: shown ?? undefined, period, person: login, sort }) : setSheet(login);
 
-  const header = <View style={{ gap: 6 }}>
-    {!compact && <Button theme={theme} kind="ghost" icon="House" title="Home" onPress={deps.onHome} />}
+  const titled = !embedded || !!person;
+  const refreshButton = out?.model ? <IconButton theme={theme} compact={compact} icon="RefreshCw" label="Read GitHub now" spinning={refreshing} disabled={refreshing} onPress={() => void refresh()} /> : null;
+  // Embedded with no person open, the page's header row is gone: Read GitHub now rides at the end of the picker row.
+  const header = embedded && !person ? null : <View style={{ gap: 6 }}>
+    {!compact && !embedded && <Button theme={theme} kind="ghost" icon="House" title="Home" onPress={deps.onHome} />}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={t.headline}>{person ? person : "PR stats"}</Text>
+        {titled && <Text accessibilityRole="header" numberOfLines={1} style={t.headline}>{person ? person : "PR stats"}</Text>}
         {person && out?.repo && <Text style={t.meta}>{`${out.repo} · ${PERIOD_LABELS[period]}`}</Text>}
       </View>
-      {out?.model && <IconButton theme={theme} compact={compact} icon="RefreshCw" label="Read GitHub now" tooltip spinning={refreshing} disabled={refreshing} onPress={() => void refresh()} />}
-      <IconButton theme={theme} compact={compact} icon="Settings" label="PR statistics settings" tooltip onPress={deps.openSettings} />
+      {refreshButton}
+      {!embedded && <IconButton theme={theme} compact={compact} icon="Settings" label="PR statistics settings" onPress={deps.openSettings} />}
     </View>
   </View>;
 
   const body = (() => {
-    if (query.isPending) return <ActivityIndicator accessibilityLabel="Loading PR stats" color={c.foregroundMuted} style={{ alignSelf: "flex-start", marginTop: 12 }} />;
+    if (query.isPending) return <StatsSkeleton theme={theme} compact={compact} />;
     if (query.error && !out) return <View style={{ gap: 10 }}>
       <Text accessibilityRole="alert" style={[t.body, { color: c.statusDanger }]}>{`Couldn't read PR stats: ${errorText(query.error)}`}</Text>
       <Button theme={theme} compact={compact} title="Try again" onPress={() => void query.refetch()} />
@@ -89,11 +113,11 @@ export function StatsPage({ theme, compact, params, deps }: { theme: Theme; comp
     if (out.empty || !out.model) return <NotOnYet theme={theme} compact={compact} />;
     if (person) return <PersonView theme={theme} compact={compact} out={out} login={person} />;
     return <Leaderboard theme={theme} compact={compact} out={out} now={now} period={period} sort={sort} onSort={setSort}
-      onPeriod={setPeriod} onRepo={setRepo} onPerson={openPerson} onSettings={deps.openSettings} />;
+      onPeriod={setPeriod} onRepo={setRepo} onPerson={openPerson} onSettings={deps.openSettings} trailing={embedded ? refreshButton : undefined} picker={!link} />;
   })();
 
   return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: compact ? sp.gutter : 28, paddingBottom: 48, gap: 14, maxWidth: 1120, width: "100%", alignSelf: "center" }}>
+    <ScrollView style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ padding: compact ? sp.gutter : 28, ...(embedded ? { paddingTop: compact ? 0 : 4 } : {}), ...(link && !compact ? { paddingHorizontal: 20, alignSelf: "flex-start" } : { alignSelf: "center" }), paddingBottom: 48, gap: 14, maxWidth: 1120, width: "100%" }}>
       {header}
       {body}
     </ScrollView>
@@ -102,6 +126,27 @@ export function StatsPage({ theme, compact, params, deps }: { theme: Theme; comp
 }
 
 /** No repository on: what the page is for, and the switches to turn one on (the opt-in sheet), nothing fake. */
+/**
+ * PR stats loading (invariant 819): the leaderboard's own shape, the period switch, the range line, the team's facts
+ * and the table's head and rows (avatar, name, bars), shown after the shared delay.
+ */
+function StatsSkeleton({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const c = theme.colors; const b = skeletonColor(c);
+  const rows = (["34%", "28%", "40%", "24%", "31%"] as const);
+  return <AfterDelay><View accessible accessibilityLabel="Reading PR stats" style={{ gap: 14 }}>
+    <Skeleton width={compact ? "100%" : 260} height={compact ? 40 : 32} radius={8} color={b} />
+    <View style={{ gap: 8 }}><Skeleton width="48%" height={9} color={b} /><Skeleton width="62%" height={11} color={b} /></View>
+    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
+      <View style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: c.border }}><Skeleton width="70%" height={9} color={b} /></View>
+      {rows.map((w, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 14, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
+        <Skeleton width={22} height={22} radius={11} color={b} />
+        <View style={{ width: compact ? "40%" : 160 }}><Skeleton width={w} height={10} color={b} /></View>
+        {!compact && [0, 1, 2, 3].map(k => <View key={k} style={{ flex: 1 }}><Skeleton width="60%" height={6} radius={3} color={b} /></View>)}
+      </View>)}
+    </View>
+  </View></AfterDelay>;
+}
+
 function NotOnYet({ theme, compact }: { theme: Theme; compact: boolean }) {
   const t = text(theme.colors, compact);
   return <View style={{ gap: 12, maxWidth: 720 }}>
@@ -110,8 +155,10 @@ function NotOnYet({ theme, compact }: { theme: Theme; compact: boolean }) {
   </View>;
 }
 
-export function Leaderboard({ theme, compact, out, now, period, sort, onSort, onPeriod, onRepo, onPerson, onSettings }: {
+export function Leaderboard({ theme, compact, out, now, period, sort, onSort, onPeriod, onRepo, onPerson, onSettings, trailing, picker = true }: {
   theme: Theme; compact: boolean; out: PrStatsOutput; now: number; period: Period; sort: SortKey;
+  /** False under the Pull requests page's header, which draws the one repository picker (invariant 428). */ picker?: boolean;
+  /** Drawn at the end of the picker row (the embedded page's Read GitHub now). */ trailing?: ReactNode;
   onSort: (k: SortKey) => void; onPeriod: (p: Period) => void; onRepo: (r: string) => void; onPerson: (login: string) => void; onSettings?: () => void;
 }) {
   const c = theme.colors; const t = text(c, compact);
@@ -124,8 +171,13 @@ export function Leaderboard({ theme, compact, out, now, period, sort, onSort, on
   const toneColor = sync?.tone === "danger" ? c.statusDanger : sync?.tone === "warning" ? c.statusWarning : c.foregroundMuted;
   return <View style={{ gap: 14 }}>
     <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, flexWrap: "wrap" }}>
-      <RepoPicker theme={theme} compact={compact} out={out} onRepo={onRepo} />
-      <Segmented theme={theme} compact={compact} label="Period" value={period} options={PERIODS.map(p => ({ value: p, text: PERIOD_LABELS[p] }))} onChange={onPeriod} />
+      {picker && (compact && trailing
+        ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}><RepoPicker theme={theme} compact={compact} out={out} onRepo={onRepo} /></View>{trailing}</View>
+        : <RepoPicker theme={theme} compact={compact} out={out} onRepo={onRepo} />)}
+      {!picker && compact && trailing
+        ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}><Segmented theme={theme} compact={compact} label="Period" value={period} options={PERIODS.map(p => ({ value: p, text: PERIOD_LABELS[p] }))} onChange={onPeriod} /></View>{trailing}</View>
+        : <Segmented theme={theme} compact={compact} label="Period" value={period} options={PERIODS.map(p => ({ value: p, text: PERIOD_LABELS[p] }))} onChange={onPeriod} />}
+      {!compact && trailing && <><View style={{ flex: 1 }} />{trailing}</>}
     </View>
     <View style={{ gap: 4 }}>
       <Text style={t.meta}>{`${rangeWords(out)} · ${out.clock === "working" ? "working hours" : "calendar time"} · ${out.timeZone}`}</Text>
@@ -154,36 +206,14 @@ export function Leaderboard({ theme, compact, out, now, period, sort, onSort, on
   </View>;
 }
 
-/** The repository on screen; with more than one, a chip opening the list. */
+/** The repository on screen; with more than one, the page's repository menu (invariant 421, `RepoMenu`). */
 function RepoPicker({ theme, compact, out, onRepo }: { theme: Theme; compact: boolean; out: PrStatsOutput; onRepo: (r: string) => void }) {
-  const c = theme.colors; const t = text(c, compact);
-  const [open, setOpen] = useState(false);
-  const many = out.repos.length > 1;
-  const chip = <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-    <Icon name="BookMarked" size={compact ? 16 : 14} color={c.foregroundMuted} />
-    <Text style={[t.label]}>{out.repo}</Text>
-    {out.repos.find(r => r.repo === out.repo)?.state === "paused" && <Text style={t.meta}>paused</Text>}
-    {many && <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />}
-  </View>;
-  if (!many) return <View style={{ minHeight: compact ? 44 : 32, justifyContent: "center" }}>{chip}</View>;
-  return <>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Repository ${out.repo}, change`} onPress={() => setOpen(true)}
-      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, justifyContent: "center", alignSelf: "flex-start", borderWidth: 1, borderColor: c.border, backgroundColor: pressed || hovered ? c.surface2 : c.surface1 })}>{chip}</Pressable>
-    {open && <Modal title="Repository" open onOpenChange={next => { if (!next) setOpen(false); }}>
-      <Modal.Content contentContainerStyle={{ padding: compact ? 8 : 12 }}>
-        {out.repos.map(r => <Pressable key={r.repo} accessibilityRole="button" accessibilityState={{ selected: r.repo === out.repo }} onPress={() => { setOpen(false); onRepo(r.repo); }}
-          style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: pressed || hovered ? c.surface2 : "transparent" })}>
-          <Text style={[t.body, { flex: 1 }]}>{r.repo}</Text>
-          {r.state === "paused" && <Text style={t.meta}>paused</Text>}
-          {r.repo === out.repo && <Icon name="Check" size={14} color={c.foreground} />}
-        </Pressable>)}
-      </Modal.Content>
-    </Modal>}
-  </>;
+  const paused = (r: string) => out.repos.find(x => x.repo === r)?.state === "paused" ? "paused" : undefined;
+  return <RepoMenu theme={theme} compact={compact} icon="BookMarked" value={out.repo ?? null} choices={out.repos.map(r => ({ value: r.repo, note: paused(r.repo) }))} onPick={r => { if (r) onRepo(r); }} />;
 }
 
 /** A row of choices, one selected (radio semantics). */
-function Segmented<V extends string>({ theme, compact, label, value, options, onChange }: { theme: Theme; compact: boolean; label: string; value: V; options: { value: V; text: string }[]; onChange: (v: V) => void }) {
+export function Segmented<V extends string>({ theme, compact, label, value, options, onChange }: { theme: Theme; compact: boolean; label: string; value: V; options: { value: V; text: string }[]; onChange: (v: V) => void }) {
   const c = theme.colors;
   return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", padding: 2, gap: 2, borderRadius: 8, backgroundColor: c.surface2, alignSelf: compact ? "stretch" : "flex-start", ...(compact ? { width: "100%" as const } : {}) }}>
     {options.map(o => {
@@ -207,10 +237,10 @@ function Bar({ theme, value, max, width }: { theme: Theme; value: number | null;
 }
 
 /** The desktop hover title (React Native Web drops `title` on a Pressable, so it goes on a wrapper's node). */
-function Hover({ text: tip, children }: { text?: string; children: ReactNode }) {
+export function Hover({ text: tip, children, style }: { text?: string; children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const ref = useRef<View | null>(null);
   useEffect(() => { if (tip && Platform.OS === "web") (ref.current as unknown as { setAttribute?: (k: string, v: string) => void } | null)?.setAttribute?.("title", tip); }, [tip]);
-  return <View ref={ref}>{children}</View>;
+  return <View ref={ref} style={style}>{children}</View>;
 }
 
 function cellText(p: Person, key: SortKey): { text: string; hover?: string; value: number | null } {
@@ -220,39 +250,47 @@ function cellText(p: Person, key: SortKey): { text: string; hover?: string; valu
   return { text: String(n), value: n, hover: stacks && stacks < n ? `${n} PRs in ${stacks} stacks` : undefined };
 }
 
+/** A person's face (invariant 393): the one `Disc`, on GitHub (statistics read GitHub repositories only). */
 function Avatar({ theme, login }: { theme: Theme; login: string }) {
-  const c = theme.colors;
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
-    <Text style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 14, fontWeight: "600" }}>{login.slice(0, 1).toUpperCase()}</Text>
-  </View>;
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Disc theme={theme} name={login} login={login} repo={null} size={22} /></View>;
 }
 
-const BAR_W = 72;
+/** The desktop table (invariant 412): header and rows take their column widths from statsColumns, measured once on the table. */
 function DesktopTable({ theme, rows, max, sort, onSort, onPerson }: { theme: Theme; rows: Person[]; max: Record<SortKey, number>; sort: SortKey; onSort: (k: SortKey) => void; onPerson: (login: string) => void }) {
   const c = theme.colors; const t = text(c);
-  return <View role="table" style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
-    <View role="row" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 36, borderBottomWidth: 1, borderBottomColor: c.border }}>
-      <Text role="columnheader" style={[t.meta, { flex: 1.2, minWidth: 140 }]}>Person</Text>
+  const [width, setWidth] = useState(0);
+  // The table's border is 1 px on each side; the columns lay out inside it.
+  const g = statsColumns(Math.max(0, width - 2));
+  const pad = STATS_TABLE.pad;
+  // Too narrow for every column (a narrow window or pane): the phone's list, measured the same way so it can come back.
+  if (width > 0 && !g.fits) return <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}><PhoneTable theme={theme} rows={rows} max={max} sort={sort} onSort={onSort} onPerson={onPerson} /></View>;
+  return <View role="table" onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
+    <View role="row" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, minHeight: 36, borderBottomWidth: 1, borderBottomColor: c.border }}>
+      <Text role="columnheader" style={[t.meta, { width: g.person, flexShrink: 0 }]}>Person</Text>
       {COLUMNS.map(col => {
         const on = col.key === sort;
-        return <Pressable key={col.key} accessibilityRole="button" accessibilityLabel={`Sort by ${col.long}${on ? ", sorted, highest first" : ""}`} onPress={() => onSort(col.key)}
-          style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({ flex: 1, minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, paddingLeft: 8, opacity: hovered && !on ? 0.8 : 1 })}>
-          <Text numberOfLines={1} style={[t.meta, on ? { color: c.foreground, fontWeight: "600" } : null]}>{col.label}</Text>
-          {on && <Icon name="ArrowDown" size={12} color={c.foreground} />}
-        </Pressable>;
+        return <View key={col.key} role="columnheader" style={{ width: g.col, flexShrink: 0, paddingLeft: g.lead }}>
+          <Pressable testID={`pst-head-${col.key}`} accessibilityRole="button" accessibilityLabel={`Sort by ${col.long}${on ? ", sorted, highest first" : ""}`} onPress={() => onSort(col.key)}
+            style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({ width: g.span, minHeight: 36, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 4, opacity: hovered && !on ? 0.8 : 1 })}>
+            <Text numberOfLines={2} style={[t.meta, { flexShrink: 1 }, on ? { color: c.foreground, fontWeight: "600" } : null]}>{col.label}</Text>
+            {on && <Icon name="ArrowDown" size={12} color={c.foreground} />}
+          </Pressable>
+        </View>;
       })}
     </View>
     <PagedRows items={rows} theme={theme} compact={false} noun="people" row={(p, i) => <Pressable key={p.login} accessibilityRole="button" accessibilityLabel={`${p.login}: ${personWords(p)}. Opens their PRs and reviews.`} onPress={() => onPerson(p.login)}
-      style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 44, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, backgroundColor: pressed ? c.surface2 : hovered ? withAlpha(c.foreground, 0.03) : "transparent" })}>
-      <View style={{ flex: 1.2, minWidth: 140, flexDirection: "row", alignItems: "center", gap: 10 }}>
+      style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, minHeight: 44, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, backgroundColor: pressed ? c.surface2 : hovered ? withAlpha(c.foreground, 0.03) : "transparent" })}>
+      <View style={{ width: g.person, flexShrink: 0, paddingRight: 8, flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Avatar theme={theme} login={p.login} />
         <Text numberOfLines={1} style={[t.body, { flexShrink: 1 }]}>{p.login}</Text>
       </View>
       {COLUMNS.map(col => {
         const cell = cellText(p, col.key);
-        return <View key={col.key} style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 10, paddingLeft: 8 }}>
-          {cell.value !== null && <Bar theme={theme} value={cell.value} max={max[col.key]} width={BAR_W} />}
-          <Hover text={cell.hover}><Text style={[t.body, { minWidth: 56, textAlign: "right", fontVariant: ["tabular-nums"], color: cell.value === null ? c.foregroundMuted : c.foreground }]}>{cell.text}</Text></Hover>
+        return <View key={col.key} style={{ width: g.col, flexShrink: 0, paddingLeft: g.lead }}>
+          <View testID={`pst-cell-${col.key}`} style={{ width: g.span, flexDirection: "row", alignItems: "center", gap: STATS_TABLE.gap }}>
+            {cell.value !== null ? <Bar theme={theme} value={cell.value} max={max[col.key]} width={g.bar} /> : <View style={{ width: g.bar }} />}
+            <Hover text={cell.hover}><Text numberOfLines={1} style={[t.body, { width: STATS_TABLE.num, textAlign: "left", fontVariant: ["tabular-nums"], color: cell.value === null ? c.foregroundMuted : c.foreground }]}>{cell.text}</Text></Hover>
+          </View>
         </View>;
       })}
     </Pressable>} resetKey={sort} />
@@ -267,7 +305,7 @@ function PhoneTable({ theme, rows, max, sort, onSort, onPerson }: { theme: Theme
   return <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 12, backgroundColor: c.surface1, overflow: "hidden" }}>
     <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 8, minHeight: 52, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <Text style={[t.meta, { flex: 1 }]}>Sorted by</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Sorted by ${col.long}, change`} onPress={() => setOpen(true)}
+      <Pressable accessibilityRole="button" accessibilityLabel={`Sorted by ${col.long}, change`} aria-expanded={open} accessibilityState={{ expanded: open }} onPress={() => setOpen(true)}
         style={({ pressed }: { pressed: boolean }) => ({ minHeight: 44, paddingHorizontal: 10, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: pressed ? c.surface2 : "transparent" })}>
         <Text style={t.label}>{col.long}</Text><Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
       </Pressable>
@@ -315,10 +353,10 @@ const tooFew = (n: number) => n ? `- (${n} so far; it needs 3)` : "- (none yet)"
 
 function PersonLoader({ theme, compact, repo, period, login }: { theme: Theme; compact: boolean; repo: string; period: Period; login: string }) {
   const c = theme.colors; const t = text(c, compact);
-  const read = useRpc(prStatsRpc);
+  const read = useRoutedRpc(prStatsRpc);
   const query = useQuery({ queryKey: prStatsKey(repo, period, login), queryFn: () => read({ repo, period, person: login }), staleTime: 60_000 });
   if (query.error) return <Text accessibilityRole="alert" style={[t.body, { color: c.statusDanger }]}>{errorText(query.error)}</Text>;
-  if (!query.data) return <ActivityIndicator accessibilityLabel={`Loading ${login}'s PRs`} color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} />;
+  if (!query.data) return <AfterDelay><SkeletonText lines={3} lineHeight={compact ? 20 : 18} color={skeletonColor(c)} widths={["54%", "80%", "66%"]} label={`Reading ${login}'s PRs`} /></AfterDelay>;
   return <PersonView theme={theme} compact={compact} out={query.data} login={login} />;
 }
 
@@ -337,7 +375,7 @@ export function PersonView({ theme, compact, out, login }: { theme: Theme; compa
       <Text style={t.meta}>{`Median wait for a first review ${wait!.text === "-" ? tooFew(row.wait.n) : `${wait!.text}, over the ${row.wait.n} first reviews in this period${row.wait.p75 === null ? "" : `; 3 in 4 within ${durationWords(row.wait.p75)}`}`}`}</Text>
       <Text style={t.meta}>{`${row.reviews} review${row.reviews === 1 ? "" : "s"} given · median turnaround ${turn!.text === "-" ? tooFew(row.turnaround.n) : `${turn!.text} from the request, over ${row.turnaround.n}`}`}</Text>
     </View>}
-    {!d && <ActivityIndicator color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} />}
+    {!d && <Spinner color={c.foregroundMuted} size={14} />}
     {d && <>
       <Text style={t.section}>{`Opened by ${login}`}</Text>
       {d.prs.length ? <PagedRows items={d.prs} {...fold} noun="PRs" row={p => <PrLine key={p.number} theme={theme} compact={compact} repo={out.repo ?? ""} number={p.number} url={p.url} title={p.title}

@@ -5,8 +5,8 @@ import { settled, type State, type Workspace } from "../shared/model";
 import { autoSendsByDefault, followsByDefault, turnAutoSendOn } from "../shared/settings";
 import { developerWords, messageSender } from "../shared/message-sender";
 import { interruptionHold } from "../shared/status";
-import { backgroundCount, isLive } from "../shared/agent-load";
-import { PR_URLS_IN_TEXT, prKeyOf, refOf } from "../shared/forge";
+import { backgroundCount, isLive, waitingCount } from "../shared/agent-load";
+import { PR_URLS_IN_TEXT, prKeyOf, refOf, samePrKey } from "../shared/forge";
 
 export type History = { candidates: string[]; goal: string | null; complete: boolean; error: string | null };
 export type DiscoveredWorkspace = { id: string; title: string; mainAgentId: string; /** Set when mainAgentId is a live successor to this closed or gone main agent. */ replacesMainAgentId?: string; /** The replacement is the original main agent taking the workspace back (Workspace.handover). */ handBack?: boolean; /** The recorded main agent reads "closed" right now. */ mainClosed?: boolean; messageAt: string | null; repo?: string | null; projectId?: string | null; enable_default_tracking?: boolean; history?: History; contributorAgentIds?: string[]; submissions?: Submission[]; artifacts?: Artifact[]; /** In the active scope (see workspaceActive). Undefined means unknown, treated as active. */ active?: boolean };
@@ -22,7 +22,6 @@ export { interruptionHold };
 export const MAIN_CHANGE_COOLDOWN_MS = 30 * 60_000;
 export const MAIN_RECLAIM_MS = 2 * 60 * 60_000;
 export const MAIN_IDLE_MS = 24 * 60 * 60_000;
-export const MAIN_NOTICE_MS = 24 * 60 * 60_000;
 export type MainChange = NonNullable<Workspace["mainHistory"]>[number];
 
 /** The newest change of main agent, if any. */
@@ -71,7 +70,7 @@ export function markMainWork(state: State, agentId: string, now = Date.now()): b
 }
 
 /** What a claim needs to know about the current main, from the agent list (metadata; never loads an agent). Null: gone. */
-export type MainAgentInfo = { status: string; activeTurn?: unknown; pendingPermissions?: unknown[] | null; archivedAt?: string | null; backgroundWork?: { count?: unknown } | null } | null;
+export type MainAgentInfo = { status: string; activeTurn?: unknown; pendingPermissions?: unknown[] | null; archivedAt?: string | null; backgroundWork?: { count?: unknown } | null; waitingOn?: unknown } | null;
 
 /**
  * Rules 1-4 of a main-agent claim. Who may claim (the workspace's root agents) is checked by the caller. A claim the
@@ -83,7 +82,7 @@ export function checkMainClaim(w: Workspace, target: string, requested: "develop
   const blockers: string[] = [];
   if (target === w.mainAgentId) return { blockers: ["Already the main agent."], rule: null };
   if (!(w.contributorAgentIds ?? []).includes(target)) return { blockers: ["Not one of this workspace's root agents."], rule: null };
-  if (main && !main.archivedAt && (isLive(main) || !!main.activeTurn || !!main.pendingPermissions?.length)) blockers.push(backgroundCount(main) > 0 && !main.activeTurn ? "The main agent has background work running. Try again after it finishes." : "The main agent is mid-turn. Try again after its turn ends.");
+  if (main && !main.archivedAt && (isLive(main) || !!main.activeTurn || !!main.pendingPermissions?.length)) blockers.push(main.activeTurn || ["running", "initializing"].includes(main.status) ? "The main agent is mid-turn. Try again after its turn ends." : backgroundCount(main) > 0 ? "The main agent has background work running. Try again after it finishes." : waitingCount(main) > 0 ? "The main agent is still waiting on work it started. Try again after it finishes." : "The main agent is mid-turn. Try again after its turn ends.");
   if (requested === "developer") return { blockers, rule: blockers.length ? null : "asked by the developer" };
   if (inMainCooldown(w, now)) blockers.push("The main agent changed less than 30 minutes ago. Ask the developer if it should change again.");
   if (w.mainHistory?.some(c => c.from === target && now - Date.parse(c.at) < MAIN_RECLAIM_MS)) blockers.push("This agent lost the main role less than 2 hours ago and can't take it back on its own. Ask the developer.");
@@ -172,11 +171,13 @@ export function applyDiscovery(state: State, discovered: DiscoveredWorkspace[], 
       applyHistory(w, row.history, row.messageAt);
     }
     if (w.enable_tracking && row.artifacts) mergeArtifacts(w, row.artifacts, now);
+    foldCaseCopies(w, now);
     for (const receipt of row.submissions ?? []) {
       const key = prKeyOf(receipt.repo, receipt.number);
-      if (!w.enable_tracking || w.prs.some(p => p.key === key) ||
-        w.excludedStacks.some(stack => stack.prs.some(p => p.key === key)) ||
-        state.workspaces.some(other => other.id !== w.id && other.enable_tracking && !other.archived && other.prs.some(p => p.key === key))) continue;
+      // One PR whatever the case its repo is written in (invariant 418).
+      if (!w.enable_tracking || w.prs.some(p => samePrKey(p.key, key)) ||
+        w.excludedStacks.some(stack => stack.prs.some(p => samePrKey(p.key, key))) ||
+        state.workspaces.some(other => other.id !== w.id && other.enable_tracking && !other.archived && other.prs.some(p => samePrKey(p.key, key)))) continue;
       w.prs.push({ key, repo: receipt.repo, number: receipt.number, registeredAgentId: receipt.agentId,
         discoveredFromSubmission: true, stack: receipt.branch ?? `PR ${refOf(receipt.repo, receipt.number)}`, parent: null, disposition: null, snapshot: null, error: null });
       w.completion = null; w.declaration = null; w.updatedAt = new Date(now).toISOString();
@@ -184,12 +185,32 @@ export function applyDiscovery(state: State, discovered: DiscoveredWorkspace[], 
   }
 }
 
+/** A PR saved twice under two cases of its repo's name (before invariant 418) becomes one: the registered copy stays,
+ * and the parents, tasks and queued repairs that named the other copy name it. Reads only, when there is none. */
+export function foldCaseCopies(w: Workspace, now: number): void {
+  const lower = w.prs.map(p => p.key.toLowerCase());
+  if (new Set(lower).size === lower.length) return;
+  const renamed = new Map<string, string>();
+  for (const [i, p] of w.prs.entries()) {
+    const copies = w.prs.filter((_, j) => lower[j] === lower[i]);
+    if (copies.length < 2) continue;
+    const kept = copies.find(c => !c.discoveredFromSubmission) ?? copies[0];
+    if (p !== kept) renamed.set(p.key, kept.key);
+  }
+  const to = (key: string) => renamed.get(key) ?? key;
+  w.prs = w.prs.filter(p => !renamed.has(p.key));
+  for (const p of w.prs) if (p.parent && renamed.has(p.parent)) p.parent = to(p.parent) === p.key ? null : to(p.parent);
+  for (const o of w.obligations) if (o.afterPrs.some(k => renamed.has(k))) o.afterPrs = [...new Set(o.afterPrs.map(to))];
+  for (const b of w.batches) if (b.state === "pending" && b.tasks.some(t => renamed.has(t.target))) b.tasks = b.tasks.map(t => renamed.has(t.target) ? { ...t, target: to(t.target) } : t);
+  w.completion = null; w.declaration = null; w.updatedAt = new Date(now).toISOString();
+}
+
 export function applyHistory(w: Workspace, history: History, messageAt: string | null): void {
   const inventory = w.inventory;
   if (!inventory) return;
   const added = history.candidates.filter(key => !inventory.candidates.includes(key));
   const excludedKeys = new Set(w.excludedStacks.flatMap(stack => stack.prs.map(p => p.key)));
-  if (added.some(key => !excludedKeys.has(key) && !w.prs.some(pr => pr.key === key))) {
+  if (added.some(key => !excludedKeys.has(key) && !w.prs.some(pr => samePrKey(pr.key, key)))) {
     inventory.revision++;
     w.completion = null; w.declaration = null;
   }

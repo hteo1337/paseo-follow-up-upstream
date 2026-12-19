@@ -14,7 +14,7 @@ test("availability per call matches the stdio bridge's rule for every role", () 
   assert.deepEqual(names(availableTools(flags(), { role: null, inbox: false })), names(callableTools(false, false, false, true, true)), "untracked root: actions only while the inbox is off");
   assert.deepEqual(names(availableTools(flags({ recovery: true }), { role: "main", inbox: true })), names(callableTools(true, false, false, false, false)), "a recovery session never gets needs_you or actions");
   assert.ok(availableTools(flags({ overseer: true }), { role: null, inbox: true }).some(t => t[0] === overseerTools[0][0]));
-  assert.ok(!availableTools(flags(), { role: null, inbox: true }).some(t => t[0] === overseerTools[0][0]), "overseer tools only for the Overseer");
+  assert.ok(!availableTools(flags(), { role: null, inbox: true }).some(t => t[0] === overseerTools[0][0]), "overseer tools only for the Assistant");
 });
 
 test("a session is offered every tool its role could list; the rest of the actions through run_action", () => {
@@ -53,7 +53,7 @@ test("a call runs the RPC handler with the daemon's agent id, re-checks the role
   });
   for (const tool of tools) assert.match(tool.name, new RegExp(`^${PREFIX}[a-z_]+$`));
   const status = tools.find(t => t.name === "follow_workspace_status")!;
-  const context = { agent: { id: "agent-1", workspaceId: "wks_1", parentAgentId: null, provider: "claude", cwd: "/w", title: null, ...withMetadata }, paseo: {} as never, signal: new AbortController().signal };
+  const context = { agent: { id: "agent-1", workspaceId: "wks_1", parentAgentId: null, provider: "claude", cwd: "/w", title: null, background: false, ...withMetadata }, paseo: {} as never, notifications: {} as never, signal: new AbortController().signal };
   const result = await status.execute({ agentId: "spoofed" } as never, context);
   assert.equal(result.isError, true, "unknown arguments are rejected, so an agentId can't be smuggled in");
   const ok = await status.execute({}, context);

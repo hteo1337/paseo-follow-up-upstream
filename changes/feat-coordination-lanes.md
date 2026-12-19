@@ -1,0 +1,1 @@
+- Agents can say which files a task edits. Tasks touching the same files count as one when Follow-up suggests how to split work, and a file in several open PRs shows in Agent's tasks ("AGENTS.md is in 4 open PRs").

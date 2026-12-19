@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { hoverWithinProps } from "./hover-within";
 import { Platform, View } from "react-native";
-import { usePaseo, useRpc } from "@getpaseo/plugin/client";
+import { usePaseo } from "@getpaseo/plugin/client";
+import { ownerPaseoForAgent, useRoutedRpc as useRpc } from "./fleet";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { Button, focusRing, type Theme } from "./kit";
@@ -10,7 +11,7 @@ import { RichText } from "./rich-text";
 import { isLight, raised, runningColor, withAlpha, type Colors } from "./theme";
 import { FloatingSurface } from "./floating-surface";
 import { useMarked, useMarkedOnScreen } from "./on-screen";
-import { PermissionBlock, useAgentLive } from "./home";
+import { PermissionBlock, useAgentLive } from "./agent-live";
 import { agentTurnRpc } from "../shared/contracts";
 import { isLoaded, refreshQuietly, type LoadSignals } from "../shared/agent-load";
 import { errorText } from "../shared/errors";
@@ -22,6 +23,7 @@ import { PEEK_CLOSED, peekStep, peekWait, pointerWhere, questionOfPeek, question
 import { QuestionBody } from "./questions";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { QuestionTitle } from "./question-title";
+import { SetupCardView } from "./source-setup";
 
 /**
  * The agent's current turn, drawn the way its chat draws it (Chat Polish's look; shared/turn.ts says what is copied).
@@ -72,7 +74,11 @@ export function resetTurnCache(): void { turnCache.clear(); }
  * sets `error`.
  */
 export function useTurn(agentId: string | null | undefined, enabled = true, turns?: number, epoch: string | number = 0): TurnState {
-  const paseo = usePaseo();
+  // The live handle comes from the host that owns the agent (like useAgentLive): the mounted host's daemon doesn't know
+  // another host's agent, so its handle never reads running and the turn fell back to the saved transcript (2026-12-15,
+  // the two-host renders: the Assistant opened from host-b's route read "No saved chat" while host-a's read it live).
+  const mounted = usePaseo();
+  const paseo = (agentId ? ownerPaseoForAgent(agentId) : null) ?? mounted;
   const readSaved = useRpc(agentTurnRpc);
   // `turns` (the Chat section): that many turns back, every message in full (shared/turn.ts `full`); else the peek's turn.
   const full = turns !== undefined;
@@ -156,7 +162,7 @@ export function rowKeys(rows: readonly TurnRow[]): [TurnRow, string][] {
   const seen = new Map<string, number>();
   return rows.map((r, i) => {
     if (r.kind === "run") return [r, r.key];
-    const base = "text" in r ? `${r.kind}:${r.text.slice(0, 48)}` : `${r.kind}-${i}`;
+    const base = r.kind === "setup" ? r.key : "text" in r ? `${r.kind}:${r.text.slice(0, 48)}` : `${r.kind}-${i}`;
     const n = seen.get(base) ?? 0; seen.set(base, n + 1);
     return [r, `${base}` + "#" + n];
   });
@@ -176,18 +182,38 @@ function Clamped({ text, lines, c, style, align = "flex-start" }: { text: string
   </View>;
 }
 
+function EnvelopeToggle({ full, hasRaw, compact, c, children }: { full: boolean; hasRaw: boolean; compact: boolean; c: Colors; children: (showRaw: boolean) => ReactNode }) {
+  const [showRaw, setShowRaw] = useState(false);
+  return <>
+    {children(showRaw)}
+    {full && hasRaw && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showRaw }} accessibilityLabel={showRaw ? "Hide the original message" : "Show the original message"}
+      onPress={() => setShowRaw(!showRaw)} hitSlop={8} style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c), minHeight: compact ? 32 : undefined, justifyContent: "center", paddingHorizontal: 4, borderRadius: 4 })}>
+      <Text style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "500" }}>{showRaw ? "Hide original" : "Show original"}</Text>
+    </Pressable>}
+  </>;
+}
+
 function RowView({ r, c, compact, full = false }: { r: TurnRow; c: Colors; compact: boolean; full?: boolean }) {
   const bubble = { color: c.foreground, fontSize: 13, lineHeight: 18 };
   switch (r.kind) {
     case "you": return <View style={{ alignSelf: "flex-end", maxWidth: "88%", backgroundColor: c.surface2, borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 10, paddingVertical: 6 }}>
       {full ? <Clamped text={answerLine(r.text) ?? r.text} lines={CLAMP.message} c={c} style={bubble} /> : <RichText markdown={c} numberOfLines={2} style={bubble}>{answerLine(r.text) ?? r.text}</RichText>}
     </View>;
-    case "message": return <View style={{ alignSelf: "flex-end", maxWidth: "88%", gap: 2, alignItems: "flex-end" }}>
-      <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{messageHead(r)}</Text>
-      <View style={{ backgroundColor: c.surface2, borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 10, paddingVertical: 6 }}>
-        {full ? <Clamped text={r.text} lines={CLAMP.message} c={c} style={bubble} /> : <RichText markdown={c} numberOfLines={2} style={bubble}>{r.text}</RichText>}
-      </View>
-    </View>;
+    case "message": {
+      const clean = answerLine(r.text);
+      const hasRaw = !!clean && clean !== r.text;
+      return <View style={{ alignSelf: "flex-end", maxWidth: "88%", gap: 2, alignItems: "flex-end" }}>
+        <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{messageHead(r)}</Text>
+        <EnvelopeToggle full={full} hasRaw={hasRaw} compact={compact} c={c}>
+          {showRaw => {
+            const shown = hasRaw && !showRaw ? clean! : r.text;
+            return <View style={{ backgroundColor: c.surface2, borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 10, paddingVertical: 6 }}>
+              {full ? <Clamped text={shown} lines={CLAMP.message} c={c} style={bubble} /> : <RichText markdown={c} numberOfLines={2} style={bubble}>{shown}</RichText>}
+            </View>;
+          }}
+        </EnvelopeToggle>
+      </View>;
+    }
     case "reply": return full ? <Clamped text={r.text} lines={CLAMP.reply} c={c} style={{ color: c.foreground, fontSize: 13, lineHeight: 19 }} />
       : <RichText markdown={c} numberOfLines={8} style={{ color: c.foreground, fontSize: 13, lineHeight: 19 }}>{r.text}</RichText>;
     case "run": return <RunView r={r} c={c} compact={compact} />;
@@ -208,6 +234,8 @@ function RowView({ r, c, compact, full = false }: { r: TurnRow; c: Colors; compa
       <RichText plain style={{ color: c.foregroundMuted, fontSize: 12 }}>{r.text}</RichText>
       <View style={{ flex: 1, height: 1, backgroundColor: withAlpha(c.border, 0.8) }} />
     </View>;
+    // Setup by conversation: the Overseer's setup tool calls as Follow-up's own cards (client/source-setup.tsx).
+    case "setup": return <SetupCardView card={r.card} c={c} compact={compact} />;
     case "error": return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
       <View style={{ width: size.slot, alignItems: "center", paddingTop: 2 }}><Icon name="CircleAlert" size={size.icon} color={c.statusDanger} /></View>
       <RichText numberOfLines={3} style={{ flex: 1, color: c.statusDanger, fontSize: 13, lineHeight: 18 }}>{r.text}</RichText>

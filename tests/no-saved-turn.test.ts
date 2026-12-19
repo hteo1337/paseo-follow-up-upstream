@@ -5,21 +5,17 @@
 // (shared/turn.ts), and every surface draws the finished, empty read in the same words (NO_SAVED_TURN).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFileSync } from "node:fs";
 import { createElement as ce } from "react";
 import { NO_SAVED_TURN, turnPhase } from "../shared/turn";
 import { until } from "./support/until";
+import { act, colors, create } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; children: unknown[] };
 type Rendered = { root: Node & { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const host = await import("./support/native/plugin-client.mjs" as string) as { paseoHost: { set(api: unknown): void }; rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
 const { resetTurnCache } = await import("../client/turn-view");
 const { RecentSteps } = await import("../client/agent-card");
-const colors = new Proxy({}, { get: () => "#888888" });
 const textOf = (n: unknown): string => typeof n === "string" ? n : n && typeof n === "object" && "children" in n ? ((n as Node).children ?? []).map(textOf).join("") : "";
 
 test("turnPhase: reading until a read lands; a saved read with nothing saved is finished", () => {

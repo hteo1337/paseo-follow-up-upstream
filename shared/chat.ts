@@ -4,6 +4,7 @@ import { z } from "zod";
 import { toolResult } from "./tool-result";
 import { mcpIdentity } from "./tool-name";
 import { prOfUrl, prRef, refOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /** Follow-up's own messages and tool calls, recognised in agent chats so they render as compact rows. */
 export const FOLLOW_TOOLS = ["workspace_status", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "declare_done", "ask_question", "record_answer", "withdraw_question", "set_spec", "note_question", "show_card", "context_reply"] as const;
@@ -39,7 +40,7 @@ export function followShellCall(command: string): { tool: FollowTool; input: Rec
   return { tool: match[1] as FollowTool, input };
 }
 
-export const batchCardSchema = z.object({ kind: z.enum(["batch", "recovery"]), tasks: z.array(z.string()), text: z.string() });
+export const batchCardSchema = lazySchema(() => z.object({ kind: z.enum(["batch", "recovery"]), tasks: z.array(z.string()), text: z.string() }));
 export type BatchCard = z.infer<typeof batchCardSchema>;
 
 /** A repair batch or recovery brief that Follow-up sent as a user message. */
@@ -56,14 +57,14 @@ export function parseBatchPrompt(text: string): BatchCard | null {
 /** The icon a Follow-up tool's row draws, where it isn't the PR one: Your questions' own for the developer's question. */
 export const FOLLOW_TOOL_ICON: Partial<Record<FollowTool, string>> = { ask_question: "MessageCircleQuestion", note_question: "MessageSquareReply" };
 
-export const toolRowSchema = z.object({
+export const toolRowSchema = lazySchema(() => z.object({
   tool: z.enum(FOLLOW_TOOLS),
   state: z.enum(["running", "done", "failed", "canceled"]),
   line: z.string(),
   tone: z.enum(["muted", "warning", "danger", "success"]),
   more: z.string().nullable(),
   done: z.object({ summary: z.string(), /** PRs whose deploy Follow-up could not confirm. */ unconfirmed: z.array(z.string()).optional() }).nullable(),
-});
+}));
 export type ToolRow = z.infer<typeof toolRowSchema>;
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -87,7 +88,7 @@ const RUNNING: Record<FollowTool, string> = {
   acknowledge_batch: "Reporting back on the message…", declare_done: "Checking whether the work is done…",
   ask_question: "Asking you a question…", record_answer: "Recording your answer…", withdraw_question: "Withdrawing a question…", set_spec: "Saving the spec link…",
   show_card: "Showing it in Follow-up…",
-  note_question: "Adding to Your questions…", context_reply: "Answering your question…",
+  note_question: "Adding to Your questions…", context_reply: "Answering your question…"
 };
 const NAMES: Record<FollowTool, string> = {
   workspace_status: "Follow-up status", sync_workspace: "Follow-up sync", enroll_workspace: "Goal update", register_pr: "PR registration",
@@ -165,20 +166,20 @@ export function toolRow(tool: FollowTool, status: "running" | "completed" | "fai
  * see on its own becomes a row or card. A new tool must be added here (tests/chat-grouping.test.ts fails otherwise).
  */
 export const TOOL_PRESENTATION: Record<string, "routine" | "moment"> = {
-  workspace_status: "routine", workspace_now: "routine", sync_workspace: "routine", enroll_workspace: "routine", register_pr: "routine", exclude_stack: "routine",
+  workspace_status: "routine", workspace_now: "routine", agent_tree: "routine", sync_workspace: "routine", enroll_workspace: "routine", register_pr: "routine", exclude_stack: "routine",
   update_obligation: "routine", acknowledge_batch: "routine", record_answer: "routine", withdraw_question: "routine", workspace_cards: "routine", card_action: "routine",
   workspace_about: "routine", agent_settings: "routine", needs_you: "routine", list_prs: "routine", add_reviewers: "routine",
-  enable_merge_when_ready: "routine", disable_merge_when_ready: "routine", send_repairs: "routine", set_auto_send: "routine", clear_hold: "routine", snooze_workspace: "routine", ai_rename: "routine", pin_workspace: "routine",
+  enable_merge_when_ready: "routine", disable_merge_when_ready: "routine", send_repairs: "routine", set_auto_send: "routine", clear_hold: "routine", snooze_workspace: "routine", ai_rename: "routine", pin_workspace: "routine", mark_important: "routine", use_sidebar_view: "routine",
   linear_queue: "routine", brief_settings: "routine", set_brief_settings: "routine", brief_plan: "routine", set_brief_plan: "routine", brief_chat_search: "routine", brief_sources: "routine", set_brief_sources: "routine", compass_find: "routine", compass_note: "routine", why_suggested: "routine", set_compass: "routine", read_compass: "routine", sweep_queue: "routine", dispatch_sources: "routine", dispatch_records: "routine", dispatch_undo: "routine", dispatch_actions: "routine", set_dispatch_actions: "routine", dispatch_settings: "routine", set_dispatch_settings: "routine",
-  retry_batch: "routine", add_repair: "routine", inbox_list: "routine", sign_off: "routine", set_finish_flags: "routine", set_priorities: "routine", agent_digest: "routine",
-  route_candidates: "routine", send_to_agent: "routine", start_workspace: "routine", display_settings: "routine", set_display: "routine",
-  follow_settings: "routine", set_follow_settings: "routine", project_settings: "routine", set_project_tracking: "routine", pr_workflow: "routine",
-  set_pr_workflow: "routine", pr_stats: "routine", pr_stats_settings: "routine", set_pr_stats: "routine", reviewer_settings: "routine", reviewer_suggestions: "routine", save_reviewers: "routine", set_agent_setting: "routine",
+  retry_batch: "routine", add_repair: "routine", rerun_checks: "routine", inbox_list: "routine", sign_off: "routine", set_finish_flags: "routine", set_priorities: "routine", agent_digest: "routine",
+  route_candidates: "routine", send_to_agent: "routine", start_workspace: "routine", display_settings: "routine", set_display: "routine", settings_hosts: "routine", use_host_settings: "routine", question_settings: "routine", set_question_mode: "routine",
+  follow_settings: "routine", set_follow_settings: "routine", set_report_destination: "routine", project_settings: "routine", set_project_tracking: "routine", pr_workflow: "routine",
+  set_pr_workflow: "routine", pr_inbox: "routine", pr_detail: "routine", pr_patch: "routine", pr_batch: "routine", pr_send_to_agent: "routine", pr_reply: "routine", pr_resolve: "routine", pr_review: "routine", set_pr_sections: "routine", triage_issues: "routine", decide_issue: "routine", pr_stats: "routine", usage_stats: "routine", assistant_host: "routine", retry_job: "routine", pr_stats_settings: "routine", set_pr_stats: "routine", reviewer_settings: "routine", reviewer_suggestions: "routine", save_reviewers: "routine", set_agent_setting: "routine",
   set_wait_for_jobs: "routine", set_feature: "routine", set_outside_runs: "routine", onboarding_status: "routine", onboarding_checks: "routine", set_onboarding: "routine", rank_status: "routine",
-  rerank_priorities: "routine", overseer_status: "routine", overseer_start: "routine", overseer_restart: "routine", overseer_ask: "routine", catch_up_deck: "routine", daily_brief: "routine", context_requests: "routine", ask_context: "routine", context_reply: "routine", question_action: "routine", wait_for_checks: "routine",
-  inbox_brief: "routine", brief_action: "routine", queue_list: "routine", queue_action: "routine", inbox_act: "routine", answer_question: "routine", dismiss_question: "routine", dismiss_item: "routine", alert_action: "routine", run_recovery: "routine",
+  rerank_priorities: "routine", overseer_status: "routine", overseer_start: "routine", overseer_restart: "routine", overseer_ask: "routine", catch_up_deck: "routine", daily_brief: "routine", daily_message: "routine", regenerate_day: "routine", sources_scan: "routine", source_test: "routine", source_connect: "routine", source_sign_in: "routine", context_requests: "routine", ask_context: "routine", context_reply: "routine", question_action: "routine", wait_for_checks: "routine",
+  request_secrets: "routine", inbox_brief: "routine", brief_action: "routine", queue_list: "routine", queue_action: "routine", inbox_act: "routine", answer_question: "routine", dismiss_question: "routine", dismiss_item: "routine", alert_action: "routine", run_recovery: "routine",
   set_workspace_spec: "routine", link_item: "routine", unlink_item: "routine", link_items: "routine", set_linked_items: "routine", set_task_trigger: "routine", waive_task: "routine", pr_controls: "routine", browser_status: "routine", trust_bypass_status: "routine",
-  release_notes: "routine", updates_status: "routine", check_updates: "routine", set_updates: "routine", install_update: "routine", send_to_paseo_status: "routine", set_up_send_to_paseo: "routine", retry_move: "routine", report_issue: "routine", report_send: "routine", make_main_agent: "routine", find_action: "routine", run_action: "routine", wait_prepare_job: "routine", wait_for_job: "routine", wait_get_job: "routine",
+  release_notes: "routine", updates_status: "routine", check_updates: "routine", set_updates: "routine", install_update: "routine", send_to_paseo_status: "routine", set_up_send_to_paseo: "routine", telegram_status: "routine", telegram_act: "routine", telegram_send: "routine", recommended_plugins: "routine", install_recommended: "routine", retry_move: "routine", report_issue: "routine", report_send: "routine", make_main_agent: "routine", find_action: "routine", run_action: "routine", wait_prepare_job: "routine", wait_for_job: "routine", wait_get_job: "routine",
   // The developer's moments: the workspace is done, or the agent asked them something. needs_you runs every turn, so a
   // card there would be noise; the inbox already carries it.
   // note_question: the developer's chat question went on Your questions, one quiet line under their message.
@@ -232,9 +233,9 @@ export function followTimelineItem(item: TimelineToolCall, ledger: MomentLedger)
   return row;
 }
 
-export const answerCardSchema = z.object({ id: z.string(), title: z.string(), choice: z.string(), label: z.string().nullable(), words: z.string().nullable(), text: z.string(),
+export const answerCardSchema = lazySchema(() => z.object({ id: z.string(), title: z.string(), choice: z.string(), label: z.string().nullable(), words: z.string().nullable(), text: z.string(),
   /** 1.4.0: a multi-decision answer, one entry per decision with its question; `choice: null` was skipped. */
-  answers: z.array(z.object({ id: z.string(), question: z.string(), choice: z.string().nullable(), label: z.string().nullable(), words: z.string().nullable().optional() })).optional() });
+  answers: z.array(z.object({ id: z.string(), question: z.string(), choice: z.string().nullable(), label: z.string().nullable(), words: z.string().nullable().optional() })).optional() }));
 export type AnswerCard = z.infer<typeof answerCardSchema>;
 /**
  * Whose answer a chat answer card shows: "Your answer", or "<agent>'s answer" when another agent answered for the

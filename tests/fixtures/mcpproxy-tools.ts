@@ -3,8 +3,10 @@
  * `mcpproxy tools list --risk read -o json` print (field names confirmed against a live host; every value invented).
  * Server names are arbitrary on purpose: Follow-up finds each source by its tools, never by a name.
  */
+/** Each input's type as real servers declare it (invariant 441 shapes a read by these): text unless named here. */
+export const FAKE_TYPES: Record<string, object> = { limit: { type: "integer" }, keywords: { type: "array", items: { type: "string" } }, include_context: { type: "boolean" } };
 const tool = (server_name: string, name: string, props: string[], description = "") => ({
-  server_name, name, description, annotations: { readOnlyHint: true }, schema: { type: "object", properties: Object.fromEntries(props.map(p => [p, { type: "string" }])), required: [] },
+  server_name, name, description, annotations: { readOnlyHint: true }, schema: { type: "object", properties: Object.fromEntries(props.map(p => [p, FAKE_TYPES[p] ?? { type: "string" }])), required: [] },
   approval_status: "approved", tier: "read",
 });
 export const FAKE_SERVERS = { issues: "acme-issues", chat: "acme-chat", calendar: "acme-cal", db: "acme-db", mail: "acme-mail" } as const;

@@ -9,6 +9,7 @@ import { Platform, StyleSheet, useWindowDimensions, type LayoutChangeEvent, type
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useFieldRoom, type FocusedField } from "./keyboard";
 import { useLayoutCapture } from "./layout-capture";
+import { scaleTextStyle, useTypeScale } from "./type-scale";
 import { drawnFontSize, estimateTextWidth, fitPlaceholder, fullPlaceholder, textRoom, type Placeholder } from "../shared/placeholder-fit";
 
 export type FieldRef = NativeTextInput;
@@ -41,7 +42,10 @@ function webMeasure(node: unknown): ((text: string) => number) | null {
   return text => ctx.measureText(text).width + spacing * [...text].length + 1;
 }
 
-export const Field = forwardRef<NativeTextInput, FieldProps>(function Field({ onFocus, onBlur, onLayout, placeholder, accessibilityLabel, onLayoutQuery, onChangeText, ...props }, ref) {
+export const Field = forwardRef<NativeTextInput, FieldProps>(function Field({ onFocus, onBlur, onLayout, placeholder, accessibilityLabel, onLayoutQuery, onChangeText, ...given }, ref) {
+  // Its written size follows Paseo's Interface size as Text's does (invariant 479); the placeholder fit measures that.
+  const ratio = useTypeScale();
+  const props = ratio === 1 ? given : { ...given, style: scaleTextStyle(given.style, ratio) };
   const own = useRef<NativeTextInput | null>(null);
   const layoutChange = useLayoutCapture(own, onLayoutQuery);
   const { room, scroll } = useFieldRoom();

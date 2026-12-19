@@ -1,7 +1,9 @@
-import { readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { writeFileAtomic } from "./atomic-write";
+import { sweptNativeCount } from "./session-tools";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { applyOnboarding, repairReopened, classifyGhError, holdsAutoSends, classifyInstall, ghCheck, initialOnboarding, offerVisible, onboardingFileSchema, onboardingView, providerChecks, toolsCheck,
-  type Check, type Checks, type GhResult, type OnboardingAction, type OnboardingFile, type OnboardingStep, type OnboardingView, type ProviderInfo, type ProviderUse, type ToolsInput } from "../shared/onboarding";
+import { applyOnboarding, repairReopened, classifyGhError, holdsAutoSends, classifyInstall, ghCheck, glabCheck, initialOnboarding, offerVisible, onboardingFileSchema, onboardingView, providerChecks, toolsCheck,
+  type Check, type Checks, type GhResult, type GlabResult, type OnboardingAction, type OnboardingFile, type OnboardingStep, type OnboardingView, type ProviderInfo, type ProviderUse, type ToolsInput } from "../shared/onboarding";
 import { cacheAge } from "../shared/cache-age";
 
 /**
@@ -15,11 +17,24 @@ export class OnboardingStore {
   constructor(readonly directory: string, private now = () => new Date()) {}
   private get path() { return join(this.directory, "onboarding.json"); }
 
+  private initing: Promise<OnboardingFile> | null = null;
   /**
    * Call once at worker start, before anything writes state.json: decides fresh or existing from what is on disk.
-   * Returns the file (created or as saved).
+   * Returns the file (created or as saved). Callers that ask at once share one decision (one-init-for-concurrent-
+   * callers): the worker's start asks from several places, and separate inits wrote one temp file, so all but one
+   * rejected (a fresh install's Sources default then read the kind as unknown), and a late one could read the data
+   * the worker had just written as an existing install. A failed first look is tried again by the next caller.
    */
   async init(present?: string[]): Promise<OnboardingFile> {
+    if (!this.initing) {
+      const first = this.firstLook(present);
+      this.initing = first;
+      first.catch(() => { if (this.initing === first) this.initing = null; });
+    }
+    const decided = await this.initing;
+    return (await this.load()) ?? decided;
+  }
+  private async firstLook(present?: string[]): Promise<OnboardingFile> {
     const saved = await this.load();
     if (saved) {
       // setup-never-shows-twice: a settled setup put back to its welcome page before reopens were recorded goes back
@@ -42,9 +57,7 @@ export class OnboardingStore {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; this.cached = { ...initialOnboarding("existing", this.now()), status: "done", offerDismissed: true }; return this.cached; }
   }
   private async write(file: OnboardingFile) {
-    const tmp = `${this.path}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(file, null, 2), { mode: 0o600 });
-    await rename(tmp, this.path);
+    await writeFileAtomic(this.path, JSON.stringify(file, null, 2));
     this.cached = file;
   }
   private mutate(work: (file: OnboardingFile) => OnboardingFile): Promise<OnboardingFile> {
@@ -75,6 +88,8 @@ export type CheckDeps = {
   /** `gh api user --jq .login` on the daemon host. */
   /** GitHub on the host: the signed-in login, or why it is off (optional; never a failure). */
   gh: () => Promise<GhResult>;
+  /** GitLab on the host (`glab auth status`): signed in, or why not. Optional; absent means no GitLab row. */
+  glab?: () => Promise<GlabResult>;
   catalog: () => Promise<{ providers: ProviderInfo[]; error: string | null } | null>;
   /** Which helper roles use which provider right now. */
   use: () => Promise<ProviderUse>;
@@ -103,14 +118,20 @@ export class ReadinessChecks {
       catch (error) { result = classifyGhError(error); }
       return [ghCheck(result)];
     };
+    const glab = async (): Promise<Check[]> => this.deps.glab ? [glabCheck(await this.deps.glab().catch(() => ({ error: "missing" as const })))] : [];
     const providers = async (): Promise<Check[]> => providerChecks(await this.deps.catalog().catch(e => ({ providers: [], error: e instanceof Error ? e.message : String(e) })), await this.deps.use().catch(() => ({})));
     const tools = async (): Promise<Check[]> => toolsCheck(await this.deps.tools());
-    const groups = await Promise.all([gh(), providers(), tools()]);
+    const groups = await Promise.all([gh(), glab(), providers(), tools()]);
     return { checks: groups.flat(), checkedAt: new Date(now).toISOString() };
   }
 }
 
-/** Agents that got Follow-up's tools natively: one `hook-state/native-<agent>.json` per agent (see index.server.ts). */
+/**
+ * Agents that got Follow-up's tools natively: one `hook-state/native-<agent>.json` per agent (see index.server.ts), plus
+ * the ones the worker swept once their agent was gone (server/session-tools.ts sweepSessionFiles), so the count only grows.
+ */
 export async function nativeAgentCount(directory: string): Promise<number> {
-  try { return (await readdir(join(directory, "hook-state"))).filter(n => /^native-[\w-]+\.json$/.test(n)).length; } catch { return 0; }
+  const hookState = join(directory, "hook-state");
+  const files = await readdir(hookState).then(names => names.filter(n => /^native-[\w-]+\.json$/.test(n)).length, () => 0);
+  return files + await sweptNativeCount(hookState);
 }

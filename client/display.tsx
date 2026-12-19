@@ -1,78 +1,51 @@
+import { english, type Tr } from "../shared/i18n";
 import type { PluginClientContext, PluginSidebarItemContribution, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useSettings } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useQuery } from "@tanstack/react-query";
 import { displayFeed, inboxListRpc, trustBypassRpc } from "../shared/contracts";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { openFeed } from "./feeds";
 import { SendToPaseoCard } from "./send-to-paseo";
-import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { useKeyBadge } from "./key-badge";
+import { NEW_ACTION, SEARCH_ACTION } from "./anywhere-actions";
 import { isMac, searchShortcutHint, searchShortcutOf, searchShortcutOptions, type SearchShortcut , isDesktopApp, newShortcutHint, newShortcutOptions, newShortcutPreset, type NewShortcut} from "../shared/search-key";
-import { useEffect, useSyncExternalStore } from "react";
-import { ActivityIndicator, Platform, View } from "react-native";
+import { useEffect, type ReactElement, type ReactNode } from "react";
+import { Platform, View } from "react-native";
 import { Text } from "./text";
 import { sharedRead } from "./shared-read";
-import { BRIEF_NUDGE_HINT, DEFAULT_OPEN_WORKSPACE_ON, displayPreferences, displayRpc, newViewOn, trustCountText, type OpenWorkspaceOn } from "../shared/display";
+import { BRIEF_NUDGE_HINT, followUpRowOn, trustBypassEnabled, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type HeaderButtonOpens, displayPreferences, displayRpc, trustCountText, type OpenWorkspaceOn } from "../shared/display";
 import { sidebarVisibility } from "./sidebar-visibility";
+import { SidebarSetup } from "./sidebar-rows";
+import { AgentsPillSetup } from "./agent-tree";
 import { appVisible, onVisible } from "./visibility";
 import { NEW_NAME } from "../shared/new-name";
+import { useOnboarding } from "./onboarding-read";
 import { isLanguageChoice, languageOptions, languageRowShown, localesNow, SAME_AS_PASEO } from "../shared/i18n";
 import { useAppLocale, useText } from "./i18n";
 import { recallLastKnown, registerLastKnown } from "./last-known";
 import { ACTIVE_LABEL, ACTIVE_WINDOWS, activeWindows, type ActiveWindow } from "../shared/home-arrange";
+import { type Display, subscribeDisplay, publishDisplay, type DisplayDoc, publishDisplayDoc, displayDoc, forgetDisplayDoc } from "./display-store";
 
-/** Settings' Active rows say what Display → Active says on each list. */
-const ACTIVE_HINT = { home: "Also in Home's Display menu. Workspaces that need you, are working or sending, snoozed or pinned always show.", sidebar: "Also in the sidebar's Display menu, set separately from Home." };
+/** Where the keys change on Paseo 0.20+. */
+export const PASEO_SHORTCUTS_HINT = english("settings.display.changeTheKeyInPaseoSSettings");
+/** A key set to None on Paseo 0.20+: picked here first, since Paseo's Settings → Shortcuts lists only keys that exist. */
+export const PICK_THEN_PASEO_HINT = english("settings.display.pickAKeyHereThenChangeIt");
 
-type Display = import("zod").infer<typeof displayPreferences.schema>;
-const listeners = new Set<(values: Display) => void>();
-export function subscribeDisplay(listener: (values: Display) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
-/** The last Display values this client read (null until the first read): for choices made on a click, like where to open a workspace. */
-let latest: Display | null = null;
-listeners.add(values => { latest = values; });
-export const displayValues = (): Display | null => latest;
-/** Hands Display values to every follower (the settings screen's read, the feed, tests). */
-export function publishDisplay(values: Display) { for (const listener of listeners) listener(values); }
-/**
- * Display enable_cards as this client last read it, live: false only once a read said off (unknown is on, invariant 7).
- * Every place that draws an agent's card, or a link to one, asks this, so off draws none (docs/cards.md).
- */
-/** The workspace view as the index and reader (invariant 220): only while Display enable_workspace_view_beta is on. */
-export function useNewView(): boolean {
-  return useSyncExternalStore(subscribeDisplay, () => newViewOn(latest), () => false);
+/** A Settings → Keyboard row for a key Paseo owns (Paseo 0.20+): its badge, and where to change it. No picker. */
+function PaseoKeyRow({ label, hint, badge }: { label: string; hint: string; badge: ReactElement | null }) {
+  return <KeyRow label={label} hint={hint}>{badge}</KeyRow>;
 }
-export function useCardsOn(): boolean {
-  return useSyncExternalStore(subscribeDisplay, () => latest?.enable_cards !== false, () => true);
-}
-/**
- * Display enable_summaries, live (off-means-fully-off): false only once a read said off. Off, no surface asks the worker
- * for a Summary, draws one or offers Rewrite.
- */
-export function useSummariesOn(): boolean {
-  return useSyncExternalStore(subscribeDisplay, () => latest?.enable_summaries !== false, () => true);
-}
-/**
- * Display enable_chat_cards as this client last read it (off-means-fully-off): false only once a read said off. Every
- * timeline transformer and renderer Follow-up adds to a chat asks this, so off leaves Paseo's own rows.
- */
-export const chatCardsOn = (): boolean => latest?.enable_chat_cards !== false;
-export function useChatCardsOn(): boolean {
-  return useSyncExternalStore(subscribeDisplay, chatCardsOn, () => true);
-}
-/**
- * The Display document as it arrives (the feed's push or a read), for Home's order (client/home-view.ts): one
- * follow.display-feed per client, the Display store's (invariant 142). A late follower gets the last document at once.
- */
-type DisplayDoc = { status: string; values?: unknown };
-let latestDoc: DisplayDoc | null = null;
-const docFollowers = new Set<(doc: DisplayDoc) => void>();
-export function followDisplayDoc(follower: (doc: DisplayDoc) => void) { docFollowers.add(follower); if (latestDoc) follower(latestDoc); return () => { docFollowers.delete(follower); }; }
+const KeyRow = SettingsRow;
 
 /** R2's measurement, where it's cheap to look: how often agents stated what they need on a flagged turn. */
-export function briefShareText(stats: { days: number; total: number; tool: number; structured: number; fallback: number } | undefined): string {
+export function briefShareText(stats: { days: number; total: number; tool: number; structured: number; fallback: number } | undefined, tr: Tr = english): string {
   if (!stats) return "";
-  if (!stats.total) return `No flagged turns in the last ${stats.days} days yet.`;
+  if (!stats.total) return tr("settings.display.noFlaggedTurnsInTheLastDays", { days: stats.days });
   const pct = Math.round((stats.tool / stats.total) * 100);
-  const rest = [stats.structured ? `${stats.structured} from a permission, pause, error or PR` : "", stats.fallback ? `${stats.fallback} with nothing stated` : ""].filter(Boolean).join(", ");
-  return `Last ${stats.days} days: agents stated what they need on ${stats.tool} of ${stats.total} flagged turns (${pct}%).${rest ? ` ${rest[0].toUpperCase()}${rest.slice(1)}.` : ""}`;
+  const rest = [stats.structured ? tr("settings.display.fromAPermissionPauseErrorOrPR", { structuredTurns: stats.structured }) : "", stats.fallback ? tr("settings.display.withNothingStated", { fallbackTurns: stats.fallback }) : ""].filter(Boolean).join(", ");
+  return tr("settings.display.lastDaysAgentsStatedWhatTheyNeed", { days: stats.days, statedTurns: stats.tool, totalTurns: stats.total, percent: pct, details: rest ? ` ${rest[0].toUpperCase()}${rest.slice(1)}.` : "" });
 }
 
 function TrustCount({ theme, inCard = false }: Pick<PluginSurfaceProps, "theme"> & { inCard?: boolean }) {
@@ -90,21 +63,26 @@ function TrustCount({ theme, inCard = false }: Pick<PluginSurfaceProps, "theme">
  * before (enable_overseer, enable_ranker); only where they show moved.
  */
 /**
- * Permissions, in Settings → Following after Defaults: Trust bypass agents and how many prompts it approved.
- * Same Display preference as before (enable_trust_bypass); only where it shows moved.
+ * Settings → Agents → With your agents (2.9): the two Display switches that act on agents, under the question mode.
+ * Ask agents to say what they need (the nudge, an extra short turn) was in Chats & display; Approve prompts for agents in
+ * Bypass or Full access (trust bypass, with how many it approved) was Following → Permissions. Same fields as before.
+ * Trust bypass reads the install's default while unset (`trustBypassEnabled`: off on a fresh install, on for an upgrade).
  */
-export function PermissionsSection({ theme }: Pick<PluginSurfaceProps, "theme">) {
+export function AgentDisplaySwitches({ theme }: Pick<PluginSurfaceProps, "theme">) {
+  const tr = useText();
   const settings = useSettings(displayPreferences);
+  const install = useOnboarding().data?.install ?? null;
   if (settings.status !== "ready") return null;
-  // The hint stands on its own (the tooltip only adds who still asks); the count sits inside the card, under its switch.
-  return <SettingsSection title="Permissions" info="Agents in any other mode still ask, and so do questions and plan approval.">
+  const trust = trustBypassEnabled(settings.values, install);
+  return <>
     <SettingsCard>
-      <SettingsSwitch label="Trust bypass agents" hint="Claude Code in Bypass and Codex in Full access still stop on some tool calls. This approves them while the agent is in that mode. Questions and plan approval still come to you." value={settings.values.enable_trust_bypass} disabled={settings.saving}
+      <SettingsSwitch label={tr("settings.agents.askAgentsToSayWhatTheyNeed")} hint={BRIEF_NUDGE_HINT} value={settings.values.enable_brief_nudge} disabled={settings.saving || !settings.values.enable_inbox} onValueChange={enable_brief_nudge => void settings.save({ ...settings.values, enable_brief_nudge }, settings.revision)} />
+      <SettingsSwitch label={tr("settings.agents.approvePromptsForAgentsInBypassOr")} hint={tr("settings.agents.claudeCodeInBypassAndCodexIn")} value={trust} disabled={settings.saving}
         onValueChange={enable_trust_bypass => void settings.save({ ...settings.values, enable_trust_bypass }, settings.revision)} />
-      {settings.values.enable_trust_bypass && <TrustCount theme={theme} inCard />}
+      {trust && <TrustCount theme={theme} inCard />}
     </SettingsCard>
     {settings.saveError && <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
-  </SettingsSection>;
+  </>;
 }
 
 /**
@@ -130,6 +108,7 @@ export function LanguageSection({ theme }: Pick<PluginSurfaceProps, "theme">) {
 
 /** The Chats & display tab: In your chats, Where it shows, Opening and Keyboard (what each switch touches). */
 export function DisplaySections({ theme, compact = false }: Pick<PluginSurfaceProps, "theme"> & { compact?: boolean }) {
+  const tr = useText();
   const settings = useSettings(displayPreferences);
   const list = useRpc(inboxListRpc);
   const share = useQuery({ queryKey: ["follow-up", "brief-share"], queryFn: () => list({}), refetchInterval: 60_000 });
@@ -138,13 +117,20 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
     if (values !== undefined) publishDisplay(values);
   }, [values]);
 
-  if (settings.status === "loading") return <ActivityIndicator accessibilityLabel="Loading display settings" color={theme.colors.foregroundMuted} />;
+  // keys-are-paseo-actions-on-0-20: on Paseo 0.20+ the keys are Paseo's actions, changed in its Settings → Shortcuts.
+  const searchBadge = useKeyBadge(SEARCH_ACTION);
+  const newBadge = useKeyBadge(NEW_ACTION);
+  const paseoKeys = !!searchBadge;
+  // A key Paseo owns: its action has a binding, which a None pick doesn't register.
+  const searchOwned = paseoKeys && settings.status === "ready" && searchShortcutOf(settings.values.search_shortcut) !== "none";
+  const newOwned = !!newBadge && settings.status === "ready" && newShortcutPreset(settings.values.new_shortcut, isDesktopApp()) !== "none";
+  if (settings.status === "loading") return <SettingsSkeleton rows={3} c={theme.colors} label={tr("settings.display.loadingDisplaySettings")} />;
   if (settings.status !== "ready") return (
     <View style={{ gap: 12 }}>
       <Text style={{ color: theme.colors.statusDanger }}>{settings.error}</Text>
       <SettingsCard>
-        <SettingsAction label="Try loading the saved settings again" actionLabel="Retry" onPress={() => void settings.reload()} />
-        {settings.status === "invalid" && <SettingsAction label="Replace invalid display settings with defaults" actionLabel="Reset" disabled={settings.saving} onPress={() => void settings.reset()} />}
+        <SettingsAction label={tr("settings.display.tryLoadingTheSavedSettingsAgain")} actionLabel={tr("settings.display.retry")} onPress={() => void settings.reload()} />
+        {settings.status === "invalid" && <SettingsAction label={tr("settings.display.replaceInvalidDisplaySettingsWithDefaults")} actionLabel={tr("settings.display.reset")} disabled={settings.saving} onPress={() => void settings.reset()} />}
 
       </SettingsCard>
       {settings.saveError && <Text style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
@@ -154,53 +140,71 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
   const save = (patch: Partial<Display>) => void settings.save({ ...settings.values, ...patch }, settings.revision);
   return (
     <>
-    <SettingsSection title="In your chats" info="What Follow-up adds to your agents' chats and what it tells agents. Off takes a feature away completely: nothing drawn, no words to agents, no extra turns. Needs you and Home still list everything.">
+    <SettingsSection title={tr("settings.display.inYourChats")} info={tr("settings.display.whatFollowUpAddsToYourAgents")}>
       <SettingsCard>
-        <SettingsSwitch label="Composer pill" hint="One pill above the message box, only while that agent or its workspace needs you." value={settings.values.enable_composer_pill} disabled={settings.saving} onValueChange={(enable_composer_pill) => save({ enable_composer_pill })} />
-        <SettingsSwitch label="Cards in chats" hint="The card at the end of a turn saying what the agent needs, and cards for repairs, answers and Done. Off: chats show Paseo's own rows." value={settings.values.enable_chat_cards} disabled={settings.saving} onValueChange={(enable_chat_cards) => save({ enable_chat_cards })} />
-        <SettingsSwitch label="Ask agents to state what they need" hint={BRIEF_NUDGE_HINT} value={settings.values.enable_brief_nudge} disabled={settings.saving || !settings.values.enable_inbox} onValueChange={(enable_brief_nudge) => save({ enable_brief_nudge })} />
-        <SettingsSwitch label="Agent cards" hint="Screenshots, benchmarks and reports agents show in the workspace view. Off: none are shown and agents can't add them." value={settings.values.enable_cards} disabled={settings.saving} onValueChange={(enable_cards) => save({ enable_cards })} />
-        <SettingsSwitch label="Questions you ask in chat" hint="They land in Your questions with the answer. Off: they stay in the chat. /ask still adds one." value={settings.values.enable_chat_questions} disabled={settings.saving} onValueChange={(enable_chat_questions) => save({ enable_chat_questions })} />
+        <SettingsSwitch label={tr("settings.display.pillAboveTheMessageBox")} hint={tr("settings.display.showsOnlyWhileThatAgentOrIts")} value={settings.values.enable_composer_pill} disabled={settings.saving} onValueChange={(enable_composer_pill) => save({ enable_composer_pill })} />
+        <SettingsSwitch label={tr("settings.display.cardsInChats")} hint={tr("settings.display.theCardAtTheEndOfA")} value={settings.values.enable_chat_cards} disabled={settings.saving} onValueChange={(enable_chat_cards) => save({ enable_chat_cards })} />
+        <SettingsSwitch label={tr("settings.display.screenshotsAndReportsFromAgents")} hint={tr("settings.display.screenshotsBenchmarksAndReportsAgentsShowIn")} value={settings.values.enable_cards} disabled={settings.saving} onValueChange={(enable_cards) => save({ enable_cards })} />
+        <SettingsSwitch label={tr("settings.display.questionsYouAskInChat")} hint={tr("settings.display.theyLandInYourQuestionsWithThe")} value={settings.values.enable_chat_questions} disabled={settings.saving} onValueChange={(enable_chat_questions) => save({ enable_chat_questions })} />
       </SettingsCard>
-      {settings.values.enable_inbox && !!share.data?.briefStats && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17, paddingHorizontal: 4 }}>{briefShareText(share.data.briefStats)}</Text>}
+      <AgentsPillSetup theme={theme} />
+      {settings.values.enable_inbox && !!share.data?.briefStats && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17, paddingHorizontal: 4 }}>{briefShareText(share.data.briefStats, tr)}</Text>}
       {settings.saveError && <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
     </SettingsSection>
-    <SettingsSection title="Where it shows" info="Command-K (Ctrl-K on Windows and Linux) works whatever you hide here. Agents stay in Needs you until you sign them off or write to them; opening an agent doesn't clear it.">
+    <SettingsSection title={tr("settings.display.inTheSidebar")} info={tr("app.sidebarRows.info")}>
+      <SidebarSetup theme={theme} compact={compact} />
+    </SettingsSection>
+    <SettingsSection title={tr("settings.display.whereItShows")} info={tr("settings.display.commandKCtrlKOnWindowsAnd")}>
       <SettingsCard>
-        <SettingsSwitch label="Sidebar item" hint="Opens Follow-up with Needs you first. Its badge counts the agents that need you." value={settings.values.showSidebar} disabled={settings.saving} onValueChange={(showSidebar) => save({ showSidebar })} />
-        <SettingsSwitch label="Workspace header button" hint="An icon in each workspace header. A dot appears when that workspace needs you." value={settings.values.enable_header_button} disabled={settings.saving} onValueChange={(enable_header_button) => save({ enable_header_button })} />
-        <SettingsSwitch label="Needs-you inbox" hint="Off: no agent is flagged. The pill still shows workspace items, and the sidebar badge counts workspaces instead." value={settings.values.enable_inbox} disabled={settings.saving} onValueChange={(enable_inbox) => save({ enable_inbox })} />
-        <SettingsSwitch label="Flag merged and closed PRs" hint="At the lowest priority, as the cue to archive." value={settings.values.enable_inbox_pr_closed} disabled={settings.saving || !settings.values.enable_inbox} onValueChange={(enable_inbox_pr_closed) => save({ enable_inbox_pr_closed })} />
+        <SettingsSwitch label={tr("settings.display.workspaceHeaderButton")} hint={tr("settings.display.anIconInEachWorkspaceHeaderA")} value={settings.values.enable_header_button} disabled={settings.saving} onValueChange={(enable_header_button) => save({ enable_header_button })} />
+        <SettingsSelect label={tr("settings.display.headerButtonOpens")} hint={tr("settings.display.pressItAgainToGoBackOr")}
+          value={headerButtonOpens(settings.values)} options={[{ value: "view", label: tr("settings.display.workspaceView") }, { value: "side", label: tr("settings.display.sidePanel") }]} disabled={settings.saving || !settings.values.enable_header_button}
+          onValueChange={(header_button_opens: HeaderButtonOpens) => save({ header_button_opens })} />
+        <SettingsSwitch label={tr("settings.display.flagAgentsThatNeedYou")} hint={tr("settings.display.eachAgentThatNeedsYouGetsIts")} value={settings.values.enable_inbox} disabled={settings.saving} onValueChange={(enable_inbox) => save({ enable_inbox })} />
+        <SettingsSwitch label={tr("settings.display.flagMergedAndClosedPRs")} hint={tr("settings.display.movesAWorkspaceToTheBottomOnce")} value={settings.values.enable_inbox_pr_closed} disabled={settings.saving || !settings.values.enable_inbox} onValueChange={(enable_inbox_pr_closed) => save({ enable_inbox_pr_closed })} />
       </SettingsCard>
     </SettingsSection>
-    <SettingsSection title="Opening from the sidebar and Home" info="A workspace in Follow-up's sidebar list or Home's Open. Cmd or Ctrl-click opens the other one.">
+    <SettingsSection title={tr("settings.display.openingFromTheSidebarAndHome")} info={tr("settings.display.aWorkspaceInFollowUpSSidebar")}>
       <SettingsCard>
-        <SettingsSelect label="Open a workspace on" hint="Its workspace view: PRs, what the agents are doing and a reply box. Or its main agent's chat."
-          value={settings.values.open_workspace_on ?? DEFAULT_OPEN_WORKSPACE_ON} options={[{ value: "view", label: "Workspace view" }, { value: "chat", label: "Main agent's chat" }]} disabled={settings.saving}
+        <SettingsSelect label={tr("settings.display.openAWorkspaceOn")} hint={tr("settings.display.itsWorkspaceViewPRsWhatTheAgents")}
+          value={settings.values.open_workspace_on ?? DEFAULT_OPEN_WORKSPACE_ON} options={[{ value: "view", label: tr("settings.display.workspaceView") }, { value: "chat", label: tr("settings.display.mainAgentSChat") }]} disabled={settings.saving}
           onValueChange={(open_workspace_on: OpenWorkspaceOn) => save({ open_workspace_on })} />
-        <SettingsSwitch label="Show Follow-up beside the chat" hint="Opening a chat from Follow-up also opens its workspace view in the side panel. Off: just the chat." value={settings.values.enable_dock_beside_chat} disabled={settings.saving} onValueChange={(enable_dock_beside_chat) => save({ enable_dock_beside_chat })} />
-        {/* Display → Active on each list (invariant 294): the same two settings, here so Settings search finds them. */}
-        <SettingsSelect label="Home shows workspaces active" hint={ACTIVE_HINT.home} value={activeWindows(settings.values).home}
-          options={ACTIVE_WINDOWS.map(w => ({ value: w, label: ACTIVE_LABEL[w] }))} disabled={settings.saving} onValueChange={(home_active: ActiveWindow) => save({ home_active })} />
-        <SettingsSelect label="Sidebar list shows workspaces active" hint={ACTIVE_HINT.sidebar} value={activeWindows(settings.values).sidebar}
-          options={ACTIVE_WINDOWS.map(w => ({ value: w, label: ACTIVE_LABEL[w] }))} disabled={settings.saving} onValueChange={(sidebar_active: ActiveWindow) => save({ sidebar_active })} />
-        <SettingsSwitch label="New workspace view (beta)" hint="Everything in the workspace as a list, the item you pick read whole beside it. Off: the workspace view you know." value={settings.values.enable_workspace_view_beta} disabled={settings.saving} onValueChange={(enable_workspace_view_beta) => save({ enable_workspace_view_beta })} />
+        <SettingsSwitch label={tr("settings.display.showFollowUpBesideTheChat")} hint={tr("settings.display.openingAChatFromFollowUpAlso")} value={settings.values.enable_dock_beside_chat} disabled={settings.saving} onValueChange={(enable_dock_beside_chat) => save({ enable_dock_beside_chat })} />
       </SettingsCard>
       {settings.saveError && <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
     </SettingsSection>
-    <SettingsSection title="On pull requests" info="Optional: Send to Paseo is a Paseo plugin and a Chrome extension. Follow-up works the same without it.">
+    <SettingsSection title={tr("settings.display.lists")} info={tr("settings.display.whichWorkspacesHomeAndFollowUpS")}>
+      <SettingsCard>
+        {/* Display → Active on each list (invariant 294): the same two settings, here so Settings search finds them. */}
+        <SettingsSelect label={tr("settings.display.homeShowsWorkspacesActive")} hint={tr("settings.display.alsoInHomeSDisplayMenuWorkspaces")} value={activeWindows(settings.values).home}
+          options={ACTIVE_WINDOWS.map(w => ({ value: w, label: ACTIVE_LABEL[w] }))} disabled={settings.saving} onValueChange={(home_active: ActiveWindow) => save({ home_active })} />
+        <SettingsSelect label={tr("settings.display.sidebarListShowsWorkspacesActive")} hint={tr("settings.display.alsoInTheSidebarSDisplayMenu")} value={activeWindows(settings.values).sidebar}
+          options={ACTIVE_WINDOWS.map(w => ({ value: w, label: ACTIVE_LABEL[w] }))} disabled={settings.saving} onValueChange={(sidebar_active: ActiveWindow) => save({ sidebar_active })} />
+      </SettingsCard>
+    </SettingsSection>
+    <SettingsSection title={tr("settings.display.tryNewThings")} info={tr("settings.display.featuresStillBeingShapedEachIsOff")}>
+      <SettingsCard>
+        <SettingsSwitch label={tr("settings.display.newWorkspaceViewBeta")} hint={tr("settings.display.everythingInTheWorkspaceAsAList")} value={settings.values.enable_workspace_view_beta} disabled={settings.saving} onValueChange={(enable_workspace_view_beta) => save({ enable_workspace_view_beta })} />
+      </SettingsCard>
+      {settings.saveError && <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
+    </SettingsSection>
+    <SettingsSection title={tr("settings.display.onPullRequests")} info={tr("settings.display.optionalSendToPaseoIsAPaseo")}>
       <SettingsCard>
         <View style={{ padding: compact ? 14 : 16 }}><SendToPaseoCard theme={theme} compact={compact} quiet /></View>
       </SettingsCard>
     </SettingsSection>
-    {Platform.OS === "web" && <SettingsSection title="Keyboard" info="Follow-up's key never takes one Paseo uses, and inside a code editor the editor keeps it. Pick None to keep it free.">
+    {Platform.OS === "web" && <SettingsSection title={tr("settings.display.keyboard")} info={tr("settings.display.followUpSKeyNeverTakesOne")}>
       <SettingsCard>
-        <SettingsSelect label="Search from anywhere" hint={searchShortcutHint}
+        {/* keys-are-paseo-actions-on-0-20: a key Paseo owns shows as its badge; one set to None keeps the picker, since
+            Paseo 0.20.0's Settings → Shortcuts lists an action only once it has a key. */}
+        {searchOwned ? <PaseoKeyRow label={tr("settings.display.searchFromAnywhere")} hint={`${searchShortcutHint} ${tr("settings.display.changeTheKeyInPaseoSSettings")}`} badge={searchBadge} />
+          : <SettingsSelect label={tr("settings.display.searchFromAnywhere")} hint={!paseoKeys ? searchShortcutHint : `${searchShortcutHint} ${tr("settings.display.pickAKeyHereThenChangeIt")}`}
           value={searchShortcutOf(settings.values.search_shortcut)} options={searchShortcutOptions(isMac())} disabled={settings.saving}
-          onValueChange={(search_shortcut: SearchShortcut) => save({ search_shortcut })} />
-        <SettingsSelect label={`${NEW_NAME} from anywhere`} hint={newShortcutHint(isDesktopApp(), isMac())}
+          onValueChange={(search_shortcut: SearchShortcut) => save({ search_shortcut })} />}
+        {newOwned ? <PaseoKeyRow label={tr("settings.display.fromAnywhere", { dispatch: NEW_NAME })} hint={tr("settings.display.opensFromAnyScreenEvenMidMessage", { dispatch: NEW_NAME, shortcutHint: tr("settings.display.changeTheKeyInPaseoSSettings") })} badge={newBadge} />
+          : <SettingsSelect label={tr("settings.display.fromAnywhere", { dispatch: NEW_NAME })} hint={!paseoKeys ? newShortcutHint(isDesktopApp(), isMac()) : `${newShortcutHint(isDesktopApp(), isMac())} ${tr("settings.display.pickAKeyHereThenChangeIt")}`}
           value={newShortcutPreset(settings.values.new_shortcut, isDesktopApp())} options={newShortcutOptions(isMac())} disabled={settings.saving}
-          onValueChange={(new_shortcut: NewShortcut) => save({ new_shortcut })} />
+          onValueChange={(new_shortcut: NewShortcut) => save({ new_shortcut })} />}
       </SettingsCard>
     </SettingsSection>}
     </>
@@ -217,24 +221,26 @@ export function contributeDisplay(client: PluginClientContext, item: PluginSideb
   let disposed = false;
   let pending = false;
   let generation = 0;
-  const update = (values: Display) => { generation += 1; sidebar.set(values.showSidebar); };
-  listeners.add(update);
+  /** A read or the feed answered: a late kept record (the phone, invariant 873) no longer applies. */
+  let answered = false;
+  const update = (values: Display) => { generation += 1; sidebar.set(followUpRowOn(values)); };
+  const offUpdate = subscribeDisplay(update);
   const refresh = async () => {
     if (disposed || pending) return;
     pending = true;
     const currentGeneration = generation;
     try {
       const result = await sharedRead("settings.display.read", () => client.rpc(displayRpc.read, {}));
-      if (generation === currentGeneration) apply(result);
+      if (generation === currentGeneration) { answered = true; apply(result); }
     } catch {
       // Retain the last valid preference through temporary disconnects.
     } finally { pending = false; }
   };
   const apply = (result: DisplayDoc) => {
       if (!disposed && result.status === "ready") {
-        latestDoc = result; for (const follower of docFollowers) follower(result);
+        publishDisplayDoc(result);
         const parsed = displayPreferences.schema.safeParse(result.values);
-        if (parsed.success) { sidebar.set(parsed.data.showSidebar); publishDisplay(parsed.data); }
+        if (parsed.success) { sidebar.set(followUpRowOn(parsed.data)); publishDisplay(parsed.data); }
       }
   };
   // Changes made on this client notify at once. Paseo 0.16 pushes other clients' and agents' changes
@@ -246,16 +252,17 @@ export function contributeDisplay(client: PluginClientContext, item: PluginSideb
   // The feed went down (the worker restarted): read now and poll until it is back.
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's Display document draws the first frame
   // (the header button and pill wait on these values); the feed's first event replaces it.
-  const kept = recallLastKnown("display", displayFeed.event);
-  if (kept) apply(kept);
-  const offKeep = registerLastKnown("display", () => latestDoc);
-  const feed = openFeed(client, displayFeed, {}, { event: doc => { generation += 1; apply(doc); }, down: pollDisplay, up: stopPoll });
+  // On the phone the records arrive a moment later (invariant 873): applied then, unless a read or the feed came first.
+  const recalled = recallLastKnown("display", displayFeed.event, kept => { if (!answered) apply(kept); });
+  if (recalled.value) apply(recalled.value);
+  const offKeep = registerLastKnown("display", displayDoc);
+  const feed = openFeed(client, displayFeed, {}, { event: doc => { generation += 1; answered = true; apply(doc); }, down: pollDisplay, up: stopPoll });
   if (!feed) pollDisplay();
   const offVisible = onVisible(() => { if (!feed?.live) void refresh(); });
   return () => {
-    disposed = true; offKeep(); feed?.stop();
+    disposed = true; offKeep(); recalled.cancel(); feed?.stop();
     if (timer) clearInterval(timer); offVisible();
-    listeners.delete(update); latestDoc = null;
+    offUpdate(); forgetDisplayDoc();
     sidebar.dispose();
   };
 }

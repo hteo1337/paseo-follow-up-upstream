@@ -67,6 +67,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   plain finish doesn't flag (F7's settle sees "running"), its row sits in Working with `backgroundWork`, and
   `liveFlag` hides an older "finished" until the work ends (shown again after, not erased). Invariant
   `background-work-is-running` in `rowViolations`. On 0.15 the field is absent and nothing changes.
+  Paseo 0.21 also counts the agents an agent awaits (`waitingOn`, shown as Waiting); the directory folds that into
+  the same count (`waitingCount`, invariant 416).
 - **An archived row reopens on live activity** (invariant 111, `shared/reopen.ts`). Archiving an agent or its
   workspace sets the row's `goneAt`, which hides it and every later flag. Paseo unarchives an agent when it is prompted
   and sends no event, so the agent's own activity reopens the row (the `reopen` event, whatever the archive's age; a
@@ -125,16 +127,22 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     `workItems`. Because Paseo hides Claude's hook line, the Stop hook saves the reply it interrupted
     (`hook-state/bookkeeping-<agent>.json`) and the Finished reason uses it (`finishedReply`). An answer is usually the developer's click, which only
     the delivery ledger can tell (`ledgerSender`).
-  - `overseer-forward`: `From the developer via Overseer:` or the legacy `From Tom via Overseer:` (`FORWARD_PREFIXES`),
-    prefix stripped. It counts as the developer only through the ledger (the forwarded-message rule).
+  - `overseer-forward`: `From the developer via the Assistant:` or a legacy spelling (`FORWARD_PREFIXES`), prefix
+    stripped. It counts as the developer only through the ledger (the forwarded-message rule). The Assistant sends it
+    as its own Paseo agent (`assistant-forwards-come-from-the-assistant`), so it also arrives in Paseo's agent-message
+    shapes, where its line may be the shorter `From the developer:` (`SENT_FORWARD_PREFIX`, a forward only in these
+    shapes; typed by the developer it stays theirs): a marked user message (still `overseer-forward`, never `agent`) and the live projection, an `agent_message`
+    tool call that `forwardNote` reads back as the user message it stands for (its call id is the delivery id the
+    ledger matches, `agentNoteId`). `latestPrompt`, `turnPrompt`, Home's tail and linked items ask `forwardNote` before
+    `isAgentNote`.
   - `system`: Paseo's bare `<paseo-system>` (schedule fires) and unknown kinds, and the harness's wrappers (a text that
     opens and closes with a tag, AGENTS.md instructions, command caveats).
   - `developer`: everything else, including Paseo's `kind="user-message"` quoting envelope.
 
-  Call sites: the Chat section and the Overseer's digest (`tailSteps`, `transcriptSteps`), Summary inputs (`tailLines`,
+  Call sites: the Chat section and the Assistant's digest (`tailSteps`, `transcriptSteps`), Summary inputs (`tailLines`,
   `readTranscript`), discovery's goal (`extractHistory`), linked items (`timelineRefs`), Needs-you clearing (`classify`)
-  and the Overseer's new-workspace gate (`lastDeveloperMessage`). Only `developer` shows as "You"; others show as
-  "From <agent>", "<agent> finished", "Follow-up batch" or "You, via Overseer", never with the raw envelope
+  and the Assistant's new-workspace gate (`lastDeveloperMessage`). Only `developer` shows as "You"; others show as
+  "From <agent>", "<agent> finished", "Follow-up batch" or "You, via the Assistant", never with the raw envelope
   (`senderViolations` in `shared/status-invariants.ts`, `tests/message-sender.test.ts`). Follow-up's own words never
   read as work: `followUpTextViolations` (`no-follow-up-text-as-work`, `tests/follow-up-text.test.ts`).
 - **Who started a turn** (`server/inbox-classifier.ts`):
@@ -188,7 +196,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
 - **A brief's links are the worker's call.** A brief resolves once no stored question it links is open; an id the
   workspace never stored doesn't hold it open. A pick on a brief decision whose question the worker's store has
   answered or removed is refused ("Q1 was already removed, so nothing was sent."), so a screen whose bounded history
-  (`HISTORY_KEPT`) no longer holds that question can't send it.
+  (`HISTORY_KEPT`, or the list, which carries no settled questions) no longer holds that question can't send it.
 - **Times.** The row menu resolves "Tonight 18:00" and "Tomorrow 09:00" on the device that picks them. An agent tool's
   `tonight`/`tomorrow` resolves on the daemon, in the timezone the developer's Follow-up client last reported
   (`follow.client-time-zone`, kept in `client-time-zone.json`); before any client has reported, the host's clock.
@@ -203,6 +211,16 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
 - **What the brief is.** The brief (`shared/brief.ts`) is one card appended to an agent's timeline when it needs
   the developer. `pickBrief` chooses its content by precedence: permission, paused, error, the agent's `needs_you`,
   Follow-up's PR state, extraction. It never invents an ask. States: open, answered, signed, superseded.
+- **An ask to run a command shows the command** (`ask-to-run-shows-the-command`, invariant 1001). An Action carries
+  the command as a field: `needs_you`'s `command` (kind action), or `update_obligation`'s `command` on a task blocked
+  with an action ask, which its Done card copies (`syncTaskQuestions`). One line only (`shared/terminal-command.ts`
+  refuses a newline, control characters and over 500 characters); a single one-line ```` ```sh ```` block in an older
+  agent's `context` becomes it (its "Run:" lead-in dropped). `CommandRow` (`client/command-row.tsx`), drawn by
+  `BriefBody` and `QuestionBody` right after the reason, shows it on every surface: the command verbatim, wrapped at
+  spaces and never cut, Copy, and Open in terminal, which creates a terminal tab named after the command in the
+  workspace on its own host (`ownerPaseoFor`, `hostIdFor`), writes the command without a newline, and focuses the tab
+  through the app (`openInTerminal`). The card then says it was typed; the developer presses Enter. A second press
+  focuses the same tab without typing again. Hosts that can't create or focus a terminal hide the button; phones keep it.
 - **A source line only when it says something** (`a-source-line-says-something`). `sourceLine` is null unless it
   says where to act (a permission's prompt, a subagent's view) or why Follow-up couldn't act (Session Guard found no
   account, no reviewers set). With one, phones show it right after the header row (no ⓘ) and desktop as the footer;
@@ -223,14 +241,32 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   During the window the composer pill reads Done and its Undo cancels the same toast (`client/done-windows.ts`, one
   window per agent); Ctrl+Z (Cmd+Z on a Mac) presses the showing toast's Undo, never inside a text field.
 - **`needs_you`** (`follow.needs-you`) is the agent's end-of-turn statement.
+  - **A long done ask is cut, never refused** (`needs-you-done-ask-is-cut`). The ask is one line of at most 120
+    characters (`ASK_MAX`, `shared/brief.ts`). The tool schema takes up to 1000, so an over-long ask never comes back
+    with the schema's refusal and the whole input schema. `validateNeedsYou` cuts a kind=done ask at a word and marks
+    it with "…" (`cutAsk`): a done item asks nothing of the developer. Any other kind over 120 gets one short taught
+    refusal. The session text bounds the done ask too ("<what you finished, briefly>"). Measured 2026-12-16 (Q235
+    remeasure): in 2 of 3 Sonnet runs the first call was a done ask of 140–160 characters, refused with ~1.8k
+    characters of schema, then retried, about 6k weighted tokens a session. Guarded by
+    `tests/needs-you-ask-limit.test.ts`.
   - **Point, don't restate.** To refer to questions already open, pass `questions: ["Qn"]` instead of restating
     them as decisions.
   - **Same turn.** A later call in the same turn replaces only the questions the earlier call created.
   - **Superseded briefs.** A superseded brief never closes a question asked with `ask_question`. Dedupe rules are in
     [workspaces.md](workspaces.md#questions). The bridge records it in
   `hook-state/needs-you-<agent>.json`.
+  - **A turn's questions are its ask** (invariant 905). A turn that made no call but asked questions with
+    `ask_question` that are still open at its end gets the brief `questions: [...]` would have made (`turnQuestions`
+    in `shared/questions.ts`, `turnQuestionsRecord`, the worker's `turnQuestions` brief host read in
+    `Inbox.sources`), so the chat draws the question card, never "Waiting on your answer to Q1" alone. The turn-end
+    check doesn't nudge its own reply, so this covers the agent that answers the check with `ask_question` and stops.
   - The Stop hook (Claude Code, Codex) or the turn-end check (every other provider) nudges a root agent that ended a turn without calling it, once per turn (Settings →
-    Display `enable_brief_nudge`).
+    Display `enable_brief_nudge`), only after a turn that changed something (`needs-you-only-after-a-changing-turn`,
+    [how](hooks.md#where-each-rule-lives)): the work, a question asked or answered (a card's answer arriving
+    included), a task or batch update, or a card the developer replied to. A turn of words only isn't nudged, and its
+    end keeps the agent's still-asking card instead of replacing it with "No ask stated" (`changingTurn`,
+    `server/turn-end.ts`; `standing` in `Inbox.turnEnded`), so its last item stands. Q235, 2026-12-16: each nudge after
+    such a turn cost one extra model request, about 5.7k weighted tokens at a 40k context.
   - `NEEDS_YOU_INSTRUCTION` in `shared/brief.ts` must match `needsYouInstruction` in `server/mcp.mjs`; a test
     checks this.
 - **Only the developer answers a card.** A turn the developer didn't start leaves the card open, and only a newer
@@ -269,7 +305,9 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
 - **Questions too.** `follow.answer-question` records the answer as `sending` and queues it (`Engine.answer`); the
   question shows the same states.
 - **A card trusts the live brief, not its row.** A chat card is a timeline row, a snapshot the server re-appends when the
-  brief changes (best-effort). `shownBrief` (`shared/brief.ts`) decides what a card shows from `follow.inbox-brief`
+  brief changes (best-effort), and only until a later turn starts: then the brief is sealed (an id the Inbox keeps
+  in memory, not a brief field) and its row is never written again (invariant 392, `a-brief-row-never-spans-turns`), since Paseo keeps a re-appended row at its first
+  position and the row would cover that turn in Paseo's paging. `shownBrief` (`shared/brief.ts`) decides what a card shows from `follow.inbox-brief`
   (one query per agent, `liveBriefKey`, only while a row still looks open). A card is actionable only when the live
   brief is that exact brief and open. A row whose brief moved on shows its recorded answer (from the questions it
   points at), "Replaced by a newer card" or "No longer needed · the agent moved on". A resolved card drops a status
@@ -288,7 +326,9 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
   open, that turn's end check names it ("Q7 is still open: if their message answered it, call record_answer.", or
   "Your card is still open: … record_answer with id "card"", `stillOpenLine`), only then, from the worker's note
   `hook-state/replied-<agent>.json` (`server/replied-open.ts`), which drops an id the moment its question or card
-  settles. The row goes with the card: a developer message keeps an open asking card's Needs-you row on Home, the
+  settles. `card` means the card the developer wrote to, so it is noted and named only while that card asks
+  (`cardHoldsRow`, never the fallback "It didn't say what it needs from you") and never after a turn that called
+  `needs_you` (invariant 432), the one rule `record_answer` "card" also takes it by. The row goes with the card: a developer message keeps an open asking card's Needs-you row on Home, the
   side panel, the sidebar and the badge (`cardHoldsRow`), shown with its running mark while the agent works on that
   message, until Done, the card's Reply or `record_answer` settles it. A card stored as "You replied" while its question is open reads open (`shownBrief`), and the one-time
   repair `reopen-collapsed-briefs-2` reopens it on the server. 2026-12-06: an unrelated message collapsed a card to
@@ -305,11 +345,24 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
 - **Grouping** (`shared/home.ts`): every workstream in one list, grouped by what it needs (`HOME_GROUPS`: needs,
   sending, running, waiting, later, quiet). A tracked workspace's group comes from `trackedGroup`, which reads the
   status model ([workspaces.md](workspaces.md#status-model)).
+- **A provider quota stop waits** (invariant 494, `a-quota-stop-waits`): a turn that failed with Claude's or Codex's
+  own usage-limit words (`quotaStop`, `shared/quota-stop.ts`) takes Session Guard's waiting path: no flag and no error
+  brief, so Needs you and Catch up skip it. Its row sits under Waiting on others, "Waiting for provider quota · resets
+  15:40" when exactly one account of that provider reads 100% in Smart Session's usage read (`quotaResetsAt`), else
+  "reset time unknown"; after the reset, "Provider quota reset at 15:40 · send a message to continue". The row opens
+  the agent, its failed turn and manual recovery unchanged; Follow-up's automatic hold from that turn still holds
+  auto-sends but waits with the row (`quotaHold`), never a "Follow-up is paused" item. A permission, a question or a
+  sign-in or billing ask still shows in Needs you, in the same workspace too; a generic rate limit, an empty credit
+  balance or spent extra usage stays an ordinary error. While Smart Session's Session Guard isn't protecting that
+  agent (`smart-session.guard.agent`), a quiet line under the row says its Pause at the limit pauses agents before the
+  window runs out and continues them after the reset (`QuotaHintLine`, `client/quota-hint.tsx`): installed, it names
+  Settings → Plugins → Smart Session → Session Guard (Paseo lets a plugin open only its own settings screens); not
+  installed, it links the plugin's page. A group (or a search's results) draws that line once, on its first quota row
+  of each kind (`quotaHintOnce`, `shared/list-entries.ts`): the line says the same on every row. The row clears on any message to the agent or its next turn end.
 - **The brief counts and lists what Needs you lists** (invariant 311, `the-brief-counts-and-lists-what-needs-you-lists`):
-  `briefPane` takes the Home-level rows (`raisedLeads`: other plugins' asks, then issues nobody's on), so the first of
-  them leads the headline before any workspace row, the count is the strip's, and it never reads "Nothing needs you"
-  while Needs you counts a row. Its Needs you today list (`dailyBrief`) lists those same rows, other plugins' asks and
-  approval requests included, in Needs you's order. Home and `daily_brief` pass the same rows.
+  the one Needs-you count takes the Home-level rows (`raisedLeads`: other plugins' asks, then issues nobody's on), so
+  it is never zero while Needs you lists one; the Assistant panel never says "Nothing needs you", and its Catch up says
+  the deck's number.
 - **One ask reads the same everywhere** (invariant 249, `one-ask-reads-the-same-everywhere`): every Home-level
   Needs-you number reads `useHomeCounts` (Display's filters applied); a running agent never hides its workspace's ask
   (an approved PR reads Merge with "· 1 running"); a finish after Ask again reads that the Done check is out
@@ -369,16 +422,69 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
     chosen order is the Display setting `home_sort` (`shared/display.ts`) for Home and `sidebar_sort` for the sidebar
     view, each on every device; `homeSortSync` reads both, and the first client to load moves its old per-device choice
     there once. The sidebar re-sorts the shared model (`resortHome`, `shared/home.ts`), never builds its own.
+  - **Important leads Needs you** (invariant 319, `important-leads-needs-you`). The row menu's **Mark important** /
+    **Not important** (or an agent's confirmed `mark_important`) sets `Workspace.important` (`{ at, by }`, on any
+    workspace record that isn't archived, followed or not; `follow.control` `important`). In Needs you the Priority
+    sort (the default) puts blocking asks first (tier 0: a permission, an error, a pause, a decision), then the rows
+    of Important workspaces, then the ranker's score, then urgency; Recent, Oldest waiting and Name put Important rows
+    first and keep their own order for the rest; outside Needs you the mark changes nothing. One comparator decides
+    it (`compareFor`, `shared/sort.ts`: `byPriority`, `importantFirst`), so Home, the sidebar
+    view's own sort and Catch up's deck (dealt in Home's order) agree. The row wears a quiet star after its title
+    (`IMPORTANT_STAR`, muted, at the meta size, in every layout: Home, the sidebar view, Catch up's card meta) and its label says "Important"; the workspace view's head wears the same
+    star. Marking moves no activity (`updatedAt`), so Recent doesn't reorder on it. A Transfer move carries the mark; a
+    copy doesn't. It is Follow-up's own mark, apart from Paseo's pin (Pinned).
   - `shared/home-arrange.ts`: the Display field `home_view` and `arrangeHome`, which lays Home's model out for Home
-    and the sidebar view: the Project, Labels and background filters, Paseo's pins lifted into Pinned (newest pin
+    and the sidebar view: Focus (below) and the background filter, Paseo's pins lifted into Pinned (newest pin
     first; a pinned Needs-you row keeps its mark and still counts in Needs you), then Grouping by status (the groups
     above), by project (in order of each project's first row) or none.
   - `shared/attention.ts`: one colour language for the stack bar, rail nodes and overview bars.
 - **Client:** `client/home.tsx`, `client/home-list.tsx`, `client/home-chrome.tsx`, `client/home-view.ts`,
   `client/home-data.ts` ([client.md](client.md)).
-- **The Overseer** is pinned on Home. Its own inbox row (`overseer`) stays out of every count
+- **The Assistant** is pinned on Home. Its own inbox row (`overseer`) stays out of every count
   ([ai-roles.md](ai-roles.md)).
 - **Priority sort** reads `follow.priorities` ([ai-roles.md](ai-roles.md)).
+
+## Filters
+
+Display's **Project**, **Host** and **Labels** are filters, each named and carried to every count
+(`shared/filters.ts`). They are saved in `home_view.projects`, `home_view.hosts` and `home_view.labels` (host-scoped,
+so the phone follows the desk), and nothing else filters: Display → Project, Host or Labels (All first, then each
+choice; picks combine), the row menu's "Show only <project>" (`ROW_ACTIONS.only`, hidden when that already is the
+filter) and `set_display` all write those lists.
+
+- **Host** (`a-host-filter-narrows-every-list`, invariant 414): with two hosts or more (the merged lists, invariant
+  356) Display shows a Host row listing them by their label in the app; with one host there is no Host row. A host is
+  saved by that label, like a project by its display name. The test reads every row's `hostName` (`client/fleet.ts`
+  sets it on each host's rows, the main host's too, while `host`, the label a row shows, stays the other hosts' only,
+  invariant 364). Where the host isn't known (one host drawn, or a host's own tools, which list only that host's
+  workspaces: `inbox_list`, `catch_up_deck`) the host part doesn't narrow (unknown keeps, invariant 7), so a host
+  filter saved while two hosts were drawn hides nothing with one.
+- **One test** (`filter-is-one-test`, invariant 354): `filterKeeps(view, { project, labels, hostName })`.
+  `arrangeHome` keeps a row by it, the server's `catch_up_deck`, `inbox_list` and `daily_brief` ask it, and
+  Follow-up's own Needs-you notifications, when they come, call it with the row's workspace and the saved `home_view`
+  and send only when it says yes. Outside the filters nothing pings; the row still enters Needs you and counts in
+  "elsewhere", and Clear sends nothing late.
+- **Nothing hidden silently** (`filter-hides-nothing-silently`, invariant 353): `ArrangedHome.outsideFilter` counts the
+  Needs-you lines the filters hid (Show background's rows aren't the filters'). Kept Needs you plus elsewhere is every
+  Needs-you row Display shows. The line above Home's and the sidebar view's lists (`FilterLine`, from `narrowParts`)
+  names each filter: "Project: app · Host: laptop · 2 need you elsewhere · Clear".
+- **What follows them:** the lists, pins (a pin outside the filters is hidden with its row), the status strip and
+  badges, Follow-up's sidebar item badge (`useHomeCounts`), Catch up's count, deck and its end ("Project: app. 2 more
+  need you elsewhere."), Needs you's and Working's counts (`filteredModel`), "Sign off & next" on Home and from ⌘K or
+  `/ok next` (`nextAfter`'s `keep`), and Done while you were away (`filteredWorkspaces`). Unchanged: the pill,
+  Auto-send, the Morning brief's Since block and Compass, Paseo's own sidebar and notifications.
+- **Peek:** a tap on "N need you elsewhere" shows everything on that screen ("Showing everything · Filter again"). It
+  is that screen's own state (`useArranged(…, peek)` arranges an unfiltered copy); the saved filters, the badge, the
+  phone and every other surface keep them, so it needs no tool.
+- **Active shares the line:** Display → Active (per surface, invariant 294) follows the filters on the line
+  ("Project: app · Active in the last week · 3 hidden"). It never hides Needs you, so the line keeps one "elsewhere"
+  count, the filters'. With a filter on, the one action is Clear (the filters clear; Active stays, it is a preference
+  like Sort); with only Active on, the line is the quiet one with Show all. A peek keeps the surface's Active window
+  ("Filters paused · Active in the last week"). A later filter adds a part to `narrowParts` the same way.
+- **Agents:** `set_display` sets, changes and clears them; `display_settings` reads them; `inbox_list` and
+  `catch_up_deck` return `filter` (`hosts`, `projects`, `labels`, `name`) and `outsideFilter` (rows outside carry
+  `outsideFilter: true`). The Assistant still sees every workspace; its digest opens with "Display filter: Project:
+  app." and its prompt says to answer about others only when asked.
 
 ## Catch up
 
@@ -433,8 +539,8 @@ Catch up deals Needs you one card at a time: act, next, act, next. Design and To
   who: the main agent is the only role with `context_reply`, so only it can answer on the card
   (`an-ask-goes-only-to-an-agent-that-can-answer-it`, `contextRecipient`); a contributor's or recovery agent's card
   asks the main agent too, and a workspace Follow-up doesn't track is refused with a way to its chat. `ask_context`
-  still accepts `target` and ignores it. 2.2.0-beta.3 could ask the Overseer, which can't reply on a card: such an ask
-  still open settles as `chat` on load, with Open Overseer on the card. "I don't get it" is the first suggestion. The ask is recorded (`server/context-requests.ts`,
+  still accepts `target` and ignores it. 2.2.0-beta.3 could ask the Assistant, which can't reply on a card: such an ask
+  still open settles as `chat` on load, with Open Assistant on the card. "I don't get it" is the first suggestion. The ask is recorded (`server/context-requests.ts`,
   `context.json`) and answered at once; the deck moves on to the next workstream, and every card of the asked one
   waits. When the answer arrives (`context_reply`), or the agent ends a turn without it (`chat`: read its chat), or
   the ask fails, the workstream comes back as the very next card, right after the one on screen and never in its
@@ -464,6 +570,8 @@ surfaces by workspace (`questionCardKey`: `ws:<id>|Q3`), and every reader matche
 (`shared/catch-up.ts`): the worker's one-open-ask-per-card rule, `catch_up_deck`'s `context`, Catch up's card and every
 question card. So an ask made from the panel shows in Catch up and on Home, and the other way round. The client reads
 the asks from one store, Home's extras (`setContextSource`), which `follow.home-feed` keeps current, so nothing polls.
+With two hosts or more, while Home or the sidebar view draws the fleet, that store is the fleet's (`client/context-source.ts`):
+every host's questions, and Read, Reply, Make a task, Ask again and More context go to the host that owns the question.
 
 ## Your questions
 
@@ -576,6 +684,45 @@ chat's card, Home, the panel, the sidebar, the badge, Catch up, `inbox_list`) un
 - **Put in chat** (`put-in-chat-never-rewrites-a-draft`, `shared/put-in-chat.ts`): focus the composer at the end of
   the draft, then insert the answer, after a blank line when there's a draft. It never calls `setPrompt`, inserts
   nothing when the exact answer is already there, and falls back to Copy when the composer can't come on screen.
+
+## Alike asks are one row
+
+`alike-asks-are-one-row` (AGENTS.md invariant 320): Needs you counts and lists what the developer has to act on.
+
+- **Alike items fold.** Items of one kind with the same action and target become one row where the first of them
+  stood: "Add alice and bob as reviewers on 18 PRs", with **Add to 18 PRs** (each PR's own request, as its row's button
+  sends) and **Show the 18 PRs**, which lists each PR as its own row with its own button and x. The rule is one table,
+  `GROUPS` in `shared/needs-group.ts`; only reviewers rows that name the same people group today, and the table says
+  why each other kind doesn't. A group of one is the plain row again; a dismissed member leaves the group.
+- **Waiting on others is one quiet line.** A person item (a review only its reviewer can change, a part only a person
+  can move) isn't the developer's to act on now. It leaves Needs you and every count, and the block ends with "3
+  waiting on others" (`waitingOnOthers`), which opens to those rows with their Ask for re-review, Open #N and Hand back.
+  With nothing else to do, that line stands alone and the workspace isn't in Home's Needs you.
+- **One source.** `needsYou` returns the grouped list, so Home, the sidebar view, Catch up (one card per group), the
+  panel, the new view, the pill and the phone count the same rows. Dismiss works on `allNeeds` (ungrouped): a group's x
+  removes every member, and its Undo brings them all back.
+- **Agents.** The group's one action is `add_reviewers` with the PRs as a list (`list_prs needs_reviewers` finds them).
+
+## One Needs-you item per ask (invariant 910)
+
+`one-needs-you-item-per-ask` (`shared/one-ask.ts`): every ask is its own item with its own move, on every surface.
+
+- **A card shows only its own fields.** A question card (the panel's block, the new view's reader, Home's pane, the
+  pill, Catch up) draws the question: title, options, background, links. A `needs_you` that names it adds nothing to
+  it; its ask and context are never drawn there (`needsYouBlock`'s question cards carry no brief). A decision
+  `needs_you` writes itself keeps the call's `context` as that question's own background. Only Follow-up's own PR
+  brief rides on the Send or reviewers row it folds into (`carriesBriefWords`): it is the same ask as that row.
+- **One ask per `needs_you`.** An `ask` that strings several together ("Pick the engine; add the two app scopes",
+  "A + B", "A, then B", "1) … 2) …") is refused with the fix (`joinedAsks`, `joinedAskError`): one thing in `ask`, and
+  each other thing the developer must do its own task (`update_obligation status=blocked need=action`, a card with
+  Done) or an open question. Tasks, not a list of asks in one call: a task already has its card, its Done, its owner
+  and its place in Tasks, and the agent tracks it until it's done. `context` beside `questions` is refused
+  (`QUESTIONS_CONTEXT_ERROR`); a call the server folds into cards it found itself (a pointer, a task card) drops its
+  context and says so in its `note` (`FOLDED_CONTEXT_NOTE`), so nothing is hidden without the agent knowing.
+- **A list of asks is a list of rows.** The pill lists the workspace's other asks under its questions as rows with
+  their own moves, never as one "Also: A · B" line. A blocker card (a permission, a pause, a failed turn) shows the
+  agent's own ask as a separate card under it ("From the agent"), never a paragraph inside it.
+- Guarded by `tests/one-needs-you-item-per-ask.test.ts` and `INVARIANTS` (`one-needs-you-item-per-ask`).
 
 ## One Needs you block per surface
 
@@ -769,7 +916,8 @@ row is the plugin's.
 
 - **The call** (`follow.attention-set`, contract in `shared/alerts.ts` `attentionSetInput`): `{ source, ttlMs?, items }`,
   at most 20 items, each `{ key, workspaceId?, agentId?, title, detail?, severity: warning | critical, action? }`; an
-  action is `{ label, plugin, rpc, input? }` with `plugin` equal to `source` and `input` JSON of at most 4 KB. The reply
+  action is `{ label, plugin, rpc, input?, opens?, field?, dismissRpc? }` with `plugin` equal to `source` and `input`
+  JSON of at most 4 KB (an object when there is a `field`). The reply
   is `{ accepted, expiresAt }`. A plugin calls it with the kit's `callPlugin("follow-up", "follow.attention-set", …,
   { timeoutMs: 2000 })`: on `ok` it drops its own loud surface for those items, on `absent` or `unknown` it behaves as
   if Follow-up weren't there. It sends when an item starts or ends, and while one is open again at `ttlMs / 2`.
@@ -804,13 +952,79 @@ row is the plugin's.
   ran; the row stays until the plugin clears the item. `absent` ("isn't running" or "too old for this button") and
   `unknown` (no answer in time, or the plugin's error) are kept on the item and shown on the row in red until the
   plugin sends something new. Without an action, an item naming an agent offers Open chat.
+- **A link button** (`opens: "link"`): the plugin's RPC answers `{ url }`, and the press opens it in the browser. The
+  link is minted on each press, so it is never stale. Only `https` opens (`safeLink`); a reply with another scheme, or
+  with no url, fails on the row like any button ("acme-sync sent a link that isn't https, so it wasn't opened"). In a
+  browser tab, the row opens an empty tab in the click itself and points it at the link when the reply comes
+  (`openLinkSoon`, `client/open-link.ts`), so popup blockers let it through; the desktop app and phones open it then
+  through Paseo's own path (`openLink`). `alert_action` answers the url as text, for the agent to hand the developer.
+- **One input** (`field: { name, label, placeholder?, secret?, submitLabel? }`): the row draws one field before the
+  button (`AlertAction`, `client/alert-press.tsx`, on Home's rows and a workspace's). The button says what it does
+  (`pressShape`): with the field empty it is the action (`action.label`; a link button keeps its link icon and opens
+  the link); once the field has text it reads `field.submitLabel` ("Finish"; "Submit" when the plugin gave none),
+  loses the link icon, opens nothing and submits the field, and Enter in the field presses it. The value goes with
+  that one press, merged into the action's input under `name` (`pressInput`); a link button pressed with a value
+  needs no url back (the plugin took the input instead). **Every value is a secret,
+  masked (`secret`) or not**: it reaches the plugin and nothing else. It is never kept on the item or in
+  `attention.json`, the inbox, history, the timeline, a push or Catch up; never logged; and never in a result, an
+  error or a failure text: a plugin error that echoes it reads `[hidden]` (`withoutValue`), a link that carries it
+  isn't opened, and `alert_action`'s dry run shows `value: "(hidden)"`. The row clears the field after a press that
+  worked. Guarded by `tests/attention-link-field.test.ts`, which sends a sentinel through the button and the agent
+  tool and finds it in none of them.
 - **Remove.** A workspace's item is removed like every Needs-you item (`follow.dismiss { workspaceId, key:
   "alert:<source>/<key>" }`), pinned to its title and severity. A Home-level row is removed with `follow.dismiss
   { alert: "<source>/<key>" }`, pinned the same way (`homePrint`); both come back when the plugin says something new.
-  The plugin is told nothing: it already handed the item to Follow-up.
-- **Agents.** `alert_action` (planned; its dry run lists every live item from `follow.alerts`) presses the button;
-  `dismiss_item { alert }` or `{ workspaceId, key }` removes one. A workspace's items are in `workspace_status` and
+  When the action declares `dismissRpc`, Remove also calls it on the source plugin with the action's input
+  (`Alerts.tellRemoved`; the same source-only rule as the button), and the toast says "acme-sync was told to drop
+  it." Without one, the toast says plainly "This only hides the row; acme-sync still has it." Undo only brings the
+  row back.
+- **Agents.** `alert_action` (planned; its dry run lists every live item from `follow.alerts`) presses the button,
+  with `value` for a row's field; `dismiss_item { alert }` or `{ workspaceId, key }` removes one (and tells the plugin
+  when it asked to be told). A workspace's items are in `workspace_status` and
   `catch_up_deck` like the rest.
+
+## Secret requests
+
+An agent that needs a secret the developer has (an API key, a token, a password, a certificate) asks for it with
+`request_secrets` (an action: `run_action request_secrets`) instead of asking in chat. Inspired by the
+[Blind Secrets](https://paseo.sh/plugins/grigoreo-fox/blind-secrets) plugin. Code: `shared/secret-requests.ts`,
+`server/secret-requests.ts`; the file store, the guard and the rules are the kit's secret core
+(`server/secret-core/`, vendored from paseo-plugin-kit), the same as Attach Secrets uses.
+
+- **One row per secret.** Each secret in the ask is one Follow-up row in the agent's workspace's Needs you, so it shows
+  wherever Needs you does (Home, the pill above the composer, the side panel, the phone and the PR page): the name (and
+  its label), why, who asked ("the main agent", or a contributor by title), and where the value goes, whole (never cut): "Saved to
+  ~/.paseo/secrets/…/STRIPE_SECRET_KEY on dev-box. The agent never sees the value." The folder is the store's (the same
+  as Attach Secrets), `…` is the new folder Write makes for it, and the host is always named (Paseo's label, else the
+  machine's name), so a fleet's rows say which host gets the file. The row is the same field another plugin's row can carry
+  ([one input](#other-plugins)): masked, then **Write**. The rows ride `Alerts` under the source `follow-up`, which
+  `follow.attention-set` refuses from any other plugin, and are sent again every 10 minutes.
+- **Write.** The press goes through `follow.alert-act` like any row's button, to the host that shows the row (the
+  agent's). For a `follow-up` row the worker handles it itself (`withSecretWrites`), never through the daemon, so no
+  other plugin or agent can reach the write. It checks the value against its kind (`pem` gets its line breaks back
+  when the one-line field dropped them; `json` must parse), writes it through the store
+  (`<paseo home>/secrets/<id>/<NAME>`, 0600, atomic, the same layout as Attach Secrets) and queues the agent a message
+  with the path and how to use it (`"$(cat <path>)"`, a `--*-file` flag, stdin). The row leaves Needs you. A value that
+  fails its check, or a write that fails, keeps the row and says why on it, naming the secret only.
+- **The value goes only to its file** (invariant 930). It is in the field, the one press's input and the file:
+  never in a request record (`secret-requests.json` keeps names, kinds, reasons and, after Write, the path), a row, a
+  reply, a log, the message queue, a push or the timeline. Errors name the secret and never quote the value.
+  `alert_action` refuses a value for a secret row: a value an agent typed would have passed through its model.
+  Guarded by `tests/secret-requests.test.ts`, which sends a random canary through Write, a failed check, a failed write
+  and a Remove and finds it only in its file.
+- **Remove** closes the request without a file and, like every Needs-you dismissal, sends the agent nothing
+  (invariant 59). An agent asking again for a removed name is told the developer removed it; an open name asked again
+  is the same row; a written name asked again is a new row (a rotation).
+- **Lifetime.** Settings → Agents → Secrets agents ask for (`questions.secret_lifetime`: 1 day, 7 days, 30 days by
+  default, or until archive; agents read and set it with `question_settings` and `set_question_mode`). Every secret of
+  a workspace is deleted when the workspace is archived, and its open requests close.
+- **The guard** (invariant 930.2). One guard per store root, whichever plugin holds the root's lease
+  (`SecretGuard`): it installs a Claude Code PreToolUse hook only while a live secret exists, answers it over a unix
+  socket (a read tool or a shell read of a secret file is refused, with how to use it instead) and adds the core's
+  rules to every session's system prompt. With Attach Secrets also on, only one of them does this. It stops
+  accidental reads, not a determined agent: anything with a shell can read a file it can name.
+- **Codex and Claude.** The action and the rows are the same for both; the hook is Claude Code's, so Codex agents
+  rely on the rules and the path-only message.
 
 ## An agent's request to install or start code
 

@@ -1,4 +1,4 @@
-import { filterWithLayouts, layoutHint } from "./layout-swap.mjs";
+import { filterWithLayouts, layoutHint } from "./layout-swap/index.mjs";
 import { LIMITS, LINKED_FULL, LINKED_KINDS, classifyLink, type LinkedKind, type LinkedViewItem } from "./linked";
 
 /**

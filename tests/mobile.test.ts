@@ -8,7 +8,7 @@ import { sameText } from "../shared/home";
 const source = (path: string) => readFile(resolve(path), "utf8");
 
 test("sameText: the headline and a question's detail count as one sentence", () => {
-  const line = "Needs Initech input and a product decision; out of scope for #1366/#1369";
+  const line = "Needs Initech input and a product decision; out of scope for #115/#116";
   assert.ok(sameText(line, `${line}.`));
   assert.ok(sameText(`  ${line.toUpperCase()} `, line));
   assert.ok(sameText("Waiting on   review", "waiting on review!"));
@@ -27,7 +27,7 @@ test("Home's detail pane drops its headline when a Needs-you row already says it
 test("phones: a Home row opens its own screen, so the host's back is the only back control", async () => {
   const home = await source("client/home.tsx");
   const index = await source("index.client.tsx");
-  assert.match(index, /openItem = \(key: string(, extra: \{ question\?: string \} = \{\})?\) => client\.openScreen\(\{ screenId: OVERVIEW, params: \{ item: key[ ,}]/);
+  assert.match(index, /openItem = \(key: string, extra: \{ question\?: string; at\?: string \} = \{\}\) => client\.openScreen\(\{ screenId: OVERVIEW, params: \{ item: key[ ,}]/);
   assert.match(home, /const route = compact && deps\.openItem \? deps\.openItem : null;/);
   // Our chevron only exists where Home swaps panes in place (no route), never beside the host's ←.
   for (const m of home.matchAll(/onBack=\{([^}]*)\}/g)) assert.match(m[1], /compact && !route \?/, m[0]);
@@ -42,16 +42,20 @@ test("phones: a Home row opens its own screen, so the host's back is the only ba
 test("phones: the composer dock clears the bottom inset and keeps its hint off the screen edge", async () => {
   const home = await source("client/home.tsx");
   assert.match(home, /backgroundColor: c\.surface0 \}, bottomInset\(compact\)\]\}>\s*\{!yields && moves\}\s*<ReplyBox/);
-  assert.match(home, /\{!!hint && !compact && <Text/, "the visible hint is desktop-only");
-  assert.match(home, /accessibilityHint=\{compact && hint \? hint : undefined\}/, "phones keep it as the input's hint");
+  const reply = await source("client/reply-box.tsx");
+  assert.match(reply, /\{!!hint && !compact && <Text/, "the visible hint is desktop-only");
+  assert.match(reply, /accessibilityHint=\{compact && hint \? hint : undefined\}/, "phones keep it as the input's hint");
   const kit = await source("client/kit.tsx");
   assert.match(kit, /env\(safe-area-inset-bottom\)/);
 });
 
 test("the pill's title names the kind of ask, so the phone sheet doesn't repeat the ask under it", async () => {
   const pill = await source("client/pill.tsx");
-  assert.match(pill, /`Follow-up · \$\{state\.headline\.label\}/);
-  assert.doesNotMatch(pill, /`Follow-up: \$\{state\.headline\.line\}/);
+  // The title is app.pill.title ("Follow-up · {{label}}"), filled with the headline's label, never its line.
+  assert.match(pill, /tr\("app\.pill\.title", \{ label: [^}]*: state\.headline\.label \}\)/);
+  assert.doesNotMatch(pill, /app\.pill\.title[^\n]*state\.headline\.line/);
+  const { english } = await import("../shared/i18n");
+  assert.equal(english("app.pill.title", { label: "Needs you" }), "Follow-up · Needs you");
 });
 
 test("a Needs-you row doesn't repeat its question as its detail", async () => {
@@ -113,4 +117,26 @@ test("phones: Home's search results use the list row, the offer sits after Needs
   // Dispatch off (invariant 242) leaves no button; on, the empty state's one action starts work.
   assert.match(home, /emptyAction=\{dispatchOn \? <Button [^>]*kind="primary"[^>]*title=\{NEW_NAME\}[^>]*onPress=\{\(\) => openNew\(\)\}/);
   assert.match(home, /\{!\(compact && nothing\) && <DisplayMenu/);
+});
+
+// a-footer-clears-the-home-bar (invariant 872): a sheet footer that touches a phone's bottom edge pads with bottomInset (env() on the
+// web, the home bar's height on iOS, the gesture bar's on Android), never its own numbers. Dispatch's footer padded
+// `Platform.OS === "ios" ? 34 : 16`, so on the web at phone width 'Plan as artifact' and More sat inside the 34 px
+// home-bar inset (2026-12-15, phone renders with safe areas emulated).
+test("phones: no footer hand-rolls the bottom inset; Dispatch's footer clears the home bar", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const files = (await readdir("client", { recursive: true })).filter(f => /\.tsx?$/.test(String(f)) && String(f) !== "kit.tsx");
+  for (const f of files) {
+    const body = await source(`client/${f}`);
+    assert.doesNotMatch(body, /Platform\.OS === "ios" \? (34|24|2[0-9]|3[0-9]) : /, `client/${f} sets its own bottom inset; use bottomInset (client/kit.tsx)`);
+  }
+  const dispatch = await source("client/new.tsx");
+  assert.match(dispatch, /backgroundColor: c\.surface1, padding: 16, \.\.\.bottomInset\(true, 4\)/, "Dispatch's phone footer pads with bottomInset");
+});
+
+// ask-keeps-room-for-its-words (invariant 482): a phone's ask that takes the row keeps the 16 px gutter on the right too;
+// the row's 6 px right padding is for the icon buttons, whose hit areas carry the gutter (2026-12-15 focused render).
+test("phones: Home's search row keeps the right gutter when the ask takes it", async () => {
+  const home = await source("client/home.tsx");
+  assert.match(home, /paddingRight: compact && !searchWide \? 6 : 16/);
 });

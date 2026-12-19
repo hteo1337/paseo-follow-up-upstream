@@ -2,6 +2,7 @@ import { z } from "zod";
 import { modelName } from "./agent-settings";
 import { PRESENCE, type TaskAgentState } from "./task-status";
 import { toolResult } from "./tool-result";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The chat card for an agent or workspace another agent creates (Paseo's create_agent / create_workspace tool calls).
@@ -12,7 +13,7 @@ import { toolResult } from "./tool-result";
 export const CREATED_KIND = "created-card";
 export const CREATED_VERSION = 1;
 
-export const createdCardSchema = z.object({
+export const createdCardSchema = lazySchema(() => z.object({
   kind: z.enum(["agent", "workspace"]),
   phase: z.enum(["starting", "created", "failed"]),
   /** The new agent's or workspace's id; null until the call completes. */
@@ -28,7 +29,7 @@ export const createdCardSchema = z.object({
   branch: z.string().nullable(),
   repo: z.string().nullable(),
   error: z.string().nullable(),
-});
+}));
 export type CreatedCard = z.infer<typeof createdCardSchema>;
 
 type ToolCallLike = { name: string; status: "running" | "completed" | "failed" | "canceled"; error: unknown; detail: unknown };

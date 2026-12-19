@@ -1,0 +1,1 @@
+- A handed-off task waiting on open PRs or a re-check date no longer brings back "Hand-off quiet" every time its owner goes idle; it waits for the PR or the date, and is said once.

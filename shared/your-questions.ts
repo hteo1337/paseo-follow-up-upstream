@@ -1,7 +1,7 @@
 // Your questions (docs/needs-you.md#your-questions): what the developer asked an agent, kept 30 days with what came of
 // it. One request type with Catch up's More context (`contextRequestSchema`, shared/catch-up.ts): a More context ask is
 // a question about a card, a free question has `cardKey: null`. Pure, so the worker, the client and the tests agree.
-import { filterWithLayouts, layoutHint } from "./layout-swap.mjs";
+import { filterWithLayouts, layoutHint } from "./layout-swap/index.mjs";
 import { messageSender, workItems } from "./message-sender";
 import { ago } from "./attention";
 import { CONTEXT_ANSWER_MAX, CONTEXT_VERSION, contextFileSchema, plainAnswer, type ContextFile, type ContextRequest } from "./catch-up";
@@ -128,7 +128,7 @@ export function capturedChatAnswer(items: readonly unknown[] | null): string | n
   const text = plainAnswer(finalMessage(work.slice(at + 1))).slice(0, CONTEXT_ANSWER_MAX);
   return text || null;
 }
-/** The developer wrote in this chat (their own message or one the Overseer forwarded): an answer there was read. */
+/** The developer wrote in this chat (their own message or one the Assistant forwarded): an answer there was read. */
 export const developerWrote = (items: readonly unknown[] | null) => !!items && (workItems(items) as { type?: unknown; text?: unknown }[]).some(developerSaid);
 
 /**

@@ -1,0 +1,2 @@
+- When an agent gets none of Follow-up's tools while your Paseo settings are on, Follow-up no longer blames a setting or tells you to restart Paseo: it names the cause it can see, or says the settings are on.
+- Paseo's own helper agents (commit messages, branch names) no longer show "Agents on ... get none of Follow-up's tools" on Home.

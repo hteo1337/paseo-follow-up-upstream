@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, type Weekday } from "./workweek";
+import { lazySchema } from "./lazy-schema";
 
 export { WEEKDAYS, defaultWorkdays, type Weekday };
 
 /**
  * The Morning brief's Linear queue (docs/morning-brief.md): every issue assigned to the developer in the states that
  * count as the queue, swept whole each workday morning, kept as a snapshot, and diffed against the last complete
- * sweep so the brief can say "ACME-142 raised Low → High since Friday". Pure: the sweep itself is server/linear-queue.ts.
+ * sweep so the brief can say "ACME-142 raised Low -> High since Friday". Pure: the sweep itself is server/linear-queue.ts.
  *
  * Linear's priority numbers: 1 Urgent, 2 High, 3 Medium, 4 Low, 0 No priority (the least urgent here).
  */
@@ -16,19 +17,18 @@ export { WEEKDAYS, defaultWorkdays, type Weekday };
 
 /** Linear state types that can count as the queue. Completed and canceled never do. */
 export const QUEUE_STATE_TYPES = ["triage", "backlog", "unstarted", "started"] as const;
-export type QueueStateType = typeof QUEUE_STATE_TYPES[number];
 
 /** What "since" falls back to: the last time the developer read the brief (default), or always the last workday's sweep. */
 export const SINCE_MODES = ["read", "workday"] as const;
 export type SinceMode = typeof SINCE_MODES[number];
 
 /**
- * The brief's queue settings (Settings → Morning brief → Linear queue; stored in morning-brief.json, shared/morning-brief.ts).
+ * The brief's queue settings (Settings -> Morning brief -> Linear queue; stored in morning-brief.json, shared/morning-brief.ts).
  * `timeZone` null: the developer's device's zone, else the host's. `workdays` null: the zone's usual working week.
  * `since`: "read" is the last read before this viewing session, falling back to the last workday's sweep; "workday" is
  * always the last workday's sweep. Both are stored points (a-change-is-against-what-you-last-saw), never a rolling 24 h.
  */
-export const briefSettingsSchema = z.object({
+export const briefSettingsSchema = lazySchema(() => z.object({
   states: z.array(z.enum(QUEUE_STATE_TYPES)).min(1).default([...QUEUE_STATE_TYPES]),
   sweepAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("07:00"),
   timeZone: z.string().min(1).max(64).nullable().default(null),
@@ -37,11 +37,10 @@ export const briefSettingsSchema = z.object({
   /** The brief's windows: chat DMs and mentions over the last N hours; meetings from the start of today for N days. */
   chatHours: z.union([z.literal(24), z.literal(48), z.literal(72)]).default(48),
   calendarDays: z.union([z.literal(1), z.literal(2)]).default(1),
-});
-export const CHAT_HOURS = [24, 48, 72] as const;
-export const CALENDAR_DAYS = [1, 2] as const;
+}));
 export type BriefSettings = z.infer<typeof briefSettingsSchema>;
-export const BRIEF_SETTINGS_DEFAULT: BriefSettings = briefSettingsSchema.parse({});
+/** `briefSettingsSchema.parse({})`, written out so importing builds no schema (invariant 894; a test checks they match). */
+export const BRIEF_SETTINGS_DEFAULT: BriefSettings = { states: ["triage", "backlog", "unstarted", "started"], sweepAt: "07:00", timeZone: null, workdays: null, since: "read", chatHours: 48, calendarDays: 1 };
 
 /** Where "today", "07:00" and "a workday" are. Built once per question by the worker (`clockFor`). */
 export type Clock = { timeZone: string; workdays: readonly Weekday[] };
@@ -68,10 +67,10 @@ export const isWorkday = (now: number, clock: Clock) => clock.workdays.includes(
 // ---------- the snapshot ----------
 
 /** One issue as the snapshot keeps it: what the brief and the ranker read, nothing else. */
-export const queueIssueSchema = z.object({
+export const queueIssueSchema = lazySchema(() => z.object({
   key: z.string().min(1).max(30),
   title: z.string().max(500),
-  /** 0 No priority, 1 Urgent … 4 Low (Linear's numbers). */
+  /** 0 No priority, 1 Urgent ... 4 Low (Linear's numbers). */
   priority: z.number().int().min(0).max(4),
   state: z.string().max(100).nullable(),
   stateType: z.string().max(40).nullable(),
@@ -88,7 +87,7 @@ export const queueIssueSchema = z.object({
   createdAt: z.string().max(40).nullable().default(null),
   creator: z.string().max(200).nullable().default(null),
   creatorId: z.string().max(100).nullable().default(null),
-});
+}));
 export type QueueIssue = z.infer<typeof queueIssueSchema>;
 
 export function toQueueIssue(i: LinearIssue): QueueIssue {
@@ -97,25 +96,24 @@ export function toQueueIssue(i: LinearIssue): QueueIssue {
 }
 
 /** One sweep: when, whether it read every page (`complete`), and the issues by key. */
-export const sweepSchema = z.object({
+export const sweepSchema = lazySchema(() => z.object({
   at: z.string(),
   complete: z.boolean(),
   pages: z.number().int().min(0),
   issues: z.record(z.string(), queueIssueSchema),
-});
+}));
 export type Sweep = z.infer<typeof sweepSchema>;
 
-const factsSchema = z.object({ priority: z.number().int().min(0).max(4), due: z.string().nullable(), state: z.string().nullable() });
+const factsSchema = lazySchema(() => z.object({ priority: z.number().int().min(0).max(4), due: z.string().nullable(), state: z.string().nullable() }));
 export type Facts = z.infer<typeof factsSchema>;
 /** Why an issue left the queue, from one get_issue after the sweep missed it. */
 export const LEFT_CAUSES = ["done", "canceled", "reassigned", "moved", "gone", "unknown"] as const;
-export type LeftCause = typeof LEFT_CAUSES[number];
 
 /**
  * One issue's change between two complete sweeps: its facts before (null: it is new) and after (null: it left). The
  * log keeps these for LOG_DAYS so "since Friday" can be answered on a Monday.
  */
-export const logEntrySchema = z.object({
+export const logEntrySchema = lazySchema(() => z.object({
   at: z.string(),
   key: z.string().min(1).max(30),
   title: z.string().max(500),
@@ -124,7 +122,7 @@ export const logEntrySchema = z.object({
   after: factsSchema.nullable(),
   /** For an issue that left: why, and who has it now when it was reassigned. */
   left: z.object({ cause: z.enum(LEFT_CAUSES), state: z.string().max(100).nullable(), to: z.string().max(200).nullable() }).nullable().default(null),
-});
+}));
 export type LogEntry = z.infer<typeof logEntrySchema>;
 
 export const SWEEP_TRIGGERS = ["morning", "open", "manual", "agent", "ranker"] as const;
@@ -132,7 +130,7 @@ export type SweepTrigger = typeof SWEEP_TRIGGERS[number];
 
 /** Dismissed raises kept: one per raised issue, pruned with the log, so this only bounds a corrupt file. */
 export const QUEUE_DISMISSED_MAX = 500;
-export const queueFileSchema = z.object({
+export const queueFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** The last two complete sweeps, newest first; or, before any sweep was complete, the newest partial one alone. */
   sweeps: z.array(sweepSchema).max(2),
@@ -156,7 +154,7 @@ export const queueFileSchema = z.object({
    * a later raise of the same issue comes back. Pruned with the log.
    */
   dismissed: z.array(z.object({ key: z.string().min(1).max(30), at: z.string() })).max(QUEUE_DISMISSED_MAX).default([]),
-});
+}));
 export type QueueFile = z.infer<typeof queueFileSchema>;
 export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, dismissed: [] });
 
@@ -172,7 +170,7 @@ export const QUEUE = {
   /** Opens closer together than this are one viewing session: "since" stays put while the developer reads. */
   sessionGapMs: 4 * 3_600_000,
   /** The ranker's view: the queue's top issues by priority, plus every changed one. */
-  rankerTop: 40,
+  rankerTop: 100,
 } as const;
 
 // ---------- the diff ----------
@@ -222,7 +220,7 @@ export type QueueChange = {
   at: string;
 };
 
-/** Linear's priority as an urgency rank: Urgent 1 … Low 4, No priority 5. */
+/** Linear's priority as an urgency rank: Urgent 1 ... Low 4, No priority 5. */
 export const urgency = (priority: number) => priority === 0 ? 5 : priority;
 export const priorityName = (priority: number) => PRIORITY_NAMES[priority] ?? "No priority";
 /** Most urgent first: priority, then the nearest due date (none last), then the key. */
@@ -232,8 +230,8 @@ export function byUrgency(a: { priority: number; due: string | null; key: string
 
 /**
  * Every change after `since` (exclusive), one per issue: the facts before its first entry against those after its last,
- * so Low → Medium → High reads "raised Low → High" and a raise taken back reads as nothing. Ordered most urgent first
- * across kinds (critique A: a new Urgent issue sits above a Low → High raise), issues that left last. `since` null: the
+ * so Low -> Medium -> High reads "raised Low -> High" and a raise taken back reads as nothing. Ordered most urgent first
+ * across kinds (critique A: a new Urgent issue sits above a Low -> High raise), issues that left last. `since` null: the
  * whole log.
  */
 export function changesSince(log: readonly LogEntry[], since: string | null): QueueChange[] {
@@ -302,7 +300,7 @@ export const current = (file: Pick<QueueFile, "sweeps">): Sweep | null => file.s
 /** Every issue in the snapshot, most urgent first. */
 export const queueIssues = (sweep: Sweep | null): QueueIssue[] => sweep ? Object.values(sweep.issues).sort(byUrgency) : [];
 
-/** A change in a few words for the ranker and agents: "raised Low → High", "new", "due moved to 2026-11-26", "left: done". */
+/** A change in a few words for the ranker and agents: "raised Low -> High", "new", "due moved to 2026-11-26", "left: done". */
 export function changeLine(c: QueueChange): string {
   const parts: string[] = [];
   for (const k of c.kinds) {

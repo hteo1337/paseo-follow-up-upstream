@@ -1,3 +1,4 @@
+import { LOAD } from "../shared/coordination";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
@@ -82,6 +83,48 @@ export class AgentSettingsStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
+  /** The load threshold (docs/coordination.md section 3): agent-started turns an hour. */
+  async agentMessagesPerHour(): Promise<number> { return (await this.load()).file.agent_messages_per_hour ?? LOAD.agentMessagesPerHour; }
+  /** null goes back to the default (the key leaves the file). */
+  setAgentMessagesPerHour(value: number | null): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file) };
+      if (value === null || value === LOAD.agentMessagesPerHour) delete copy.agent_messages_per_hour; else copy.agent_messages_per_hour = value;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
+  /** Coordination tips (docs/coordination.md): on unless the developer turned it off. */
+  setCoordinationTips(enabled: boolean): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file), enable_coordination_tips: enabled };
+      // On is the default: absent, like enable_wait.
+      if (enabled) delete copy.enable_coordination_tips;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
+  /** Hand-offs link their task (shared/task-links.ts): on unless the developer turned it off. */
+  setTaskLinks(enabled: boolean): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file), enable_task_links: enabled };
+      if (enabled) delete copy.enable_task_links;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
   /** Wait for background jobs: on unless the developer turned it off. */
   async waitEnabled(): Promise<boolean> { return (await this.load()).file.enable_wait !== false; }
   setWait(enabled: boolean): Promise<AgentSettingsFile> {
@@ -104,6 +147,7 @@ function clean(role: AgentRole, entry: SavedRole): SavedRole {
   const out: SavedRole = { ...entry };
   if (isJobRole(role)) { delete out.mode; delete out.same; } else { delete out.dailyCap; delete out.maxPromptChars; }
   if (role !== "ranker") delete out.cadenceMinutes;
+  if (role !== "about") { delete out.renameWords; delete out.renameChars; }
   if (!hasSame(role)) delete out.same;
   return out;
 }
@@ -117,7 +161,7 @@ export type CatalogSource = () => Promise<{ entries?: SnapshotEntry[] } | null>;
 export function catalogFrom(entries: SnapshotEntry[]): CatalogProvider[] {
   return entries.filter(e => e && typeof e.provider === "string").map(e => {
     const ready = e.status === "ready" || e.status === "available";
-    const reason = e.enabled === false ? "Turned off in Paseo" : ready ? null : e.status === "loading" ? "Still loading" : e.error ? e.error.slice(0, 120) : "Not installed";
+    const reason = e.enabled === false ? TURNED_OFF : ready ? null : e.status === "loading" ? "Still loading" : e.error ? e.error.slice(0, 120) : "Not installed";
     return {
       id: e.provider, label: e.label || e.provider, available: !reason, reason,
       models: (e.models ?? []).filter(m => m.isSelectable !== false && !/\[1m\]/.test(m.id)).map(m => ({ id: m.id, label: m.label || m.id, isDefault: !!m.isDefault, ...(m.description ? { description: m.description.slice(0, 200) } : {}),
@@ -125,6 +169,18 @@ export function catalogFrom(entries: SnapshotEntry[]): CatalogProvider[] {
       modes: (e.modes ?? []).map(m => ({ id: m.id, label: m.label || m.id })), defaultMode: e.defaultModeId ?? null,
     };
   });
+}
+
+/** Paseo's reason for a provider the developer turned off in its provider settings. */
+export const TURNED_OFF = "Turned off in Paseo";
+
+/**
+ * The providers that are on in Paseo's provider settings, from the catalog (Paseo's provider snapshot, read through the
+ * SDK, never its config file): the harnesses whose MCP servers the source reader asks. Null while there's no catalog.
+ */
+export function enabledHarnesses(catalog: Catalog | null): ReadonlySet<string> | null {
+  if (!catalog || catalog.error || !catalog.providers.length) return null;
+  return new Set(catalog.providers.filter(p => p.reason !== TURNED_OFF).map(p => p.id));
 }
 
 /** For a role: which providers it can use. Every role can use every provider Paseo has (jobs too, since 1.4.0). */

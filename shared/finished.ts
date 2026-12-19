@@ -4,9 +4,19 @@ import { answerStatus, type Question } from "./questions";
  * History lifecycle, shared by wire bounds and their readers. A closed record is terminal even when an old
  * task still points at it. A delivered answer kept as a live task's context remains available until that task ends.
  * A merged or closed PR is finished: the same rule as `settled` (`closed-prs-are-settled`); a merged PR's deploy check
- * is the completion gate's, never history's.
+ * is the completion gate's, never history's. Whether it is merged or closed is `prState`, the one reading.
  */
-export const finishedPr = (p: { snapshot?: { state: string } | null }): boolean => p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED";
+export type PrState = "OPEN" | "MERGED" | "CLOSED";
+type StatePr = { snapshot?: { state: string; complete?: boolean } | null; recordedState?: PrState | null };
+/**
+ * A PR's state, for every host kind (`a-pr-reads-one-state`, invariant 442): a complete read of the PR (GitHub's or
+ * GitLab's snapshot) always wins; without one (a host Follow-up can't read, a read that never completed) the state the
+ * agent recorded with register_pr `state`; else whatever a partial read saw; null when nothing is known.
+ */
+export const prState = (p: StatePr): string | null => p.snapshot?.complete ? p.snapshot.state : p.recordedState ?? p.snapshot?.state ?? null;
+export const finishedPr = (p: StatePr): boolean => { const s = prState(p); return s === "MERGED" || s === "CLOSED"; };
+/** Settled on the agent's word alone: merged or closed as recorded, with no complete read of the PR to say otherwise. */
+export const recordedSettled = (p: StatePr): boolean => !p.snapshot?.complete && (p.recordedState === "MERGED" || p.recordedState === "CLOSED");
 /** Done, waived, or moved with its workspace to another host (`movedTo`): live there, finished here. */
 export const finishedTask = (o: { status: string; movedTo?: unknown }): boolean => o.status === "done" || o.status === "waived" || !!o.movedTo;
 /**

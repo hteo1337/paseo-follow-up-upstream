@@ -30,16 +30,49 @@ Updates part of Settings → General (`UpdatesSections` in `client/updates.tsx`)
 
 ## Defaults and modes
 
-- A fresh install defaults to Install automatically. Setup's Updates step pre-selects it, and `updatesConsent` in
-  `shared/onboarding.ts` saves it when the step is passed or setup is skipped.
+- A fresh install defaults to Install automatically. Setup's Choose page shows the mode in effect (Install
+  automatically or Tell me first), and Finish saves what it shows through `follow.set-updates` only when no mode is
+  saved yet (`finishSavesUpdates`; the updates view's `modeChosen`). Skip and Close save nothing, so the default keeps
+  applying.
 - An existing install defaults to Tell me, and its setup never writes a mode it didn't pick.
 - Off means no scheduled checks and no check when Settings opens. Check now still works.
 - Home's available-update line follows `update-notice-every-stable`: major, minor and patch releases count;
   prereleases, first installs, downgrades, Install automatically and Off stay quiet. Dismissal is per version.
 - Channel: Stable (`latest`) or Beta (the newer of `beta` and `latest`). It starts from the installed version, and
   Stable never offers an older stable than what runs (`offerFor` in `shared/version.ts`).
-- Installs that aren't from npm (a Git checkout, a local folder, the Paseo registry) never check or install. They
-  show "managed by your checkout".
+- npm and Paseo-registry installs update themselves (`selfUpdates` in `shared/updates.ts`). A Git checkout, a local
+  folder or an unknown source never checks or installs; Settings → General and setup still show the mode and channel,
+  disabled, with the reason and `REINSTALL_COMMAND` (Copy command), never hidden (invariant 469).
+- Only an install from npm is ever replaced (invariant 953, `updates-replace-only-npm-installs`): a plain npm install, or a registry's
+  npm pin. A registry entry backed by Git counts as Git. The Updater looks at Paseo's list again right before it
+  starts the installer, and the installer (`fromNpm` in `server/update-watchdog.mjs`) reads the row again before
+  every step that changes the install: before applying or switching, on every probation look, and before a rollback
+  or a switch back. Finding a local folder, a linked checkout, a dev build or a Git checkout there (the developer can
+  swap it in at any time, even mid-probation), it ends with `failed` ("… so the installer left it alone") and
+  touches nothing. The 2.0 move does the same for the old id before disabling it and for the new id before its
+  rollback removes it (`move-failed`), and never enables the old id next to the developer's install.
+
+## Registry installs (Paseo's plugin list)
+
+A registry install is an npm install Paseo records with its registry (`plugins/sources.json`: `{ kind: "npm",
+registry: { url, id } }`; the plugin list shows `installation.identity.registry`). `paseo plugin install
+tomgrin10/follow-up` installs the registry's reviewed pin (`npm:paseo-follow-up@<pin>`) under the manifest's id, and
+Paseo's own update only ever moves it to the next pin: it refuses an update target for it ("Registry updates use only
+the reviewed registry pin"), and `paseo plugin install` refuses an id that is already configured. So (invariant 468):
+
+- Checks, channels, the quiet window and provenance are npm's, exactly as for an npm install (npm is the source of
+  truth; the pin lags behind its review). A registry install still under 1.x's id waits for the move below first.
+- The installer switches it to npm (`run` with `job.registry` in `server/update-watchdog.mjs`): it copies
+  `plugin-settings/follow-up/` to `plugin-data/follow-up/plugin-settings.before-switch`, removes the plugin (Paseo
+  deletes its settings, never `plugin-data`), copies the settings back, installs `npm:paseo-follow-up@<version>` (same
+  id, from the manifest), checks the installed integrity in Paseo's `package-lock.json` against the checked one, then
+  runs the same probation. The `installing` event carries `switch: "registry-to-npm"`, and `updated` says it's now
+  from npm (Update history shows it).
+- Going back (probation failed, a different artifact, npm failing after the remove) removes what's there, restores
+  the settings and reinstalls from the same registry (`registrySources`), else `npm:paseo-follow-up@<from>`.
+- Settings → General says once, under the status card, what installing changes (`sourceLine`); after the switch the
+  install is npm and the line is gone. `copyCommand` for a registry install reinstalls from npm, since `--version` is
+  refused. `npm run test:registry-updates` proves it end to end in an isolated daemon.
 
 ## Installing
 
@@ -94,7 +127,9 @@ old one. 1.x ran under an older id and data directory (`shared/legacy.ts` names 
   the watchdog copies `plugin-settings/<old>/` to `plugin-settings/follow-up/` (Paseo deletes a plugin's settings
   when it's removed), disables the old id (never two workers), installs the same version from npm (which takes the
   manifest's id), runs probation, and removes the old id only after it passed. Any failure removes the new id and
-  enables the old one again, which is still on disk. Each step goes to `updates.jsonl` (`moving`, `move-installed`,
+  enables the old one again, which is still on disk; the rollback counts as done when Paseo lists the old id running,
+  whatever the enable answered (a dropped connection retries an enable that landed, which then says "already running";
+  `move-rollback-failed` only when the old id stays down). Each step goes to `updates.jsonl` (`moving`, `move-installed`,
   `moved`, `move-rolling-back`, `move-rolled-back`, `move-failed`). A move that failed isn't retried by itself.
 - **What you see**: one quiet line in Settings → General ("Moved to Follow-up's new plugin id", or why it went back,
   with Try again). `updates_status` reports the same as `move`, and `retry_move` (planned) is Try again. Git and
@@ -111,6 +146,27 @@ old one. 1.x ran under an older id and data directory (`shared/legacy.ts` names 
   prelude from `withRuntimePrelude`); the hook reconcile drops both markers; the bridge and the worker call the
   plugin under either id (`invokeSelf`).
 
+## Several hosts
+
+With Follow-up on two hosts or more (invariant 493, `client/hosts-card.tsx`), Settings → General starts with the
+Hosts card in place of the top line (other categories keep it): one row per host Paseo knows, in Paseo's order, tagged
+You're here (the route's host), The Assistant runs here (invariant 478) and Offline. Each row reads that host's own
+copy's `follow.updates` (no npm request) and says its version in its own updater's words (`hostRow`,
+`shared/hosts-card.ts`): up to date, ready, waiting for its agents (with Update now), installing, just updated,
+rolled back or failed (Try again, never retried on its own), not verified, updates by hand (a Git checkout or local
+folder: no button, Update all skips it), No Follow-up here (add it from Paseo's Settings → host → Plugins), or an
+offline host's version when last seen.
+
+Every host updates to one version (`targetVersion`): the newest any host runs or has been offered, never a downgrade.
+Update sends it to that host's own copy (`follow.install-update`, which still waits for that host's quiet moment and
+keeps its watchdog and rollback); Update all, shown when two hosts or more are behind, does the same for each. Nothing
+is queued for an offline host: with Install automatically it catches up on its own timer. The mode and channel are
+the same on every host (invariant 481), so the section below the card reads "How every host updates".
+
+The card hands every copy what it saw (`follow.hosts-seen`, kept in `hosts-seen.json`, `server/hosts-seen.ts`),
+when it changed. `updates_status` carries it as `hosts` (with `asOf` and `stale` after a day); `install_update { host }`
+installs only on this host, and another host's name is refused with how that host gets the update (U8).
+
 ## Data files (plugin-data/follow-up)
 
 `updates.json` (mode, channel, dismissed notices, the waiting update, provenance and notes caches),
@@ -120,6 +176,8 @@ old one. 1.x ran under an older id and data directory (`shared/legacy.ts` names 
 ## Testing
 
 - Unit tests: `tests/updater.test.ts`, `tests/update-registry.test.ts` and `tests/update-policy.test.ts`.
+- Registry installs end to end: `npm run test:registry-updates` (`scripts/check-registry-updates.mjs`, needs
+  `PLAYWRIGHT_CORE` and `CHROMIUM` for its renders; run it through harness-slot).
 - End to end: an isolated daemon installs from a fake npm registry (`npm_config_registry`). It runs good, untrusted
   and failing versions, with `FOLLOW_UP_UPDATES_FAST=1` for short timings (quiet 90 s, probation 60 s). Never point
   it at the live daemon.

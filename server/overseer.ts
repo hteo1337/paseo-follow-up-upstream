@@ -1,6 +1,11 @@
+import { workspaceName } from "../shared/workspace-name";
+import { writeFileAtomic } from "./atomic-write";
+import { CARD_CLICKS_MAX, clickLine, type CardClick } from "../shared/card-prs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { resolveDispatchHost } from "../shared/dispatch-host";
+import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { z } from "zod";
 import { agentActor, type Actor } from "../shared/actor";
 import type { InboxRow } from "../shared/inbox";
@@ -12,14 +17,14 @@ import { rowFlagHeadline, tailSteps, HOME_GROUPS, type PaseoWorkspaceLite, type 
 import { isOpen as questionOpen } from "../shared/questions";
 import { classify, latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, approvalCovers, developerNote, startApproval, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, developerNote, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 import { conversationGone } from "./agent-load";
 import { transcriptTail } from "./transcript";
-import { modelName } from "../shared/agent-settings";
+import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 
 type AgentSnapshot = LoadSignals & { id: string; workspaceId?: string | null; archivedAt?: string | null; title?: string | null; labels?: Record<string, string> };
@@ -28,6 +33,7 @@ export type OverseerPaseo = {
   workspaces: {
     create(options: Record<string, unknown>): Promise<{ id: string; agents: { create(options: Record<string, unknown>): Promise<{ id: string }> } }>;
     ref(id: string): { refresh(): Promise<{ archivedAt?: string | null; archivingAt?: string | null } | null> };
+    archive?(id: string): Promise<unknown>;
   };
   agents: {
     ref(id: string): {
@@ -43,9 +49,13 @@ export type OverseerPaseo = {
 /** The backstop: while an Overseer exists, its digest is built at least this often, so the hook's fallback is bounded. */
 export const DIGEST_BACKSTOP_MS = 10 * 60_000;
 
+type StartArgs = { task?: string; title?: string; project?: string; linear_key?: string; base?: string; provider?: string; model?: string; thinking?: string; host?: string };
+/** start_workspace's own agent pick, or null when it names none (New's default agent). */
+const agentPickOf = (a: StartArgs): AgentPick | null => a.provider || a.model || a.thinking ? { ...(a.provider ? { provider: a.provider } : {}), ...(a.model ? { model: a.model } : {}), ...(a.thinking ? { thinking: a.thinking } : {}) } : null;
+
 /** New's dispatch (server/dispatch.ts), which start_workspace runs through as an alias of `dispatch` with Create PR. */
 export type OverseerDispatch = {
-  preview(input: Record<string, unknown>, actor: Actor): Promise<{ blockers: string[]; hash: string; title: string; branch: string | null; base: { name: string } | null; where: { projectName: string | null; projectId: string | null }; instructions: string }>;
+  preview(input: Record<string, unknown>, actor: Actor): Promise<{ blockers: string[]; hash: string; title: string; branch: string | null; base: { name: string } | null; where: { projectName: string | null; projectId: string | null }; instructions: string; agent?: string }>;
   dispatch(input: Record<string, unknown>, actor: Actor): Promise<{ dispatchId: string; record: { title: string; branch: string | null; projectName: string } }>;
   projects(): Promise<{ id: string; name: string }[]>;
 };
@@ -67,12 +77,16 @@ export type OverseerDeps = {
   /** The active window, for workspaces Follow-up doesn't track. */
   windowMs?: () => Promise<number>;
   enabled(): Promise<boolean>;
+  /** The Linear team prefixes Follow-up knows (shared/linked.ts `knownTeams`): keys in the developer's words count only for these. */
+  linearTeams?: () => Promise<string[]>;
+  /** Paseo's provider catalog, for start_workspace's own agent pick when New's dispatch isn't wired (it checks its own). */
+  catalog?: () => Promise<Catalog | null>;
   /**
    * Puts a forward on the message queue (server/message-queue.ts): saved, sent in the background, retried until it
    * lands. The tool replies once it is queued. Absent (tests), the forward is sent directly.
    */
-  enqueue?(agentId: string, text: string, messageId: string, by?: "developer"): void;
-  /** The "overseer" role from Settings → Agents. Default: Claude, newest Opus, bypass. */
+  enqueue?(agentId: string, text: string, messageId: string, by?: "developer", from?: string): void;
+  /** The "overseer" role from Settings -> Agents. Default: Claude, newest Opus, bypass. */
   agent?: () => Promise<OverseerAgentSetting>;
   /** Harness override ("provider/model", from FOLLOW_UP_OVERSEER_PROVIDER): wins over the setting. */
   provider?: string;
@@ -81,10 +95,65 @@ export type OverseerDeps = {
    * only when the digest is. The Overseer never reads a Compass source.
    */
   compass?: () => Promise<string[]>;
+  /** Display's filters in words (shared/filters.ts filterName), null with none on: one line of the digest. */
+  filters?: () => Promise<string | null>;
   /** Re-rank Home's Priority sort now (the ranker); Tom asked the Overseer for it. */
   rerank?: () => Promise<unknown>;
   now?: () => number;
+  /**
+   * Paseo's workspace titles (server/rename.ts `renameDaemon`: a paged workspace read and set_workspace_title; never
+   * an agent read). Names the Assistant's workspace "Assistant" (`assistantTitle`). Absent (tests), nothing is named.
+   */
+  titles?: { get(workspaceId: string): Promise<{ title: string | null; name: string; project?: { id: string; rootPath: string | null; customName: string | null } } | null>; set(workspaceId: string, title: string | null): Promise<void> };
+  /**
+   * Paseo's project rename (label only: customName, the folder never moves). Paseo's header shows the project beside
+   * the workspace title, and without a label that is the folder, `overseer-home` (`assistantProjectName`). Absent
+   * (tests, an older Paseo): the project keeps its name.
+   */
+  renameProject?: (projectId: string, name: string) => Promise<void>;
+  /** How long one naming write may take before it counts as failed (`NAMING_STEP_MS`); tests shorten it. */
+  namingStepMs?: number;
+  /** Paseo's update_agent (name only), for the agent an older version titled "Overseer". Absent: the agent keeps it. */
+  renameAgent?: (agentId: string, name: string) => Promise<void>;
+  /**
+   * one-assistant-on-one-host (invariant 478, server/fleet.ts): with two hosts or more, the label of the host the
+   * Assistant lives on when that isn't this one (null here or with one host), the other hosts' rows the app carried
+   * here, and the queue for a send to an agent on another host. Absent (tests, one host): this host's alone.
+   */
+  fleet?: {
+    elsewhere(): string | null;
+    merged(rows: readonly WorkstreamRow[]): WorkstreamRow[];
+    hostOfAgent(agentId: string): { hostId: string; label: string; at: number; rows?: readonly { agentId: string | null; ask: string | null }[] } | null;
+    queue(host: { hostId: string; label: string }, agentId: string, text: string, by?: "developer"): Promise<{ id: string }>;
+    /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts, and the queue for another's. */
+    record?(): FleetRecord | null;
+    queueDispatch?(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }>;
+  };
 };
+
+/**
+ * The title the Assistant's workspace should get, or null to leave it: only a workspace with no title (Paseo shows its
+ * folder, `overseer-home`) or the title an older version gave it ("Overseer") is renamed; any other title is the
+ * developer's own and stays (the-assistant-is-never-the-overseer).
+ */
+export function assistantTitle(current: { title: string | null } | null): string | null {
+  if (!current) return null;
+  const t = current.title?.trim() ?? "";
+  return !t || t === LEGACY_OVERSEER_TITLE ? OVERSEER_TITLE : null;
+}
+
+/**
+ * The label the Assistant's Paseo project should get, or null to leave it. Paseo's header shows the project beside the
+ * workspace title, and a project without a label shows its folder, `overseer-home` (a data path that keeps its name, so
+ * the Assistant's history and cwd never move). Only the project rooted at the Assistant's own folder is labelled, and
+ * only while it has no label or the old one; a name the developer gave stays. "Assistant", like the title, so Paseo
+ * shows the header once ("Assistant") instead of a second, made-up word (the-assistant-is-never-the-overseer).
+ */
+export function assistantProjectName(project: { rootPath: string | null; customName: string | null } | null | undefined, home: string): string | null {
+  if (!project?.rootPath || resolve(project.rootPath) !== resolve(home)) return null;
+  const name = project.customName?.trim() ?? "";
+  return !name || name === LEGACY_OVERSEER_TITLE ? OVERSEER_TITLE : null;
+}
 
 export const OVERSEER_TOOLS = ["workstreams", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "rerank"] as const;
 export type OverseerTool = typeof OVERSEER_TOOLS[number];
@@ -95,10 +164,17 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
   route_candidates: z.strictObject({ ask: z.string().trim().min(1).max(4000) }),
   send_to_agent: z.strictObject({ agentId: id, text: z.string().trim().min(1).max(20_000), reply_to_ask: z.boolean().optional() }),
   rerank: z.strictObject({}),
-  start_workspace: z.strictObject({ task: z.string().trim().min(1).max(20_000).optional(), title: z.string().trim().min(1).max(80).optional(), project: id.optional(), linear_key: z.string().trim().max(30).optional(), base: z.string().trim().max(200).optional(), planId: id.optional(), confirm: z.boolean().optional() }),
+  start_workspace: z.strictObject({ task: z.string().trim().min(1).max(20_000).optional(), title: z.string().trim().min(1).max(80).optional(), project: id.optional(), linear_key: z.string().trim().max(30).optional(), base: z.string().trim().max(200).optional(),
+    // The new agent (invariant 369), as Dispatch's Agent chip: ids or labels from agent_settings; absent, New's default agent.
+    provider: z.string().trim().min(1).max(60).optional(), model: z.string().trim().min(1).max(120).optional(), thinking: z.string().trim().min(1).max(60).optional(),
+    // Where it starts (invariant 505): a host's label or id; another host's start is queued and goes through the app.
+    host: z.string().trim().min(1).max(200).optional(),
+    planId: id.optional(), confirm: z.boolean().optional() }),
 };
 
 const ENSURE_EVERY_MS = 10 * 60_000;
+/** One naming write (title, project label, agent title) that hasn't settled by then counts as failed and is retried. */
+export const NAMING_STEP_MS = 30_000;
 const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 1)}…` : s;
 
 /**
@@ -110,14 +186,45 @@ export class Overseer {
   private starting: Promise<OverseerState> | null = null;
   private written: string | null = null;
   private writtenAt: string | null = null;
+  /** Serialises every read-modify-write of overseer-card-clicks.json, so a press recorded mid-build is never lost. */
+  private clicksLock: Promise<unknown> = Promise.resolve();
+  private withClicks<T>(fn: () => Promise<T>): Promise<T> { const run = this.clicksLock.then(fn, fn); this.clicksLock = run.catch(() => undefined); return run; }
   private builtAt = -Infinity;
   /** Digest builds since start, for tests and the scale check. */
   digestBuilds = 0;
   private checkedAt = 0;
+  /** The workspace whose title this worker already checked (once per worker, per workspace). */
+  private named: string | null = null;
   constructor(private d: OverseerDeps) {}
   private now() { return this.d.now?.() ?? Date.now(); }
   private get path() { return join(this.d.directory, "overseer.json"); }
+  /** The Assistant's folder: its agents' cwd. A data path, so it keeps its old name (assistantProjectName). */
+  private get home() { return join(this.d.directory, "overseer-home"); }
   get digestPath() { return join(this.d.directory, "overseer-digest.json"); }
+  private get clicksPath() { return join(this.d.directory, "overseer-card-clicks.json"); }
+
+  /**
+   * Presses on the Assistant's cards still in the digest (docs/assistant-cards.md): the ones no turn carried yet, and
+   * the ones the current turn carried (`sentAt`, its build), kept until the next turn starts so a rebuild before the hook
+   * reads (another press, the backstop) never drops them.
+   */
+  async cardClicks(): Promise<(CardClick & { sentAt?: string })[]> {
+    try { const v = JSON.parse(await readFile(this.clicksPath, "utf8")); return Array.isArray(v?.clicks) ? v.clicks as CardClick[] : []; } catch { return []; }
+  }
+  /** Keeps one press for the next turn's digest (the newest CARD_CLICKS_MAX) and rebuilds the digest so the hook sees it. */
+  async recordCardClick(click: CardClick): Promise<void> {
+    await this.withClicks(async () => atomic(this.clicksPath, { version: 1, clicks: [...await this.cardClicks(), { ...click, id: click.id ?? randomUUID() }].slice(-CARD_CLICKS_MAX) }));
+    await this.writeDigest().catch(() => undefined);
+  }
+  /** A turn's build: drops what the previous turn carried, marks what this one carries. Other builds read as is. */
+  private turnClicks(builtAt: string): Promise<CardClick[]> {
+    return this.withClicks(async () => {
+      const all = await this.cardClicks();
+      const kept = all.filter(c => !c.sentAt).map(c => ({ ...c, sentAt: builtAt }));
+      if (kept.length || all.length) await atomic(this.clicksPath, { version: 1, clicks: kept });
+      return kept;
+    });
+  }
 
   async state(): Promise<OverseerState> {
     try { return overseerStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { return { ...EMPTY_OVERSEER }; }
@@ -128,23 +235,27 @@ export class Overseer {
   start(paseo: OverseerPaseo, handoff: string | null = null, why = "which was archived or stopped"): Promise<OverseerState> {
     if (this.starting) return this.starting;
     this.starting = (async () => {
-      if (!await this.d.enabled()) throw new Error("The Overseer is off. Turn it on in Follow-up settings.");
+      if (!await this.d.enabled()) throw new Error("The Assistant is off. Turn it on in Follow-up settings.");
+      const away = this.d.fleet?.elsewhere();
+      if (away) throw new Error(`The Assistant runs on ${away}. Open it there.`);
       const current = await this.state();
       if (current.agentId && !handoff && await this.alive(paseo, current)) return current;
-      const home = join(this.d.directory, "overseer-home");
+      const home = this.home;
       await mkdir(home, { recursive: true, mode: 0o700 });
-      await writeFile(join(home, "README.md"), "Follow-up's Overseer works here. It routes your asks to the agents that own them.\n").catch(() => undefined);
+      await writeFile(join(home, "README.md"), "Follow-up's Assistant works here. It routes your asks to the agents that own them.\n").catch(() => undefined);
       const workspace = await paseo.workspaces.create({ title: OVERSEER_TITLE, source: { kind: "directory", path: home } });
       const chosen = await this.chosen(paseo);
       const agent = await workspace.agents.create({
         config: { provider: chosen.provider, ...(chosen.mode ? { modeId: chosen.mode } : {}), ...(chosen.thinking ? { thinkingOptionId: chosen.thinking } : {}), systemPrompt: overseerPrompt },
         title: OVERSEER_TITLE, labels: { [OVERSEER_LABEL]: "1" },
-        ...(handoff ? { prompt: `Handoff from the previous Overseer, ${why}. Its last steps:\n${handoff}\n\nNothing to do until the developer writes. Reply "Ready." only.` } : {}),
+        ...(handoff ? { prompt: `Handoff from the previous Assistant, ${why}. Its last steps:\n${handoff}\n\nNothing to do until the developer writes. Reply "Ready." only.` } : {}),
       });
       const next: OverseerState = { version: 1, agentId: agent.id, workspaceId: workspace.id, startedAt: new Date(this.now()).toISOString(), generation: current.generation + 1, error: null,
         agent: { key: chosen.key, provider: chosen.provider.split("/")[0], model: chosen.provider.split("/").slice(1).join("/"), thinking: chosen.thinking, mode: chosen.mode } };
       await this.save(next);
       await this.writeDigest().catch(() => undefined);
+      // Off the reply path: follow.overseer-start awaits start(), and a stalled Paseo write must never hold it.
+      this.nameLater(workspace.id, paseo, agent.id);
       return next;
     })().catch(async error => {
       const s = await this.state();
@@ -160,12 +271,23 @@ export class Overseer {
    */
   async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[]): Promise<OverseerState> {
     const ask = text.trim();
-    if (!ask) throw new Error("Type what you want the Overseer to do.");
-    if (!await this.d.enabled()) throw new Error("The Overseer is off. Turn it on in Follow-up settings.");
+    if (!ask) throw new Error("Type what you want the Assistant to do.");
+    const s = await this.begin(paseo);
+    await paseo.agents.ref(s.agentId!).send(ask, ...(images?.length ? [{ images }] : []));
+    return s;
+  }
+
+  /**
+   * The Assistant, ready to take a message: started if this is the first use, brought back if it was archived. For a
+   * caller that sends through the keyed message queue (Telegram), so a retry never sends twice.
+   */
+  async begin(paseo: OverseerPaseo): Promise<OverseerState> {
+    if (!await this.d.enabled()) throw new Error("The Assistant is off. Turn it on in Follow-up settings.");
+    const away = this.d.fleet?.elsewhere();
+    if (away) throw new Error(`The Assistant runs on ${away}. Ask it there.`);
     let s = await this.state();
     if (!s.agentId) s = await this.start(paseo);
     else if (!await this.alive(paseo, s)) { await this.ensure(paseo); s = await this.state(); }
-    await paseo.agents.ref(s.agentId!).send(ask, ...(images?.length ? [{ images }] : []));
     return s;
   }
 
@@ -181,7 +303,7 @@ export class Overseer {
   }
 
   /**
-   * What the Overseer runs on now and, when Settings → Agents changed since it was created, what a restart would use.
+   * What the Overseer runs on now and, when Settings -> Agents changed since it was created, what a restart would use.
    * Cheap (no Paseo calls): read on every status poll.
    */
   async agentInfo(): Promise<{ running: { provider: string; model: string } | null; configured: OverseerAgentSetting; restart: boolean }> {
@@ -193,7 +315,7 @@ export class Overseer {
   }
 
   /**
-   * The developer's "Restart the Overseer with …": a new Overseer on the configured agent, handed the old one's last
+   * The developer's "Restart the Overseer with ...": a new Overseer on the configured agent, handed the old one's last
    * steps the same way a recreation is (never a timeline read of an unloaded agent). The old agent is left as it is.
    */
   async restart(paseo: OverseerPaseo): Promise<OverseerState> {
@@ -215,17 +337,77 @@ export class Overseer {
     return true;
   }
 
+  /**
+   * one-assistant-on-one-host (invariant 478): the app chose another host's Assistant, so this one steps aside. It
+   * archives only the Overseer's own workspace, the one this class created; `overseer.json` and the daily messages
+   * stay, so the Assistant comes back with its last steps if this host is chosen again. `ensure` stays "off" while
+   * the fleet says it lives elsewhere, so the archive event recreates nothing.
+   */
+  async stepAside(paseo: OverseerPaseo): Promise<boolean> {
+    const s = await this.state();
+    if (!s.workspaceId || !paseo.workspaces.archive) return false;
+    return paseo.workspaces.archive(s.workspaceId).then(() => true, () => false);
+  }
+
   /** Recreate the Overseer when its agent or workspace was archived. Never on a plain close: Paseo reopens it on send. */
   async ensure(paseo: OverseerPaseo, { periodic = false } = {}): Promise<"absent" | "alive" | "recreated" | "off" | "later"> {
     // The archive events recreate it at once; the periodic check is only a backstop, every 10 minutes.
     if (periodic) { if (this.now() - this.checkedAt < ENSURE_EVERY_MS) return "later"; this.checkedAt = this.now(); }
     const s = await this.state();
     if (!s.agentId) return "absent";
-    if (!await this.d.enabled()) return "off";
-    if (await this.alive(paseo, s)) return "alive";
+    if (!await this.d.enabled() || this.d.fleet?.elsewhere()) return "off";
+    if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, paseo, s.agentId); return "alive"; }
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     await this.start(paseo, handoffSummary(read?.steps ?? []));
     return "recreated";
+  }
+
+  /**
+   * Names the Assistant's Paseo workspace "Assistant" (`assistantTitle`), labels its project the same so Paseo's header
+   * never shows the folder (`assistantProjectName`), and names its agent when an older version titled it
+   * "Overseer", once per worker per workspace: on start
+   * (create's title isn't kept by every Paseo) and on the 10-minute check, so an install the Overseer started gets it
+   * too. A failed read or write, or one still pending after NAMING_STEP_MS, is tried again on the next check; it never
+   * throws. Run through `nameLater`, never awaited by start() or ensure(), so no reply waits on Paseo's writes.
+   */
+  /** The naming pass in flight, or the last one (settled). Nothing on a reply path awaits it; tests do. */
+  naming: Promise<void> = Promise.resolve();
+  private namingBusy = false;
+  /** Starts a naming pass unless one is running; never awaited, never throws (a stalled write times out, NAMING_STEP_MS). */
+  private nameLater(workspaceId: string | null | undefined, paseo?: OverseerPaseo, agentId?: string | null): void {
+    if (this.namingBusy || !workspaceId || !this.d.titles || this.named === workspaceId) return;
+    this.namingBusy = true;
+    this.naming = this.nameWorkspace(workspaceId, paseo, agentId).catch(() => undefined).finally(() => { this.namingBusy = false; });
+  }
+
+  private async nameWorkspace(workspaceId: string | null | undefined, paseo?: OverseerPaseo, agentId?: string | null): Promise<void> {
+    if (!workspaceId || !this.d.titles || this.named === workspaceId) return;
+    // Each write stands alone, so one Paseo refusing (an older Paseo without the project rename) never skips another;
+    // the pass counts as done only when all of them went through, so a failed one is tried again on the next check.
+    const limit = this.d.namingStepMs ?? NAMING_STEP_MS;
+    const step = (work: () => Promise<unknown>) => new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => resolve(false), limit); timer.unref?.();
+      work().then(() => resolve(true), () => resolve(false)).finally(() => clearTimeout(timer));
+    });
+    let row: Awaited<ReturnType<NonNullable<OverseerDeps["titles"]>["get"]>> = null;
+    const ok = await Promise.all([
+      step(async () => {
+        row = await this.d.titles!.get(workspaceId);
+        const want = assistantTitle(row);
+        if (want) await this.d.titles!.set(workspaceId, want);
+      }).then(async read => read && step(async () => {
+        // The project Paseo shows beside the title: a label only, the folder stays (assistantProjectName).
+        const project = this.d.renameProject ? assistantProjectName(row?.project, this.home) : null;
+        if (project && row?.project) await this.d.renameProject!(row.project.id, project);
+      })),
+      // The agent: only the exact title an older version gave it (metadata read, never a wake).
+      step(async () => {
+        if (!agentId || !paseo || !this.d.renameAgent) return;
+        const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
+        if (agent?.title?.trim() === LEGACY_OVERSEER_TITLE) await this.d.renameAgent(agentId, OVERSEER_TITLE);
+      }),
+    ]);
+    if (ok.every(Boolean)) this.named = workspaceId;
   }
 
   /**
@@ -244,7 +426,14 @@ export class Overseer {
     return steps ? { steps, source: "transcript" } : null;
   }
 
+  /** This host's rows and, with two hosts or more, every other host's the app carried here, each naming its host. */
   async workstreams(fresh = false): Promise<WorkstreamRow[]> {
+    const own = await this.ownWorkstreams(fresh);
+    return this.d.fleet ? this.d.fleet.merged(own) : own;
+  }
+
+  /** This host's rows only (what the app carries to the Assistant's host, `follow.fleet-rows-out`). */
+  async ownWorkstreams(fresh = false): Promise<WorkstreamRow[]> {
     const [state, inbox, paseo, priorities, me, windowMs] = await Promise.all([this.d.store.snapshot(), this.d.inbox.list(), this.d.workspaces(fresh), this.d.priorities.read(), this.state(), this.d.windowMs?.()]);
     const autoSendsHeld = !!await this.d.tight?.();
     return workstreams({ rows: inbox.rows, tracked: state.workspaces.filter(w => w.enable_tracking), paseo, priorities, now: this.now(), windowMs, autoSendsHeld, exclude: { agentId: me.agentId, workspaceId: me.workspaceId } });
@@ -254,7 +443,7 @@ export class Overseer {
    * The file the agent hook reads at the start of every Overseer turn, from metadata and Follow-up's state only.
    * a-derived-view-is-built-when-read: built when the Overseer's turn starts (turnStarted), at start() and recreation,
    * and by a backstop every DIGEST_BACKSTOP_MS while an Overseer exists, never on the 15 s inbox tick. 2026-11-14 (main
-   * 8c54f00, live mix): the tick rebuilt it from the whole Home model, 2.7 MB at 139 workspaces, ~55 of the worker's
+   * db5f455, live mix): the tick rebuilt it from the whole Home model, 2.7 MB at 139 workspaces, ~55 of the worker's
    * ~480 MB per 5 min, for a file only the Overseer's prompt hook reads. A turn's build always writes, so `builtAt` tells
    * the hook it is fresh; other builds rewrite only when the content hash moves. `at` stays the last content change.
    * Skipped while the resource governor pauses background work.
@@ -268,12 +457,14 @@ export class Overseer {
       this.written = prior?.hash ?? ""; this.writtenAt = prior?.at ?? null;
     }
     const now = this.now();
-    const file = digestFile(s.agentId, await this.workstreams(), now, await this.d.compass?.().catch(() => []) ?? []);
+    const builtAt = new Date(now).toISOString();
+    const clicks = options.turn ? await this.turnClicks(builtAt) : await this.cardClicks();
+    const file = digestFile(s.agentId, await this.workstreams(), now, await this.d.compass?.().catch(() => []) ?? [], await this.d.filters?.().catch(() => null) ?? null, clicks.map(clickLine), clicks.map(c => c.id ?? ""));
     this.builtAt = now; this.digestBuilds++;
     const same = file.hash === this.written;
     if (same && !options.turn) return "same";
     const at = same ? this.writtenAt ?? file.at : file.at;
-    await atomic(this.digestPath, { ...file, at, builtAt: new Date(now).toISOString() });
+    await atomic(this.digestPath, { ...file, at, builtAt });
     this.written = file.hash; this.writtenAt = at;
     return same ? "same" : "written";
   }
@@ -291,8 +482,8 @@ export class Overseer {
   /** One Overseer tool call. The caller must be the current Overseer agent. */
   async act(paseo: OverseerPaseo, caller: string, tool: OverseerTool, raw: unknown): Promise<unknown> {
     const s = await this.state();
-    if (!s.agentId || caller !== s.agentId) throw new Error("These tools are for Follow-up's Overseer only.");
-    if (!(OVERSEER_TOOLS as readonly string[]).includes(tool)) throw new Error(`Unknown Overseer tool ${tool}.`);
+    if (!s.agentId || caller !== s.agentId) throw new Error("These tools are for Follow-up's Assistant only.");
+    if (!(OVERSEER_TOOLS as readonly string[]).includes(tool)) throw new Error(`Unknown Assistant tool ${tool}.`);
     const parsed = OVERSEER_INPUT[tool].safeParse(raw ?? {});
     if (!parsed.success) throw new Error(`${tool}: ${parsed.error.issues.map(i => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`);
     const args = parsed.data as Record<string, any>;
@@ -311,6 +502,8 @@ export class Overseer {
 
   private async agentDigest(paseo: OverseerPaseo, agentId: string, n: number) {
     const agent = (await paseo.agents.ref(agentId).refresh().catch(() => null))?.agent;
+    const away = agent ? null : this.d.fleet?.hostOfAgent(agentId);
+    if (away) throw new Error(`${agentId} is on ${away.label}; its steps can't be read from here. Its workstreams row (as of ${new Date(away.at).toISOString()}) is what's known; send_to_agent still reaches it.`);
     if (!agent) throw new Error(`No agent ${agentId}. Use an agentId from workstreams.`);
     const [read, inbox, state, brief, lites] = await Promise.all([this.steps(paseo, agentId, n, agent).catch(() => null), this.d.inbox.list(), this.d.store.snapshot(), this.d.inbox.brief(agentId).catch(() => null), this.d.workspaces().catch(() => [])]);
     const row = inbox.rows.find(r => r.agentId === agentId);
@@ -339,6 +532,14 @@ export class Overseer {
   private async send(paseo: OverseerPaseo, s: OverseerState, args: { agentId: string; text: string; reply_to_ask?: boolean }) {
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
+    // An agent on another host (the app's rows say so): queued, delivered through that host's copy the next time the
+    // app sees both (one-assistant-on-one-host). Its Needs-you row there clears when the developer's words arrive.
+    const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
+    if (away) {
+      const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
+      await this.d.fleet!.queue(away, args.agentId, forwardText(args.text), sender === "developer" ? "developer" : undefined);
+      return { sent: false, queued: true, agentId: args.agentId, host: away.label, next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."` };
+    }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
     const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze });
@@ -347,7 +548,9 @@ export class Overseer {
     // Sending to an unloaded agent wakes it. That's Tom's explicit ask here, so it's allowed, and the reply says so.
     const woke = !isLoaded(agent);
     // Queued, not awaited: the forward is saved and goes out in the background, retried until it lands.
-    if (this.d.enqueue) this.d.enqueue(args.agentId, forwardText(args.text), messageId, sender === "developer" ? "developer" : undefined);
+    // Sent as the Assistant's own agent (assistant-forwards-come-from-the-assistant): the chat shows Paseo's "Sent by"
+    // bubble, never a bubble that reads as the developer's typing; the words still open with whose they are.
+    if (this.d.enqueue) this.d.enqueue(args.agentId, forwardText(args.text), messageId, sender === "developer" ? "developer" : undefined, s.agentId ?? undefined);
     else {
       try { await paseo.agents.ref(args.agentId).send(forwardText(args.text), { messageId }); }
       catch (error) { if (conversationGone(error)) throw new Error(`${agent.title ?? args.agentId}'s conversation is gone; it can't take messages. Offer the developer a new workspace instead.`); throw error; }
@@ -395,6 +598,8 @@ export class Overseer {
     return { message: steps[at].text, proposal: before.slice(since + 1).filter(x => x.kind === "agent").map(x => x.text).join("\n") };
   }
 
+  private async teams(): Promise<string[]> { return await this.d.linearTeams?.().catch(() => []) ?? []; }
+
   /** Set by the worker once New's dispatch exists: start_workspace then runs as `dispatch` with Create PR. */
   dispatcher: OverseerDispatch | null = null;
 
@@ -405,8 +610,8 @@ export class Overseer {
   async newWorkspaceGate(paseo: OverseerPaseo, key: string | null): Promise<string | null> {
     const s = await this.state();
     if (!s.agentId) return null;
-    const turn = await this.developerTurn(paseo, s.agentId);
-    const approval = startApproval(turn.message, turn.proposal);
+    const [turn, teams] = await Promise.all([this.developerTurn(paseo, s.agentId), this.teams()]);
+    const approval = startApproval(turn.message, turn.proposal, teams);
     return approval && approvalCovers(approval, key) ? null : startRefusal(approval, key);
   }
 
@@ -415,22 +620,26 @@ export class Overseer {
    * and the same records, Undo and failure handling as New. The developer's words go as the source, or as the note
    * when a Linear key is given.
    */
-  private async planDispatch(paseo: OverseerPaseo, dispatcher: OverseerDispatch, s: OverseerState, args: { task?: string; title?: string; project?: string; linear_key?: string; base?: string }) {
+  private async planDispatch(paseo: OverseerPaseo, dispatcher: OverseerDispatch, s: OverseerState, args: StartArgs) {
     if (!args.task && !args.linear_key) throw new Error("start_workspace: give linear_key, or task (the developer's words for work with no issue).");
     const wanted = args.project?.toLowerCase();
     const project = wanted ? (await dispatcher.projects().catch(() => [])).find(p => p.id.toLowerCase() === wanted || p.name.toLowerCase() === wanted) : undefined;
-    const key = args.linear_key?.toUpperCase() ?? linearKeys(args.task)[0] ?? null;
+    const teams = await this.teams();
+    const key = args.linear_key?.toUpperCase() ?? linearKeys([args.task], teams)[0] ?? null;
     // The developer's words go to the new agent, never the Overseer's paraphrase of the issue: an issue is referenced
     // by its key and the agent reads it itself (the-overseer-starts-what-the-developer-asked). Work with no issue
     // has no other home, so its task text is the source.
-    const note = developerNote(await this.lastDeveloperMessage(paseo, s.agentId!), key);
+    const note = developerNote(await this.lastDeveloperMessage(paseo, s.agentId!), key, teams);
     const source = key ?? args.task!;
-    const input = { source, ...(note && note !== source.trim() ? { note } : {}), actionId: "pr", ...(project ? { projectId: project.id } : {}), ...(args.base ? { base: args.base } : {}), ...(args.title ? { title: args.title } : {}) };
+    const input = { source, ...(note && note !== source.trim() ? { note } : {}), actionId: "pr", ...(project ? { projectId: project.id } : {}), ...(args.base ? { base: args.base } : {}), ...(args.title ? { title: args.title } : {}), ...(agentPickOf(args) ? { agent: agentPickOf(args) } : {}) };
     const actor = agentActor(s.agentId!, OVERSEER_TITLE);
+    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.() ?? null, "start_workspace");
+    if (where.kind === "refused") throw new Error(where.message);
+    if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, key); }
     const p = await dispatcher.preview(input, actor);
     const blockers = [...p.blockers];
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
-    const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, firstMessage: p.instructions };
+    const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
     const planId = blockers.length ? null : randomUUID();
     if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
       const out = await dispatcher.dispatch({ ...input, expectHash: p.hash }, actor);
@@ -439,8 +648,26 @@ export class Overseer {
     return { dryRun: true, planId, plan, blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
   }
 
+  /**
+   * start_workspace on another host (invariant 505): the same gate (the developer asked for it), then queued for that
+   * host; the app starts it there through its own Dispatch. Its project may be a name (that host's ids aren't known here).
+   */
+  private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, key: string | null) {
+    const blockers: string[] = [];
+    const gate = await this.newWorkspaceGate(paseo, key ?? workRefs([input.source])[0] ?? null);
+    if (gate) blockers.push(gate);
+    if (!this.d.fleet?.queueDispatch) blockers.push("This Follow-up can't queue for another host.");
+    const planId = blockers.length ? null : randomUUID();
+    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
+      const item = await this.d.fleet!.queueDispatch!(target, input, (input.title ?? input.source).replace(/\s+/g, " ").trim().slice(0, 200));
+      return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line.` };
+    } });
+    const plan = { host: target.label, title: input.title ?? null, project: input.projectId ?? null, base: input.base ?? null, note: `Starts on ${target.label}; its own Dispatch picks the project, branch and agent there.` };
+    return { dryRun: true, planId, plan, blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
+  }
+
   /** Dry run: the workspace Follow-up would start. Runs only after the developer asked for or approved it. */
-  private async planWorkspace(paseo: OverseerPaseo, s: OverseerState, args: { task?: string; title?: string; project?: string; linear_key?: string; base?: string }) {
+  private async planWorkspace(paseo: OverseerPaseo, s: OverseerState, args: StartArgs) {
     if (!args.task && !args.linear_key) throw new Error("start_workspace: give linear_key, or task (the developer's words for work with no issue).");
     const task = args.task ?? args.linear_key!;
     const [lites, projects] = await Promise.all([this.d.workspaces(true), listProjects(paseo)]);
@@ -450,28 +677,37 @@ export class Overseer {
     for (const l of lites) if (l.projectId && l.id !== s.workspaceId) counts.set(l.projectId, (counts.get(l.projectId) ?? 0) + 1);
     const busiest = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
     const project = wanted ? projects.find(p => p.id.toLowerCase() === wanted || p.name.toLowerCase() === wanted) : projects.find(p => p.id === busiest);
-    const key = args.linear_key?.toUpperCase() ?? linearKeys(task)[0] ?? null;
-    const title = args.title ?? workspaceTitleFor(task, key);
+    const teams = await this.teams();
+    const key = args.linear_key?.toUpperCase() ?? linearKeys([task], teams)[0] ?? null;
+    const title = args.title ?? workspaceTitleFor(task, key, teams);
     const branch = branchFor(title);
     const base = args.base ?? "main";
     const blockers: string[] = [];
     if (!project) blockers.push(projects.length ? `Pick a project: ${projects.slice(0, 8).map(p => p.name).join(", ")}.` : "No Paseo project is available.");
-    const gate = await this.newWorkspaceGate(paseo, key);
+    const gate = await this.newWorkspaceGate(paseo, key ?? workRefs([task])[0] ?? null);
     if (gate) blockers.push(gate);
-    const plan = { title, branch, base, project: project?.name ?? null, firstMessage: await this.firstMessage(paseo, s, task, key) };
+    const pickArgs = agentPickOf(args);
+    // A partial pick keeps the rest of the agent this path starts without one (the provider below, in bypass on Claude).
+    const fallback = this.d.provider?.split("/")[0] ?? "claude";
+    const own = pickArgs ? resolveAgentPick(pickArgs, await this.d.catalog?.().catch(() => null), { provider: fallback }) : null;
+    if (own?.refusal) blockers.push(own.refusal);
+    const plan = { title, branch, base, project: project?.name ?? null, ...(own ? { agent: [own.pick.provider, own.pick.model, own.pick.thinking].filter(Boolean).join(" ") } : {}), firstMessage: await this.firstMessage(paseo, s, task, key) };
     const planId = blockers.length ? null : randomUUID();
     if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
-      const w = await paseo.workspaces.create({ title, source: { kind: "worktree", projectId: project!.id, action: "branch-off", baseBranch: base, branchName: branch } });
+      // Work with no issue and no asked-for title gets Paseo's own AI name from the task (invariant 458).
+      const w = await paseo.workspaces.create({ ...workspaceName(title, key || args.title ? null : task), source: { kind: "worktree", projectId: project!.id, action: "branch-off", baseBranch: base, branchName: branch } });
       // The developer's default model for the provider, in bypass like his other agents.
-      const providerId = this.d.provider?.split("/")[0] ?? "claude";
-      const agent = await w.agents.create({ config: { provider: await providerModel(paseo, providerId), ...(providerId === "claude" ? { modeId: "bypassPermissions" } : {}) }, title, prompt: plan.firstMessage });
+      // start_workspace's own pick (provider, model, thinking) wins over it.
+      const providerId = own?.pick.provider ?? fallback;
+      const selection = own?.pick.model ? `${providerId}/${own.pick.model}` : await providerModel(paseo, providerId);
+      const agent = await w.agents.create({ config: { provider: selection, ...(providerId === "claude" ? { modeId: "bypassPermissions" } : {}), ...(own?.pick.thinking ? { thinkingOptionId: own.pick.thinking } : {}) }, title, prompt: plan.firstMessage });
       return { started: true, workspaceId: w.id, agentId: agent.id, title, branch };
     } });
     return { dryRun: true, planId, plan, blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
   }
   /** The fallback's first message: an issue by its key plus the developer's own words; work with no issue, its task. */
   private async firstMessage(paseo: OverseerPaseo, s: OverseerState, task: string, key: string | null): Promise<string> {
-    const note = developerNote(await this.lastDeveloperMessage(paseo, s.agentId!), key);
+    const note = developerNote(await this.lastDeveloperMessage(paseo, s.agentId!), key, await this.teams());
     if (!key) return forwardText(note && note !== task.trim() ? `${task}\n\n${note}` : task);
     return forwardText(`Work on ${key}. Read the issue and its comments yourself.${note ? `\n\n${note}` : ""}`);
   }
@@ -515,9 +751,7 @@ export function handoffSummary(steps: TailStep[]): string {
 
 /** Write JSON to a temp file, then rename: readers never see half a file. */
 export async function atomic(path: string, value: unknown) {
-  const temporary = `${path}.${randomUUID()}`;
-  await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
-  await rename(temporary, path);
+  await writeFileAtomic(path, JSON.stringify(value));
 }
 
 /**

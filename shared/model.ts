@@ -1,5 +1,5 @@
 import { realPrError } from "./pr-error";
-import { finishedPr, finishedTask } from "./finished";
+import { finishedPr, finishedTask, recordedSettled } from "./finished";
 import { sendItems } from "./send-words";
 import { GITHUB_OFF } from "./github-setup";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import { OBSERVATION_FRESH_MS } from "./poll";
 import { followUpObligations, deployState, recoveryBatch } from "./follow-up";
 import { communicationSchema, replyRecorded } from "./communication";
 import { taskTriggerSchema } from "./task-trigger";
+import { queueEntrySchema, queueEventSchema, repoQueueSchema } from "./merge-queue";
 import { blockedOnDeveloper, isOpen as questionOpen, questionSchema, waitsOnDeveloper } from "./questions";
 /** The most conditions an Auto-send baseline keeps (invariant 203); past it, the rest count as new. */
 export const AUTO_BASELINE_MAX = 2000;
@@ -25,12 +26,13 @@ import { CARD_LIMITS } from "./cards";
 import { storedMilestoneSchema } from "./now";
 import type { ListPr, ListWorkspace } from "./list";
 import { repoSchema, fullRefOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /** Why a main-agent turn ended canceled (shared/status.ts cancelCause). */
 export const CANCEL_CAUSES = ["stop", "replaced", "compaction", "reload", "closed"] as const;
-export const textSchema = z.string().trim().min(1).max(2000);
-export const idSchema = z.string().min(1).max(200);
-export const deploymentSchema = z.object({
+export const textSchema = lazySchema(() => z.string().trim().min(1).max(2000));
+export const idSchema = lazySchema(() => z.string().min(1).max(200));
+export const deploymentSchema = lazySchema(() => z.object({
   state: z.enum(["deployed", "pending", "partial", "unknown"]), environment: z.string(),
   commits: z.array(z.string()), evidence: z.string(), observedAt: z.string(),
   /**
@@ -38,22 +40,48 @@ export const deploymentSchema = z.object({
    * comes back unchanged when the check is set up again; a deploy-triggered task waits, saying why (shared/task-trigger.ts).
    */
   notSetUp: z.boolean().optional(),
-});
-export const snapshotSchema = z.object({
+}));
+export const snapshotSchema = lazySchema(() => z.object({
   title: z.string(), url: z.string(), state: z.enum(["OPEN", "MERGED", "CLOSED"]),
   head: z.string(), base: z.string(), trunk: z.string(), draft: z.boolean(),
   headBranch: z.string().default(""), graphiteMergeStatus: z.string().nullable().default(null),
+  /**
+   * Whether the base branch is another open PR's head branch (the PR is stacked on it). Read by GitHub's full read for a
+   * base other than the default branch; absent when not known. False means a long-lived branch such as `dev`, which a
+   * stack may land on like the default branch (invariant 419, `landingBranch`).
+   */
+  baseIsPr: z.boolean().optional(),
+  /**
+   * The base is a merged PR's branch (its tip still that PR's merged head, no open PR owning it): that PR and where it
+   * merged. Merge is refused and Retarget offered (invariant 1014, `mergedBase` in shared/pr-actions.ts). Absent: live.
+   */
+  baseMerged: z.object({ number: z.number().int(), into: z.string() }).optional(),
   conflict: z.boolean(), reviewDecision: z.string(),
   /**
    * The newest CHANGES_REQUESTED review (any author, a bot included): when it was submitted and the commit it reviewed.
    * A head past that commit, or an acknowledged repair carrying it, answers it until a newer one arrives (invariant 305,
    * `reviewAsks`). Absent on older snapshots and when GitHub didn't say.
    */
-  changesRequested: z.object({ at: z.string(), commit: z.string().nullable() }).nullable().optional(),
+  changesRequested: z.object({ at: z.string(), commit: z.string().nullable(),
+    /** Who asked for the changes (their login), when the forge said (invariant 383). */
+    by: z.string().nullable().optional() }).nullable().optional(),
+  /**
+   * The signed-in developer opened this PR (invariant 381): GitHub's `viewerDidAuthor`, GitLab's author against the
+   * signed-in user. Push rights are not ownership. Absent: not read yet (shared/pr-ownership.ts reads it as the
+   * developer's, as every PR was before).
+   */
+  mine: z.boolean().optional(),
   reviewers: z.object({ author: z.string().nullable(), requested: z.array(z.string()), teams: z.array(z.string()), reviewed: z.array(z.string()), complete: z.boolean() }).optional(),
   mergeWhenReady: z.enum(["on", "off", "unknown"]).default("unknown"),
-  threads: z.array(z.object({ id: z.string(), updatedAt: z.string() })),
+  threads: z.array(z.object({ id: z.string(), updatedAt: z.string(),
+    /** Who started the thread (login), `own`: the developer did, `answered`: its newest comment is the developer's (invariant 382). */
+    by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional() })),
   failedChecks: z.array(z.string()), otherFailedChecks: z.array(z.string()).optional(), checksPending: z.boolean(),
+  /**
+   * Required checks whose newest run was cancelled, with no newer run of them (invariant 855): a timeout-minutes limit or
+   * a hand-cancel. Never failed and never awaited: its own final state, which Rerun failed checks offers to run again.
+   */
+  cancelledChecks: z.array(z.string()).optional(),
   /** Any check still running, required or not (a non-required one can still fail). Drives polling cadence (shared/poll.ts). */
   checksRunning: z.boolean().optional(),
   /**
@@ -79,13 +107,28 @@ export const snapshotSchema = z.object({
   /** GitHub's own merge verdict (CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN). */
   mergeStateStatus: z.string().optional(),
   inMergeQueue: z.boolean().optional(),
+  /**
+   * The merge queue the PR's repository uses and where the PR stands in it (invariant 829, shared/merge-queue.ts), read
+   * with the PR (no extra request): the resolved queue (the developer's setting, GitHub's queue, or Graphite's label
+   * found on GitHub), GitHub's queue entry, the PR's labels and its latest queue and label events.
+   */
+  queue: repoQueueSchema.optional(),
+  queueEntry: queueEntrySchema.nullable().optional(),
+  labels: z.array(z.string().max(100)).max(100).optional(),
+  queueEvents: z.array(queueEventSchema).max(10).optional(),
+  /**
+   * An open PR's changed files (paths, the first 100), asked on GitHub's full read only when none are stored or a
+   * probe saw the head move (server/github.ts needsFiles; a push is what changes them). Coordination's lanes and hot
+   * files read them (shared/coordination.ts). Absent when merged or closed, on GitLab, and before the first such read.
+   */
+  files: z.array(z.string().max(500)).max(100).optional(),
   /** What the repository allows, read with the PR (no extra request): merge methods, auto-merge and a merge queue. */
   repoMerge: z.object({ methods: z.array(z.enum(["squash", "merge", "rebase"])), preferred: z.enum(["squash", "merge", "rebase"]).nullable(), autoMerge: z.boolean(), mergeQueue: z.boolean() }).optional(),
   /** The developer's GitHub permission in the PR's repository is below WRITE (`viewerPermission`, read with the PR): only the
    * repository's maintainers can merge it. Absent: the developer can merge (or it wasn't read yet). shared/pr-workflow.ts whoMerges. */
   maintainersMerge: z.literal(true).optional(),
-});
-export const prObjectSchema = z.object({
+}));
+export const prObjectSchema = lazySchema(() => z.object({
   key: idSchema, repo: repoSchema, number: z.number().int().positive(),
   stack: textSchema, parent: idSchema.nullable(), disposition: z.string().nullable(),
   snapshot: snapshotSchema.nullable(), error: z.string().nullable(),
@@ -93,20 +136,36 @@ export const prObjectSchema = z.object({
   discoveredFromSubmission: z.boolean().optional(),
   /** The agent merges this PR itself (register_pr agentMerges): Follow-up never asks the developer to review or merge it. */
   agentMerges: z.boolean().optional(),
+  /** The state the agent recorded (register_pr `state`): read only while no complete read of the PR exists, as on a host
+   * Follow-up can't read (`prState`, invariant 442). OPEN is an explicit "still open". */
+  recordedState: z.enum(["OPEN", "MERGED", "CLOSED"]).optional(),
   /** Optional checks the developer added to repairs (Add to repairs, `add_repair`; invariant 222): while one fails, the PR's checks repair names it. */
   repairChecks: z.array(z.string().min(1).max(200)).max(50).optional(),
   deploymentAnchor: z.object({ mergeCommit: z.string(), at: z.string() }).optional(),
-});
+}));
 /**
  * A merged PR with a complete snapshot is final: an error from a later failed read means nothing about it. 2.0.1-beta.0's
  * RATE_LIMIT failures left such errors in state.json, and merged-is-final never reads those PRs again, so the error is
  * dropped wherever the state is parsed (load included): existing installs heal without a Refresh.
  * Invariant a-github-limit-never-blanks-a-known-pr.
  */
-export const prSchema = prObjectSchema.transform(pr => pr.error && pr.snapshot?.complete && pr.snapshot.state === "MERGED" ? { ...pr, error: null } : pr);
+export const prSchema = lazySchema(() => prObjectSchema.transform(pr => liftedState(pr.error && pr.snapshot?.complete && pr.snapshot.state === "MERGED" ? { ...pr, error: null } : pr)));
+/**
+ * Before register_pr took a `state`, an agent could only say a PR on an unreadable host was settled in its disposition
+ * text ("merged into main", "closed: superseded"). Such a PR is lifted once, where the state is parsed, into the
+ * recorded state when nothing was recorded and no complete read exists; new records use `state` (invariant 442).
+ */
+export const LEGACY_SETTLED = /^\s*(merged|closed)\b/i;
+function liftedState<P extends { disposition: string | null; snapshot: { complete: boolean } | null; recordedState?: "OPEN" | "MERGED" | "CLOSED" }>(pr: P): P {
+  if (pr.recordedState || pr.snapshot?.complete) return pr;
+  const m = LEGACY_SETTLED.exec(pr.disposition ?? "");
+  return m ? { ...pr, recordedState: m[1]!.toUpperCase() as "MERGED" | "CLOSED" } : pr;
+}
 /** A PR's status is known when its last read was complete. A later failed read (`error`) never blanks it; it only makes it older. */
 export const statusKnown = <P extends { snapshot: { complete: boolean } | null }>(pr: P): pr is P & { snapshot: NonNullable<P["snapshot"]> } => !!pr.snapshot?.complete;
-export const obligationSchema = z.object({
+/** The most agents one task keeps linked (a-hand-off-carries-its-task); the oldest drop first. */
+export const TASK_LINKS_MAX = 20;
+export const obligationSchema = lazySchema(() => z.object({
   id: idSchema, title: textSchema,
   status: z.enum(["pending", "waiting", "working", "blocked", "done", "waived"]),
   afterPrs: z.array(idSchema), evidence: z.string().max(4000),
@@ -123,8 +182,15 @@ export const obligationSchema = z.object({
    * (one-ask-one-item). Set by update_obligation `need`; without it Follow-up reads the ask (shared/questions.ts taskNeed).
    */
   need: z.enum(["decision", "action"]).optional(),
+  /** With need=action: the one line the developer runs (`ask-to-run-shows-the-command`); its card shows Copy and Open in terminal. */
+  command: z.string().max(2000).optional(),
   /** Background the task carries for whoever works it: Make a task from Your questions puts the question and its answer here. */
   note: z.string().max(2000).optional(),
+  /**
+   * A plugin report delivered to this workspace (Settings -> General -> Developer, invariants 470 and 471): the same
+   * bug's fingerprint (kind and title), the local file holding every occurrence's full record, and how many came in.
+   */
+  report: z.object({ fingerprint: z.string().max(64), file: z.string().max(4096), occurrences: z.number().int().positive(), lastAt: z.string() }).optional(),
   enable_follow_up: z.boolean().default(false), revision: z.number().int().nonnegative(),
   dependencyStage: z.enum(["merged", "deployed"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
   previousTitles: z.array(z.string()).optional(),
@@ -135,6 +201,11 @@ export const obligationSchema = z.object({
    * (workingAgentId, e.g. an orchestrator's subagent). The task's line reads that agent's live state (shared/task-status.ts).
    */
   workingAgentId: idSchema.optional(),
+  /**
+   * The files the task edits, as paths or globs (update_obligation `touches`; docs/coordination.md section 2). With its
+   * open PRs' changed files, it sets the task's lane and the workspace's hot files (shared/coordination.ts lanesOf).
+   */
+  touches: z.array(z.string().max(300)).max(50).optional(),
   /** The agent whose update_obligation made it (a-new-task-is-checked-once): its exact-title repeat updates this task. */
   createdBy: idSchema.optional(),
   /**
@@ -148,6 +219,11 @@ export const obligationSchema = z.object({
    * Tasks saved before 2.7.0 have none; their card is asked at the time it is made.
    */
   blockedAt: z.string().optional(),
+  /**
+   * When an agent's update_obligation last wrote it (ISO), whatever changed (coordination: a handed-off task unchanged
+   * for COORDINATION.handoffQuietMinutes while its agent isn't running is a quiet hand-off). Absent before 2.9.
+   */
+  updatedAt: z.string().optional(),
   /** When it was done or waived (ISO). Finished tasks are pruned 30 days later (shared/task-due.ts pruneFinished). */
   finishedAt: z.string().optional(),
   /**
@@ -163,9 +239,14 @@ export const obligationSchema = z.object({
    * one, and the task's revision then. Two with no change since make the task stale (shared/task-due.ts).
    */
   nudged: z.object({ key: z.string(), count: z.number().int().nonnegative(), at: z.string(), revision: z.number().int().nonnegative() }).optional(),
-});
+  /**
+   * a-hand-off-carries-its-task (shared/task-links.ts): the agents whose first prompt named this task's id, oldest first,
+   * at most TASK_LINKS_MAX. Each may call register_pr and update_obligation for this task; workspace_status lists them.
+   */
+  linked: z.array(z.object({ agentId: idSchema, title: z.string().max(200).nullable(), at: z.string() })).max(TASK_LINKS_MAX).optional(),
+}));
 // blockedOnDeveloper and waitsOnDeveloper live in shared/questions.ts (task-due reads them too; no import cycle).
-export const taskSchema = z.object({
+export const taskSchema = lazySchema(() => z.object({
   key: idSchema, kind: z.enum(["conflict", "review", "checks", "restack", "obligation", "inventory", "completion"]),
   target: idSchema, title: z.string(), fingerprint: z.string(),
   /**
@@ -174,8 +255,8 @@ export const taskSchema = z.object({
    * shared/send-decision.ts). Absent on older records and on tasks without parts.
    */
   parts: z.array(z.string().max(300)).optional(),
-});
-export const batchSchema = z.object({
+}));
+export const batchSchema = lazySchema(() => z.object({
   id: idSchema, tasks: z.array(taskSchema),
   enable_manual_recovery: z.boolean().optional(),
   state: z.enum(["pending", "sending", "sent", "completed", "blocked", "cancelled", "uncertain"]),
@@ -229,8 +310,8 @@ export const batchSchema = z.object({
    * result; this only takes it out of Needs you and the queue (holdsQueue, stuckRepair). Never a failure on screen.
    */
   movedOn: z.object({ at: z.string(), why: z.enum(["changed", "gone", "retried", "duplicate"]), reason: z.string() }).optional(),
-});
-export const workspaceSchema = z.object({
+}));
+export const workspaceSchema = lazySchema(() => z.object({
   id: idSchema, title: textSchema, goal: textSchema, mainAgentId: idSchema,
   /** Workspace project repository from discovery, independent of its PRs (shared/now.ts). */
   repo: repoSchema.nullable().optional(),
@@ -251,6 +332,12 @@ export const workspaceSchema = z.object({
    * needs it was set on (`keys`, needKey). A new need or the time ends it (workspaceSnoozed). Null: not snoozed.
    */
   snooze: z.object({ until: z.string(), at: z.string(), keys: z.array(z.string()) }).nullable().optional(),
+  /**
+   * Marked important by the developer (the row menu's Mark important, or an agent's confirmed `mark_important`): its
+   * Needs-you rows lead Needs you on every surface, after blocking asks (invariant 319, `important-leads-needs-you`).
+   * `at` is when it was marked, `by` who (developer, or agent:<id>). Null or absent: not important.
+   */
+  important: z.object({ at: z.string(), by: z.string().max(200) }).nullable().optional(),
   /**
    * Needs-you items the developer dismissed (dismissing-anything-in-needs-you-sends-the-agent-nothing): the item's key
    * and its print (shared/attention.ts dismissPrint), what it said, when and by whom. An item stays hidden while its
@@ -291,7 +378,10 @@ export const workspaceSchema = z.object({
   /** Live state of the agents this workspace's working tasks name, refreshed with runtimeBusy from Paseo's agent list
    * (metadata only). Every surface that says a task's agent is working reads this, never the stored status alone. */
   taskAgents: z.record(z.string(), z.object({ title: z.string().nullable(), state: z.enum(["working", "idle", "closed", "archived"]) })).optional(),
-  interruption: z.object({ turnId: z.string().nullable(), at: z.string(), kind: z.enum(["canceled", "failed"]), /** Why a canceled turn stopped (shared/status.ts cancelCause); only "stop" holds. */ cause: z.enum(CANCEL_CAUSES).optional(), guardPauseId: z.string().optional(), /** The agent whose turn stopped (since 1.4.0-beta.16). */ agentId: idSchema.optional() }).optional(),
+  /** pr-events-go-to-the-pr-owner (shared/coordination.ts prRoutes): open PRs a coordinator owns in its own workspace, by
+   * PR key, written by the engine's pass. Their repairs and check results go there; this workspace sends none. */
+  prRoutes: z.record(z.string(), z.object({ agentId: idSchema, workspaceId: idSchema, title: z.string().nullable() })).optional(),
+  interruption: z.object({ turnId: z.string().nullable(), at: z.string(), kind: z.enum(["canceled", "failed"]), /** Why a canceled turn stopped (shared/status.ts cancelCause); only "stop" holds. */ cause: z.enum(CANCEL_CAUSES).optional(), guardPauseId: z.string().optional(), /** The agent whose turn stopped (since 1.4.0-beta.16). */ agentId: idSchema.optional(), /** Invariant 494: its provider's usage limit stopped it; the hold waits with the quota row, never a Needs-you item. */ quota: z.boolean().optional() }).optional(),
   // Added with questions; older saved states parse with none.
   questions: z.array(questionSchema).default([]),
   /**
@@ -355,8 +445,8 @@ export const workspaceSchema = z.object({
    * (shared/now.ts) for the line on every surface. Cleared at Done and when the agent leaves the workspace.
    */
   milestones: z.record(z.string(), storedMilestoneSchema).optional(),
-});
-export const stateSchema = z.object({
+}));
+export const stateSchema = lazySchema(() => z.object({
   version: z.literal(1), workspaces: z.array(workspaceSchema),
   /** Per-project opt-outs (false) and, with Follow every workspace off, opt-ins (true). */
   projectDefaults: z.record(z.string(), z.boolean()).optional(),
@@ -370,14 +460,19 @@ export const stateSchema = z.object({
   migrations: z.array(z.string()).optional(),
   /**
    * Days without a user message to the main agent before a followed workspace goes dormant and its repairs wait for the
-   * developer's Send (Q177; Settings → Following → Advanced). Absent means 3.
+   * developer's Send (Q177; Settings -> Following -> Advanced). Absent means 3.
    */
   activeWindowDays: z.number().int().min(1).max(60).optional(),
-  /** Invariant 133: the most Auto-send turns running at once, machine-wide (Settings → Following → Advanced). Absent means 2. */
+  /** Invariant 133: the most Auto-send turns running at once, machine-wide (Settings -> Following -> Advanced). Absent means 2. */
   maxAutoSends: z.number().int().min(1).max(10).optional(),
   /** Workspaces whose auto-send the active-scope migration turned off; it turns back on when they become active. */
   autoSendsParked: z.array(idSchema).optional(),
-});
+  /**
+   * Settings -> General -> Developer: the workspace on this host Follow-up's reports go to instead of GitHub issues
+   * (invariant 470). Absent: GitHub. A workspace no longer followed, or archived, reads as GitHub.
+   */
+  reportWorkspaceId: idSchema.optional(),
+}));
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export type Deployment = z.infer<typeof deploymentSchema>;
 export type Pr = z.infer<typeof prSchema>;
@@ -391,7 +486,7 @@ export type State = z.infer<typeof stateSchema>;
  * A PR nothing waits on any more: merged or closed (`closed-prs-are-settled`). A disposition on a closed PR is optional
  * context the agent may give; nothing waits for it. The same fact as history's `finishedPr`, one definition.
  */
-export function settled(pr: Pick<ListPr, "snapshot">): boolean {
+export function settled(pr: Pick<ListPr, "snapshot" | "recordedState">): boolean {
   return finishedPr(pr);
 }
 /**
@@ -415,6 +510,8 @@ export function completionGate(w: ListWorkspace, now = Date.now()): CompletionGa
   for (const pr of w.prs) {
     const ref = fullRefOf(pr.repo, pr.number);
     // Merged or closed is permanent: a later observation failure can't undo it.
+    // Settled on the agent's word where no read can say (invariant 442): nothing to refresh, no deploy to check.
+    if (recordedSettled(pr)) continue;
     if (pr.snapshot?.complete && settled(pr)) {
       const deploy = deployState(pr, now);
       if (deploy === "not-deployed") add("wait", `Wait for ${ref} to reach ${pr.snapshot.deployment?.environment || "production"}`, true);
@@ -432,7 +529,7 @@ export function completionGate(w: ListWorkspace, now = Date.now()): CompletionGa
   if (open.some(b => b.state === "pending")) add("developer", "Send or dismiss the queued repairs");
   if (w.prActions.some(a => ["sending", "uncertain"].includes(a.state))) add("developer", "Check the outstanding PR action");
   for (const q of (w.questions ?? []).filter(questionOpen)) add("developer", `Answer or withdraw ${q.id} (${q.title})`);
-  if (w.hold) add("developer", w.hold);
+  if (w.hold) add(quotaHold(w) ? "wait" : "developer", w.hold);
   if (w.runtimeBusy) add("wait", "Wait for active agent work to finish");
   if (w.backgroundBusy) add("wait", "Wait for background agents and jobs to finish");
   if (w.runtimeReason) add("wait", w.runtimeReason);
@@ -445,14 +542,23 @@ export function completionBlockers(w: ListWorkspace, now = Date.now()): string[]
 export function revokesDone(w: ListWorkspace, now = Date.now()): boolean {
   return completionGate(w, now).blockers.some(b => b.owner !== "wait" || b.contrary);
 }
+/** Follow-up's automatic hold after the main agent's failed turn (shared/status.ts interruptionHold). */
+export const FAILED_TURN_HOLD = "The main agent's turn failed. Check it before resuming follow-up.";
+/**
+ * Invariant 494 (a-quota-stop-waits): Follow-up's automatic hold from a turn the provider's usage limit stopped. It still
+ * holds auto-sends, but it waits with the agent's quota row (Waiting on others), never a Needs-you item or count; the
+ * developer's message or the agent's next turn lifts it as any automatic hold.
+ */
+export const quotaHold = (w: { hold?: string | null; interruption?: { kind: string; quota?: boolean } }): boolean =>
+  w.hold === FAILED_TURN_HOLD && w.interruption?.kind === "failed" && !!w.interruption.quota;
 export type Status = "active" | "handling" | "waiting" | "needs-you" | "done";
 /** The first working task whose recorded agent is running right now (invariant `a-task-only-says-working-when-its-agent-is`). */
 export function liveWorkingTask<W extends ListWorkspace>(w: W): W["obligations"][number] | undefined {
-  return followUpObligations(w).find(o => o.status === "working" && !!o.workingAgentId && w.taskAgents?.[o.workingAgentId]?.state === "working");
+  return followUpObligations(w).find(o => o.status === "working" && !o.movedTo && !!o.workingAgentId && w.taskAgents?.[o.workingAgentId]?.state === "working");
 }
 export function summary(w: ListWorkspace, now = Date.now()): { status: Status; label: string; reason: string } {
   const obligations = followUpObligations(w);
-  if (w.hold) return { status: "needs-you", label: "Needs you", reason: w.hold };
+  if (w.hold) return quotaHold(w) ? { status: "waiting", label: "Waiting", reason: w.hold } : { status: "needs-you", label: "Needs you", reason: w.hold };
   const blocked = w.batches.find(b => !recoveryBatch(b) && ["blocked", "uncertain"].includes(b.state) && !b.movedOn && !(w.completion && completionCheck(b)));
   if (blocked) return { status: "needs-you", label: "Needs you", reason: blocked.result || "Follow-up needs a decision" };
   const question = (w.questions ?? []).find(questionOpen);
@@ -465,7 +571,7 @@ export function summary(w: ListWorkspace, now = Date.now()): { status: Status; l
   if (batch) return { status: batch.state === "pending" ? "active" : "handling", label: batch.state === "pending" ? w.enable_auto_sends ? "Auto queued" : "Ready to send" : "Agent handling", reason: `${sendItems(batch.tasks)} ${batch.state === "pending" ? "queued" : batch.recipientAgentId && batch.recipientAgentId !== w.mainAgentId ? "sent to the recovery agent" : "sent to the main agent"}` };
   const live = liveWorkingTask(w);
   if (w.runtimeBusy || live) return { status: "handling", label: "Agent handling", reason: live?.title ?? (w.mainBusy === null ? "Agents in this workspace are working" : "The main agent is working") };
-  if (w.prs.some(pr => !statusKnown(pr))) return { status: "waiting", label: "Waiting", reason: "PR status unavailable; refresh will retry" };
+  if (w.prs.some(pr => !statusKnown(pr) && !recordedSettled(pr))) return { status: "waiting", label: "Waiting", reason: "PR status unavailable; refresh will retry" };
   const pending = obligations.find(o => !finishedTask(o));
   if (pending) return { status: pending.status === "waiting" ? "waiting" : "active", label: pending.status === "waiting" ? "Waiting" : "Active", reason: pending.title };
   if (w.prs.some(pr => !settled(pr))) return { status: "waiting", label: "Waiting", reason: "Waiting for PR review, checks, or merge" };

@@ -1,0 +1,1 @@
+- With Follow-up on two hosts or more, Follow-up activity's AI usage adds up every host, says each host's part, and names any host it couldn't count.

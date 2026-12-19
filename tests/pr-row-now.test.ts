@@ -1,17 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { createElement } from "react";
 import type { Snapshot } from "../shared/model";
+import { act, colors, create } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { toJSON(): unknown; unmount(): void }; act: (f: () => void) => Promise<void> };
 const { PrRow } = await import("../client/stacks");
 const { workOf } = await import("../shared/now");
 const { compactPrStatus } = await import("../shared/presentation");
 const { pr, snapshot, workspace } = await import("./fixtures");
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const colors = new Proxy({}, { get: () => "#888888" });
 const theme = new Proxy({ colors }, { get: (t, k) => k in t ? t[k as keyof typeof t] : colors }) as never;
 const strings = (node: unknown): string[] => typeof node === "string" ? [node] : Array.isArray(node) ? node.flatMap(strings) : node && typeof node === "object" ? strings((node as { children?: unknown }).children) : [];
 const stages: Partial<Snapshot>[] = [

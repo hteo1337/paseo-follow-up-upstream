@@ -7,6 +7,12 @@ function schemaIssues(error: unknown): Issue[] | null {
   try { const parsed: unknown = JSON.parse(raw); return Array.isArray(parsed) ? parsed as Issue[] : null; } catch { return []; }
 }
 export const isSchemaError = (error: unknown): boolean => schemaIssues(error) !== null;
+/**
+ * The worker has no such RPC (an older Follow-up): the plugin process answers "Unknown RPC method: <name>". Only this
+ * lets a caller fall back to what an older worker sends; a timeout or any other failure is a failure.
+ */
+export const isMissingMethod = (error: unknown, method: string): boolean =>
+  (error instanceof Error ? error.message : typeof error === "string" ? error : "").includes(`Unknown RPC method: ${method}`);
 function issueText(i: Issue): string {
   const where = Array.isArray(i.path) && i.path.length ? i.path.map(String).join(".") : "the request";
   const list = i.origin === "array", str = i.origin === "string";
@@ -31,7 +37,7 @@ export function plainError(error: unknown, log: (detail: string) => void = d => 
   return new Error(schemaErrorText(error));
 }
 
-/** RPC errors arrive as "Request failed: <reason> requestType=… code=…"; people only need the reason. */
+/** RPC errors arrive as "Request failed: <reason> requestType=... code=..."; people only need the reason. */
 export function errorText(error: unknown): string {
   if (isSchemaError(error)) return schemaErrorText(error);
   const raw = error instanceof Error ? error.message : String(error ?? "");
@@ -41,7 +47,7 @@ export function errorText(error: unknown): string {
 /** A reason as one sentence with exactly one stop, so more text can follow it: "x." and "x" both become "x.". */
 export function sentence(reason: string): string {
   const t = reason.trim();
-  return /[.!?…]$/.test(t) ? t : `${t}.`;
+  return /[.!?\u2026]$/.test(t) ? t : `${t}.`;
 }
 
 /** The server's refusals for an action on a brief card that isn't the live, open brief (server/inbox.ts briefAction). */

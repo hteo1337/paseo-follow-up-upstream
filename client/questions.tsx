@@ -1,3 +1,4 @@
+import { canOpenActivity, openActivity } from "./activity-link";
 // The question dialog and its answer form. The layout of options with a recommendation, the
 import { LinkWorkspaceProvider } from "./open-link";
 import { clearDraft, useDraft } from "./question-draft";
@@ -8,13 +9,14 @@ import { allQuestions, answerTextOf } from "../shared/outside-run";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, Modal, ScrollView, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { activityRpc, answerQuestionRpc } from "../shared/contracts";
 import { AttachImageButton, ImageField, PICKER_ON, useImageAttachments } from "./image-attach";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
+import { CommandRow } from "./command-row";
 import { OTHER, OTHER_LABEL, answerMarker, closedLine, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, TASK_DONE, type Question } from "../shared/questions";
 import { ago } from "../shared/attention";
 import { RETRYING_DETAIL, deliveryStatus, receiptNote } from "../shared/queue";
@@ -26,12 +28,13 @@ import { Pager } from "./paged-list";
 import { Button, Card, CardRow, Chip, FoldRow, IconButton, SubmitScope, errorText, text, type Theme } from "./kit";
 import { Spinner } from "./motion";
 import { DictationField, useCaret, type FieldPad } from "./dictation";
-import { NoteLink } from "./brief";
+import { useHoverWithin } from "./hover-within";
+import { NoteLink } from "./note-link";
 import { QuestionContextBlock } from "./question-context";
 import { MoreContextButton } from "./more-context";
 import { PRIMARY_FORM } from "./dock";
 import { OptionList, OptionRow } from "./option-list";
-import { mergedColor, tint, type Colors } from "./theme";
+import { mergedColor, tint, withAlpha, type Colors } from "./theme";
 import { activityKey, overviewKey, workspaceKey } from "./keys";
 import { RichText } from "./rich-text";
 import { QuestionTitle } from "./question-title";
@@ -47,6 +50,8 @@ import { answerImagesKey, clearPendingAnswer, confirmPendingAnswer, failPendingA
 import { inFlight } from "../shared/optimistic-answers";
 import { CONTEXT_MAX, CONTEXT_MIN, MEASURE_PX, READER_TEXT_MAX, STACK_MAX, consequenceLines, estLines, footPin, questionLayout } from "../shared/question-layout";
 import { Field } from "./field";
+import { STABLE_GUTTER } from "./scroll-gutter";
+import { hoverTitle } from "./hover-title";
 
 const who = (w: Pick<ListWorkspace, "mainAgentId">, agentId: string | null) => !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
 /** "Asked 58m ago by the main agent": the question's one asked line, wherever it is drawn. */
@@ -60,7 +65,8 @@ export const askedWords = (w: Pick<ListWorkspace, "mainAgentId">, q: Pick<ListQu
  */
 export function meanwhile(w: ListWorkspace, q: ListQuestion, pending: PendingAnswer | null | undefined): { icon: string; color: (c: Colors) => string; text: string } {
   if (pending?.error) return { icon: "CircleAlert", color: c => c.statusDanger, text: `Your answer wasn't sent: ${sentence(pending.error)} Open it to retry; your words are kept.` };
-  if (pending) return { icon: "Send", color: c => c.foregroundMuted, text: "Sending your answer…" };
+  // On its way: "LoaderCircle" draws as the shared Spinner (invariant 819), never a still icon beside "Sending…".
+  if (pending) return { icon: "LoaderCircle", color: c => c.foregroundMuted, text: "Sending your answer…" };
   if (q.taskId && q.need === "action") return { icon: "Clock", color: c => c.foregroundMuted, text: "A task waits on this. The agent works on the rest meanwhile." };
   if (q.taskId && !q.options.length) return { icon: "Clock", color: c => c.foregroundMuted, text: "A task is blocked on this. The agent works on the rest." };
   switch (questionState(q)) {
@@ -169,7 +175,7 @@ const notSentId = (workspaceId: string, questionId: string) => `fu-not-sent-${wo
 export function QuestionBody(props: Parameters<typeof QuestionBodyBody>[0]) {
   return <LinkWorkspaceProvider workspaceId={props.workspace.id}><QuestionBodyBody {...props} /></LinkWorkspaceProvider>;
 }
-function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Date.now(), dense = false, bodyMaxHeight, openAgent, onAnswered, onDetails, onClose, inline = false, onSendReady, dictate = false, moreContext = true, dismissAt = inline ? "host" : "top", afterAsk, split = false, footSticky = false, footExtra, asked = true }: {
+function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Date.now(), dense = false, bodyMaxHeight, openAgent, onAnswered, onDetails, onClose, inline = false, onSendReady, dictate = true, moreContext = true, dismissAt = inline ? "host" : "top", afterAsk, split = false, footSticky = false, footExtra, asked = true }: {
   /**
    * The new view's wide reader (client/view-r.tsx, invariant 223): two columns. The question, its context and More context on the left (they scroll
    * with the reader); the options, the field and Send on the right, sticky, so every option and Send are on the first
@@ -200,7 +206,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
    */
   onSendReady?: (send: SendReady | null) => void;
   /** Catch up: a mic beside the field (DictationField), when the host has Paseo's dictation. */
-  dictate?: boolean;
+  dictate?: boolean | "key";
   /**
    * More context on the question (more-context-is-the-same-on-every-surface). Catch up passes false: its move bar has
    * the same More context, and its card shows the answer.
@@ -358,6 +364,9 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // Beside the answers on a wide reader (invariant 301), More context's ask stands open until it's closed once.
   const [besideClosed, setBesideClosed] = useState(false);
   const [noteFocus, setNoteFocus] = useState(false);
+  // Focus anywhere in the note and its mic keeps the line open: pressing the mic blurs the field first, and a quiet line
+  // hid its mic under the click, so a pick's note could never be dictated with the mouse or Tab.
+  const noteWithin = useHoverWithin();
   const [more2, setMore2] = useState(false);
   const shown = useMemo(() => questionText(q.question, q.links ?? []), [q.question, q.links]);
   // A disabled Send says why when hovered (desktop) or pressed (one-question-block): no hint line under the buttons.
@@ -375,17 +384,21 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const input = draft.field && (() => {
     // A pick's optional note is one quiet line (its placeholder, no box) until it has words, an image or the caret, so a
     // pick adds no height for a note nobody writes.
-    const quiet = draft.field === "note" && !words && !noteFocus && !img.images.length && !dictate;
-    const field = (pad: FieldPad) => <Field key={draft.field} accessibilityLabel={draft.label} placeholder={draft.placeholder} placeholderTextColor={c.foregroundMuted}
+    // A box with a recording (live, transcribing, failed) is open whatever else (a-dictating-box-stays-open): its bar
+    // sits under the field's full height, never under one quiet line beside the next option.
+    const quietNow = draft.field === "note" && !words && !noteFocus && !noteWithin.focused && !img.images.length && dictate !== "key";
+    // Add image sits inside the field, left of the mic when there is one (as the reply boxes draw theirs).
+    const field = (pad: FieldPad, dictating = false) => { const quiet = quietNow && !dictating; return <View style={{ position: "relative" }}><Field key={draft.field} accessibilityLabel={draft.label} placeholder={draft.placeholder} placeholderTextColor={c.foregroundMuted}
       multiline value={words} editable={!run.isPending} onChangeText={setWords} onSelectionChange={caret.onSelectionChange} maxLength={2000} autoFocus={!free && other}
       onFocus={() => setNoteFocus(true)} onBlur={() => setNoteFocus(false)} numberOfLines={quiet ? 1 : undefined}
-      style={[inputStyle(c, compact, draft.field === "note" ? 1 : dense ? 2 : 3), { paddingRight: PICKER_ON ? 34 : 10 }, pad, quiet ? QUIET_NOTE : null]} />;
+      style={[inputStyle(c, compact, draft.field === "note" ? 1 : dense ? 2 : 3), { paddingRight: PICKER_ON ? 34 : 10 }, pad, pad && PICKER_ON ? { paddingRight: pad.paddingRight + 28 } : null, quiet ? QUIET_NOTE : null]} />
+      {!quiet && <View style={{ position: "absolute", right: pad ? pad.paddingRight - 4 : 4, bottom: 4 }}><AttachImageButton model={img} theme={theme} compact={compact} /></View>}
+    </View>; };
     // Dictated words land in this same field's words (what-you-typed-is-what-gets-sent), at the caret, never sent.
     return <ImageField model={img} theme={theme} compact={compact} attach="inline">
-      <View>
-        {dictate ? <DictationField key={draft.field} theme={theme} compact={compact} keyHint field={field} disabled={run.isPending}
+      <View {...noteWithin.props}>
+        {dictate ? <DictationField key={draft.field} theme={theme} compact={compact} keyHint={dictate === "key"} hideMic={quietNow} field={field} disabled={run.isPending}
           onText={said => setWords(prev => caret.insert(prev, said, 2000))} /> : field(null)}
-        {!quiet && <View style={{ position: "absolute", right: 4, bottom: 4 }}><AttachImageButton model={img} theme={theme} compact={compact} /></View>}
       </View>
     </ImageField>;
   })();
@@ -410,6 +423,9 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     const question = <RichText selectable style={[inline ? text(c, compact).body : [t.body, { fontSize: dense ? 13 : 15, lineHeight: dense ? 19 : 22 }], { flex: 1, minWidth: 0 }]}>{words}</RichText>;
     return top && dismissX && dismissAt === "top" ? <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>{question}<View style={{ marginTop: -2, marginRight: -5 }}>{dismissX}</View></View> : question;
   };
+  // ask-to-run-shows-the-command: a Done card's command, after its reason (the note), verbatim with Copy and Open in
+  // terminal, while it's open.
+  const commandRow = open && !!q.command ? <CommandRow command={q.command} workspaceId={w.id} theme={theme} compact={compact} /> : null;
   const body = <View style={{ gap: dense ? 10 : 14 }}>
     <View style={{ gap: 6 }}>
       {/* The newspaper's lead is drawn above both columns, so the left column starts with the rest of the question. */}
@@ -429,7 +445,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     </View>}
     {/* The question's own context (its note, links, PR, task), then More context: one block on every surface that
         shows a question, the brief card in the chat included (one-answer-flow-for-every-question). */}
-    {!paper?.beside && <QuestionContextBlock workspace={w} question={q} theme={theme} compact={compact} dense={dense} inline={inline} unfold={!!paper && !paper.lead} open={open} moreContext={moreContext} openAgent={openAgent} pressed={asking} asking={{ open: asking, setOpen: setAsking }} />}
+    {paper?.beside && commandRow}
+    {!paper?.beside && <QuestionContextBlock workspace={w} question={q} theme={theme} compact={compact} dense={dense} inline={inline} unfold={!!paper && !paper.lead} open={open} moreContext={moreContext} openAgent={openAgent} pressed={asking} asking={{ open: asking, setOpen: setAsking }} afterNote={commandRow} />}
   </View>;
   // A wide reader's third column (invariant 301): the question's context whole (the note unfolded, its links and PR)
   // and More context's ask open, beside the answers instead of folded under the question.
@@ -477,7 +494,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
       {/* More context and the quiet ways out (Put in chat, Copy) are icons at the row's end, never rows of their own. */}
       {open && !doneOnly && <View style={{ flex: 1 }} />}
       {open && !doneOnly && moreContext && <MoreContextButton workspace={w} question={q} theme={theme} compact={compact} open={asking} onOpen={() => setAsking(true)} />}
-      {open && !doneOnly && <IconButton theme={theme} compact={compact} icon="Ellipsis" label={more2 ? "Fewer ways to answer" : "More ways to answer"} tooltip={!compact} onPress={() => setMore2(v => !v)} />}
+      {open && !doneOnly && <IconButton theme={theme} compact={compact} icon="Ellipsis" label={more2 ? "Fewer ways to answer" : "More ways to answer"} onPress={() => setMore2(v => !v)} />}
       {q.answer && resendTitle(q.answer.delivery) && <Button theme={theme} compact={compact} kind={q.answer.delivery.state === "failed" ? "primary" : undefined} icon="RotateCcw" title={resendTitle(q.answer.delivery)!} accessibilityLabel={q.answer.delivery.state === "failed" ? `Send the ${q.id} answer again` : `Try sending the ${q.id} answer now`} loading={run.isPending} onPress={() => run.mutate("resend")} />}
       {q.answer && (q.answer.delivery.state === "failed" || q.answer.delivery.state === "cancelled") && <Button theme={theme} compact={compact} kind="ghost" icon="Copy" title="Copy" accessibilityLabel={`Copy the ${q.id} answer`} onPress={() => { void copyText(answerTextOf(q, q.answer!.choice, q.answer!.words) ?? "").then(() => toast.show("Copied", { variant: "success" }), () => toast.error("Couldn't copy here")); }} />}
       {(q.answer?.delivery.state === "failed" || q.answer?.delivery.state === "unconfirmed") && openAgent && <Button theme={theme} compact={compact} kind="ghost" icon="MessageSquare" title="Open agent" onPress={() => openAgent(q.askedBy ?? w.mainAgentId)} />}
@@ -495,7 +512,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     const showInput = open && !!draft.field;
     return <SubmitScope message compact={compact} enabled={submittable} onLetter={onLetter} onSubmit={() => doneOnly ? done() : open ? quick("send") : run.mutate("send")} style={{ gap: 10 }}>
       <View>
-        <ScrollView style={{ maxHeight: Math.max(96, bodyMaxHeight! - (showInput ? 62 : 0) - (open ? 40 * q.options.length : 0)), flexGrow: 0 }} contentContainerStyle={{ paddingRight: 2 }} scrollEventThrottle={32}
+        <ScrollView style={[STABLE_GUTTER, { maxHeight: Math.max(96, bodyMaxHeight! - (showInput ? 62 : 0) - (open ? 40 * q.options.length : 0)), flexGrow: 0 }]} contentContainerStyle={{ paddingRight: 2 }} scrollEventThrottle={32}
           onLayout={e => { const view = e.nativeEvent.layout.height; setScroll(s => ({ ...s, view })); }}
           onContentSizeChange={(_, content) => setScroll(s => ({ ...s, content }))}
           onScroll={e => { const offset = e.nativeEvent.contentOffset.y; setScroll(s => ({ ...s, offset })); }}>{body}</ScrollView>
@@ -594,7 +611,7 @@ export function QuestionStepper({ workspace: w, theme, compact, openAgent, onAns
   const at = Math.min(index, open.length - 1);
   const q = open[at];
   const step = (by: number) => setIndex((at + by + open.length) % open.length);
-  const arrow = (icon: string, label: string, by: number) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => step(by)} hitSlop={6}
+  const arrow = (icon: string, label: string, by: number) => <Pressable {...hoverTitle(label)} accessibilityRole="button" accessibilityLabel={label} onPress={() => step(by)} hitSlop={6}
     style={state => ({ width: compact ? 40 : 26, height: compact ? 40 : 26, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: state.pressed ? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     <Icon name={icon} size={15} color={c.foregroundMuted} />
   </Pressable>;
@@ -718,5 +735,9 @@ export function ActivityCard({ workspace: w, theme, compact, now, open, toggle, 
       </CardRow>;
     })}
     {footer || null}
+    {canOpenActivity() && <Pressable accessibilityRole="link" onPress={() => openActivity("did")} style={(st: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 10, opacity: st.hovered ? 0.8 : 1 })}>
+      <Icon name="Activity" size={13} color={c.foregroundMuted} />
+      <Text style={[t.meta, { textDecorationLine: "underline", textDecorationColor: withAlpha(c.foreground, 0.25) } as never]}>All of Follow-up's activity →</Text>
+    </Pressable>}
   </Card>;
 }

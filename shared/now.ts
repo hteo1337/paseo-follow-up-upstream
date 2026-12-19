@@ -1,3 +1,4 @@
+import { LOAD, loadPhrase } from "./coordination";
 import { z } from "zod";
 import { checksState, prRowStatus, prReference } from "./pr-status";
 import type { ListPr } from "./list";
@@ -7,6 +8,7 @@ import type { InboxRow } from "./inbox";
 import { answeredThereText, askAgent, outsideAskId, runOpen, runWork, type OutsideAnswer, type OutsideRun } from "./outside-run";
 import { mainClosed } from "./main-closed";
 import { prRef as keyRef, refOf, changeNoun } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * What each agent is working on now, in one line Tom reads at a glance (phase 2, step 1): the work it is on toward the
@@ -33,16 +35,15 @@ import { prRef as keyRef, refOf, changeNoun } from "./forge";
 
 export const MILESTONE_TEXT_MAX = 80;
 export const MILESTONE_LIST_MAX = 8;
-const milestoneText = z.string().trim().min(1).max(MILESTONE_TEXT_MAX);
+const milestoneText = lazySchema(() => z.string().trim().min(1).max(MILESTONE_TEXT_MAX));
 /** sync_workspace's optional field. Omitted keeps the last one; null clears it. */
-export const milestoneInputSchema = z.strictObject({
+export const milestoneInputSchema = lazySchema(() => z.strictObject({
   now: milestoneText,
   done: z.array(milestoneText).max(MILESTONE_LIST_MAX).optional(),
   next: z.array(milestoneText).max(MILESTONE_LIST_MAX).optional(),
-}).nullable();
-export type MilestoneInput = z.infer<typeof milestoneInputSchema>;
+}).nullable());
 /** Stored per agent on the workspace record (`milestones`), cleared at Done and when the agent leaves. */
-export const storedMilestoneSchema = z.object({ now: milestoneText, done: z.array(milestoneText).max(MILESTONE_LIST_MAX), next: z.array(milestoneText).max(MILESTONE_LIST_MAX), at: z.string() });
+export const storedMilestoneSchema = lazySchema(() => z.object({ now: milestoneText, done: z.array(milestoneText).max(MILESTONE_LIST_MAX), next: z.array(milestoneText).max(MILESTONE_LIST_MAX), at: z.string() }));
 export type StoredMilestone = z.infer<typeof storedMilestoneSchema>;
 
 /** The order the work line's sources are tried in. Changing it changes what every surface says; it is an invariant. */
@@ -105,6 +106,8 @@ export type Now = {
   waitingOn: string | null;
   /** What it needs from the developer (a permission, an answer). */
   needs: string | null;
+  /** The main agent only, at or above the threshold: "20 messages in the last hour · 14 from agents" (coordination section 3). */
+  load?: string;
 };
 
 const prRef = (key: string, prs: NowWorkspace["prs"]) => { const pr = prs.find(p => p.key === key); return pr ? `${refOf(pr.repo, pr.number)}` : keyRef(key); };
@@ -223,6 +226,17 @@ function outsideState(w: NowWorkspace, agent: AgentFacts): { state: NowState; wa
  * A state said after "Main agent · ": its first word lowercased only when it is a plain capitalised word ("Idle" →
  * "idle"), never an id or an acronym ("Q1 answered in Progress", "PR #12 …" stay as they are).
  */
+/** Parts longer than this keep their spaces (a long agent title must still wrap). */
+const UNIT_CHARS = 40;
+/**
+ * A " · " line whose parts wrap as units and whose separator never ends a line: a short part's spaces become no-break
+ * spaces, and each "·" is glued to the part after it, so a line breaks only before a "·". 2026-12-16, the developer on
+ * the 390 render: "in the last hour ·" ended a line with "13 from agents" on the next.
+ */
+export function keepParts(parts: readonly string[]): string {
+  return parts.flatMap(p => p.split(" · ")).filter(Boolean)
+    .map(p => p.length <= UNIT_CHARS ? p.replace(/ /g, "\u00a0") : p).join(" ·\u00a0");
+}
 export const lowerLead = (text: string): string => /^[A-Z][a-z]/.test(text) ? text[0].toLowerCase() + text.slice(1) : text;
 
 /** One agent's line, for every surface and for workspace_now. Pure: same inputs, same line. */
@@ -253,7 +267,7 @@ export function workspaceAgents(w: Pick<NowWorkspace, "mainAgentId" | "contribut
 }
 
 /** The inbox row's fields the line reads: the worker's rows and the client's copy of them are the same. */
-export type NowRow = Pick<InboxRow, "agentId" | "title" | "status" | "turnStartedAt" | "lastActivityAt" | "needs" | "backgroundWork">;
+export type NowRow = Pick<InboxRow, "agentId" | "title" | "status" | "turnStartedAt" | "lastActivityAt" | "needs" | "backgroundWork"> & Partial<Pick<InboxRow, "load">>;
 const RUNNING = new Set(["running", "initializing"]);
 const CLOSED = new Set(["closed", "archived"]);
 
@@ -281,5 +295,22 @@ export function agentFacts(w: Pick<NowWorkspace, "taskAgents" | "mainClosedSince
 /** Every agent's line in a workspace, main agent first: what the panel draws and what workspace_now returns. */
 export function workspaceNow(w: NowWorkspace & { mainBusy?: string | null }, rows: readonly NowRow[], now: number): Now[] {
   const byId = new Map(rows.map(r => [r.agentId, r]));
-  return workspaceAgents(w).map(({ agentId, role }) => nowOf(w, agentFacts(w, agentId, role, byId.get(agentId)), now));
+  return workspaceAgents(w).map(({ agentId, role }) => {
+    const row = byId.get(agentId);
+    const n = nowOf(w, agentFacts(w, agentId, role, row), now);
+    const load = role === "main" ? rowLoad(row, now) : null;
+    return load ? { ...n, load } : n;
+  });
+}
+/**
+ * The developer's load phrase from the row's turn times, on this clock: it leaves once the hour moves past them. The
+ * times are the host's; a reader whose clock runs behind it (another device, a pinned page) counts a time ahead of its
+ * own as now, never as outside the hour.
+ */
+function rowLoad(row: NowRow | undefined, now: number): string | null {
+  const l = row?.load;
+  if (!l) return null;
+  const inHour = (at: number) => now - at < LOAD.windowMs;
+  const agents = l.agents.filter(inHour).length;
+  return loadPhrase({ agents, total: agents + l.other.filter(inHour).length }, l.threshold);
 }

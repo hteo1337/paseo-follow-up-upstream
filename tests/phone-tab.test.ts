@@ -6,29 +6,22 @@
 // open, and a card whose data its renderer can't draw.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { testQueryClient } from "./support/query-client";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown>; children?: unknown[] };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void>) => Promise<void> };
 const native = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; tabState: { override: unknown }; paseoHost: { set(api: unknown): void } };
 // Paseo's agents API as the agent card reads it: an idle, unloaded main agent (the card reads its saved turn).
 const handle = { status: "idle", current: () => null, refresh: async () => null, timeline: { refetch: async () => ({ entries: [] }) } };
 native.paseoHost.set({ agents: { ref: () => handle, get: () => null, subscribe: () => () => {}, list: () => [] } });
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { PanelWorkspace } = await import("../client/panel");
-const { publishDisplay } = await import("../client/display");
+const { publishDisplay } = await import("../client/display-store");
 const { writeKept, forgetKept } = await import("../client/kept");
 const { cardSummary, cardContents } = await import("../shared/cards");
 const { closedHistory } = await import("./support/big-history");
 const { pr, snapshot } = await import("./fixtures");
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const at = "2026-01-01T12:00:00Z";
 const card = (id: string, blocks: unknown[]) => { const base = { id, title: `Acme ${id}`, blocks, by: "main-agent", byTitle: null, createdAt: at, updatedAt: at, changed: {}, keep: false };
@@ -106,7 +99,7 @@ test("the phone's Follow-up tab on a busy workspace renders under the phone's ru
 // Paseo's agent data (a pending permission's actions) reaches the client with no RPC contract parsing it, so a field its
 // type promises can be missing on some host. A choice without a label is skipped; Allow and Deny stay.
 test("a pending permission whose provider choice has no label draws on a phone, Allow and Deny included", async () => {
-  const { PermissionBlock } = await import("../client/home");
+  const { PermissionBlock } = await import("../client/agent-live");
   const p = { id: "p1", name: "Bash", title: "Run a command", detail: { command: "npm test" }, actions: [{ id: "a1", behavior: "allow" }, { id: "a2", label: "Always for this session", behavior: "allow" }] };
   let r: ReturnType<typeof create> | undefined; let error: unknown = null;
   try { await act(async () => { r = create(createElement(PermissionBlock, { p, theme, compact: true, busy: false, primary: true, onRespond: () => {} })); }); } catch (e) { error = e; }

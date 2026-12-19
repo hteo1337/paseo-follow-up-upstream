@@ -38,7 +38,7 @@ test("one-reviewers-ask-per-pr: Follow-up's reviewers brief folds into its PR's 
   assert.equal(item.title, row.brief!.ask, "and the brief's words, so the Home row and the panel agree");
   // Under the label "Add reviewers #240" the headline says only what's new (a-headline-says-only-what-is-new).
   assert.equal(flagHeadline(row, clock, items)?.line, "Suggested: Ravi");
-  const block = needsYouBlock(items, { questionIds: [], kind: "reviewers", prKey: "example/app#240" });
+  const block = needsYouBlock(items, { questionIds: [], kind: "reviewers", prKey: "example/app#240" }, null);
   assert.deepEqual(block.cards, [], "no brief card beside the row");
   assert.equal(block.count, 1, "one ask, counted once");
   assert.deepEqual(reviewersBriefViolations(row, items), []);
@@ -55,11 +55,12 @@ test("one-reviewers-ask-per-pr holds with nobody to suggest, the author excluded
   for (const [label, prs, number, names] of cases) {
     const items = needsYou(workspace({ mainAgentId: "main-agent", prs }), clock);
     for (const v of reviewersBriefViolations(rowFor(number, names), items)) failures.push(`${label}: ${v.detail}`);
-    const block = needsYouBlock(items, { questionIds: [], kind: "reviewers", prKey: `example/app#${number}` });
-    if (block.count !== prs.length) failures.push(`${label}: counts ${block.count} for ${prs.length} PRs`);
+    const block = needsYouBlock(items, { questionIds: [], kind: "reviewers", prKey: `example/app#${number}` }, null);
+    // Two PRs asking the same people are one row (alike-asks-are-one-row), and the brief folds into it.
+    if (block.count !== 1) failures.push(`${label}: counts ${block.count} for ${prs.length} PRs`);
   }
   // A reviewers brief for a PR with no row here (already reviewed) still shows: it is the only ask for it.
-  const other = needsYouBlock(needsYou(workspace({ mainAgentId: "main-agent", prs: [unreviewed(240)] }), clock), { questionIds: [], kind: "reviewers", prKey: "example/app#999" });
+  const other = needsYouBlock(needsYou(workspace({ mainAgentId: "main-agent", prs: [unreviewed(240)] }), clock), { questionIds: [], kind: "reviewers", prKey: "example/app#999" }, null);
   if (!other.cards.some(c => c.kind === "brief")) failures.push("a brief for a PR without a row lost its card");
   assert.deepEqual(failures, []);
   assert.equal(needsYou(workspace({ mainAgentId: "main-agent", prs: [unreviewed(240, "ravi")] }), clock).find(i => i.kind === "reviewers")?.title, "#240 has no reviewers", "nobody left to suggest (the author): the plain row");

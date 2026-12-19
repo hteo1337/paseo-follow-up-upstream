@@ -1,20 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import { register } from "node:module";
 import { createElement, type ComponentType, type ReactNode } from "react";
 import { DIALOG_BODY_MIN, HOST_CARD_MAX, HOST_HEADER, HOST_OVERLAY_PAD, dialogBodyMax } from "../shared/dialog-fit";
+import { act, create } from "./support/render";
 
 // a-focused-field-and-its-send-stay-in-view (invariant 43), dialogs: a desktop dialog's actions never scroll away in a
 // short window. 2026-11-29 (the kept-state critique, P2-1): at 844×390 (a landscape phone is the desktop tier) the PR
 // sheet's "Open on GitHub" sat below the window's edge and scrolled with the body, because the host's Modal.Content
 // scrolls body and actions as one; Report an issue's desktop frame said so ("short enough to scroll as one").
-register("./support/native/hooks.mjs", import.meta.url);
-const { create, act } = await import("react-test-renderer" as string) as {
-  create: (el: unknown) => { root: Node; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void>;
-};
 type Node = { type: unknown; props: Record<string, unknown>; parent: Node | null; findAll(p: (n: Node) => boolean): Node[] };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { DialogFrame } = await import("../client/dialog-frame");
 const { Text } = await import("react-native" as string) as { Text: ComponentType<{ children?: ReactNode }> };
 

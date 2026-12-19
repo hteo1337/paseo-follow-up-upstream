@@ -1,0 +1,1 @@
+- Installed from Paseo's plugin list? Follow-up now updates itself there too, with the Beta channel and rollback; the first update moves it to npm and keeps your settings. Copies that can't update say why and how to fix it.

@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Modal as RNModal, ScrollView, Platform, View, useWindowDimensions, type ViewStyle } from "react-native";
+import { ScrollView, Platform, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { Pressable } from "./text";
+import { Layer } from "./layer";
 import { floatingPlacement, intersectFloatBox, type FloatBox, type FloatSide } from "../shared/floating";
+import { STABLE_GUTTER } from "./scroll-gutter";
 
 type Node = { getBoundingClientRect?(): { left: number; top: number; width: number; height: number }; measureInWindow?(f: (x: number, y: number, width: number, height: number) => void): void };
 type Events = { addEventListener(t: string, f: () => void, capture?: boolean): void; removeEventListener(t: string, f: () => void, capture?: boolean): void };
@@ -13,8 +15,8 @@ type Browser = Events & { visualViewport?: Events & { offsetLeft: number; offset
  * Nonmodal keys help stays in its visible pane instead. The probe stays with the opener; resize and captured scroll
  * remeasure it only while the popup is mounted.
  */
-export function FloatingSurface({ children, anchor, side = "below", width = 256, onClose, role = "dialog", label, style, contentRef, onSize, dismissOnEscape = true, dataSet, modal = true }: {
-  children: ReactNode; anchor?: { x: number; y: number }; side?: FloatSide; width?: number; onClose?: () => void;
+export function FloatingSurface({ children, header, anchor, side = "below", width = 256, onClose, role = "dialog", label, style, contentRef, onSize, dismissOnEscape = true, dataSet, modal = true }: {
+  children: ReactNode; /** Drawn above the scrolling content and never scrolled away (a long list's search field). */ header?: ReactNode; anchor?: { x: number; y: number }; side?: FloatSide; width?: number; onClose?: () => void;
   role?: "menu" | "dialog" | "alertdialog" | "region"; label?: string; style?: ViewStyle; dataSet?: Record<string, string>;
   modal?: boolean; dismissOnEscape?: boolean; contentRef?: { current: unknown }; onSize?: (s: { width: number; height: number }) => void;
 }) {
@@ -64,17 +66,18 @@ export function FloatingSurface({ children, anchor, side = "below", width = 256,
     onLayout={e => { const next = e.nativeEvent.layout; setSize(old => old?.width === next.width && old.height === next.height ? old : { width: next.width, height: next.height }); onSize?.(next); }}
     // The caller's own maxHeight (a peek's cap) still holds: the placement's is only the viewport's.
     style={[style, { position: "absolute", ...at, ...(typeof style?.maxHeight === "number" ? { maxHeight: Math.min(style.maxHeight, at.maxHeight) } : {}), left: at.left - (modal ? 0 : box?.x ?? 0), top: at.top - (modal ? 0 : box?.y ?? 0), zIndex: 1000, opacity: size && target ? 1 : 0, overflow: "hidden" }]}>
-    <ScrollView style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: style?.gap }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+    {header}
+    <ScrollView style={[STABLE_GUTTER, { flexShrink: 1, minHeight: 0 }]} contentContainerStyle={{ gap: style?.gap }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
   </View>;
   return <>
     <View ref={probe} nativeID={owner} collapsable={false} pointerEvents="none" style={{ position: "absolute", inset: 0 }} />
     {/* Web Escape belongs to keydown, never RN Web's additional keyup callback. Native keeps hardware Back.
         Nonmodal keys help stays within its visible pane, so the list behind it keeps its keyboard walk. */}
-    {modal ? <RNModal transparent visible animationType="none" onRequestClose={Platform.OS === "web" ? undefined : onClose}>
+    {modal ? <Layer animationType="none" onRequestClose={Platform.OS === "web" ? undefined : onClose}>
       <View style={{ flex: 1 }}>
         <Pressable accessible={false} focusable={false} onPress={onClose} style={{ position: "absolute", inset: 0 }} />
         {content}
       </View>
-    </RNModal> : content}
+    </Layer> : content}
   </>;
 }

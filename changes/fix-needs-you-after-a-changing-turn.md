@@ -1,0 +1,1 @@
+- Agents no longer stop to file an end-of-turn report after a turn that only answered in words, which saves a model request each time. Their last Needs-you item stays as it was.

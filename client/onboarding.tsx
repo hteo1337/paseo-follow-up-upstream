@@ -1,26 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onboardingKey } from "./install-scope";
 import { openLink } from "./open-link";
-import { Animated, Easing, Image, Platform, View, type ViewStyle, type ScrollView as NativeScrollView } from "react-native";
+import { Animated, Easing, Platform, View, type ViewStyle, type ScrollView as NativeScrollView } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useSettings } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { followSettingsRpc, onboardingChecksRpc, setFollowSettingsRpc, setOnboardingRpc } from "../shared/contracts";
-import { BRIEF_NUDGE_HINT, displayPreferences } from "../shared/display";
-import { ONBOARDING_STEPS, autoSendWrites, checksSummary, type Check, type Checks, type OnboardingStep, type OnboardingView } from "../shared/onboarding";
+import { followSettingsRpc, onboardingChecksRpc, setFollowSettingsRpc, setOnboardingRpc, setUpdatesRpc, updatesRpc } from "../shared/contracts";
+import { BRIEF_NUDGE_SETUP_HINT, displayPreferences, trustBypassEnabled } from "../shared/display";
+import { QUESTION_MODES, QUESTION_MODE_RULES, questionPreferences, type QuestionMode } from "../shared/questions";
+import { SETTINGS_CATEGORIES } from "../shared/settings-nav";
+import { ROLE_COST } from "../shared/agent-settings";
+import { NEW_ICON, NEW_NAME } from "../shared/new-name";
+import { isMac, searchShortcutOf, shortcutLabel } from "../shared/search-key";
+import { ONBOARDING_STEPS, SEND_SKIP_LINE, autoSendWrites, checksSummary, finishSavesUpdates, setupChecks, type Check, type Checks, type OnboardingStep, type OnboardingView } from "../shared/onboarding";
 import { Button, IconButton, errorText, text, type Theme } from "./kit";
-import { JobRows } from "./job-rows";
 import { useFeature } from "./features";
-import { featureById, type FeatureId } from "../shared/features.mjs";
-import { SETUP_JOBS } from "../shared/job-rows";
-import { Spinner, useReducedMotion } from "./motion";
-import { isLight, raised, runningColor, tint, withAlpha, type Colors } from "./theme";
+import { AfterDelay, SkeletonText, Spinner, skeletonColor, useReducedMotion } from "./motion";
+import { raised, runningColor, tint, withAlpha, type Colors } from "./theme";
 import { DoneBody, FooterLink, SETUP_TITLE, SetupShell, WelcomeBody, type DoneFact } from "./setup-dialog";
 import { closeSetup, setupSession, useSetupSession } from "./setup-ui";
 import { SendToPaseoCard, useSendToPaseo } from "./send-to-paseo";
-import { useSidebarViewActive, useSidebarViewOffered } from "./inbox";
-import { SIDEBAR_SETUP_IMAGE, SIDEBAR_SETUP_PLACE, sidebarSetupShown } from "../shared/sidebar-setup";
+import { SidebarSetup } from "./sidebar-rows";
+import { WorksWellList, useWorksWell } from "./works-well";
+import { setupSteps, stepOn, worksWellStepShown } from "../shared/works-well";
+import { textNow, useText } from "./i18n";
 
 /**
  * Getting started: the steps that take a fresh install to a configured Follow-up. Shown in Home's place while the
@@ -47,21 +52,46 @@ export type SetupDeps = {
 };
 
 export const TITLES: Record<OnboardingStep, string> = {
-  intro: "Follow-up keeps your agents' PRs moving",
-  setup: "Choose what Follow-up does",
+  intro: "Welcome",
+  connect: "What Follow-up needs",
+  choose: "What Follow-up may do on its own",
+  sidebar: "In your sidebar",
+  send: "Send to Paseo",
+  // A key (invariant 473), read when shown: Home's Finish setup line names it too.
+  get works() { return textNow()("onboarding.worksWell.title"); },
+};
+/** One line under each page's title: what the page is for. */
+const LEADS: Record<Exclude<OnboardingStep, "intro">, string> = {
+  connect: "Follow-up uses what's already on the computer running Paseo. Nothing here installs anything for you.",
+  choose: "Each choice saves at once, and each says what it costs. Settings has them all, with the rest.",
+  sidebar: "What Follow-up adds to Paseo's sidebar. Each switch saves at once; Settings → Chats & display has the same.",
+  send: "Optional: see Follow-up on your pull requests in Chrome.",
+  works: "",
 };
 
-export function Setup({ theme, compact, view, deps }: { theme: Theme; compact: boolean; view: OnboardingView; deps: SetupDeps }) {
+/**
+ * Setup (setup-pages-one-job-each, invariant 435): the welcome page (what Follow-up is and adds), Connect (the checks),
+ * Choose (what it may do on its own), then the done page. Back and Continue move between them; X puts setup away to
+ * come back to; Skip setup leaves it with the defaults, on every screen size.
+ */
+export function Setup({ theme, compact, view, deps, open = true }: { theme: Theme; compact: boolean; view: OnboardingView; deps: SetupDeps; open?: boolean }) {
   const c = theme.colors; const t = text(c);
   const act = useRpc(setOnboardingRpc); const cache = useQueryClient(); const toast = useToast();
   const [saved, setStep] = useState<OnboardingStep>(view.step);
   const scroll = useRef<NativeScrollView>(null);
   const follow = useFollowSettings();
-  // Checks start on the first frame so step 2 usually opens with its answers in. One cached call, never polled.
+  // Checks start on the first frame so Connect usually opens with its answers in. One cached call, never polled.
   const checks = useChecks();
-  // Two pages: the welcome and the one step (setup-asks-only-what-must-be-chosen). Everything else is in Settings.
-  const steps = ONBOARDING_STEPS;
-  const step = saved;
+  const updates = useUpdatesView();
+  const writeUpdates = useRpc(setUpdatesRpc);
+  // Works well with, the last step, only while a recommended plugin isn't installed (shared/works-well.ts).
+  const works = useWorksWell();
+  const tr = useText();
+  // On the step with a plugin missing: it stays after the last install, so the Installed result stays in view.
+  const keepWorks = useRef(false);
+  if (saved === "works" && works.data && worksWellStepShown(works.data)) keepWorks.current = true;
+  const steps = setupSteps(works.data, keepWorks.current);
+  const step = stepOn(steps, saved);
   const index = steps.indexOf(step);
   const move = useMutation({
     mutationFn: (input: Parameters<typeof act>[0]) => act(input),
@@ -70,10 +100,15 @@ export function Setup({ theme, compact, view, deps }: { theme: Theme; compact: b
     onError: error => toast.error(errorText(error)),
   });
   const go = (next: OnboardingStep) => { setStep(next); scroll.current?.scrollTo({ y: 0, animated: false }); move.mutate({ action: "step", step: next }); };
-  // Finish holds the done page up: the server already says setup is over, so the session keeps it (setup-ui.ts).
-  const finish = () => { setupSession.set({ done: true }); move.mutate({ action: "finish" }, { onError: () => setupSession.set({ done: false }) }); };
+  // Finish holds the done page up: the server already says setup is over, so the session keeps it (setup-ui.ts). The
+  // Updates row's choice goes on record first when nothing was saved yet (finishSavesUpdates: never a silent write).
+  const finish = async () => {
+    setupSession.set({ done: true });
+    if (finishSavesUpdates(updates.data)) await writeUpdates({ mode: updates.data!.mode }).then(next => cache.setQueryData(updatesKey, next), () => undefined);
+    move.mutate({ action: "finish" }, { onError: () => setupSession.set({ done: false }) });
+  };
   const ui = useSetupSession();
-  // Close only puts the popup away: say where it went, once, in words (the a11y hint says the same).
+  // Close puts the popup away to come back to: say where it went, once, in words (the a11y hint says the same).
   const closeUi = () => {
     // Close is the host's (setup-never-shows-twice): put away on every device, not only this one.
     // A finished setup reopened by Set up again goes back to finished: nothing to come back to, so no Finish setup line.
@@ -85,51 +120,66 @@ export function Setup({ theme, compact, view, deps }: { theme: Theme; compact: b
     closeSetup(); cache.setQueryData<OnboardingView>(onboardingKey, v => v && { ...v, closed: true }); move.mutate({ action: "close" });
     toast.show("Setup stays where you left it. Finish setup on Home opens it again."); };
   const closeDone = () => { setupSession.set({ done: false }); deps.openHome?.(); };
-  const skip = () => move.mutate({ action: "skip" }, { onSuccess: () => toast.show("Setup skipped. Set it up any time from Follow-up settings, General.") });
+  const leaveTo = (category: string) => { setupSession.set({ done: false }); deps.openSettings(category); };
+  const skip = () => move.mutate({ action: "skip" }, { onSuccess: () => toast.show("Setup skipped: the defaults stay. Set it up any time from Follow-up settings, General.") });
   const last = index === steps.length - 1;
-  const failing = step === "setup" && checks.data ? checksSummary(checks.data.checks).state === "fail" : false;
-
-  const body = step === "intro" ? null : <SetupStep theme={theme} compact={compact} checks={checks} deps={deps} held={view.holdsAutoSends} />;
-  const lead: Record<OnboardingStep, string> = {
-    intro: "It follows your agents' pull requests until the work is done, sends what needs fixing back to them as repairs, and asks you only for decisions.",
-    setup: "Good defaults are on. Each switch saves as you go, and Settings has the same ones.",
-  };
+  const failing = step === "connect" && checks.data ? checksSummary(setupChecks(checks.data.checks)).state === "fail" : false;
+  // What's new only for someone who has used Follow-up before: a first install has nothing "new" yet.
+  const firstInstall = view.install === "fresh" && !view.reopened;
 
   const gh0 = checks.data?.checks.find(row => row.id === "gh");
   const send = useSendToPaseo({ cachedOnly: true });
   const followed = follow.data?.workspaces.filter(w => w.enable_tracking && !w.optedOut).length ?? 0;
+  const mode = updates.data?.mode;
   const facts: DoneFact[] = [
     { icon: "Radar", tone: "success", line: followed ? `Following ${followed} workspace${followed === 1 ? "" : "s"}` : "Following the next workspace you create" },
-    { icon: "Send", line: follow.data?.enable_auto_sends_default ? "Repairs go to the agent on their own, once it's idle" : "Repairs wait for your click" },
-    { icon: "GitPullRequest", tone: gh0?.state === "ok" ? "success" : "muted", line: gh0?.state === "ok" ? "GitHub connected: Follow-up follows your PRs" : "GitHub not connected: Follow-up works without it" },
+    { icon: "Send", line: follow.data?.enable_auto_sends_default ? "Fixes go to the agent on their own, once it's idle" : "Fixes wait for your click" },
+    { icon: "GitPullRequest", tone: gh0?.state === "ok" ? "success" : "muted", line: gh0?.state === "ok" ? "GitHub connected: Follow-up follows your PRs" : "GitHub not signed in: pull requests aren't followed until you sign in" },
+    ...mode ? [{ icon: "CircleArrowUp", line: mode === "auto" ? "Updates install on their own when no agent is busy" : mode === "notify" ? "Follow-up tells you when an update is out" : "Updates are off" }] : [],
     // Only when it works: a setup that skipped it says nothing about it (never a nag).
-    ...send.data?.state === "working" ? [{ icon: "Chrome", tone: "success" as const, line: "Send to Paseo paired: your PRs show their workspace in Chrome" }] : [],
+    ...send.data?.state === "working" ? [{ icon: "Globe", tone: "success" as const, line: "Send to Paseo paired: your PRs show their workspace in Chrome" }] : [],
   ];
-  const whatsNewLink = deps.whatsNew && <FooterLink theme={theme} compact={compact} icon="Gift" title={compact ? "What's new" : `What's new in ${deps.whatsNew.version}`} onPress={deps.whatsNew.open} />;
-  if (ui.done) return <SetupShell theme={theme} compact={compact} open page={{ kind: "cover" }} onClose={closeDone} scrollRef={scroll}
+  const whatsNewLink = deps.whatsNew && !firstInstall && <FooterLink theme={theme} compact={compact} icon="Gift" title={compact ? "What's new" : `What's new in ${deps.whatsNew.version}`} onPress={deps.whatsNew.open} />;
+  if (ui.done) return <SetupShell theme={theme} compact={compact} open={open} page={{ kind: "cover" }} onClose={closeDone} scrollRef={scroll}
     footer={<>{whatsNewLink}<View style={{ flex: 1 }} /><Button theme={theme} compact={compact} grow={compact} kind="primary" title={compact ? "Done" : "Go to Home"} onPress={closeDone} /></>}>
-    <StepFade key="done" style={{}}><DoneBody theme={theme} compact={compact} facts={facts} following={followed > 0} /></StepFade>
+    <StepFade key="done" style={{}}><DoneBody theme={theme} compact={compact} facts={facts} following={followed > 0}>
+      <TryNext theme={theme} compact={compact} />
+      <MoreToTurnOn theme={theme} compact={compact} open={leaveTo} />
+    </DoneBody></StepFade>
   </SetupShell>;
-  if (step === "intro") return <SetupShell theme={theme} compact={compact} open page={{ kind: "cover" }} onClose={closeUi} scrollRef={scroll}
-    footer={<>{whatsNewLink}<View style={{ flex: 1 }} /><Button theme={theme} compact={compact} grow={compact} kind="primary" title={SETUP_TITLE} accessibilityHint="About two minutes. Nothing is sent on its own until you finish." onPress={() => go(steps[1])} /></>}>
-    <StepFade key="intro" style={{}}><WelcomeBody theme={theme} compact={compact} name={deps.name ?? "Follow-up"} /></StepFade>
+  const skipLink = <FooterLink theme={theme} compact={compact} title={compact ? "Skip" : "Skip setup"} hint="Leaves setup with the defaults. Every setting keeps its current value." onPress={skip} />;
+  if (step === "intro") return <SetupShell theme={theme} compact={compact} open={open} page={{ kind: "cover" }} onClose={closeUi} scrollRef={scroll}
+    footer={<>{whatsNewLink || skipLink}<View style={{ flex: 1 }} />
+      {!compact && <Text style={[t.meta, { marginRight: 4 }]}>{view.holdsAutoSends ? "About two minutes. Fixes don't go to agents until you finish." : "About two minutes."}</Text>}
+      <Button theme={theme} compact={compact} grow={compact} kind="primary" title="Start" accessibilityHint={view.holdsAutoSends ? "About two minutes. Fixes don't go to agents until you finish." : "About two minutes."} onPress={() => go(steps[1])} /></>}>
+    <StepFade key="intro" style={{}}>
+      <WelcomeBody theme={theme} compact={compact} name={deps.name ?? "Follow-up"} />
+      {compact && <Text style={[t.meta, { marginTop: 16, paddingHorizontal: 2 }]}>{view.holdsAutoSends ? "About two minutes. Fixes don't go to agents until you finish." : "About two minutes."}</Text>}
+    </StepFade>
   </SetupShell>;
-  return <SetupShell theme={theme} compact={compact} open page={{ kind: "step", index, count: steps.length }} onClose={closeUi} scrollRef={scroll}
+  return <SetupShell theme={theme} compact={compact} open={open} page={{ kind: "step", index: index - 1, count: steps.length - 1 }} onClose={closeUi} scrollRef={scroll}
     footer={<>
-      {!compact && <FooterLink theme={theme} compact={compact} title="Skip setup" hint="Leaves setup. Every setting keeps its current value." onPress={skip} />}
-      {compact && <IconButton theme={theme} compact icon="ChevronLeft" label="Back" onPress={() => go(steps[index - 1])} />}
-      <View style={{ flex: compact ? 0 : 1 }} />
-      {!compact && <Button theme={theme} kind="ghost" icon="ChevronLeft" title="Back" onPress={() => go(steps[index - 1])} />}
+      {/* The last step's Finish already leaves; its intro already says it's optional. */}
+      {!last && skipLink}
+      <View style={{ flex: 1 }} />
+      {step === "send" && !compact && send.data?.state !== "working" && <Text style={[t.meta, { flexShrink: 1, textAlign: "right", marginRight: 4 }]}>{SEND_SKIP_LINE}</Text>}
+      {compact ? <IconButton theme={theme} compact icon="ChevronLeft" label="Back" onPress={() => go(steps[index - 1])} />
+        : <Button theme={theme} kind="ghost" icon="ChevronLeft" title="Back" onPress={() => go(steps[index - 1])} />}
       <Button theme={theme} compact={compact} grow={compact} kind="primary" icon={last ? "Check" : undefined}
         title={last ? "Finish" : failing ? "Continue anyway" : "Continue"} loading={last && move.isPending}
-        onPress={() => last ? finish() : go(steps[index + 1])} />
+        onPress={() => last ? void finish() : go(steps[index + 1])} />
     </>}>
     <StepFade key={step} style={{ gap: compact ? 14 : 16 }}>
       <View style={{ gap: 6 }}>
         <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600" }}>{TITLES[step]}</Text>
-        <Text style={[t.body, { color: c.foregroundMuted }]}>{lead[step]}</Text>
+        <Text style={[t.body, { color: c.foregroundMuted }]}>{step === "works" ? tr("onboarding.worksWell.lead") : LEADS[step as Exclude<OnboardingStep, "intro">]}</Text>
       </View>
-      {body}
+      {step === "connect" ? <ChecksStep theme={theme} compact={compact} checks={checks} deps={deps} />
+        : step === "choose" ? <ChooseStep theme={theme} compact={compact} held={view.holdsAutoSends} install={view.install} updates={updates} />
+        : step === "sidebar" ? <SidebarSetup theme={theme} compact={compact} />
+        : step === "works" ? <WorksWellList theme={theme} compact={compact} />
+        : <SendStep theme={theme} compact={compact} />}
+      {step === "send" && compact && send.data?.state !== "working" && <Text style={t.meta}>{SEND_SKIP_LINE}</Text>}
     </StepFade>
   </SetupShell>;
 }
@@ -177,17 +227,18 @@ function ChecksStep({ theme, compact, checks, deps }: { theme: Theme; compact: b
   const read = useRpc(onboardingChecksRpc); const cache = useQueryClient();
   const again = useMutation({ mutationFn: () => read({ fresh: true }), onSuccess: data => cache.setQueryData(checksKey, data) });
   const busy = checks.isPending || again.isPending;
-  const rows = checks.data?.checks ?? null;
+  const rows = checks.data ? setupChecks(checks.data.checks) : null;
   const summary = rows ? checksSummary(rows) : null;
   return <View style={{ gap: 10 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Text style={[t.meta, { flex: 1 }]}>{busy ? "Checking…" : summary?.line ?? ""}</Text>
+      {/* First read: the line's shape; a re-check keeps the last line while Check again spins (invariant 819). */}
+      {summary ? <Text style={[t.meta, { flex: 1 }]}>{summary.line}</Text> : <View style={{ flex: 1 }}>{busy && <AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={["42%"]} label="Checking your setup" /></AfterDelay>}</View>}
       <Button theme={theme} compact={compact} kind="secondary" icon="RefreshCw" title="Check again" loading={again.isPending} disabled={busy} onPress={() => again.mutate()} />
     </View>
     {(checks.error || again.error) && <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{errorText(checks.error ?? again.error)}</Text>}
     <Panel c={c}>
       {rows ? rows.map((row, i) => <CheckRow key={row.id} theme={theme} compact={compact} row={row} first={i === 0} checking={again.isPending} deps={deps} />)
-        : ["GitHub", "Claude", "Codex", "Agent tools"].map((label, i) => <CheckRow key={label} theme={theme} compact={compact} first={i === 0} checking deps={deps} row={{ id: label, label, state: "pending", detail: "Checking…", fix: null }} />)}
+        : ["GitHub", "Claude", "Codex", "Agent tools"].map((label, i) => <CheckRow key={label} theme={theme} compact={compact} first={i === 0} checking deps={deps} row={{ id: label, label, state: "pending", detail: "", fix: null }} />)}
     </Panel>
     {summary?.state === "fail" && <Text style={t.meta}>You can continue anyway. Following and Needs you work without what's missing; each row says what it affects.</Text>}
   </View>;
@@ -200,11 +251,11 @@ function CheckRow({ theme, compact, row, first, checking, deps }: { theme: Theme
   const [open, setOpen] = useState(row.id === "providers");
   const folds = row.state === "warn" || row.state === "off";
   const color = row.state === "ok" ? c.statusSuccess : row.state === "warn" ? c.statusWarning : row.state === "fail" ? c.statusDanger : c.foregroundMuted;
-  return <View accessibilityLabel={`${row.label}: ${row.detail}`} style={{ flexDirection: "row", gap: 10, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
+  return <View accessibilityLabel={row.detail ? `${row.label}: ${row.detail}` : row.label} style={{ flexDirection: "row", gap: 10, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
     <View style={{ paddingTop: 1 }}>{checking ? <Spinner color={c.foregroundMuted} size={16} /> : <Icon name={GLYPH[row.state]} size={16} color={color} />}</View>
     <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
       <Text style={t.label}>{row.label}</Text>
-      <Text style={t.meta}>{row.detail}</Text>
+      {row.detail ? <Text style={t.meta}>{row.detail}</Text> : <SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={[(["56%", "64%", "48%", "60%"] as const)[row.label.length % 4]]} label="" />}
       {row.fix && folds && !open && <Pressable accessibilityRole="button" accessibilityState={{ expanded: false }} onPress={() => setOpen(true)} style={{ minHeight: compact ? 44 : 28, justifyContent: "center", alignSelf: "flex-start" }}>
         <Text style={[t.meta, { color: c.foreground, textDecorationLine: "underline" }]}>{row.state === "off" ? "How to turn it on" : "How to fix"}</Text>
       </Pressable>}
@@ -251,48 +302,55 @@ function GroupTitle({ c, title, line }: { c: Colors; title: string; line?: strin
   </View>;
 }
 
-/**
- * A line of text with one Settings link in it: "… in Settings → Following." One text run with the link nested inline,
- * so a narrow screen wraps it like any sentence: no link dropped onto its own line, no gap under the words before it.
- */
-function SettingsLink({ theme, before, label, after = ".", category, deps }: { theme: Theme; compact: boolean; before: string; label: string; after?: string; category: string; deps: SetupDeps }) {
+/** A choice of two or three, drawn as buttons in a row (a dropdown inside the popup would be cut off by its frame). */
+function ChoiceRow<V extends string>({ theme, compact, label, hint, value, options, onChange, disabled, first }: { theme: Theme; compact: boolean; label: string; hint: string; value: V | null; options: readonly { value: V; label: string }[]; onChange: (v: V) => void; disabled?: boolean; first?: boolean }) {
   const c = theme.colors; const t = text(c);
-  return <Text style={t.meta}>
-    {before}
-    <Text accessibilityRole="link" accessibilityLabel={`Open Follow-up settings, ${label.replace("Settings → ", "")}`} onPress={() => deps.openSettings(category)} style={{ color: c.foreground, textDecorationLine: "underline" }}>{label}</Text>
-    {after}
-  </Text>;
+  return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ gap: 8, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
+    <View style={{ gap: 2 }}>
+      <Text style={t.label}>{label}</Text>
+      <Text style={t.meta}>{hint}</Text>
+    </View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {options.map(choice => {
+        const on = choice.value === value;
+        return <Pressable key={choice.value} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: disabled || value === null }} aria-checked={on} disabled={disabled || value === null}
+          onPress={() => { if (!on) onChange(choice.value); }}
+          style={state => ({ minHeight: compact ? 40 : 30, justifyContent: "center", paddingHorizontal: 12, borderRadius: 7, borderWidth: 1,
+            borderColor: on ? c.accent : c.border, backgroundColor: on ? withAlpha(c.accent, 0.14) : (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent", opacity: value === null ? 0.5 : 1 })}>
+          <Text style={{ color: on ? c.foreground : c.foregroundMuted, fontSize: compact ? 14 : 13, fontWeight: on ? "600" : "500" }}>{choice.label}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </View>;
 }
 
-/**
- * The big features setup asks about (one-switch-per-big-feature, invariant 242): only the ones that start agents or
- * model calls (invariant 243). Each row is the feature's one switch, read and written through follow.set-feature like
- * Settings' FeatureSwitch and the agent action set_feature; the line says what it costs.
- */
-const SETUP_FEATURES: readonly { id: FeatureId; hint: string }[] = [
-  { id: "dispatch", hint: "Start an agent on an issue, a PR or your words from Home, the sidebar or ⌘K. Each dispatch is a new agent's turns, only when you start it." },
-  { id: "compass", hint: "Reads your sources and Linear queue each workday to set your priorities. A few small model calls a day." },
-  { id: "overseer", hint: "A coordinating agent with a digest of every workspace each turn. Its turns use your model usage while it runs." },
-];
-function FeatureRow({ theme, compact, id, hint, first }: { theme: Theme; compact: boolean; id: FeatureId; hint: string; first?: boolean }) {
-  const f = useFeature(id);
-  return <SwitchRow first={first} theme={theme} compact={compact} label={featureById(id)?.label ?? id} hint={hint} value={f.on} disabled={f.busy} onChange={v => f.set(v)} />;
+const updatesKey = ["follow-up", "updates"];
+function useUpdatesView() {
+  const read = useRpc(updatesRpc);
+  return useQuery({ queryKey: updatesKey, queryFn: () => read({}), staleTime: 30_000 });
 }
 
+/** The Updates row's two plain choices; Off stays in Settings, and shows here only when it's the saved one. */
+const UPDATE_CHOICES = [{ value: "auto", label: "Install automatically" }, { value: "notify", label: "Tell me first" }] as const;
+
 /**
- * The one step (setup-asks-only-what-must-be-chosen): what Follow-up needs (the checks), then the choices that change
- * the developer's chats, then the ones that spend their model usage, each with its cost in plain words. Every switch
- * writes what Settings writes (CHOICE_WRITES). The rest is a line that says where it is.
+ * Choose (invariant 435): only what Follow-up may do on its own, each row one switch or choice with its cost in one
+ * sentence. With your agents: the things that send turns to agents or answer for them. In the background: what it reads
+ * and runs without a click, and updates. Every row writes what Settings writes (CHOICE_WRITES).
  */
-function SetupStep({ theme, compact, checks, deps, held }: { theme: Theme; compact: boolean; checks: ReturnType<typeof useChecks>; deps: SetupDeps; held: boolean }) {
+function ChooseStep({ theme, compact, held, install, updates }: { theme: Theme; compact: boolean; held: boolean; install: OnboardingView["install"]; updates: ReturnType<typeof useUpdatesView> }) {
   const c = theme.colors; const t = text(c);
   const follow = useFollowSettings(); const write = useRpc(setFollowSettingsRpc); const cache = useQueryClient(); const toast = useToast();
   const display = useSettings(displayPreferences);
+  const questions = useSettings(questionPreferences);
+  const summaries = useFeature("summaries");
+  const writeUpdates = useRpc(setUpdatesRpc);
   const change = useMutation({
     mutationFn: async (inputs: Parameters<typeof write>[0][]) => { let last = null; for (const input of inputs) last = await write(input); return last; },
     onSuccess: value => { if (value) cache.setQueryData(followKey, value); void cache.invalidateQueries({ queryKey: ["follow-up", "project-settings"] }); },
     onError: error => toast.error(errorText(error)),
   });
+  const updateMode = useMutation({ mutationFn: (mode: "auto" | "notify") => writeUpdates({ mode }), onSuccess: next => cache.setQueryData(updatesKey, next), onError: error => toast.error(errorText(error)) });
   const data = follow.data;
   const list = data?.workspaces ?? [];
   const followed = list.filter(w => w.enable_tracking && !w.optedOut).length;
@@ -301,73 +359,119 @@ function SetupStep({ theme, compact, checks, deps, held }: { theme: Theme; compa
     if (display.status !== "ready") return;
     void display.save({ ...display.values, ...patch }, display.revision).catch(e => toast.error(errorText(e)));
   };
-  const flag = (key: "enable_chat_cards" | "enable_composer_pill" | "enable_brief_nudge" | "enable_trust_bypass") => values ? values[key] !== false : null;
-  // Only on a Paseo with sidebar views, and only while Follow-up isn't the sidebar yet (invariant 289).
-  const sidebarStep = sidebarSetupShown({ offered: useSidebarViewOffered(), chosen: useSidebarViewActive() });
+  const mode = updates.data?.mode ?? null;
+  const updateOptions = mode === "off" ? [...UPDATE_CHOICES, { value: "off", label: "Off" } as const] : UPDATE_CHOICES;
   return <View style={{ gap: compact ? 14 : 18 }}>
     <View style={{ gap: 8 }}>
-      <GroupTitle c={c} title="What Follow-up needs" />
-      <ChecksStep theme={theme} compact={compact} checks={checks} deps={deps} />
-    </View>
-    <View style={{ gap: 8 }}>
-      <GroupTitle c={c} title="In your chats" line="What Follow-up adds to your agents' chats. Off takes it away completely." />
-      <Panel c={c}>
-        <SwitchRow first theme={theme} compact={compact} label="Cards in chats" value={flag("enable_chat_cards")}
-          hint="A card at the end of a turn saying what the agent needs, and cards for repairs and answers. Off: Paseo's own rows."
-          onChange={v => saveDisplay({ enable_chat_cards: v })} />
-        <SwitchRow theme={theme} compact={compact} label="Composer pill" value={flag("enable_composer_pill")}
-          hint="One pill above the message box, only while that agent or its workspace needs you."
-          onChange={v => saveDisplay({ enable_composer_pill: v })} />
-        <SwitchRow theme={theme} compact={compact} label="Ask agents to state what they need" value={flag("enable_brief_nudge")}
-          hint={BRIEF_NUDGE_HINT}
-          onChange={v => saveDisplay({ enable_brief_nudge: v })} />
-        <SwitchRow theme={theme} compact={compact} label="Trust bypass agents" value={flag("enable_trust_bypass")}
-          hint="An agent you started in bypass or full access sometimes still stops on a tool prompt. Follow-up approves those and logs each one."
-          onChange={v => saveDisplay({ enable_trust_bypass: v })} />
-      </Panel>
-    </View>
-    <View style={{ gap: 8 }}>
-      <GroupTitle c={c} title="Features" line="Each turns a whole feature on or off, as its switch in Settings does. Off keeps its settings." />
-      <Panel c={c}>
-        {SETUP_FEATURES.map((f, i) => <FeatureRow key={f.id} first={i === 0} theme={theme} compact={compact} {...f} />)}
-      </Panel>
-    </View>
-    <View style={{ gap: 8 }}>
-      <GroupTitle c={c} title="On its own, with your model usage" line="These start turns or model calls without a click. Each says what it costs." />
+      <GroupTitle c={c} title="With your agents" line="What Follow-up sends to your agents, or answers for them." />
       {follow.error && <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{errorText(follow.error)}</Text>}
       <Panel c={c}>
-        <SwitchRow first theme={theme} compact={compact} label="Follow every workspace" value={data?.enable_follow_every ?? null} disabled={change.isPending}
-          hint={list.length ? `New and existing workspaces: ${followed} followed now. Reading PRs costs no model usage.` : "Every workspace, from the first one you create. Reading PRs costs no model usage."}
-          onChange={v => change.mutate([{ enable_follow_every: v }])} />
-        <SwitchRow theme={theme} compact={compact} label="Auto-send repairs" value={data?.enable_auto_sends_default ?? null} disabled={change.isPending}
-          hint={`Review threads and failed checks that appear from now on go to the workspace's agent once it's idle. Each repair is a turn of that agent, a few at a time; what's already failing waits for your Send.${held ? " Nothing goes out until you finish setup." : ""}`}
+        <SwitchRow first theme={theme} compact={compact} label="Send fixes to agents on their own" value={data?.enable_auto_sends_default ?? null} disabled={change.isPending}
+          hint={`Review comments and failed checks that arrive go to the agent that made the PR once it's idle. Each fix is one turn of that agent.${held ? " Nothing goes until you finish setup." : ""}`}
           onChange={v => change.mutate(autoSendWrites(v, list))} />
+        <SwitchRow theme={theme} compact={compact} label="Ask agents to say what they need" value={values ? values.enable_brief_nudge !== false : null}
+          hint={BRIEF_NUDGE_SETUP_HINT}
+          onChange={v => saveDisplay({ enable_brief_nudge: v })} />
+        <SwitchRow theme={theme} compact={compact} label="Approve prompts for agents in Bypass or Full access" value={values ? trustBypassEnabled(values, install) : null}
+          hint="Agents you started in Bypass (Claude Code) or Full access (Codex) still stop on some tool prompts. Follow-up approves those and logs each one. Questions and plan approvals still come to you."
+          onChange={v => saveDisplay({ enable_trust_bypass: v })} />
+        <ChoiceRow<QuestionMode> theme={theme} compact={compact} label="While a question is open"
+          hint={questions.status === "ready" ? QUESTION_MODE_RULES[questions.values.mode].hint : "What agents do after they ask you something, until you answer."}
+          value={questions.status === "ready" ? questions.values.mode : null} disabled={questions.status === "ready" && questions.saving}
+          options={QUESTION_MODES.map(m => ({ value: m, label: QUESTION_MODE_RULES[m].label }))}
+          onChange={mode => { if (questions.status === "ready") void questions.save({ ...questions.values, mode }, questions.revision).catch(e => toast.error(errorText(e))); }} />
       </Panel>
-      <Panel c={c}><JobRows theme={theme} compact={compact} order={SETUP_JOBS} preselect brief /></Panel>
     </View>
-    {sidebarStep && <View style={{ gap: 8 }}>
-      <GroupTitle c={c} title="Use Follow-up as your sidebar" line="Optional. Needs you and your workspaces in place of Paseo's workspace list." />
-      <SidebarPicture c={c} compact={compact} />
-      <Text style={[t.meta, { paddingHorizontal: 2 }]}>In Paseo, pick it in <Text style={{ color: c.foreground }}>{SIDEBAR_SETUP_PLACE}</Text>.</Text>
-    </View>}
     <View style={{ gap: 8 }}>
-      <GroupTitle c={c} title="On the pull request" line="Optional. Leave it and nothing else changes; it's in Settings → Chats & display too." />
-      <SendToPaseoCard theme={theme} compact={compact} />
-    </View>
-    <View style={{ gap: 4 }}>
-      <SettingsLink theme={theme} compact={compact} deps={deps} before="Which workspaces, shipping and reviewers: " label="Settings → Following" category="following" />
-      <SettingsLink theme={theme} compact={compact} deps={deps} before="Models, the Overseer and limits: " label="Settings → Agents" category="agents" />
-      <SettingsLink theme={theme} compact={compact} deps={deps} before="Updates install on their own when no agent is busy: " label="Settings → General" category="general" />
-      <SettingsLink theme={theme} compact={compact} deps={deps} before="Where Follow-up shows and its keys: " label="Settings → Chats & display" category="display" />
+      <GroupTitle c={c} title="In the background" line="What it reads and runs without a click." />
+      <Panel c={c}>
+        <SwitchRow first theme={theme} compact={compact} label="Follow every workspace" value={data?.enable_follow_every ?? null} disabled={change.isPending}
+          hint={list.length ? `New and existing workspaces: ${followed} followed now. Reading pull requests costs no model usage.` : "Every workspace, from the first one you create. Reading pull requests costs no model usage."}
+          onChange={v => change.mutate([{ enable_follow_every: v }])} />
+        <SwitchRow theme={theme} compact={compact} label="Summaries" value={summaries.on} disabled={summaries.busy}
+          hint={`One sentence under each workspace's title saying what it's for. ${ROLE_COST.about}`}
+          onChange={v => summaries.set(v)} />
+        <ChoiceRow theme={theme} compact={compact} label="Updates" value={mode}
+          hint={mode === "auto" ? "New versions install on their own when no agent is busy. Checked about every 6 hours." : mode === "off" ? "Follow-up doesn't check for new versions." : "Follow-up says when a new version is out, and you install it."}
+          options={updateOptions} disabled={updateMode.isPending} onChange={m => { if (m !== "off") updateMode.mutate(m); }} />
+      </Panel>
     </View>
   </View>;
 }
 
-/** The spot in Paseo's Settings where the sidebar view is picked, in the theme's own variant (shared/sidebar-setup.ts). */
-function SidebarPicture({ c, compact }: { c: Colors; compact: boolean }) {
-  const img = SIDEBAR_SETUP_IMAGE;
-  return <View style={{ borderRadius: 8, overflow: "hidden", borderWidth: 1, borderColor: c.border, backgroundColor: c.surface2, maxWidth: compact ? undefined : 420, width: "100%" }}>
-    <Image accessibilityLabel={img.alt} source={{ uri: isLight(c) ? img.light : img.dark }} resizeMode="contain" style={{ width: "100%", aspectRatio: img.width / img.height }} />
+/**
+ * Send to Paseo's page (invariant 451): what it is, why you'd want it and what it installs, in plain words, then the
+ * real setup with Settings' own card (each state says what's next). Moving on without it installs nothing.
+ */
+function SendStep({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const c = theme.colors; const t = text(c);
+  const lines = [
+    { icon: "GitPullRequest", line: "On a pull request's GitHub page in Chrome, it shows which workspace and agent own it, and what they need." },
+    { icon: "ArrowUpRight", line: "One button takes you back to that agent in Paseo, or sends it an instruction from the page." },
+    { icon: "Package", line: "It adds a small Paseo plugin and a Chrome extension you pair with this Paseo." },
+  ];
+  return <View style={{ gap: compact ? 14 : 16 }}>
+    <View style={{ gap: 8, paddingHorizontal: 2 }}>
+      {lines.map(r => <View key={r.icon} style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
+        <View style={{ paddingTop: 2 }}><Icon name={r.icon} size={14} color={c.foregroundMuted} /></View>
+        <Text style={[t.body, { flex: 1, color: c.foreground }]}>{r.line}</Text>
+      </View>)}
+    </View>
+    <SendToPaseoCard theme={theme} compact={compact} pitch={false} />
+  </View>;
+}
+
+/** The done page's first things to try: Home, the pill and search. Words only: the footer's Go to Home is the action. */
+function TryNext({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const c = theme.colors; const t = text(c, compact);
+  const display = useSettings(displayPreferences);
+  const key = !compact && display.status === "ready" ? shortcutLabel(searchShortcutOf(display.values.search_shortcut), isMac()) : null;
+  const rows = [
+    { icon: "House", line: "Home lists every workspace, what needs you first." },
+    { icon: "MessageSquare", line: "In a chat, the pill above the message box says when that agent needs you." },
+    { icon: "Search", line: key ? `Search every workspace from anywhere with ${key}.` : "Search every workspace from Home's search field." },
+  ];
+  return <View style={{ gap: 8 }}>
+    <Text accessibilityRole="header" style={[t.label, { color: c.foreground, paddingHorizontal: 2 }]}>Try next</Text>
+    <View style={{ gap: 8, paddingHorizontal: 2 }}>
+      {rows.map(r => <View key={r.icon} style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
+        <View style={{ paddingTop: 2 }}><Icon name={r.icon} size={14} color={c.foregroundMuted} /></View>
+        <Text style={[t.meta, { flex: 1 }]}>{r.line}</Text>
+      </View>)}
+    </View>
+  </View>;
+}
+
+/**
+ * More you can turn on (invariant 435): the optional features setup leaves out, one row each. A row opens its own spot in
+ * Settings and leaves setup. The sidebar and Send to Paseo have their own pages now (invariant 451), so they aren't here.
+ */
+/** The row's icon is its Settings category's, so the two never differ. */
+const categoryIcon = (id: string) => SETTINGS_CATEGORIES.find(c => c.id === id)?.icon ?? "Settings2";
+
+function MoreToTurnOn({ theme, compact, open }: { theme: Theme; compact: boolean; open: (category: string) => void }) {
+  const c = theme.colors; const t = text(c, compact);
+  const rows: { icon: string; title: string; line: string; category: string }[] = [
+    { icon: NEW_ICON, title: NEW_NAME, line: "Start an agent on an issue, a pull request or your own words. It costs only the turns of the agent it starts.", category: "new" },
+    { icon: "Sparkles", title: "Assistant", line: "One agent you ask about all your workspaces. It starts only when you click Start on Home.", category: "agents" },
+    { icon: categoryIcon("brief"), title: "Sources", line: "Connect Slack, Linear or your calendar so Follow-up can rank what matters. A few small model calls a day.", category: "brief" },
+  ];
+  const row = (key: string, icon: string, title: string, line: string, onPress: () => void, first: boolean, hint: string) =>
+    <Pressable key={key} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} onPress={onPress}
+      style={state => ({ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 14 : 16, paddingVertical: 11, minHeight: compact ? 56 : 0, borderTopWidth: first ? 0 : 1, borderTopColor: c.border,
+        backgroundColor: (state as { pressed?: boolean }).pressed ? c.surface2 : (state as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.03) : "transparent" })}>
+      <Icon name={icon} size={16} color={c.foregroundMuted} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text style={t.label}>{title}</Text>
+        <Text style={t.meta}>{line}</Text>
+      </View>
+      <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />
+    </Pressable>;
+  return <View style={{ gap: 8 }}>
+    <Text accessibilityRole="header" style={[t.label, { color: c.foreground, paddingHorizontal: 2 }]}>More you can turn on</Text>
+    <Panel c={c}>
+      {rows.map((r, i) => row(r.category + r.title, r.icon, r.title, r.line, () => open(r.category), i === 0, "Opens its place in Follow-up settings"))}
+    </Panel>
   </View>;
 }
 

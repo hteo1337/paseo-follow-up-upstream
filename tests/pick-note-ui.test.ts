@@ -41,7 +41,7 @@ test("Enter in the note field never sends; Ctrl+Enter (Cmd+Enter on a Mac) still
   assert.equal(submitKey(key({}), { tag: "TEXTAREA" }, false), false, "plain Enter in the multiline note adds a line");
   assert.equal(submitKey(key({ ctrlKey: true }), { tag: "TEXTAREA" }, false), true);
   assert.equal(submitKey(key({ metaKey: true }), { tag: "TEXTAREA" }, true), true);
-  assert.match(source, /<Field accessibilityLabel=\{`Note for the agent[^]*?multiline/, "the note field is multiline");
+  assert.match(source, /<(?:Dictated)?Field (?:theme=\{[^\n]*? compact=\{\w+\} )?accessibilityLabel=\{`Note for the agent[^]*?multiline/, "the note field is multiline");
   // Multi: the keyboard's Send is Send all, carrying the notes; a single card's keyboard Send stays Something else's.
   assert.match(source, /const keySend = multi \? \(sendBar\(b, sendable\)\.ready \? \(\) => sendAll\(\)/);
   assert.match(source, /const sendAll = \(\) => void run\("answers", async answerId => \{ await answer\(cardPicks\(sendable, words, openNotes\), answerId\); clearCard\(b, where\); \}\);/);

@@ -25,17 +25,17 @@ test("an-open-question-renders-once-per-surface: the brief that points at a ques
   const { needsYouBlock } = await import("../shared/needs-block");
   const w = await asked(["Billing retries", "Invoice copy"]);
   const items = needsYou(w, clock);
-  // Brief + the same question: one card for Q1 carrying the brief, Q2 collapsed, no question rows.
-  const same = needsYouBlock(items, { questionIds: ["Q1"] });
-  assert.deepEqual(same.cards, [{ kind: "question", questionId: "Q1", brief: true, expanded: true }, { kind: "question", questionId: "Q2", brief: false, expanded: false }]);
+  // Brief + the same question: one card for Q1 (only the question: one-needs-you-item-per-ask), Q2 collapsed, no question rows.
+  const same = needsYouBlock(items, { questionIds: ["Q1"] }, null);
+  assert.deepEqual(same.cards, [{ kind: "question", questionId: "Q1", expanded: true }, { kind: "question", questionId: "Q2", expanded: false }]);
   assert.equal(same.rows.filter(r => r.kind === "question").length, 0);
   assert.equal(same.count, 2);
   // Brief pointing at the second question: that one leads.
-  assert.deepEqual(needsYouBlock(items, { questionIds: ["Q2"] }).cards.map(c => c.kind === "question" && [c.questionId, c.brief, c.expanded]), [["Q2", true, true], ["Q1", false, false]]);
+  assert.deepEqual(needsYouBlock(items, { questionIds: ["Q2"] }, null).cards.map(c => c.kind === "question" && [c.questionId, c.expanded]), [["Q2", true], ["Q1", false]]);
   // Brief with no open question (an action ask): its own card, then the questions.
-  assert.deepEqual(needsYouBlock(items, { questionIds: [] }).cards.map(c => c.kind === "brief" ? "brief" : c.questionId), ["brief", "Q1", "Q2"]);
+  assert.deepEqual(needsYouBlock(items, { questionIds: [] }, null).cards.map(c => c.kind === "brief" ? "brief" : c.questionId), ["brief", "Q1", "Q2"]);
   // No brief: the first question open, the rest collapsed.
-  assert.deepEqual(needsYouBlock(items, null).cards.map(c => c.kind === "question" && c.expanded), [true, false]);
+  assert.deepEqual(needsYouBlock(items, null, null).cards.map(c => c.kind === "question" && c.expanded), [true, false]);
 });
 
 test("an-open-question-renders-once-per-surface: an answered question leaves every surface", async () => {

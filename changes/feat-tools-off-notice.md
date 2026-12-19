@@ -1,0 +1,1 @@
+- When an agent opens without Follow-up's tools, Home shows a notice and that agent's chat a card saying why and how to fix it, once.

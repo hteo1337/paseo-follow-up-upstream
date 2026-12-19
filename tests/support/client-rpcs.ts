@@ -23,7 +23,15 @@ export async function clientRpcs(): Promise<Map<string, string>> {
         if (!found.has(rpc)) found.set(rpc, file);
       }
     }
-    if (/useSettings\(displayPreferences\)/.test(source) && !found.has("settings.display")) found.set("settings.display", file);
+    // Host settings documents the client writes directly with useSettings (invariant 437, settings-documents-have-agent-
+    // tools): one entry per document, e.g. settings.display, settings.questions. Device documents are view state
+    // (invariant 22), never an agent's, so they need none.
+    for (const use of source.matchAll(/useSettings\((\w+)\)/g)) {
+      const from = [...source.matchAll(/import \{([^}]*)\} from "(\.\.?\/shared\/[\w-]+)"/g)].find(m => m[1].split(",").some(n => n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0] === use[1]));
+      if (!from) continue;
+      const def = (await import(join(process.cwd(), from[2].replace(/^\.\.?\//, "") + ".ts")))[use[1]] as { id?: string; scope?: string } | undefined;
+      if (def?.id && def.scope !== "device" && !found.has(`settings.${def.id}`)) found.set(`settings.${def.id}`, file);
+    }
   }
   return found;
 }

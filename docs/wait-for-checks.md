@@ -28,6 +28,7 @@ caller's own workspace (the caller is `context.agent.id`; there is no `agentId` 
    - which failed, with their names and the PR's checks link; a required check failing goes out at once, other
      failures once nothing runs;
    - merged, closed, or a merge conflict, whichever comes first;
+   - a required check cancelled with nothing newer, once nothing runs and the head has been quiet 3 minutes;
    - the time limit ran out (3 h by default, at most 12 h, like Wait's jobs).
 5. One-shot: a verdict, the PR leaving the workspace, or `cancel: true` ends the watch. Asking again for the same PR
    restarts its clock.
@@ -55,6 +56,11 @@ and the developer decides when those go out.
   turn to end. An archived workspace, archived agent or gone agent cancels, checked again when the message goes.
   This and a scheduled task's message are invariant 1's requested-message exception; automatic nudges, repairs,
   briefs and auto-sends still never wake an unloaded agent.
+- **A coordinator's PR is watched for the coordinator too** (`pr-events-go-to-the-pr-owner`). A PR in the caller's
+  `prRoutes` (its coordinator also registered it, [workspaces.md](workspaces.md#tasks-obligations)) gets a second watch
+  under the coordinator's agent and workspace. The caller keeps its own and ends its turn as usual; the reply and its
+  message name the owner ("With Docs coordinator, who gets the repair; merges are yours."), and what that message told
+  the main agent isn't repeated by its roll-up. Guarded by `tests/pr-routing.test.ts`.
 - **A waited-for failure is sent once** (`a-waited-for-failure-is-sent-once`). When the agent waiting is the main agent,
   Auto-send is on and a repair batch carrying this PR's checks task is queued or out, the repair is the one message and
   the watch ends quietly (`coveredByRepair`). With Auto-send off, or a contributor waiting, the watch sends it.
@@ -70,6 +76,21 @@ and the developer decides when those go out.
   not answered, so a read in flight across the agent's push predates the watch. A verdict held for a running turn is
   checked again when it goes: if the PR's head moved meanwhile it is dropped and the wait goes on to the new head (the
   agent's own new wait, or the old one re-armed until its limit). Guarded by `tests/checks-head.test.ts`.
+- **Only the newest run of each check decides it** (`superseded-runs-never-decide`, invariant 497). The rollup lists
+  every run on the head: a PR opened with a label gets one from `opened` (no label yet) and one from `labeled`, and a
+  re-run or another push event adds more, all under the same check names. `parsePr` keeps one entry per check, the
+  newest (`latestChecks`, `shared/latest-checks.ts`: GitHub's `databaseId`, then `startedAt`, a queued run beating a
+  finished one), so the older run's failure, or its cancellation by the newer run, never ends a wait while the newer
+  one is queued. The Pull requests page, Rerun failed checks and GitLab's jobs read through the same helper. Guarded by
+  `tests/superseded-runs.test.ts`.
+- **A cancelled check is never a failed one** (`a-cancelled-check-never-failed`, invariant 855). Each check's newest
+  run is judged by one rule (`checkVerdict`, `shared/latest-checks.ts`). A newer run that cancels an older one leaves
+  the older run's jobs cancelled, including a job only the older event runs, and before the newer run lists its own
+  jobs every check reads cancelled: a cancel with a newer run of that check, or of a check that isn't required, says
+  nothing. A required check whose newest run was cancelled with nothing newer (a `timeout-minutes` limit, a
+  hand-cancel) is its own answer: once nothing runs and the head has been quiet `WATCH_CANCELLED_SETTLE_MS` (3 min) the
+  wait ends with "1 check cancelled on <head>: build", which names `rerun_checks`. SKIPPED and NEUTRAL are reported and
+  never failed. Guarded by `tests/cancelled-checks.test.ts`.
 - **The tool call owns its own verdict.** While the call answers, its watches are `answering` and passes skip them, so a
   verdict in the reply isn't also messaged. A worker that stops mid-call clears the flag on load.
 

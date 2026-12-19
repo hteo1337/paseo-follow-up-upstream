@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { ReadTool } from "./brief-sources";
+import { argProblem } from "./tool-args";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Ask for unknown sources (docs/morning-brief.md#ask): a server mcpproxy has that no recipe fits can still feed the
@@ -34,30 +36,22 @@ export type AskCall = { tool: string; args: Record<string, unknown> };
 export type AskItem = { title: string; why: string; url: string | null; due: string | null };
 
 /** The planner's reply: the reads it proposes. More than ASK.calls are dropped after validation. */
-export const askPlanReplySchema = z.object({
+export const askPlanReplySchema = lazySchema(() => z.object({
   calls: z.array(z.object({ tool: z.string().min(1).max(160), args: z.record(z.string(), z.unknown()).default({}) })).max(10),
-});
+}));
 /** The summary's reply: items, at most ASK.items kept. */
-export const askItemsReplySchema = z.object({
+export const askItemsReplySchema = lazySchema(() => z.object({
   items: z.array(z.object({
     title: z.string().min(1).max(200),
     why: z.string().max(300).default(""),
     url: z.string().max(600).nullable().optional(),
     due: z.string().max(60).nullable().optional(),
   })).max(20),
-});
+}));
 
-export const askItemSchema = z.object({ title: z.string(), why: z.string(), url: z.string().nullable(), due: z.string().nullable() });
-export const askCallSchema = z.object({ tool: z.string(), args: z.record(z.string(), z.unknown()) });
+export const askItemSchema = lazySchema(() => z.object({ title: z.string(), why: z.string(), url: z.string().nullable(), due: z.string().nullable() }));
+export const askCallSchema = lazySchema(() => z.object({ tool: z.string(), args: z.record(z.string(), z.unknown()) }));
 
-const TYPE_OK: Record<string, (v: unknown) => boolean> = {
-  string: v => typeof v === "string",
-  number: v => typeof v === "number" && Number.isFinite(v),
-  integer: v => typeof v === "number" && Number.isInteger(v),
-  boolean: v => typeof v === "boolean",
-  array: v => Array.isArray(v),
-  object: v => !!v && typeof v === "object" && !Array.isArray(v),
-};
 
 /**
  * A proposed read, checked: the tool is one of this server's read tools, every argument is one its schema takes (of
@@ -69,8 +63,8 @@ export function validateCall(tools: readonly ReadTool[], call: { tool: string; a
   if (!tool) return { ok: false, error: `${call.tool} isn't one of the server's read tools` };
   for (const [k, v] of Object.entries(call.args)) {
     if (!tool.props.includes(k)) return { ok: false, error: `${tool.name} takes no input ${k}` };
-    const type = tool.params?.[k]?.type;
-    if (type && TYPE_OK[type] && !TYPE_OK[type](v)) return { ok: false, error: `${tool.name}'s ${k} must be a ${type}` };
+    const problem = argProblem(tool, k, v);
+    if (problem) return { ok: false, error: problem };
     if (typeof v === "string" && v.length > ASK.argChars) return { ok: false, error: `${tool.name}'s ${k} is too long` };
     if (v !== null && typeof v === "object" && JSON.stringify(v).length > ASK.argChars * 4) return { ok: false, error: `${tool.name}'s ${k} is too long` };
   }

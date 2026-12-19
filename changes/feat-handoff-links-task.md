@@ -1,0 +1,1 @@
+- A new agent whose first message names one of your open tasks is linked to it: the task lists the agent, and the agent can register its own PRs and update that task. Turn it off in Settings → Agents → Hand-offs link their task.

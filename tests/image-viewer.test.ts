@@ -60,7 +60,7 @@ test("the notes' titles name the plugin from its manifest", async () => {
   // One view, so one title: What's new and the release notes are the same scroll (notes-read-like-one-feed).
   assert.match(notes, /export const notesTitle = \(name: string\) => `What's new in \$\{name\}`;/);
   assert.match(notes, /const title = notesTitle\(name\);/);
-  assert.equal((notes.match(/<WhatsNewSheet open name=\{view\.name\}/g) ?? []).length, 2, "What's new and Settings' Release notes");
+  assert.equal((notes.match(/<WhatsNewSheet open(?:=\{clear\})? name=\{view\.name\}/g) ?? []).length, 2, "What's new and Settings' Release notes");
   const server = await readFile(join(import.meta.dirname, "..", "server", "release-notes.ts"), "utf8");
   assert.match(server, /paseo-plugin\.json/);
 });

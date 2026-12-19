@@ -22,12 +22,14 @@ test("the new switches default on, and a document saved before them parses on (i
 });
 
 test("only an explicit false turns a feature off for agents", () => {
-  assert.deepEqual(featuresOff(null), []);
-  assert.deepEqual(featuresOff({}), []);
-  assert.deepEqual(featuresOff({ enable_cards: "no" }), []);
-  assert.deepEqual(featuresOff({ enable_cards: false }), ["show_card"]);
-  assert.deepEqual(featuresOff({ enable_chat_questions: false }), ["note_question"]);
-  assert.deepEqual(featuresOff({ enable_cards: false, enable_chat_questions: false }).sort(), ["note_question", "show_card"]);
+  // Issue triage starts off (invariant 1012): its tools are off until enable_issues is true.
+  const on = { enable_issues: true };
+  assert.deepEqual(featuresOff(null), ["triage_issues", "decide_issue"]);
+  assert.deepEqual(featuresOff(on), []);
+  assert.deepEqual(featuresOff({ ...on, enable_cards: "no" }), []);
+  assert.deepEqual(featuresOff({ ...on, enable_cards: false }), ["show_card"]);
+  assert.deepEqual(featuresOff({ ...on, enable_chat_questions: false }), ["note_question"]);
+  assert.deepEqual(featuresOff({ ...on, enable_cards: false, enable_chat_questions: false }).sort(), ["note_question", "show_card"]);
 });
 
 test("a tool that is off is never listed or callable, on the bridge or natively", () => {
@@ -96,8 +98,8 @@ test("every chat open passes the dock switch", async () => {
 });
 
 test("cards off draws no card and no link to one", async () => {
-  const shown = await src("client/shown-cards.tsx");
-  for (const fn of ["useShownCards", "CardLinkRow", "SpecCardChip"]) {
+  for (const [file, fn] of [["client/shown-cards.tsx", "useShownCards"], ["client/card-link.tsx", "CardLinkRow"], ["client/spec-card-chip.tsx", "SpecCardChip"]] as const) {
+    const shown = await src(file);
     const body = shown.slice(shown.indexOf(`export function ${fn}`)).split("\nexport ")[0];
     assert.match(body, /useCardsOn\(\)/, `${fn} asks the switch`);
   }
@@ -106,11 +108,14 @@ test("cards off draws no card and no link to one", async () => {
 
 test("the switches are in Settings with plain labels", async () => {
   const display = await src("client/display.tsx");
-  assert.match(display, /label="Show Follow-up beside the chat"[^\n]*enable_dock_beside_chat/);
-  assert.match(display, /label="Agent cards"[^\n]*enable_cards/);
-  assert.match(display, /label="Questions you ask in chat"[^\n]*enable_chat_questions/);
-  // 2.7: grouped by what they touch, in Chats & display's In your chats beside the pill and Cards in chats.
-  const chats = display.slice(display.indexOf('title="In your chats"'), display.indexOf('title="Where it shows"'));
-  for (const label of ["Composer pill", "Cards in chats", "Ask agents to state what they need", "Agent cards", "Questions you ask in chat"]) assert.match(chats, new RegExp(`label="${label}"`), label);
+  assert.match(display, /label=\{tr\("settings\.display\.showFollowUpBesideTheChat"\)\}[^\n]*enable_dock_beside_chat/);
+  assert.match(display, /label=\{tr\("settings\.display\.screenshotsAndReportsFromAgents"\)\}[^\n]*enable_cards/);
+  assert.match(display, /label=\{tr\("settings\.display\.questionsYouAskInChat"\)\}[^\n]*enable_chat_questions/);
+  // 2.7: grouped by what they touch, in Chats & display's In your chats beside the pill and Cards in chats. 2.9: the
+  // nudge moved to Agents → With your agents, beside the other things Follow-up does with agents.
+  const chats = display.slice(display.indexOf('title={tr("settings.display.inYourChats")}'), display.indexOf('title={tr("settings.display.whereItShows")}'));
+  for (const key of ["pillAboveTheMessageBox", "cardsInChats", "screenshotsAndReportsFromAgents", "questionsYouAskInChat"]) assert.ok(chats.includes(`label={tr("settings.display.${key}")}`), key);
+  const agents = display.slice(display.indexOf("export function AgentDisplaySwitches"));
+  assert.match(agents, /label=\{tr\("settings\.agents\.askAgentsToSayWhatTheyNeed"\)\}/);
   assert.doesNotMatch(await src("client/settings.tsx"), /AgentFeatureRows/, "no second copy under Agents → Questions");
 });

@@ -16,24 +16,33 @@ the app, settings, updates and a few things for specific setups. Screenshots use
 
 ## Setup
 
-The first time Follow-up loads, setup opens as a popup: a welcome page with what Follow-up does and **Set up
-Follow-up**, then one page of choices, then a done page. It takes about two minutes, and **Skip setup** leaves it at any
-point. Close (X) puts it away without losing your place: Home shows **Finish setup**, which opens it again.
+The first time Follow-up loads, setup opens as a popup: a welcome page with what Follow-up adds and how to undo it,
+then four short steps and a done page. It takes about two minutes, and **Skip setup** leaves it on any screen with the
+defaults. Close (X) puts it away without losing your place: Home shows **Finish setup**, which opens it again.
 
 <img alt="Follow-up's setup popup, welcome page: the Follow-up logo, a one-line pitch, four features and a Set up Follow-up button" src="screenshots/follow-up-setup.png">
 
-The page checks GitHub and your agents (with the fix to copy for anything missing), then asks only what changes your
-chats or uses your model usage: Follow-up's cards in chats, the composer pill, asking agents to state what they need,
-Trust bypass, following every workspace, auto-send, Summaries and AI priority. Each says what it costs. It ends with
-an optional card for Send to Paseo, which shows each pull request's workspace on GitHub and Graphite: one click
-installs its plugin (the `send-to-paseo` package from npm, only after you click Install or approve an agent's request), then you add the Chrome extension and pair it, and the card says which steps are done. Everything
-else (how you ship PRs, who reviews, updates, other agents' models, where Follow-up shows) is in Settings, and the page
-says where. A fresh install's updates install on their own when no agent is busy; Settings → General changes that.
-Every switch is the same one Settings shows. Run it again from Settings → General → **Set up Follow-up again**.
+1. **What Follow-up needs** checks GitHub, GitLab and your agent providers, with the fix to copy for anything missing.
+2. **What Follow-up may do on its own** asks only what sends turns to your agents, answers for them or runs without a
+   click: sending fixes on their own, asking agents to say what they need, approving prompts for agents in Bypass or
+   Full access, what agents do while a question is open, following every workspace, Summaries and updates. Each says
+   what it costs.
+3. **In your sidebar** is the same card as Settings → Chats & display → In the sidebar: a picture of Paseo's sidebar
+   and a switch for each of Follow-up's rows (Follow-up, Catch up, Dispatch, Pull requests). On a Paseo with sidebar
+   views, it also shows where in Paseo to make Follow-up the whole sidebar.
+4. **Send to Paseo** says what it is (each pull request's GitHub page in Chrome shows the workspace and agent that own
+   it, with a way back to Paseo) and what it adds (another Paseo plugin and a Chrome extension), then sets it up with
+   the same card Settings shows: one click installs the plugin (the `send-to-paseo` package from npm, only after you
+   click Install or approve an agent's request), then you add the extension and pair it. Finish without it and
+   nothing is installed.
+
+The done page says what is now true, what to try next, and links Dispatch, the Assistant and Sources in Settings.
+Every switch is the same one Settings shows, and saves as it changes. Run it again from Settings → General → **Set up
+Follow-up again**.
 
 GitHub is optional. Without the GitHub CLI (`gh`), or with it signed out, setup lists GitHub as optional with a link to
 install it and `gh auth login` to copy, and everything that isn't about GitHub works: workspaces, Needs you, questions,
-briefs, Catch up, the Overseer, tasks and Compass. What GitHub adds (PR status, repairs from review threads and failed
+briefs, Catch up, the Assistant, tasks and Compass. What GitHub adds (PR status, repairs from review threads and failed
 checks, Merge, reviewers, Wait for checks, deploy checks and PR stats) each says in one line what's missing and how to
 turn it on, and Follow-up makes no GitHub request meanwhile. Install `gh` and sign in on the computer running Paseo
 whenever you like; Follow-up notices within a minute, no restart.
@@ -67,6 +76,9 @@ with plain GitHub; Graphite is optional.
 Type in Home's search box and an agent that knows all your workspaces passes your question to the one doing the work.
 Optionally, Follow-up orders the list by what your Linear issues, Slack mentions and review requests say matters most.
 
+To keep a workspace on top, right-click its row and pick **Mark important**. Its rows then come first in Needs you,
+right after anything that's blocked on you, and wear a small star. **Not important** puts it back.
+
 On Paseo 0.16 or newer, Follow-up can also be your sidebar: pick **Follow-up: Needs you** in Settings → Sidebar →
 View. Follow-up 2.0 still runs on Paseo 0.15; there it simply doesn't offer the view.
 
@@ -76,6 +88,25 @@ off with **Follow-up: Done** in the sidebar's Show menu. Older Paseo versions ge
 <img alt="Paseo 0.16's sidebar showing Follow-up's view: workspaces grouped by what they need from you, each with its status, beside the selected workspace's chat" src="screenshots/follow-up-sidebar.png" width="600">
 
 <img alt="The workspace panel beside the agent's chat: 1 of 3 PRs merged, a stack bar, a question to answer, a failed check for the agent to fix and a task waiting on a deploy" src="screenshots/follow-up-panel.png">
+
+### Show only one project or host
+
+To see only one project's work, right-click one of its rows (long-press on a phone) and pick **Show only app**, or
+pick it in Display → **Project** (the sliders icon over Home and the sidebar view). **Labels** filters the same way, and
+with more than one host **Host** shows only one host's workspaces; filters combine, and each takes several picks.
+Home, the sidebar view, Follow-up's sidebar badge, the right pane and Catch up then show only that work, and "Sign off &
+next" stays inside it. Everything else keeps running. One line above the list says **Project: app**, how many need
+you elsewhere, and **Clear**; tap the count to see everything on that screen until **Filter again**. Filters are saved
+on the host, so your phone follows them. Paseo's own sidebar and its notifications aren't Follow-up's and still show
+everything.
+
+### One Assistant across hosts
+
+With Follow-up on two hosts or more there is one Assistant, on one host; its header says which ("on dev-box"), and
+Settings' host line says what runs there. Only that host writes today's message and runs Compass, AI priority and PR
+statistics, so nothing runs twice. The Assistant still sees every host's workspaces, and a message it sends to an agent
+on another host goes out the next time the app sees that host (or is dropped after a day). If two hosts each already
+had an Assistant, the one with your sources set up stays and the other stops; its history is kept.
 
 ### Answer a question
 
@@ -104,12 +135,16 @@ card.
   <img alt="Catch up on a phone: a question card with lettered options and the recommendation" src="screenshots/follow-up-catch-up-phone-light.png" width="300">
 </picture>
 
-### The Overseer
+### The Assistant
 
-The Overseer is one agent that knows every workspace. Click **Start the Overseer** on Home once. Then type in Home's
-search box and pick **Ask the Overseer**: it answers from what Follow-up knows, or passes your words to the agent that
+The Assistant is one agent that knows every workspace. Click **Start the Assistant** on Home once. Then type in Home's
+search box and pick **Ask the Assistant**: it answers from what Follow-up knows, or passes your words to the agent that
 owns the work, and says where it sent them. It never merges, approves, archives or posts anywhere, and it starts a new
 workspace only when you ask.
+
+Click the Assistant's row on Home or in the sidebar to open its panel: today's message (what to do first, your main
+tasks, what changed since yesterday), what's moving right now, and your conversation with it, with a box to ask or give
+it a task. On a wide window the message and the conversation sit side by side. **Open full** opens its whole chat.
 
 ### The pill
 
@@ -166,6 +201,16 @@ To stop it, turn off **Show What's new after updates** in Settings → General. 
 
 Betas are on npm's `beta` dist-tag: `paseo plugin install npm:paseo-follow-up@beta`.
 
+Installed from Paseo's plugin list? Updates, the Beta channel and rollback work the same. Paseo itself only moves a
+plugin-list copy to the version the list has reviewed, so the first update Follow-up installs reinstalls it from npm
+under the same name; your settings and tracked work stay, and Settings → General says so before it happens. If that
+update fails, Follow-up goes back to the plugin-list copy.
+
+A copy run from a Git checkout or a local folder can't update itself. Settings → General still shows the update
+settings, greyed out, with the one command that reinstalls Follow-up from npm:
+`paseo plugin remove follow-up && paseo plugin install npm:paseo-follow-up` (tracked work stays; display settings go
+back to their defaults).
+
 ## Helper agents and providers
 
 Follow-up runs a few small background jobs ("helpers") for you. Each one is optional, and Settings → **Agents** shows
@@ -176,7 +221,7 @@ Turning Summaries or AI priority off there stops it completely: no model calls, 
 | --- | --- | --- |
 | Summaries | One sentence under each workspace's title saying what it's for | Any provider Paseo has |
 | AI priority | Sorts Home from Linear, Slack and review requests, about hourly on workdays, and only when something changed | Any provider Paseo has |
-| Overseer | One agent you ask about all your workspaces. Starts only when you click Start on Home | A Paseo agent, Claude by default |
+| Assistant | One agent you ask about all your workspaces. Starts only when you click Start on Home | A Paseo agent, Claude by default |
 | Recovery | Rebuilds a workspace's tracking when Follow-up lost track of it. Runs only when you ask | The main agent's provider, or one you pick |
 
 Claude, Codex and Pi run a job directly. Other providers run it as a short hidden agent. A job that reads other
@@ -196,7 +241,7 @@ Settings (the gear on Home, or ⌘K → **Follow-up: settings**) has seven categ
   agents do while a question waits, and, on Paseo 0.15, Wait for background jobs.
 - Dispatch: Dispatch in the sidebar, the actions it offers (order, show or hide, reset to built-in), which project each Linear team's work
   goes to, and the base branch per project.
-- Chats & display: what Follow-up adds to your chats (the pill, cards in chats, agent cards, questions you ask in chat, the nudge to state what they need), where it shows (the sidebar item, header button, Needs-you inbox) and the keys.
+- Chats & display: what Follow-up adds to your chats (the pill, cards in chats, agent cards, questions you ask in chat, the nudge to state what they need), which rows Follow-up adds to the sidebar (Follow-up, Catch up, Dispatch), where it shows (header button, Needs-you inbox) and the keys.
 - Morning brief: this week's plan, its sources and the Linear queue.
 
 ## Report a bug or request a feature

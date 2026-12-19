@@ -16,7 +16,7 @@ import { until } from "./support/until";
 const INTEGRITY = "sha512-kM/c8bZm2HxcQQMwaiSMYCyjq+HTquHiLEbam/EyTedfZ9H+os1VcSNtQecqKxvKA/LyO+rOzm8ShRSOSy/QVQ==";
 const HEX = "90cfdcf1b666d87c5c4103306a248c602ca3abe1d3aae1e22c46da9bf1324de75f67d1fea2cd5571236d41e72a2b1bca03f2f23beacece6f1285148e4b2fd055";
 
-async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<string, string>; versions?: string[]; trust?: (v: string) => Provenance; busy?: Busy[]; kind?: "npm" | "git" } = {}) {
+async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<string, string>; versions?: string[]; trust?: (v: string) => Provenance; busy?: Busy[]; kind?: "npm" | "git"; checkError?: string; onChecked?: (r: { ok: boolean; error: string | null; nextAt: number }) => void } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "updater-"));
   let file: UpdatesFile = o.file ?? {};
   let now = 1_000_000_000_000;
@@ -32,7 +32,7 @@ async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<st
     directory,
     read: async () => file, write: async next => { file = next; },
     self: async () => ({ path: "/x", version: o.installed ?? "1.4.0-beta.23", installKind: o.kind ?? "npm", status: "running", error: null }),
-    registry: { check: async reason => { requests.push(reason); snap = { ...published, checkedAt: now, okAt: now }; return snap; }, snapshot: async () => snap },
+    registry: { check: async reason => { requests.push(reason); snap = o.checkError ? { ...published, checkedAt: now, error: o.checkError } : { ...published, checkedAt: now, okAt: now }; return snap; }, snapshot: async () => snap },
     provenance: async v => { provenanceAsked.push(v); return o.trust?.(v) ?? { ok: true, version: v, integrity: INTEGRITY, tarball: `https://r/${v}.tgz`, workflow: "w@t", publishedAt: null }; },
     busy: async () => busy,
     spawn: async job => { if (alive) return false; spawned.push(job); alive = true; return true; },
@@ -40,6 +40,7 @@ async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<st
     now: () => now,
     setTimer: (fn, ms) => { const t = { fn, at: now + ms }; timers.push(t); return t; },
     clearTimer: h => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); },
+    ...(o.onChecked ? { onChecked: o.onChecked } : {}),
   });
   return {
     updater, directory, requests, spawned, provenanceAsked, get file() { return file; },
@@ -237,7 +238,7 @@ function fakeDaemon(o: { failNew?: boolean; serve?: string }) {
       return [{ id: "follow-up", outcome: "update", links: [], proposal: { id: "follow-up", expected: {}, target: { kind: "npm", version: target.version, integrity: o.serve ?? INTEGRITY, resolved: `https://r/${target.version}.tgz` } } }];
     },
     applyPluginUpdates: async ([p]: { target: { version: string } }[]) => { calls.push(`apply ${p!.target.version}`); installed = p!.target.version; return [{ id: "follow-up", outcome: "updated" }]; },
-    listPlugins: async () => [{ id: "follow-up", status: o.failNew && installed !== "1.4.0-beta.23" ? "failed" : "running", error: o.failNew && installed !== "1.4.0-beta.23" ? "SyntaxError" : undefined, installation: { currentRevision: installed } }],
+    listPlugins: async () => [{ id: "follow-up", status: o.failNew && installed !== "1.4.0-beta.23" ? "failed" : "running", error: o.failNew && installed !== "1.4.0-beta.23" ? "SyntaxError" : undefined, installation: { identity: { kind: "npm", packageName: "paseo-follow-up" }, currentRevision: installed } }],
     close: async () => undefined,
   };
   return { client, calls };
@@ -282,7 +283,7 @@ test("General's phone line: up to date with the version, or what's going on", as
   assert.equal(generalSummary({ ...v, phase: { kind: "current" } }), "Up to date · 1.4.0-beta.24");
   assert.equal(generalSummary({ ...v, phase: { kind: "available", version: "1.4.0-beta.25", publishedAt: null } }), "Update available · 1.4.0-beta.25");
   assert.equal(generalSummary({ ...v, phase: { kind: "rolled-back", version: "1.4.0-beta.25", from: "1.4.0-beta.24", reason: "x", at: 0 } }), "Update to 1.4.0-beta.25 rolled back");
-  assert.equal(generalSummary({ ...v, installKind: "git", phase: { kind: "current" } }), "Follow-up 1.4.0-beta.24 · managed by your checkout");
+  assert.equal(generalSummary({ ...v, installKind: "git", phase: { kind: "current" } }), "Follow-up 1.4.0-beta.24 · can't update itself");
 });
 
 test("pending notes: read from the new version's verified tarball, only versions after the installed one", async () => {
@@ -311,7 +312,7 @@ test("pending notes: read from the new version's verified tarball, only versions
 
 test("status copy: a reason without a full stop never runs into the next sentence; settling says the next minute", async () => {
   const { statusCopy } = await import("../shared/updates");
-  const view = { version: "1.4.0-beta.24", installKind: "npm" as const, mode: "auto" as const, channel: "beta" as const, enable_whats_new: true, channels: { stable: null, beta: null }, checkedAt: 0, nextCheckAt: null, registryError: null, pendingNotes: [], history: [], notice: null };
+  const view = { version: "1.4.0-beta.24", installKind: "npm" as const, mode: "auto" as const, modeChosen: false, channel: "beta" as const, enable_whats_new: true, channels: { stable: null, beta: null }, checkedAt: 0, nextCheckAt: null, registryError: null, pendingNotes: [], history: [], notice: null };
   const rolled = statusCopy({ ...view, phase: { kind: "rolled-back", version: "1.4.0-beta.25", from: "1.4.0-beta.24", reason: "It reported an error: couldn't open its saved state", at: 0 } }, 0);
   assert.match(rolled.detail, /saved state\. You're on 1\.4\.0-beta\.24 again\./);
   const failed = statusCopy({ ...view, phase: { kind: "install-failed", version: "1.4.0-beta.25", reason: "Paseo couldn't install it.", at: 0 } }, 0);
@@ -373,4 +374,17 @@ test("Show What's new after updates: on by default, saved in updates.json, reada
   assert.equal(r.file.enable_whats_new, false, "a mode change keeps it");
   await r.updater.setSettings({ enable_whats_new: true });
   assert.equal((await r.updater.view()).enable_whats_new, true);
+});
+
+test("every-background-job-reports-its-outcome (invariant 440): each update check tells the job register how it went and when the next one is", async () => {
+  const seen: { ok: boolean; error: string | null; nextAt: number }[] = [];
+  const good = await rig({ onChecked: r => seen.push(r) });
+  await good.updater.check("manual");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.ok, true);
+  assert.equal(seen[0]!.error, null);
+  assert.ok(seen[0]!.nextAt > good.now, "the next scheduled check is ahead");
+  const bad = await rig({ checkError: "The registry didn't answer in time.", onChecked: r => seen.push(r) });
+  await bad.updater.check("manual");
+  assert.deepEqual([seen[1]!.ok, seen[1]!.error], [false, "The registry didn't answer in time."]);
 });

@@ -1,5 +1,7 @@
+import { SECRET_LIFETIMES, requestSecretsInput, secretLifetimeOf } from "../shared/secret-requests";
 import { realPrError } from "../shared/pr-error";
 import { featureOffError } from "../shared/agent-text.mjs";
+import { filterKeeps, filterOf, type FilterTarget, type FilterView } from "../shared/filters";
 import { turnAutoSendOn } from "../shared/settings";
 import type { OutsideRunsStatus } from "./outside-runs";
 import { outsideQuestions, runOpen, runWork } from "../shared/outside-run";
@@ -20,7 +22,7 @@ import { flagHeadline } from "../shared/headline";
 import { quietFinish, resolveUntil, sectionOf, type InboxRow } from "../shared/inbox";
 import { needKey, needsYou } from "../shared/attention";
 import { completionCheck, type Pr, type State, type Workspace } from "../shared/model";
-import { configuredReviewers, reviewerLoginSchema, noReviewers, resolveReviewers, reviewerConfig, reviewerLabel, withoutAuthor, type ReviewerEntry } from "../shared/reviewers";
+import { askedFor, reviewerLoginSchema, noReviewers, reviewerLabel, withoutAuthor, type ReviewerEntry } from "../shared/reviewers";
 import { findWorkspace } from "./engine";
 import { checkMainClaim, lastMainChange, setMainAgent, type MainAgentInfo } from "./discovery";
 import type { InboxAction } from "./inbox";
@@ -35,7 +37,11 @@ import { waitNote, type WaitStatus } from "../shared/wait";
 import { reportInputSchema } from "./report-issue";
 import type { RenameStatus } from "../shared/rename";
 import { isLanguageChoice, LOCALES, SAME_AS_PASEO } from "../shared/i18n";
-import { DISPLAY_KEYS, displayPreferences, HOME_DETAIL_DEFAULT, CATCH_UP_RAIL_DEFAULT, DEFAULT_OPEN_WORKSPACE_ON, OPEN_WORKSPACE_ON, rankerEnabled } from "../shared/display";
+import { DEFAULT_FILES_VIEW, FILES_VIEWS } from "../shared/file-tree";
+import { SIDEBAR_REQUEST_FRESH_MS, SIDEBAR_SETUP_PLACE, SIDEBAR_VIEW_CHOICES, type SidebarViewChoice } from "../shared/sidebar-setup";
+import { DISPLAY_KEYS, displayPreferences, HOME_DETAIL_DEFAULT, CATCH_UP_RAIL_DEFAULT, DEFAULT_OPEN_WORKSPACE_ON, OPEN_WORKSPACE_ON, DEFAULT_HEADER_BUTTON_OPENS, HEADER_BUTTON_OPENS, followUpRowOn, rankerEnabled, trustBypassEnabled } from "../shared/display";
+import { mergeViewChoices } from "../shared/view-choices";
+import { QUESTION_MODES, QUESTION_MODE_RULES, DEFAULT_QUESTION_MODE, type QuestionMode } from "../shared/questions";
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "../shared/search-key";
 import { DEFAULT_SORT, MENU_SORTS } from "../shared/sort";
 import { ACTIVE_WINDOWS, DEFAULT_HOME_VIEW, GROUPINGS, parseHomeView, SHOW_ITEMS } from "../shared/home-arrange";
@@ -44,10 +50,16 @@ import { SCALE } from "../shared/scale";
 import { boundDone, newestFirst, pageInput } from "../shared/paged";
 import { boundReply } from "./bounded-reply";
 import { dispatchInputSchema } from "../shared/dispatch";
+import { hostsForDryRun, resolveDispatchHost } from "../shared/dispatch-host";
+import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
 import { prKeySchema, fullRefOf } from "../shared/forge";
+import { rerunBlock } from "../shared/rerun-checks";
+import type { RerunTarget } from "./pr-actions";
+import { buildInbox, type PrInboxView } from "../shared/pr-inbox";
+import { sendWords } from "../shared/pr-menu";
 
-type DispatchToolInput = Partial<Omit<DispatchInput, "images">> & { images?: string[]; dry_run?: boolean; planId?: string; confirm?: boolean };
+type DispatchToolInput = Partial<Omit<DispatchInput, "images">> & { images?: string[]; dry_run?: boolean; planId?: string; confirm?: boolean; host?: string };
 type DispatchPreview = DispatchPlan;
 
 /**
@@ -71,14 +83,14 @@ export function rowPrs(state: State, r: InboxRow, now: number): PrLink[] {
   return [...out.values()];
 }
 
-export const AGENT_TOOLS = ["make_main_agent", "list_prs", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "send_repairs", "set_auto_send", "clear_hold", "retry_batch", "add_repair", "track", "inbox_list", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "workspace_about", "agent_settings", "brief_settings", "set_brief_settings", "brief_plan", "set_brief_plan", "brief_chat_search", "brief_sources", "set_brief_sources", "compass", "compass_find", "set_compass", "read_compass", "compass_note", "why_suggested", "follow_settings", "set_follow_settings", "project_settings", "set_project_tracking", "pr_workflow", "set_pr_workflow", "pr_stats", "pr_stats_settings", "set_pr_stats", "reviewer_settings", "reviewer_suggestions", "save_reviewers", "set_agent_setting", "set_wait_for_jobs", "set_outside_runs", "features", "set_feature", "onboarding_status", "onboarding_checks", "set_onboarding", "priorities", "rank_status", "rerank_priorities", "usage", "overseer_status", "overseer_start", "overseer_restart", "overseer_ask", "inbox_brief", "brief_action", "queue_list", "queue_action", "inbox_act", "answer_question", "dismiss_question", "dismiss_item", "run_recovery", "refresh", "set_workspace_spec", "set_task_trigger", "waive_task", "pr_controls", "browser_status", "send_to_paseo_status", "set_up_send_to_paseo", "alert_action", "trust_bypass_status", "release_notes", "link_items", "set_linked_items", "updates_status", "check_updates", "set_updates", "install_update", "display_settings", "set_display", "retry_move", "report_issue", "report_send", "ai_rename", "pin_workspace", "catch_up_deck", "daily_brief", "context_requests", "ask_context", "question_action", "dispatch", "linear_queue", "sweep_queue", "dispatch_sources", "dispatch_records", "dispatch_undo", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "workspace_cards", "card_action"] as const;
+export const AGENT_TOOLS = ["make_main_agent", "list_prs", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "send_repairs", "set_auto_send", "clear_hold", "retry_batch", "add_repair", "rerun_checks", "assistant_host", "settings_hosts", "use_host_settings", "track", "inbox_list", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "workspace_about", "agent_settings", "brief_settings", "set_brief_settings", "brief_plan", "set_brief_plan", "brief_chat_search", "brief_sources", "set_brief_sources", "compass", "compass_find", "set_compass", "read_compass", "compass_note", "why_suggested", "follow_settings", "set_follow_settings", "set_report_destination", "project_settings", "set_project_tracking", "pr_workflow", "set_pr_workflow", "pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections", "triage_issues", "decide_issue", "pr_stats", "pr_stats_settings", "set_pr_stats", "reviewer_settings", "reviewer_suggestions", "save_reviewers", "set_agent_setting", "set_wait_for_jobs", "set_outside_runs", "features", "set_feature", "onboarding_status", "onboarding_checks", "set_onboarding", "priorities", "rank_status", "rerank_priorities", "usage", "overseer_status", "overseer_start", "overseer_restart", "overseer_ask", "inbox_brief", "brief_action", "queue_list", "queue_action", "inbox_act", "answer_question", "dismiss_question", "dismiss_item", "run_recovery", "refresh", "set_workspace_spec", "set_task_trigger", "waive_task", "pr_controls", "browser_status", "send_to_paseo_status", "set_up_send_to_paseo", "recommended_plugins", "install_recommended", "alert_action", "trust_bypass_status", "release_notes", "link_items", "set_linked_items", "updates_status", "check_updates", "set_updates", "install_update", "display_settings", "set_display", "use_sidebar_view", "question_settings", "set_question_mode", "retry_move", "report_issue", "report_send", "request_secrets", "ai_rename", "pin_workspace", "catch_up_deck", "daily_brief", "daily_message", "regenerate_day", "sources_scan", "source_test", "source_connect", "source_sign_in", "context_requests", "ask_context", "question_action", "dispatch", "linear_queue", "sweep_queue", "dispatch_sources", "dispatch_records", "dispatch_undo", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "workspace_cards", "card_action", "usage_stats", "activity", "agent_tree", "retry_job", "pr_send_to_agent", "mark_important", "telegram_status", "telegram_act", "telegram_send"] as const;
 export type AgentTool = typeof AGENT_TOOLS[number];
 /** Tools that only read. */
-export const READ_ONLY_TOOLS: readonly AgentTool[] = ["list_prs", "inbox_list", "workspace_about", "agent_settings", "display_settings", ...RPC_TOOLS.filter(t => t.kind === "read").map(t => t.name as AgentTool)];
+export const READ_ONLY_TOOLS: readonly AgentTool[] = ["list_prs", "inbox_list", "workspace_about", "agent_settings", "display_settings", "question_settings", ...RPC_TOOLS.filter(t => t.kind === "read").map(t => t.name as AgentTool)];
 /** Tools that can't be undone from Follow-up. */
 export const DESTRUCTIVE_TOOLS: readonly AgentTool[] = ["merge"];
 /** Tools that plan first and run only with `confirm: true` and the plan's id. */
-export const PLANNED_TOOLS: readonly AgentTool[] = ["make_main_agent", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "set_display", "ai_rename", "pin_workspace", "dispatch", ...RPC_TOOLS.filter(t => t.kind === "planned").map(t => t.name as AgentTool)];
+export const PLANNED_TOOLS: readonly AgentTool[] = ["make_main_agent", "add_reviewers", "rerun_checks", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "set_display", "use_sidebar_view", "set_question_mode", "ai_rename", "pin_workspace", "dispatch", "pr_send_to_agent", ...RPC_TOOLS.filter(t => t.kind === "planned").map(t => t.name as AgentTool), "mark_important"];
 /** Tools with a dry run and confirm of their own (not AgentActions' plans): report_issue (server/report-issue/). */
 export const SELF_PLANNED_TOOLS: readonly AgentTool[] = ["report_issue"];
 const RPC_TOOL = new Map<string, RpcTool>(RPC_TOOLS.map(t => [t.name, t]));
@@ -86,8 +98,15 @@ void DISPLAY_TOOLS;
 
 /** The developer's control panel switches (Auto-send, Resume, Retry). The button and the agent tool share it. */
 /** `timeZone`: where a snooze's "tonight"/"tomorrow" are (the developer's, from their client; the host's without one). */
-export function controlWorkspace(state: State, input: { workspaceId: string; repairCheck?: { prKey: string; check: string }; enable_auto_sends?: boolean; clearHold?: boolean; retryBatchId?: string; retryTask?: string; taskAuto?: { key: string; auto: boolean }; mainAgentId?: string; snooze?: { until: string } | null }, now = Date.now(), timeZone?: string | null): Workspace {
+export function controlWorkspace(state: State, input: { workspaceId: string; repairCheck?: { prKey: string; check: string }; enable_auto_sends?: boolean; clearHold?: boolean; retryBatchId?: string; retryTask?: string; taskAuto?: { key: string; auto: boolean }; mainAgentId?: string; snooze?: { until: string } | null; important?: boolean }, now = Date.now(), timeZone?: string | null, by = "developer"): Workspace {
   const w = findWorkspace(state, input.workspaceId);
+  // Important (invariant 319) is the developer's mark, so it doesn't need Follow-up to be following the workspace: an
+  // unfollowed workspace's agents still raise Needs-you rows. Only an archived one has nothing left to lead.
+  if (input.important !== undefined) {
+    if (w.archived) throw new Error("This workspace is archived, so it has no Needs you to lead.");
+    if (input.important !== !!w.important) w.important = input.important ? { at: new Date(now).toISOString(), by } : null;
+    if (Object.keys(input).every(k => k === "workspaceId" || k === "important")) return w;
+  }
   if (!w.enable_tracking || w.archived) throw new Error("Activate this workspace before changing follow-up controls.");
   if (input.mainAgentId && input.mainAgentId !== w.mainAgentId) {
     if (!w.contributorAgentIds?.includes(input.mainAgentId)) throw new Error("That agent isn't one of this workspace's root agents. Refresh and pick another.");
@@ -175,11 +194,11 @@ export function controlWorkspace(state: State, input: { workspaceId: string; rep
  * the same click as Ask to finish. The Retry button, the row menu and the retry_batch tool all come here.
  */
 export async function controlAndSend(store: { mutate<T>(fn: (state: State) => T): Promise<T> }, engine: Pick<AgentActionDeps["engine"], "sendPending" | "settleTasks">,
-  input: Parameters<typeof controlWorkspace>[1], now = Date.now(), timeZone?: string | null): Promise<Workspace> {
+  input: Parameters<typeof controlWorkspace>[1], now = Date.now(), timeZone?: string | null, by = "developer"): Promise<Workspace> {
   let askAgain: string | undefined;
   const w = await store.mutate(state => {
     const asked = input.retryBatchId ? findWorkspace(state, input.workspaceId).batches.find(b => b.id === input.retryBatchId) : undefined;
-    const w = controlWorkspace(state, input, now, timeZone);
+    const w = controlWorkspace(state, input, now, timeZone, by);
     // An added check joins the queued message in this write (invariant 222), never on a tick the governor may hold.
     if (input.repairCheck) engine.settleTasks?.(w);
     if (asked?.state === "completed" && completionCheck(asked)) askAgain = w.batches.at(-1)?.id;
@@ -190,6 +209,11 @@ export async function controlAndSend(store: { mutate<T>(fn: (state: State) => T)
 
 type Result = { state: "submitted" | "failed" | "uncertain"; result: string };
 export type AgentActionDeps = {
+  /**
+   * dispatch-starts-on-the-chosen-host (invariant 505, server/fleet.ts): the hosts the app told this copy about, and the
+   * queue for a dispatch on another host, which the app starts through that host's own copy. Absent: one host.
+   */
+  fleet?: { record(): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
   /** The resource governor holds auto-sends machine-wide: queued Sending rows say they go out when it eases. */
   autoSendsHeld?: () => boolean;
   /** The developer's IANA timezone, as their Follow-up client last reported it: snooze's "tonight"/"tomorrow" use it. */
@@ -199,6 +223,9 @@ export type AgentActionDeps = {
     prepare(workspaceId: string, key: string, kind: "merge" | "enable_mwr" | "disable_mwr"): Promise<ActionPlan>;
     confirm(planId: string, scope: "target" | "downstack"): Promise<Result>;
     requestReviewers(workspaceId: string, key: string, logins?: string[]): Promise<Result>;
+    /** Rerun failed checks (invariant 476): the target from the stored snapshot, and the one run. */
+    rerunTarget?(workspaceId: string, key: string): Promise<RerunTarget>;
+    rerunChecks?(t: RerunTarget): Promise<Result>;
   };
   engine: { sendPending(workspaceId: string, batchId: string): Promise<Workspace>; activate(workspaceId: string): Promise<Workspace>; /** Re-derives the queued message inside a store write (Engine.settleTasks). */ settleTasks?(w: Workspace): void };
   inbox: {
@@ -210,13 +237,13 @@ export type AgentActionDeps = {
   priorities?: { write(batch: Priority[], replace: boolean): Promise<Priority[]> };
   /** Summary: one sentence on what a workspace is for, written now if there is none yet (or refresh). */
   about?: { view(workspaceId: string, opts: { open?: boolean; wait?: boolean; refresh?: boolean }): Promise<AboutView> };
-  /** Settings → Agents, read-only: which agent each special role uses. No write tool. */
+  /** Settings -> Agents, read-only: which agent each special role uses. No write tool. */
   agentSettings?: { all(): Promise<Record<string, RoleConfig>> };
-  /** Settings → Agents → Wait for background jobs, for agent_settings (set_wait_for_jobs is an RPC tool). */
+  /** Settings -> Agents -> Wait for background jobs, for agent_settings (set_wait_for_jobs is an RPC tool). */
   wait?: { status(): Promise<WaitStatus> };
-  /** Settings → Agents → Show Progress runs, for agent_settings (set_outside_runs is an RPC tool). */
+  /** Settings -> Agents -> Show Progress runs, for agent_settings (set_outside_runs is an RPC tool). */
   outsideRuns?: { status(): Promise<OutsideRunsStatus> };
-  /** Each known repository's PR workflow (Settings → Following → Shipping PRs). */
+  /** Each known repository's PR workflow (Settings -> Pull requests -> Shipping PRs). */
   prWorkflows?: () => Promise<{ default: string; repos: { repo: string; effective: string; setting: string; reason: string; reviewFix: unknown; reviewComments?: unknown }[]; reviewFix: unknown; reviewComments?: unknown }>;
   /** Runs a developer RPC's own handler (the button's path), and checks an input against its contract. */
   rpc?: { call(method: string, input: unknown, actor?: Actor): Promise<unknown>; validate(method: string, input: unknown): Promise<unknown> };
@@ -234,12 +261,21 @@ export type AgentActionDeps = {
   pins?: { read(workspaceId: string): Promise<{ title: string; pinnedAt: string | null } | null>; set(workspaceId: string, pinned: boolean): Promise<{ pinnedAt: string | null }> };
   /** One agent's list entry for a main-agent claim (metadata; never loads it). Null when it's gone. */
   agentInfo?: (agentId: string) => Promise<MainAgentInfo>;
-  /** Settings → Display (host-scoped preferences, trust bypass among them). */
+  /** Settings -> Display (host-scoped preferences, trust bypass among them). */
   display?: { read(): Promise<{ revision: string; values: Record<string, unknown> }>; write(revision: string, values: Record<string, unknown>): Promise<unknown> };
+  /** The host settings document `questions` (Settings -> Agents -> While a question is open), read and written like Display. */
+  questions?: { read(): Promise<{ revision: string; values: Record<string, unknown> }>; write(revision: string, values: Record<string, unknown>): Promise<unknown> };
+  /**
+   * Display's filters (shared/filters.ts): the saved `home_view` and each workspace's Paseo facts (project, labels), so
+   * inbox_list answers inside the filters and says how many wait outside them. Absent: no filter.
+   */
+  filters?: () => Promise<{ view: FilterView; facts: (workspaceId: string) => FilterTarget | null | undefined }>;
   /** Fresh or existing (onboarding.json): what an unset AI priority reads as (`rankerEnabled`). */
   installKind?: () => Promise<"fresh" | "existing" | null>;
   /** Report an issue (server/report-issue/): plans and files in Follow-up's repository with its own dry run and confirm. */
   report?: { run(caller: string, args: unknown): Promise<unknown> };
+  /** request_secrets (server/secret-requests.ts): one Needs-you row per secret the caller asks for. */
+  secrets?: { ask(caller: string, args: Record<string, any>): Promise<unknown> };
   now?: () => number;
 };
 
@@ -258,6 +294,7 @@ export const TOOL_INPUT = {
   set_auto_send: z.strictObject({ workspace: id, value: z.boolean(), task: z.string().max(400).optional() }),
   clear_hold: z.strictObject({ workspace: id }),
   add_repair: z.strictObject({ workspace: id, prKey, check: z.string().trim().min(1).max(200) }),
+  rerun_checks: z.strictObject({ prs: z.array(prKey).min(1).max(SCALE.perWorkspace).optional(), ...confirm }),
   retry_batch: z.strictObject({ workspace: id, batchId: id.optional(), task: z.string().max(400).optional() }).refine(a => !!a.batchId !== !!a.task, "retry_batch: give batchId or task, not both"),
   track: z.strictObject({ workspace: id }),
   inbox_list: z.strictObject({ flagged_only: z.boolean().optional(), ...pageInput }),
@@ -267,17 +304,27 @@ export const TOOL_INPUT = {
   /** Alias of read for one release (2.7): agents that still call it keep working. */
   sign_off: z.strictObject({ agentIds: agentIds.optional(), ...confirm }),
   snooze: z.strictObject({ agentIds: agentIds.optional(), until: z.string().trim().min(1).max(200).optional(), ...confirm }),
-  dispatch: dispatchInputSchema.partial().extend({ images: imagePaths, dry_run: z.boolean().optional(), ...confirm }),
+  dispatch: dispatchInputSchema.partial().extend({ images: imagePaths, dry_run: z.boolean().optional(), host: z.string().trim().min(1).max(200).optional(), ...confirm }),
+  // The Pull requests page's Send to an agent (invariant 371): Dispatch with the PR as the source and the page's words.
+  // The dry run needs key; its confirm is confirm=true and planId alone, as its plan's next line says (and as dispatch's).
+  pr_send_to_agent: dispatchInputSchema.omit({ source: true }).partial().extend({ key: prKeySchema("Use owner/repo#number keys from pr_inbox.").optional(), images: imagePaths, ...confirm })
+    .refine(a => !!a.key || a.confirm === true, { path: ["key"], message: "give key (owner/repo#number from pr_inbox) for the dry run." }),
   pin_workspace: z.strictObject({ workspaceId: id, pinned: z.boolean(), ...confirm }),
+  mark_important: z.strictObject({ workspace: id.optional(), important: z.boolean().optional(), ...confirm }),
   ai_rename: z.strictObject({ workspaceId: id.optional(), title: z.string().trim().min(1).max(300).optional(), undo: z.boolean().optional(), ...confirm }),
   snooze_workspace: z.strictObject({ workspace: id.optional(), until: z.string().trim().min(1).max(200).optional(), bring_back: z.boolean().optional(), ...confirm }),
   set_finish_flags: z.strictObject({ agentIds: agentIds.optional(), value: z.boolean().optional(), ...confirm }),
   set_priorities: z.strictObject({ priorities: z.array(priorityInputSchema).max(SCALE.workspaces).optional(), replace: z.boolean().optional(), ...confirm }),
   display_settings: z.strictObject({}),
+  use_sidebar_view: z.strictObject({ view: z.enum(SIDEBAR_VIEW_CHOICES).optional(), ...confirm }),
+  question_settings: z.strictObject({}),
+  set_question_mode: z.strictObject({ mode: z.enum(QUESTION_MODES).optional(), secret_lifetime: z.enum(SECRET_LIFETIMES).optional(), ...confirm }),
   make_main_agent: z.strictObject({ agentId: id.optional(), reason: z.string().trim().min(1).max(200).optional(), requested: z.enum(["developer", "self"]).optional(), ...confirm }),
   set_display: z.strictObject({ values: z.record(z.string(), z.union([z.boolean(), z.string(), z.number(), z.record(z.string(), z.unknown())])).optional(), ...confirm }),
   // workspace_id is the shared module's subject (followUpReportConfig): it reads and strips it before its own schema.
   report_issue: reportInputSchema.extend({ workspace_id: id.optional() }),
+  // Not planned: asking the developer is the action, like ask_question. The values never pass through it.
+  request_secrets: requestSecretsInput.omit({ agentId: true }),
   ...Object.fromEntries(RPC_TOOLS.map(t => [t.name, t.input])),
 } as unknown as Record<AgentTool, z.ZodType>;
 
@@ -288,11 +335,13 @@ export function prRow(w: Workspace, p: Pr) {
   return {
     key: p.key, workspaceId: w.id, workspace: w.title, stack: p.stack, parent: p.parent, title: s?.title ?? null, url: s?.url ?? null,
     state: realPrError(p.error) ? "unknown" : s?.state ?? "unknown", draft: !!s?.draft, error: p.error,
-    checks: !s ? "unknown" : ({ failed: "failed", running: "pending", "not-started": "not_started", passed: "passed" } as const)[checksState(s)], failedChecks: s?.failedChecks ?? [],
+    checks: !s ? "unknown" : ({ failed: "failed", running: "pending", "not-started": "not_started", cancelled: "cancelled", passed: "passed" } as const)[checksState(s)], failedChecks: s?.failedChecks ?? [],
+    // Required checks cancelled with nothing newer (invariant 855): not failed; rerun_checks runs them again.
+    ...(s?.cancelledChecks?.length ? { cancelledChecks: s.cancelledChecks } : {}),
     openThreads: s?.threads.length ?? 0, reviewDecision: s?.reviewDecision ?? null,
     reviewers: s?.reviewers ? { requested: s.reviewers.requested, teams: s.reviewers.teams, reviewed: s.reviewers.reviewed } : null,
-    // Read-only: who Add reviewers would ask here and where that list comes from (Settings → Reviewers).
-    configuredReviewers: (({ reviewers, source }) => ({ source, reviewers: reviewers.map(r => ({ login: r.login, name: reviewerLabel(r) })) }))(resolveReviewers(reviewerConfig(), p.repo)),
+    // Read-only: who Add reviewers would ask here and where that list comes from (Settings -> Pull requests -> Reviewer lists).
+    configuredReviewers: (({ reviewers, source }) => ({ source, reviewers: reviewers.map(r => ({ login: r.login, name: reviewerLabel(r) })) }))(askedFor(p.repo, null)),
     needsReviewers: noReviewers(p) && !s!.draft, mergeable: blockers.length === 0, mergeBlockers: blockers,
     // How this PR ships: "github" (gh pr merge, GitHub auto-merge) or "graphite". Older snapshots were Graphite's.
     prWorkflow: s?.prWorkflow ?? "graphite",
@@ -305,7 +354,7 @@ export class AgentActions {
   private plans = new Map<string, Plan>();
   private reviewersFor: (repo: string) => ReviewerEntry[];
   private now: () => number;
-  constructor(private d: AgentActionDeps) { this.reviewersFor = d.reviewersFor ?? configuredReviewers; this.now = d.now ?? Date.now; }
+  constructor(private d: AgentActionDeps) { this.reviewersFor = d.reviewersFor ?? (repo => askedFor(repo, null).reviewers); this.now = d.now ?? Date.now; }
 
   /**
    * Runs one tool for a verified root agent. The caller's identity is checked by the RPC before this. Every reply goes
@@ -323,8 +372,11 @@ export class AgentActions {
     const rpcTool = RPC_TOOL.get(tool);
     if (rpcTool) return this.runRpc(caller, rpcTool, args);
     if (tool === "display_settings" || tool === "set_display") return this.displayTool(caller, tool, args);
+    if (tool === "use_sidebar_view") return this.planSidebarView(caller, (args.view as SidebarViewChoice | undefined) ?? "follow-up");
+    if (tool === "question_settings" || tool === "set_question_mode") return this.questionTool(caller, tool, args);
     if (tool === "make_main_agent") return this.planMakeMain(caller, args);
     // Its own planned flow (dry run, planId, confirm with screenshot consent), so it isn't in PLANNED_TOOLS.
+    if (tool === "request_secrets") { if (!this.d.secrets) throw new Error("request_secrets isn't available in this Follow-up."); return this.d.secrets.ask(caller, args); }
     if (tool === "report_issue") { if (!this.d.report) throw new Error("report_issue isn't available in this Follow-up."); return this.d.report.run(caller, args); }
     switch (tool) {
       case "list_prs": return this.listPrs(args);
@@ -340,6 +392,7 @@ export class AgentActions {
           ...(workflows ? { prWorkflow: { default: workflows.default, reviewFix: workflows.reviewFix, reviewComments: workflows.reviewComments ?? "reply", repos: workflows.repos.map(r => ({ repo: r.repo, workflow: r.effective, setting: r.setting, why: r.reason, reviewFix: r.reviewFix ?? workflows.reviewFix, reviewComments: r.reviewComments ?? workflows.reviewComments ?? "reply" })), change: "The developer changes these in Follow-up settings → Following → Shipping PRs." } } : {}) };
       }
       case "add_reviewers": return this.planReviewers(caller, args);
+      case "rerun_checks": return this.planRerun(caller, args);
       case "merge": return this.planPr(caller, tool, "merge", args);
       case "enable_merge_when_ready": return this.planPr(caller, tool, "enable_mwr", args);
       case "disable_merge_when_ready": return this.planPr(caller, tool, "disable_mwr", args);
@@ -350,7 +403,9 @@ export class AgentActions {
       case "clear_hold": return this.control(caller, tool, { workspaceId: args.workspace, clearHold: true });
       case "ai_rename": return this.planRename(caller, args as { workspaceId?: string; title?: string; undo?: boolean });
       case "pin_workspace": return this.planPin(caller, args as { workspaceId: string; pinned: boolean });
+      case "mark_important": return this.planImportant(caller, args as { workspace?: string; important?: boolean });
       case "dispatch": return this.planDispatch(caller, args as DispatchToolInput);
+      case "pr_send_to_agent": return this.planSendPr(caller, args as DispatchToolInput & { key: string });
       case "snooze_workspace": return this.planWorkspaceSnooze(caller, args as { workspace?: string; until?: string; bring_back?: boolean });
       case "add_repair": return this.control(caller, tool, { workspaceId: args.workspace, repairCheck: { prKey: args.prKey, check: args.check } });
       case "retry_batch": return this.control(caller, tool, args.task ? { workspaceId: args.workspace, retryTask: args.task } : { workspaceId: args.workspace, retryBatchId: args.batchId });
@@ -394,7 +449,7 @@ export class AgentActions {
     // Image paths become the uploads the RPC takes, checked now (the whole call is refused on a bad file).
     const images = await readImageFiles(given.images).catch((error: unknown) => { throw new Error(`${t.name}: ${error instanceof Error ? error.message : String(error)}`); });
     if (images) given.images = images;
-    const input = t.toRpc ? t.toRpc(given) : given;
+    const input = t.toRpc ? t.toRpc(given, caller) : given;
     // Every RPC an agent tool runs carries the acting agent, so its handler never records the developer.
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     if (t.kind === "read") { const out = await this.d.rpc.call(t.rpc, input, actor); return t.view ? t.view(out, given) : out; }
@@ -428,7 +483,9 @@ export class AgentActions {
       return confirmedResult(t.name, was, out);
     });
     // The plan names the images by name and size, never their bytes.
-    const shown = images ? { ...(checked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : checked;
+    const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
+      ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
+    const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
     return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: touchedBefore(before, given) } : {}),
       next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
@@ -464,33 +521,86 @@ export class AgentActions {
       next: planId ? `Call make_main_agent with confirm=true and planId=${planId} within 2 minutes. The developer sees "Main agent changed" with Undo.` : "Blocked. Ask the developer, who can use Make main agent in the workspace panel." };
   }
 
-  /** Settings → Display: the host-scoped preferences the Display screen writes, trust bypass among them. */
+  /** Settings -> Display: the host-scoped preferences the Display screen writes, trust bypass among them. */
   private async displayTool(caller: string, tool: "display_settings" | "set_display", args: Record<string, any>) {
     if (!this.d.display) throw new Error(`${tool} isn't available in this Follow-up.`);
     const current = await this.d.display.read();
-    if (tool === "display_settings") return { values: { home_sort: DEFAULT_SORT, sidebar_sort: current.values.home_sort ?? DEFAULT_SORT, home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: HOME_DETAIL_DEFAULT, catch_up_rail_fraction: CATCH_UP_RAIL_DEFAULT, search_shortcut: DEFAULT_SEARCH_SHORTCUT, open_workspace_on: DEFAULT_OPEN_WORKSPACE_ON, language: SAME_AS_PASEO, ...current.values, enable_ranker: rankerEnabled(current.values as { enable_ranker?: boolean }, await this.d.installKind?.() ?? null) }, languages: [SAME_AS_PASEO, ...Object.keys(LOCALES)], sorts: MENU_SORTS, active_windows: ACTIVE_WINDOWS, groupings: GROUPINGS, show_items: SHOW_ITEMS, open_workspace_on: OPEN_WORKSPACE_ON, search_shortcuts: SEARCH_SHORTCUTS, new_shortcuts: NEW_SHORTCUTS, change: "set_display changes these, only when the developer asked. home_sort orders Home and sidebar_sort the sidebar view (priority, recent, oldest, name); home_sort alone sets both, so give sidebar_sort too (or only it) to set them apart. home_active filters Home and sidebar_active the sidebar view to workspaces active within a window (any, 1, 7 or 30 days; rows that need the developer, run, send, are snoozed or pinned always show); each is its own, and neither sets the other. home_view arranges both: grouping (status, project, none), title (title or branch), show (branch, project, pr, labels, time: true or false), projects and labels (filters; empty shows all) and show_background. home_detail_fraction is the share of Home's width its right pane takes (0.2 to 0.8, default 0.42). catch_up_rail_fraction is the share of the Catch up screen its queue rail takes on a desktop (0.16 to 0.5, default 0.28). search_shortcut is the key that opens Home's search from anywhere: mod-shift-k (the default), mod-shift-h or none. new_shortcut is the key that opens New from anywhere: mod-shift-n, mod-shift-o or none; unset, it is ⌘⇧N in Paseo's desktop app and ⌘⇧O in a browser tab (Chrome keeps Ctrl/Cmd+Shift+N). open_workspace_on is what opening a workspace from Follow-up's sidebar list and Home's Open shows: view (its workspace view as a tab, the default) or chat (its main agent's chat). language is Follow-up's own UI language: app (Same as Paseo, the default) or one of languages; it changes only Follow-up's screens, never what agents read. notices_seen holds Home's one-time notices closed with Got it (notice key → when, e.g. { \"outside-runs:progress\": \"2026-11-28\" }); it merges." };
+    if (tool === "display_settings") return { values: { home_sort: DEFAULT_SORT, sidebar_sort: current.values.home_sort ?? DEFAULT_SORT, home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: HOME_DETAIL_DEFAULT, catch_up_rail_fraction: CATCH_UP_RAIL_DEFAULT, search_shortcut: DEFAULT_SEARCH_SHORTCUT, open_workspace_on: DEFAULT_OPEN_WORKSPACE_ON, header_button_opens: DEFAULT_HEADER_BUTTON_OPENS, prs_files_view: DEFAULT_FILES_VIEW, view_choices: {}, language: SAME_AS_PASEO, enable_one_sidebar_row: false, ...current.values, enable_ranker: rankerEnabled(current.values as { enable_ranker?: boolean }, await this.d.installKind?.() ?? null), enable_trust_bypass: trustBypassEnabled(current.values as { enable_trust_bypass?: boolean }, await this.d.installKind?.() ?? null), enable_follow_up_sidebar_row: followUpRowOn(current.values as { enable_follow_up_sidebar_row?: boolean; showSidebar?: boolean }), showSidebar: undefined }, languages: [SAME_AS_PASEO, ...Object.keys(LOCALES)], sorts: MENU_SORTS, active_windows: ACTIVE_WINDOWS, groupings: GROUPINGS, show_items: SHOW_ITEMS, open_workspace_on: OPEN_WORKSPACE_ON, header_button_opens: HEADER_BUTTON_OPENS, files_views: FILES_VIEWS, search_shortcuts: SEARCH_SHORTCUTS, new_shortcuts: NEW_SHORTCUTS, change: "set_display changes these, only when the developer asked. home_sort orders Home and sidebar_sort the sidebar view (priority, recent, oldest, name); home_sort alone sets both, so give sidebar_sort too (or only it) to set them apart. home_active filters Home and sidebar_active the sidebar view to workspaces active within a window (any, 1, 7 or 30 days; rows that need the developer, run, send, are snoozed or pinned always show); each is its own, and neither sets the other. home_view arranges both: grouping (status, project, none), title (title or branch), show (branch, project, pr, labels, time: true or false), projects, hosts and labels (Display's filters: only rows of these projects, on these hosts, carrying one of these labels, and every count, the badge and Catch up follow; empty lists clear them; hosts are labels as the app names them and narrow the app's lists over two hosts or more, while this host's own tools read only its own workspaces) and show_background. home_detail_fraction is the share of Home's width its right pane takes (0.2 to 0.8, default 0.42). catch_up_rail_fraction is the share of the Catch up screen its queue rail takes on a desktop (0.16 to 0.5, default 0.28). search_shortcut is the key that opens Home's search from anywhere: mod-shift-k (the default), mod-shift-h or none. new_shortcut is the key that opens New from anywhere: mod-shift-n, mod-shift-o or none; unset, it is ⌘⇧N in Paseo's desktop app and ⌘⇧O in a browser tab (Chrome keeps Ctrl/Cmd+Shift+N). open_workspace_on is what opening a workspace from Follow-up's sidebar list and Home's Open shows: view (its workspace view as a tab, the default) or chat (its main agent's chat). prs_files_view is how the Pull requests pane lists a PR's changed files: list (the default) or tree (folders that fold). view_choices holds the choices made on Follow-up's pages, each absent for its default: prs_repo (the Pull requests page's repository, owner/name; absent: all), prs_view (list or stats), stats_period (week, last-week, 30d, 90d), stats_sort (a PR stats column) and usage_period (window, today, week); it merges, and null forgets one. language is Follow-up's own UI language: app (Same as Paseo, the default) or one of languages; it changes only Follow-up's screens, never what agents read. notices_seen holds Home's one-time notices closed with Got it (notice key → when, e.g. { \"outside-runs:progress\": \"2026-11-28\" }); it merges." };
     const values = args.values as Record<string, unknown> | undefined;
     if (!values || !Object.keys(values).length) throw new Error("set_display: give values, e.g. { enable_trust_bypass: false } or { home_sort: \"recent\" }. display_settings lists them.");
+    // showSidebar is the Follow-up row's 2.8 name: accepted for a release, saved under its 2.9 name.
+    if (values.showSidebar !== undefined) { if (values.enable_follow_up_sidebar_row === undefined) values.enable_follow_up_sidebar_row = values.showSidebar; delete values.showSidebar; }
     // home_sort alone sets both surfaces' order (what it did before the sidebar had its own); sidebar_sort says otherwise.
     if (values.home_sort !== undefined && values.sidebar_sort === undefined) values.sidebar_sort = values.home_sort;
     // home_view merges, so { home_view: { grouping: "project" } } keeps the developer's filters and Show choices.
     if (values.home_view && typeof values.home_view === "object") { const was = parseHomeView(current.values.home_view), patch = values.home_view as Partial<typeof was>; values.home_view = { ...was, ...patch, show: { ...was.show, ...patch.show } }; }
+    // view_choices merges too (invariant 500): one choice set keeps the others, and null forgets one.
+    if (values.view_choices !== undefined) { if (!values.view_choices || typeof values.view_choices !== "object") throw new Error("set_display: view_choices is an object, e.g. { view_choices: { stats_period: \"30d\" } }."); try { values.view_choices = mergeViewChoices(current.values.view_choices, values.view_choices as Record<string, unknown>); } catch (e) { throw new Error(`set_display: ${(e as Error).message}`); } }
     // notices_seen merges too: an agent's Got it on one notice keeps the others seen.
     if (values.notices_seen && typeof values.notices_seen === "object") values.notices_seen = { ...(current.values.notices_seen as object | undefined), ...values.notices_seen };
     if (values.language !== undefined && !isLanguageChoice(values.language)) throw new Error(`set_display: language must be ${[SAME_AS_PASEO, ...Object.keys(LOCALES)].join(", ")} (Follow-up ships no other yet).`);
+    if (values.sidebar_view_request !== undefined) throw new Error("set_display: sidebar_view_request is use_sidebar_view's; call that to make Follow-up the sidebar.");
     const unknown = Object.keys(values).filter(k => !DISPLAY_KEYS.includes(k));
     if (unknown.length) throw new Error(`set_display: unknown setting ${unknown.join(", ")}. display_settings lists them.`);
     const parsed = displayPreferences.schema.safeParse({ ...current.values, ...values });
     if (!parsed.success) throw new Error(`set_display: ${parsed.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
-    const was = (k: string) => current.values[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? current.values.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "language" ? SAME_AS_PASEO : undefined);
+    const was = (k: string) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(current.values) : current.values[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? current.values.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "enable_one_sidebar_row" ? false : undefined);
     const changes = Object.entries(values).filter(([k, v]) => JSON.stringify(was(k)) !== JSON.stringify(v)).map(([key, to]) => ({ key, from: was(key), to }));
     const planId = changes.length ? this.plan(caller, "set_display", async () => {
       const now = await this.d.display!.read();
-      await this.d.display!.write(now.revision, { ...now.values, ...values });
+      const { showSidebar: _old, ...kept } = now.values;
+      await this.d.display!.write(now.revision, { ...(values.enable_follow_up_sidebar_row !== undefined ? kept : now.values), ...values });
       await this.note(caller, caller, "set_display");
       return { changed: changes.map(c => c.key), values: { ...now.values, ...values } };
     }) : null;
     return { dryRun: true, planId, changes, next: planId ? `Only when the developer asked for this: call set_display with confirm=true and planId=${planId}.` : "Nothing changes." };
+  }
+
+  /**
+   * Setup's and Settings' "Use Follow-up's view" (invariant 801, one-click-sidebar-where-paseo-allows-it): Paseo keeps
+   * the sidebar view choice per device, so the worker can't set it. The confirm writes Display `sidebar_view_request`
+   * and every open client on Paseo 0.21+ switches Follow-up's view on once (`installSidebarViewChoice`). Older Paseo
+   * can't be switched by a plugin: the reply names the place for the developer.
+   */
+  private async planSidebarView(caller: string, view: SidebarViewChoice) {
+    if (!this.d.display) throw new Error("use_sidebar_view isn't available in this Follow-up.");
+    const back = view === "default";
+    const planId = this.plan(caller, "use_sidebar_view", async () => {
+      const at = new Date().toISOString();
+      const now = await this.d.display!.read();
+      await this.d.display!.write(now.revision, { ...now.values, sidebar_view_request: { at, by: caller, view } });
+      await this.note(caller, caller, "use_sidebar_view");
+      return { requested: at, view, applies: `Open Paseo apps (0.21 and later) switch the sidebar to ${back ? "Paseo's default list" : "Follow-up's view"} within a few seconds, each once. A device opened more than ${SIDEBAR_REQUEST_FRESH_MS / 60_000} minutes from now doesn't.`,
+        older: back ? "Older Paseo can't be switched by a plugin: tell the developer to pick Paseo's default in Paseo's Settings → Sidebar → View." : `Older Paseo can't be switched by a plugin: tell the developer to pick ${SIDEBAR_SETUP_PLACE}.` };
+    }, 5 * 60_000);
+    return { dryRun: true, planId, view: back ? "Paseo's default sidebar" : "Follow-up: Needs you",
+      next: `Only when the developer asked for this: call use_sidebar_view with confirm=true and planId=${planId} within 5 minutes.${back ? " (planned with view=default)" : " They switch back with use_sidebar_view view=default, or in Paseo's Settings → Sidebar."}` };
+  }
+
+  /**
+   * Settings -> Agents -> While a question is open (the host document `questions`, invariant 437): what every agent does
+   * until the developer answers its question. Read and set like Display: a dry run, then confirm.
+   */
+  private async questionTool(caller: string, tool: "question_settings" | "set_question_mode", args: Record<string, any>) {
+    if (!this.d.questions) throw new Error(`${tool} isn't available in this Follow-up.`);
+    const current = await this.d.questions.read();
+    const mode = (QUESTION_MODES as readonly string[]).includes(current.values.mode as string) ? current.values.mode as QuestionMode : DEFAULT_QUESTION_MODE;
+    const modes = QUESTION_MODES.map(id => ({ id, label: QUESTION_MODE_RULES[id].label, hint: QUESTION_MODE_RULES[id].hint }));
+    const lifetime = secretLifetimeOf(current.values.secret_lifetime);
+    if (tool === "question_settings") return { mode, modes, secret_lifetime: lifetime, secret_lifetimes: [...SECRET_LIFETIMES], change: "set_question_mode changes them, only when the developer asked. The mode applies to every agent's open questions from the next turn; secret_lifetime to secrets written from now on." };
+    if (!args.mode && !args.secret_lifetime) throw new Error(`set_question_mode: give mode (${QUESTION_MODES.join(", ")}) or secret_lifetime (${SECRET_LIFETIMES.join(", ")}). question_settings lists them.`);
+    const changes = [
+      ...(args.mode && args.mode !== mode ? [{ key: "mode", from: mode, to: args.mode }] : []),
+      ...(args.secret_lifetime && args.secret_lifetime !== lifetime ? [{ key: "secret_lifetime", from: lifetime, to: args.secret_lifetime }] : []),
+    ];
+    const planId = changes.length ? this.plan(caller, "set_question_mode", async () => {
+      const now = await this.d.questions!.read();
+      const next = Object.fromEntries(changes.map(c => [c.key, c.to]));
+      await this.d.questions!.write(now.revision, { ...now.values, ...next });
+      await this.note(caller, caller, "set_question_mode");
+      return { changed: changes.map(c => c.key), ...next };
+    }) : null;
+    return { dryRun: true, planId, changes, next: planId ? `Only when the developer asked for this: call set_question_mode with confirm=true and planId=${planId}.` : "Nothing changes." };
   }
 
   /** The cached Summary sentence and extracted links, or a fresh sentence when none is cached or refresh is set (waits for it). */
@@ -539,7 +649,7 @@ export class AgentActions {
         if (realPrError(p.error) || !s?.complete || !s.reviewers?.complete) blockers.push("Reviewer status is unavailable. Refresh first.");
         else if (s.state !== "OPEN" || s.draft) blockers.push("Not an open PR that is ready for review.");
         else if (!noReviewers(p)) blockers.push("Reviewers already assigned.");
-        if (!chosen.length) blockers.push(`No reviewers set for ${p.repo}. Pass reviewers, or ask the developer to set them in Settings → Reviewers.`);
+        if (!chosen.length) blockers.push(`No reviewers set for ${p.repo}. Pass reviewers, or ask the developer to set them in Settings → Pull requests → Reviewer lists.`);
         else if (!reviewers.length) blockers.push("Only the PR author was given.");
         return { pr: p.key, workspaceId: w.id, title: s?.title ?? null, reviewers, source: args.reviewers ? "given" : "defaults", blockers };
       } catch (error) { return { pr: key, workspaceId: null, title: null, reviewers: [] as string[], source: args.reviewers ? "given" : "defaults", blockers: [error instanceof Error ? error.message : String(error)] }; }
@@ -557,6 +667,36 @@ export class AgentActions {
       return { results };
     }) : null;
     return { dryRun: true, planId, rows, next: planId ? `Show the developer this plan if they haven't approved it; then call add_reviewers with confirm=true and planId=${planId}. Blocked rows are skipped.` : "Nothing to request." };
+  }
+
+  /**
+   * Rerun failed checks (invariant 476): the dry run names each PR and what it would rerun, or why not (`rerunBlock`,
+   * the rule every surface offers the button by); the confirm runs `PrActions.rerunChecks`, the path the buttons take.
+   */
+  private async planRerun(caller: string, args: { prs?: string[] }) {
+    if (!args.prs?.length) throw new Error("rerun_checks: give prs (owner/repo#number keys from list_prs).");
+    const { rerunTarget, rerunChecks } = this.d.prActions;
+    if (!rerunTarget || !rerunChecks) throw new Error("Rerunning checks isn't available here.");
+    const state = await this.d.store.snapshot();
+    const rows = await Promise.all([...new Set(args.prs)].map(async key => {
+      try {
+        const { w, p } = this.findPr(state, key);
+        const target = await rerunTarget.call(this.d.prActions, w.id, p.key);
+        const block = rerunBlock(target);
+        return { pr: p.key, workspaceId: w.id, title: p.snapshot?.title ?? null, failed: target.failedNames, target, blockers: block ? [block] : [] };
+      } catch (error) { return { pr: key, workspaceId: null, title: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
+    }));
+    const ready = rows.filter(r => !r.blockers.length);
+    const planId = ready.length ? this.plan(caller, "rerun_checks", async () => {
+      const results = [];
+      for (const r of ready) {
+        const out = await rerunChecks.call(this.d.prActions, r.target!).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
+        await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "rerun_checks");
+        results.push({ pr: r.pr, ...out });
+      }
+      return { results };
+    }) : null;
+    return { dryRun: true, planId, rows: rows.map(({ target: _t, ...r }) => r), next: planId ? `Run only if the developer asked for it: call rerun_checks with confirm=true and planId=${planId}. Blocked rows are skipped.` : "Nothing to rerun." };
   }
 
   /** Merge and merge-when-ready: Follow-up's own action plan (plan, then confirm), with its blockers. */
@@ -596,6 +736,26 @@ export class AgentActions {
    * Rename title with AI (server/rename.ts): the dry run asks for a suggestion (or takes `title`, or plans Undo) and shows the
    * name now and the name after; confirm runs the dialog's Rename with that exact name.
    */
+  /**
+   * Mark important / Not important, the row menu's item (invariant 319): the same mutator, recorded as `agent:<id>`. A
+   * workspace already in the asked state plans nothing.
+   */
+  private async planImportant(caller: string, args: { workspace?: string; important?: boolean }) {
+    if (!args.workspace || args.important === undefined) throw new Error("mark_important: give workspace (an id from list_prs) and important (true or false).");
+    const { workspace, important } = args as { workspace: string; important: boolean };
+    const state = await this.d.store.snapshot();
+    const before = !!state.workspaces.find(w => w.id === workspace)?.important;
+    // The dry run runs the mutator on a copy, so an unknown or archived workspace fails here.
+    const preview = controlWorkspace(structuredClone(state), { workspaceId: workspace, important: important }, this.now(), null, `agent:${caller}`);
+    const planId = before === important ? null : this.plan(caller, "mark_important", async () => {
+      const w = await controlAndSend(this.d.store, this.d.engine, { workspaceId: workspace, important: important }, this.now(), null, `agent:${caller}`);
+      await this.note(caller, w.mainAgentId, "mark_important");
+      return { workspaceId: w.id, important: !!w.important };
+    });
+    return { dryRun: true, planId, workspaceId: preview.id, title: preview.title, important: { from: before, to: important },
+      next: planId ? `Only when the developer asked for this: call mark_important with confirm=true and planId=${planId}.` : "Nothing changes." };
+  }
+
   /** Pin to top / Unpin, the row menu's item: Paseo's own pin, so it shows in Paseo's sidebar and in Follow-up's lists. */
   private async planPin(caller: string, args: { workspaceId: string; pinned: boolean }) {
     if (!this.d.pins) throw new Error("pin_workspace isn't available in this Follow-up.");
@@ -631,25 +791,72 @@ export class AgentActions {
    * (dispatch-needs-a-click-or-a-confirmed-plan). The plan freezes the resolved project, so a rule changed in between
    * can't move the work.
    */
-  private async planDispatch(caller: string, args: DispatchToolInput) {
+  /**
+   * The Pull requests page's Send to an agent (invariant 371, `prs-row-menu`): the PR's link as Dispatch's source and
+   * the page's words as its note (sendWords: "Fix review comments" on the developer's own with comments to fix, "Work
+   * on this PR" with none, "Review this PR" on someone else's),
+   * unless the agent gives its own. The dry run and confirm are dispatch's, so it starts only on confirm: true.
+   */
+  private async planSendPr(caller: string, args: DispatchToolInput & { key: string }) {
+    if (!this.d.rpc) throw new Error("pr_send_to_agent isn't available in this Follow-up.");
+    const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
+    const v = await this.d.rpc.call("follow.pr-inbox", { wait: true }, actor) as PrInboxView;
+    const inbox = buildInbox({ prs: v.prs, logins: v.logins, now: this.now() });
+    const row = [...inbox.rows.values()].find(r => r.key.toLowerCase() === args.key.toLowerCase());
+    if (!row) throw new Error(`pr_send_to_agent: ${args.key} isn't on the Pull requests page. Use a key from pr_inbox.`);
+    const { key: _key, ...rest } = args;
+    const out = await this.planDispatch(caller, { ...rest, source: row.pr.url, note: args.note ?? sendWords(row) }, "pr_send_to_agent");
+    return { ...out, pr: { key: row.key, title: row.pr.title, url: row.pr.url } };
+  }
+
+  private async planDispatch(caller: string, args: DispatchToolInput, tool: "dispatch" | "pr_send_to_agent" = "dispatch") {
     if (!this.d.rpc) throw new Error("dispatch isn't available in this Follow-up.");
     if (!args.source?.trim()) throw new Error("dispatch: give source (a Linear key or link, a GitHub issue or PR link, another link, or the developer's words for the work).");
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
-    const { dry_run: _dry, planId: _p, confirm: _c, images: paths, ...input } = args;
+    const { dry_run: _dry, planId: _p, confirm: _c, images: paths, host, ...input } = args;
+    // dispatch-starts-on-the-chosen-host (invariant 505): `host` names where it starts; another host's is queued for it.
+    const fleet = this.d.fleet?.record() ?? null;
+    const where = resolveDispatchHost(host, fleet, tool);
+    if (where.kind === "refused") throw new Error(where.message);
+    const hosts = hostsForDryRun(fleet);
+    if (where.kind === "other") return this.planRemoteDispatch(caller, tool, where, { ...input, source: args.source }, paths, hosts);
     // The images go with the new agent's first message; checked now, named with their sizes in the plan.
     const images = await readImageFiles(paths).catch((error: unknown) => { throw new Error(`dispatch: ${error instanceof Error ? error.message : String(error)}`); });
     const plan = await this.d.rpc.call("follow.dispatch-preview", input, actor) as DispatchPreview;
     const frozen = { ...input, ...(plan.where.projectId ? { projectId: plan.where.projectId } : {}), ...(images ? { images } : {}), expectHash: plan.hash };
-    const planId = plan.blockers.length ? null : this.plan(caller, "dispatch", async () => { const out = await this.d.rpc!.call("follow.dispatch", frozen, actor); await this.note(caller, caller, "dispatch"); return out; }, 10 * 60_000);
+    const planId = plan.blockers.length ? null : this.plan(caller, tool, async () => { const out = await this.d.rpc!.call("follow.dispatch", frozen, actor); await this.note(caller, caller, tool); return out; }, 10 * 60_000);
     return {
-      dryRun: true, planId, blockers: plan.blockers,
+      dryRun: true, planId, blockers: plan.blockers, ...(hosts ? { host: hosts.default, hosts: hosts.hosts } : {}),
       source: { kind: plan.source.kind, key: plan.source.key, title: plan.source.title, read: plan.source.read, state: plan.source.state },
       action: plan.action, actions: plan.actions.map(a => a.id), project: plan.where.projectName, projectId: plan.where.projectId, why: plan.where.reason,
       ...(plan.where.how === "ambiguous" ? { candidates: plan.where.candidates } : {}),
       workspace: plan.workspace, base: plan.base, branch: plan.branch, title: plan.title, agent: plan.agent, instructions: plan.instructions,
       ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}),
       ...(plan.existing ? { existing: plan.existing, note: `${plan.existing.title} already has this. Open it instead unless the developer wants a second workspace.` } : {}),
-      next: planId ? `Only when the developer asked for this: call dispatch with confirm=true and planId=${planId} within 10 minutes. It starts in the background; dispatch_records shows how it went, and dispatch_undo can undo it for 10 minutes.` : "Blocked: resolve the blockers (a projectId, an actionId) and run the dry run again.",
+      next: planId ? `Only when the developer asked for this: call ${tool} with confirm=true and planId=${planId} within 10 minutes. It starts in the background; dispatch_records shows how it went, and dispatch_undo can undo it for 10 minutes.` : "Blocked: resolve the blockers (a projectId, an actionId) and run the dry run again.",
+    };
+  }
+
+  /**
+   * A dispatch on another host (invariant 505). This worker can't reach that host (only the app sees every host), so
+   * the dry run says what goes and that the host's own Dispatch resolves the rest; the confirm queues it, and the app
+   * starts it through that host's copy the next time it is open with both hosts online.
+   */
+  private async planRemoteDispatch(caller: string, tool: "dispatch" | "pr_send_to_agent", target: { hostId: string; label: string }, input: Omit<DispatchToolInput, "images" | "dry_run" | "planId" | "confirm" | "host"> & { source: string }, paths: string[] | undefined, hosts: ReturnType<typeof hostsForDryRun>) {
+    if (paths?.length) throw new Error(`${tool}: pasted images stay on this host. Start it on ${target.label} without images, or from ${target.label}'s own agents. Nothing started.`);
+    if (!this.d.fleet) throw new Error(`${tool}: this Follow-up can't queue for another host.`);
+    const queued = dispatchInputSchema.omit({ images: true }).parse(input);
+    const text = (queued.title ?? queued.source).replace(/\s+/g, " ").trim().slice(0, 200);
+    const planId = this.plan(caller, tool, async () => {
+      const item = await this.d.fleet!.queueDispatch(target, queued, text);
+      await this.note(caller, caller, tool);
+      return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}. It starts there the next time the app is open with both hosts online (dispatch_records on ${target.label} shows it then); a queued item older than a day is dropped.` };
+    }, 10 * 60_000);
+    return {
+      dryRun: true, planId, blockers: [], host: target.label, ...(hosts ? { hosts: hosts.hosts } : {}),
+      source: queued.source, action: queued.actionId ?? null, project: queued.projectId ?? null,
+      note: `Starts on ${target.label}, not this host, so this host can't preview it: ${target.label}'s own Dispatch picks the project (projectId may be a project name), base, branch and agent from its own settings.`,
+      next: `Only when the developer asked for this: call ${tool} with confirm=true and planId=${planId} within 10 minutes. It is queued for ${target.label}.`,
     };
   }
 
@@ -673,8 +880,12 @@ export class AgentActions {
     // A helper's or delegated child's quiet finish is no ask on Home either (quietFinish, invariant 249): not flagged here.
     const quiet = (r: (typeof rows)[number]) => quietFinish(r, r.workspaceId ? tracked.get(r.workspaceId)?.mainAgentId : null);
     const listed = rows.filter(r => !args.flagged_only || r.needs && !r.snooze && !quiet(r));
+    // Display's filters: rows outside them are marked, and the flagged ones counted, so "what needs me?" answers inside them.
+    const filters = await this.d.filters?.().catch(() => null) ?? null;
+    const outside = (r: (typeof rows)[number]) => !!filters && !!r.workspaceId && !filterKeeps(filters.view, filters.facts(r.workspaceId));
+    const outsideFilter = rows.filter(r => r.needs && !r.snooze && !quiet(r) && r.agentId !== caller && outside(r)).length;
     const bounded = boundDone(listed, r => r.agentId !== caller && sectionOf(r, now) === null, { newestFirst: newestFirst(listed, r => Date.parse(r.lastActivityAt ?? "") || 0), hint: "inbox_list offset/limit pages these (newest first)", offset: args.offset, limit: args.limit });
-    return { enabled, you: caller, quiet: bounded.done, rows: bounded.items.map(r => {
+    return { enabled, you: caller, filter: filters ? filterOf(filters.view) : null, outsideFilter, quiet: bounded.done, rows: bounded.items.map(r => {
       // Home's Sending row rides its workspace's main agent: queued or sent, when and why, and whether send_repairs would go through.
       const w = r.workspaceId ? tracked.get(r.workspaceId) : undefined;
       // The same headline as Home's row (rowFlagHeadline, invariant 249).
@@ -684,7 +895,7 @@ export class AgentActions {
       const run = w?.outsideRun && (w.outsideRun.agentId ?? w.mainAgentId) === r.agentId ? w.outsideRun : null;
       const outsideRun = run ? { plugin: run.plugin, work: runWork(run), openAsks: outsideQuestions(w!).filter(q => !q.outside.answeredThere).map(q => q.id), stuck: runOpen(run) ? run.stuck.length : 0 } : undefined;
       return { agentId: r.agentId, title: r.title, workspace: r.workspaceTitle, workspaceId: r.workspaceId, status: r.status, flagged: !!head, headline: head?.label ?? null, ask: head?.line ?? null, prs: rowPrs(state, r, now), sending, ...(outsideRun ? { outsideRun } : {}),
-        snoozedUntil: r.snooze ? (r.snooze as { until?: string }).until ?? "next-event" : null, enable_finish_flags: r.enable_finish_flags, self: r.agentId === caller };
+        snoozedUntil: r.snooze ? (r.snooze as { until?: string }).until ?? "next-event" : null, enable_finish_flags: r.enable_finish_flags, self: r.agentId === caller, ...(outside(r) ? { outsideFilter: true } : {}) };
     }) };
   }
 

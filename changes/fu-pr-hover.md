@@ -1,0 +1,1 @@
+- Hover a PR link anywhere in Follow-up to preview the PR: its status, checks, reviews, description, conversation and files. Click it to open the PR in Pull requests; Cmd-click still opens GitHub.

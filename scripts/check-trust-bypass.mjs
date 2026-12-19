@@ -2,6 +2,7 @@
 //
 // Starts an isolated Paseo daemon (never the user's) with the fixture provider and the packed plugin. Each synthetic
 // agent raises a permission prompt the way a provider does (session.permission), in a different mode:
+//   - trust bypass starts off on a new install; the check turns it on with set_display first.
 //   - bypassPermissions and full-access: Follow-up approves it, the turn finishes, it is audited, and no Needs-you row
 //     appears (the inbox's grace period sees the resolve first);
 //   - an agent switched to bypassPermissions after it opened: approved too (the mode is read at request time);
@@ -22,6 +23,7 @@ import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createPaseoApi } from "@getpaseo/client";
 import { harness, spawnDaemon } from "./harness.mjs";
 import { harnessEnv, harnessConfig } from "./harness-env.mjs";
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 await harness();
 
 const exec = promisify(execFile);
@@ -45,6 +47,7 @@ try {
   await writeFile(join(fixture, "index.server.ts"), await readFile("scripts/fixture-provider.ts", "utf8"));
   const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 60_000 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
+  await linkRuntimeDeps(plugin);
   const log = openSync(join(root, "daemon.log"), "a");
   daemon = spawnDaemon(["daemon", "run", "--home", home], { env, stdio: ["ignore", log, log] });
   for (let i = 0; i < 120; i++) { try { await cli("workspace", "ls"); break; } catch { assert.equal(daemon.exitCode, null, "isolated daemon exited"); if (i === 119) throw new Error("isolated daemon did not start"); await sleep(250); } }
@@ -82,6 +85,12 @@ try {
   const bypass = await make("bypassPermissions", 0);
   const full = await make("full-access", 1);
   const switched = await make("default", 2);
+  // A new install starts with trust bypass off (setup asks); turn it on the way setup's choice does, planned.
+  const act = (agentId, tool, args) => client.invokePluginRpc("follow-up", "follow.agent-act", { agentId, tool, args });
+  assert.equal((await client.invokePluginRpc("follow-up", "settings.display.read", {})).values.enable_trust_bypass ?? false, false, "off on a new install");
+  const on = await act(bypass.id, "set_display", { values: { enable_trust_bypass: true } });
+  await act(bypass.id, "set_display", { confirm: true, planId: on.planId });
+  assert.equal((await client.invokePluginRpc("follow-up", "settings.display.read", {})).values.enable_trust_bypass, true, "turned on");
   await client.setAgentMode(switched.id, "bypassPermissions");
   for (const agent of [bypass, full, switched]) await agent.run("Fixture: permission tool Bash", { timeoutMs: 60_000 });
   for (const [name, agent] of [["bypassPermissions", bypass], ["full-access", full], ["switched to bypass", switched]]) {
@@ -125,7 +134,6 @@ try {
 
   // Agent parity: an agent turns trust bypass off with set_display (planned: dry run, then confirm), the same host
   // settings write as Settings → Permissions. The next bypass prompt then stays for the developer.
-  const act = (agentId, tool, args) => client.invokePluginRpc("follow-up", "follow.agent-act", { agentId, tool, args });
   const plan = await act(early.id, "set_display", { values: { enable_trust_bypass: false } });
   assert.deepEqual(plan.changes, [{ key: "enable_trust_bypass", from: true, to: false }], "the dry run shows the change");
   assert.equal((await client.invokePluginRpc("follow-up", "settings.display.read", {})).values.enable_trust_bypass, true, "the dry run wrote nothing");

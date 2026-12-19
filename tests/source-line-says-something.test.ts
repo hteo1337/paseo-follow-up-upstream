@@ -5,12 +5,11 @@
 // act; without one there is no line on phones and no footer on desktop. A kept line is shown on phones without a tap.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { briefSchema, pickBrief, type BriefSources, type PrState } from "../shared/brief";
 import { clock, workspace } from "./fixtures";
+import { act, colors, create, createElement } from "./support/render";
 
 const pr: PrState = { key: "acme/app#813", number: 813, url: "https://example.invalid/pr/813", title: "CSV export", facts: [{ icon: "CircleCheck", label: "Required checks pass", tone: "ok" }], mergeable: true, event: "Checks failed on #813 lint" };
 const reviewers = { prKey: pr.key, repo: "acme/app", number: 813, url: pr.url, names: ["Dana"] };
@@ -51,15 +50,10 @@ test("a brief saved with a provenance-only line reads back without one; a line t
 });
 
 // ---------- the card: no line, no ⓘ and no footer ----------
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; children: unknown[]; parent: Node | null };
 type Rendered = { root: Node & { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
 const { BriefCard } = await import("../client/brief");
 const { rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown } };
-const colors = new Proxy({}, { get: () => "#888888" });
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const w = workspace({});
 const clients: QueryClient[] = [];
 test.after(() => { for (const c of clients) c.clear(); });

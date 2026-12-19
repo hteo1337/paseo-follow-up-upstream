@@ -7,8 +7,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { needsYou } from "../shared/attention";
 import { questionSchema, type Question } from "../shared/questions";
 import { activityFields, questionFields } from "../shared/section-search";
@@ -17,15 +15,12 @@ import { filterItems } from "../shared/search";
 import { INVARIANTS } from "../shared/status-invariants";
 import { leadsWithQuestionNumber, questionRefForAgent, questionSpoken } from "../shared/question-title";
 import { clock, workspace } from "./fixtures";
+import { act, create, createElement } from "./support/render";
 
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; children: (Node | string)[] };
 type Rendered = { toJSON(): Node | null; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
 const { QuestionTitle } = await import("../client/question-title");
 const colors = new Proxy({}, { get: (_t, k) => k === "foregroundMuted" ? "#777777" : "#111111" }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const question = (patch: Partial<Question> = {}): Question => questionSchema.parse({
   id: "Q47", title: "Keep the old export button for a release?", question: "The new export flow ships today. Keep the old button one more release?",

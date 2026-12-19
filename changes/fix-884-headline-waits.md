@@ -1,0 +1,1 @@
+- Today's headline now says how many things still need you ("Nothing new since yesterday · 3 need you"), so it never reads as nothing to do while work waits on you.

@@ -1,22 +1,26 @@
-import { createElement as h, useEffect, useState } from "react";
+import { createElement as h, useEffect, useRef, useState } from "react";
+import { prLinkText, usePrLinkSeam } from "./pr-link-seam";
+import { prLinkOf } from "../shared/pr-link";
 import { Image, Platform, View, type ViewStyle } from "react-native";
 import { Icon, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { openLink } from "./open-link";
 import { Pressable, Text } from "./text";
 import { Spinner } from "./motion";
 import { EdgeFade, text, type Theme } from "./kit";
 import { isLight, readable, runningColor, tint, withAlpha, type Colors } from "./theme";
 import { notice } from "./toast-store";
+import { FileRun } from "./rich-text";
 import { cardMediaRpc } from "../shared/contracts";
 import { isVideo, type Block, type Cell, type ItemState, type MediaSource, type Tone } from "../shared/cards";
 import { parseMd, type Run } from "../shared/card-md";
 import {
-  CARD_VIEW, barFractions, baseName, factWidth, bytesLabel, cardMode, cellState, cellText, cellWidth, codeLines, diffTone, fileKind, fitInto, isNumeric, legendItems,
+  CARD_VIEW, barFractions, baseName, factWidth, bytesLabel, cardMode, cellState, cellText, cellWidth, codeLines, diffTone, fileKind, fitInto, legendItems,
   linePoints, shortNumber, shownAddress, singleBox, tableLayout, textClips, thumbBox, wordCount, type FileKind,
 } from "../shared/card-view";
 import { readVideo, useMediaData } from "./card-data";
 import { MediaViewer, type Viewed } from "./card-viewer";
+import { BeforeAfter } from "./before-after";
 
 /**
  * The eight blocks an agent writes into a card (shared/cards.ts), drawn natively in the host's tokens, both themes,
@@ -73,6 +77,10 @@ function Runs({ runs, ctx, style }: { runs: Run[]; ctx: BlockCtx; style: object 
   return <Text selectable style={[style, wrapAnywhere]}>{runs.map((r, i) => {
     const s = { fontWeight: r.bold ? "600" as const : undefined, fontStyle: r.italic ? "italic" as const : undefined };
     if (r.code) return <Text key={i} style={{ fontFamily: mono, fontSize: 12, backgroundColor: c.surface2, color: c.foreground }}>{` ${r.text} `}</Text>;
+    if (r.file) return <FileRun key={i} file={r.file} colors={c} codeSize={12} style={s}>{r.text}</FileRun>;
+    // A PR's link previews it and opens it in Pull requests (invariants 461, 462), through the one wrapper.
+    const PrText = r.url && prLinkOf(r.url) ? prLinkText() : null;
+    if (r.url && PrText) return <PrText key={i} url={r.url} linkColor={c.foreground} open={u => open(u, ctx)}>{r.text}</PrText>;
     // A link shows where it goes: its own words, then the address in muted text, before anyone taps it.
     if (r.url) return <Text key={i} accessibilityRole="link" accessibilityHint={`Opens ${shownAddress(r.url)} in your browser`} onPress={() => open(r.url!, ctx)}
       style={[s, { color: c.foreground, textDecorationLine: "underline" }]}>{r.text}{r.text !== r.url ? <Text style={{ color: c.foregroundMuted, textDecorationLine: "none" }}>{` (${shownAddress(r.url)})`}</Text> : null}</Text>;
@@ -203,19 +211,6 @@ function Grid({ items, ctx, onOpen }: { items: MediaItem[]; ctx: BlockCtx; onOpe
       </View>)}
     </View>
     {items.length > cap && <MoreToggle ctx={ctx} open={more} rest={items.length - cap} noun="image" onPress={() => setMore(!more)} />}
-  </View>;
-}
-
-/** A Before / After switch: one for the whole set, two equal segments. */
-export function BeforeAfter({ value, onChange, theme, compact, big = false }: { value: "before" | "after"; onChange: (v: "before" | "after") => void; theme: Theme; compact: boolean; big?: boolean }) {
-  const c = theme.colors;
-  const seg = (v: "before" | "after", label: string) => <Pressable key={v} accessibilityRole="radio" aria-checked={value === v} accessibilityState={{ selected: value === v, checked: value === v }} onPress={() => onChange(v)}
-    style={s => ({ minHeight: big ? 44 : compact ? 36 : 24, minWidth: big ? 96 : 60, paddingHorizontal: big ? 18 : 10, borderRadius: 6, alignItems: "center", justifyContent: "center",
-      backgroundColor: value === v ? c.surface0 : s.pressed ? c.surface2 : "transparent", borderWidth: 1, borderColor: value === v ? c.border : "transparent" })}>
-    <Text style={{ color: value === v ? c.foreground : c.foregroundMuted, fontSize: big ? 15 : 12, lineHeight: big ? 20 : 16, fontWeight: value === v ? "600" : "400" }}>{label}</Text>
-  </Pressable>;
-  return <View accessibilityRole="radiogroup" accessibilityLabel="Show the images before or after" style={{ flexDirection: "row", gap: 2, padding: 2, borderRadius: 8, backgroundColor: c.surface2, alignSelf: "flex-start" }}>
-    {seg("before", "Before")}{seg("after", "After")}
   </View>;
 }
 
@@ -410,11 +405,14 @@ function Ref({ value, ctx }: { value: string; ctx: BlockCtx }) {
   const c = ctx.theme.colors;
   const url = /^https?:\/\//.test(value) ? value : null;
   const shown = url ? shownAddress(url) : value;
-  return <Pressable accessibilityRole={url ? "link" : "button"} accessibilityLabel={url ? `Open ${shown}` : `Copy ${value}`} accessibilityHint={url ? "Opens in your browser" : "Copies it, to open in your editor"} hitSlop={ctx.compact ? 6 : 3}
-    onPress={() => { if (url) open(url, ctx); else void copyText(value).then(() => notice(`Copied ${value}`), () => undefined); }}
+  const node = useRef<unknown>(null);
+  const pr = usePrLinkSeam(url, node, () => url && open(url, ctx));
+  return <><Pressable ref={node as never} accessibilityRole={url ? "link" : "button"} accessibilityLabel={url ? `Open ${shown}` : `Copy ${value}`} accessibilityHint={pr ? "Opens it in Pull requests; hover to preview" : url ? "Opens in your browser" : "Copies it, to open in your editor"} hitSlop={ctx.compact ? 6 : 3}
+    onLongPress={pr?.onLongPress}
+    onPress={e => { if (pr) pr.onPress(e); else if (url) open(url, ctx); else void copyText(value).then(() => notice(`Copied ${value}`), () => undefined); }}
     style={s => ({ paddingHorizontal: 5, paddingVertical: ctx.compact ? 4 : 1, borderRadius: 4, backgroundColor: s.pressed ? c.surface2 : (s as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.12) : c.surface2, maxWidth: "100%" })}>
     <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 11, lineHeight: 15, color: c.foregroundMuted, textDecorationLine: url ? "underline" : "none" }}>{shown}</Text>
-  </Pressable>;
+  </Pressable>{pr?.preview}</>;
 }
 
 /** "Waits for you: Q9": a question id in an item's detail opens that question. */

@@ -18,7 +18,7 @@ import { inProgressHolds, sendDecision } from "./send-decision";
 
 export { REPAIR_KINDS, isRepair } from "./send-words";
 import { isRepair, sendItems } from "./send-words";
-import { numberOfKey, shortenKeys, prRef } from "./forge";
+import { shortenKeys, prRef } from "./forge";
 
 export type RepairState = "queued" | "sent" | "capped" | "manual" | "person" | "done";
 export type RepairRow = {

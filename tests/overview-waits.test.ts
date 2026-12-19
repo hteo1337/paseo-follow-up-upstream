@@ -121,18 +121,18 @@ const heldCase = () => {
   return { p, w: workspace({ repo: "acme/shop", prs: [p], batches: [batch as never], enable_auto_sends: true } as never) };
 };
 
-test("295: a fix the governor holds says it is queued and why, in Home's words", async () => {
+test("295: a fix the governor holds says since when it waits and why, in Home's words", async () => {
   const { queuedFix } = await import("../shared/overview-waits");
   const { autoSendHold, HELD_REASON } = await import("../shared/sending");
   const { p, w } = heldCase();
   const hold = autoSendHold(CPU, clock);
   const fix = queuedFix(w, clock, hold);
   assert.ok(fix);
-  assert.equal(fix.line, `1 repair queued · ${HELD_REASON}`);
+  assert.equal(fix.line, `1 repair waiting since 09:50 · ${HELD_REASON}`, "held past the settle: since when (463)");
   assert.equal(fix.hold, hold, "the machine-wide reason, said as Home says it");
   assert.equal(fix.canSendNow, true, "Send now still sends");
   const r = prWait(p, w, clock, { hold });
-  assert.equal(r.words, `conflict · repair queued, ${HELD_REASON}`);
+  assert.equal(r.words, `conflict · repair waiting since 09:50, ${HELD_REASON}`);
   assert.notEqual(r.tone, "danger", "a fix on its way isn't unhandled");
   // Not held: the send decision's own reason, and no hold line.
   const free = queuedFix(w, clock, null);

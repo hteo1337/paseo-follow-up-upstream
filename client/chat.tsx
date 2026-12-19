@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { chatCardsOn } from "./display";
+import { chatCardsOn } from "./display-store";
 import { Platform, View } from "react-native";
 import { Pressable, Text } from "./text";
 import type { PluginClientContext, PluginTimelineItemProps } from "@getpaseo/plugin/client";
@@ -9,12 +9,13 @@ import { parseAnswerMessage, parseAnswersMessage } from "../shared/questions";
 import { envelopeParts } from "../shared/queue";
 import { CREATED_KIND, CREATED_VERSION, createdCard } from "../shared/created";
 import { timelineSupported } from "./created";
-import { displayValues } from "./display";
+import { displayValues } from "./display-store";
 import { MOMENT_KIND, MOMENT_VERSION, followChatItem } from "../shared/moments";
 import { unconfirmedNote, unconfirmedRefs } from "../shared/status";
 import { Reveal } from "./motion";
 import { tint, withAlpha } from "./theme";
 import { RichText } from "./rich-text";
+import { STABLE_GUTTER } from "./scroll-gutter";
 
 const mono = () => (Platform.OS === "ios" ? "Menlo" : "monospace");
 const TOOL_KIND = "tool-row";
@@ -25,7 +26,7 @@ const TOOL_ICON = FOLLOW_TOOL_ICON;
 /** Expandable full text below a row, scrolling on its own so long output never moves the chat. */
 function Expanded({ text, color, border }: { text: string; color: string; border: string }) {
   return <View style={{ borderWidth: 1, borderTopWidth: 0, borderColor: border, borderBottomLeftRadius: 8, borderBottomRightRadius: 8, overflow: "hidden" }}>
-    <ScrollView style={[{ maxHeight: 300 }, Platform.OS === "web" ? ({ overscrollBehavior: "contain" } as object) : null]} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+    <ScrollView style={[STABLE_GUTTER, [{ maxHeight: 300 }, Platform.OS === "web" ? ({ overscrollBehavior: "contain" } as object) : null]]} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}>
       <Text selectable style={{ color, fontFamily: mono(), fontSize: 12, lineHeight: 18 }}>{text}</Text>
     </ScrollView>
   </View>;
@@ -98,7 +99,7 @@ function BatchCardView({ item, theme }: PluginTimelineItemProps<BatchCard>) {
         </View>)}
       </View>}
       {expanded && <View style={{ borderTopWidth: 1, borderTopColor: c.border }}>
-        <ScrollView style={[{ maxHeight: 300 }, Platform.OS === "web" ? ({ overscrollBehavior: "contain" } as object) : null]} contentContainerStyle={{ padding: 12 }}>
+        <ScrollView style={[STABLE_GUTTER, [{ maxHeight: 300 }, Platform.OS === "web" ? ({ overscrollBehavior: "contain" } as object) : null]]} contentContainerStyle={{ padding: 12 }}>
           <Text selectable style={{ color: c.foregroundMuted, fontFamily: mono(), fontSize: 12, lineHeight: 18 }}>{card.text}</Text>
         </ScrollView>
       </View>}
@@ -134,7 +135,7 @@ function AnswerCardView({ item, theme }: PluginTimelineItemProps<AnswerCard>) {
         {!!card.words && <RichText selectable linkColor={c.foreground} style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 19 }}>{card.words}</RichText>}
       </View>}
       {expanded && <View style={{ borderTopWidth: 1, borderTopColor: c.border }}>
-        <ScrollView style={[{ maxHeight: 300 }, Platform.OS === "web" ? ({ overscrollBehavior: "contain" } as object) : null]} contentContainerStyle={{ padding: 12 }}>
+        <ScrollView style={[STABLE_GUTTER, [{ maxHeight: 300 }, Platform.OS === "web" ? ({ overscrollBehavior: "contain" } as object) : null]]} contentContainerStyle={{ padding: 12 }}>
           <Text selectable style={{ color: c.foregroundMuted, fontFamily: mono(), fontSize: 12, lineHeight: 18 }}>{card.text}</Text>
         </ScrollView>
       </View>}

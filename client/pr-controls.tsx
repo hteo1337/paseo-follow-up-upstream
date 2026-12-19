@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { useText } from "./i18n";
 import { View } from "react-native";
 import { Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { confirmPrActionRpc, preparePrActionRpc, prControlStatusRpc, requestReviewersRpc } from "../shared/contracts";
@@ -11,7 +12,7 @@ import { mergeQueued, mergeReady } from "../shared/attention";
 import type { Pr, Workspace } from "../shared/model";
 import { Button, Switch, errorText, text, type Theme } from "./kit";
 import { maintainersLine, reviewersMissing, whoMerges } from "../shared/pr-workflow";
-import { resolveReviewers, withoutAuthor, type ReviewerEntry } from "../shared/reviewers";
+import { askedFor, type ReviewerEntry } from "../shared/reviewers";
 import { ReviewerPicker, reviewerSettingsKey, useReviewerSettings, willAsk } from "./reviewers";
 import { runAction } from "./toasts";
 import { useMergeButtons } from "./merge-button";
@@ -31,7 +32,7 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
   const read = useRpc(prControlStatusRpc); const prepare = useRpc(preparePrActionRpc); const confirm = useRpc(confirmPrActionRpc); const cache = useQueryClient();
   const requestReviewers = useRpc(requestReviewersRpc);
   const toast = useToast();
-  const c = theme.colors; const t = text(c);
+  const c = theme.colors; const t = text(c); const tr = useText();
   const github = forgeMerges(pr.snapshot);
   const browserReady = github ? autoMergeAllowed(pr.snapshot) : companionReady;
   const forge = forgeName(pr.snapshot);
@@ -60,7 +61,9 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
   const canMerge = mergeReady(pr, workspace) && !actual?.merging;
   const disabled = busy || reviewRequest.isPending || pendingAction || workspace.archived;
   const missingReviewers = reviewersMissing(pr);
-  const reviewers = reviewerSettings.data ? withoutAuthor(resolveReviewers(reviewerSettings.data.config, pr.repo).reviewers, pr.snapshot?.reviewers?.author) : [];
+  // Whom Add reviewers asks: the server's own rule (askedFor: the saved list, the default, else whoever was last asked on
+  // this repository), so the sheet names the same people as Needs you and the Pull requests page's Reviewers.
+  const reviewers = reviewerSettings.data ? askedFor(pr.repo, pr.snapshot?.reviewers?.author, reviewerSettings.data.config).reviewers : [];
   const begin = (kind: PrActionKind) => { setPlan(null); setNotice(null); submit.reset(); checking.reset(); checking.mutate(kind); };
   const failure = checking.error ?? submit.error ?? reviewRequest.error;
   const error = failure ? errorText(failure) : (browserReady ? status.data?.error : null) ?? null;
@@ -93,7 +96,7 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
         <Text style={[t.meta, { flex: 1, minWidth: 120, color: c.statusWarning }]}>{!pr.snapshot?.draft && !picking && reviewers.length ? <>No reviewers yet<Text style={{ color: c.foregroundMuted }}>{` · will ask ${willAsk(reviewers)}`}</Text></> : "No reviewers yet"}</Text>
       </View>
       {!pr.snapshot?.draft && !picking && reviewerSettings.data && <View style={{ flexDirection: "row", gap: 8 }}>
-        {reviewers.length > 0 && <Button grow title={reviewRequest.isPending ? "Requesting…" : "Add reviewers"} accessibilityLabel={`Add reviewers: ${willAsk(reviewers)} for ${pr.repo} pull request ${pr.number}`} icon="UserPlus" theme={theme} compact disabled={disabled} loading={reviewRequest.isPending} onPress={() => { setNotice(null); reviewRequest.mutate(undefined); }} />}
+        {reviewers.length > 0 && <Button grow title="Add reviewers" accessibilityLabel={`Add reviewers: ${willAsk(reviewers)} for ${pr.repo} pull request ${pr.number}`} icon="UserPlus" theme={theme} compact disabled={disabled} loading={reviewRequest.isPending} onPress={() => { setNotice(null); reviewRequest.mutate(undefined); }} />}
         <Button grow title={reviewers.length ? "Choose others…" : "Add reviewers…"} icon={reviewers.length ? "Users" : "UserPlus"} accessibilityLabel={reviewers.length ? "Pick different reviewers for this PR" : `Pick reviewers for ${pr.repo} pull request ${pr.number}`} theme={theme} compact disabled={disabled} onPress={() => { setNotice(null); setPicking(true); }} />
       </View>}
     </View>}
@@ -101,11 +104,11 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
       <Icon name="UserX" size={14} color={c.statusWarning} />
       <Text style={[t.meta, { flex: 1, minWidth: 120, color: c.statusWarning }]}>{!pr.snapshot?.draft && !picking && reviewers.length ? <>No reviewers yet<Text style={{ color: c.foregroundMuted }}>{` · will ask ${willAsk(reviewers)}`}</Text></> : "No reviewers yet"}</Text>
       {!pr.snapshot?.draft && !picking && reviewerSettings.data && <>
-        {reviewers.length > 0 && <Button title={reviewRequest.isPending ? "Requesting…" : "Add reviewers"} accessibilityLabel={`Add reviewers: ${willAsk(reviewers)} for ${pr.repo} pull request ${pr.number}`} icon="UserPlus" theme={theme} compact={compact} disabled={disabled} loading={reviewRequest.isPending} onPress={() => { setNotice(null); reviewRequest.mutate(undefined); }} />}
+        {reviewers.length > 0 && <Button title="Add reviewers" accessibilityLabel={`Add reviewers: ${willAsk(reviewers)} for ${pr.repo} pull request ${pr.number}`} icon="UserPlus" theme={theme} compact={compact} disabled={disabled} loading={reviewRequest.isPending} onPress={() => { setNotice(null); reviewRequest.mutate(undefined); }} />}
         <Button title={reviewers.length ? "Choose others…" : "Add reviewers…"} kind={reviewers.length ? "ghost" : "secondary"} icon={reviewers.length ? undefined : "UserPlus"} accessibilityLabel={reviewers.length ? "Pick different reviewers for this PR" : `Pick reviewers for ${pr.repo} pull request ${pr.number}`} theme={theme} compact={compact} disabled={disabled} onPress={() => { setNotice(null); setPicking(true); }} />
       </>}
     </View>}
-    {missingReviewers && !pr.snapshot?.draft && picking && <ReviewerPicker repo={pr.repo} author={pr.snapshot?.reviewers?.author ?? null} theme={theme} compact={compact} busy={reviewRequest.isPending}
+    {missingReviewers && !pr.snapshot?.draft && picking && <ReviewerPicker repo={pr.repo} author={pr.snapshot?.reviewers?.author ?? null} suggested={reviewers} theme={theme} compact={compact} busy={reviewRequest.isPending}
       onCancel={() => setPicking(false)} onRequest={(picked, remember) => {
         // Quick action: the picker closes at once; a toast says what GitHub did (Retry and Open on failure).
         setPicking(false);
@@ -117,7 +120,7 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
         });
       }} />}
     {!plan && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-      {canMerge && !queued && !recentlySubmitted && !busy && mergeOne.button ? mergeOne.button : (canMerge || queued || recentlySubmitted || busy) ? <Button title={busy ? checking.isPending ? "Checking…" : "Submitting…" : queued ? "Queued to merge" : recentlySubmitted ? "Submitted" : `Merge ${refOf(pr.repo, pr.number)}`} icon={queued ? "Clock" : "GitMerge"} theme={theme} compact={compact} kind={canMerge ? "primary" : "secondary"} loading={busy} disabled={disabled || !canMerge} onPress={() => begin("merge")} />
+      {canMerge && !queued && !recentlySubmitted && !busy && mergeOne.button ? mergeOne.button : (canMerge || queued || recentlySubmitted || busy) ? <Button title={queued && !busy ? "Queued to merge" : recentlySubmitted ? "Submitted" : `Merge ${refOf(pr.repo, pr.number)}`} icon={queued ? "Clock" : "GitMerge"} theme={theme} compact={compact} kind={canMerge ? "primary" : "secondary"} loading={busy} disabled={disabled || !canMerge} onPress={() => begin("merge")} />
         : <Text style={[t.meta, { flex: 1 }]}>{waitingFor.length ? `Merge opens when it clears: ${waitingFor.join(", ")}.` : github ? `Waiting for ${forge} to confirm it can merge.` : "Waiting for Graphite to report it ready to merge."}</Text>}
       {showSwitch && <Switch theme={theme} compact={compact} label={`${github ? "Auto-merge" : "When ready"}${known ? "" : " · unknown"}`} accessibilityLabel={`${github ? "Auto-merge" : "Merge when ready"} for ${pr.repo} pull request ${pr.number}`} value={known ? !!enabled : null} disabled={disabled} onChange={() => begin(enabled ? "disable_mwr" : "enable_mwr")} />}
     </View>}
@@ -128,7 +131,7 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
     {notice && <Text accessibilityLiveRegion="polite" style={t.meta}>{notice}</Text>}
     {plan && (plan.kind === "merge" || browserReady) && <View accessibilityRole="summary" style={{ gap: 8 }}>
       <Text accessibilityRole="header" style={[t.label, { fontSize: 14, lineHeight: 20 }]}>{plan.kind === "merge" ? plan.prs.length > 1 ? "Merge the PRs underneath too?" : "Merge this PR?" : `${plan.kind === "enable_mwr" ? "Enable" : "Disable"} for downstack too?`}</Text>
-      <Text style={t.meta}>{plan.kind === "merge" ? plan.prs.length > 1 ? `${refOf(pr.repo, pr.number)} depends on ${plan.prs.length - 1} unmerged PR${plan.prs.length === 2 ? "" : "s"}. ${plan.mergeQueue ? `This repository merges through a merge queue, so ${refOf(plan.prs[0].repo, plan.prs[0].number)} goes in first; merge the next one after it lands:` : `Merge these ${plan.prs.length} PRs in order:`}` : plan.via === "gitlab" ? `GitLab will ${plan.method ? METHOD_SENTENCE[plan.method] : "merge it with this project’s merge settings"} once its merge checks pass.` : plan.via === "github" ? plan.mergeQueue ? "GitHub adds it to this repository’s merge queue, which merges it once its checks pass." : `GitHub will ${METHOD_SENTENCE[plan.method ?? "squash"]} once this repository’s required protections pass.` : "Graphite will merge using this repository’s settings and required protections." : `Change ${plan.via === "github" || plan.via === "gitlab" ? "auto-merge" : "merge when ready"} for ${refOf(pr.repo, pr.number)} only, or for all ${plan.prs.length} listed PRs.`}</Text>
+      <Text style={t.meta}>{plan.kind === "merge" ? plan.prs.length > 1 ? `${refOf(pr.repo, pr.number)} depends on ${plan.prs.length - 1} unmerged PR${plan.prs.length === 2 ? "" : "s"}. ${plan.mergeQueue && plan.queue?.kind !== "graphite" ? `This repository merges through a merge queue, so ${refOf(plan.prs[0].repo, plan.prs[0].number)} goes in first; merge the next one after it lands:` : `Merge these ${plan.prs.length} PRs in order:`}` : plan.via === "gitlab" ? `GitLab will ${plan.method ? METHOD_SENTENCE[plan.method] : "merge it with this project’s merge settings"} once its merge checks pass.` : plan.via === "github" ? plan.mergeQueue ? "GitHub adds it to this repository’s merge queue, which merges it once its checks pass." : `GitHub will ${METHOD_SENTENCE[plan.method ?? "squash"]} once this repository’s required protections pass.` : "Graphite will merge using this repository’s settings and required protections." : `Change ${plan.via === "github" || plan.via === "gitlab" ? "auto-merge" : "merge when ready"} for ${refOf(pr.repo, pr.number)} only, or for all ${plan.prs.length} listed PRs.`}</Text>
       {(plan.via !== "github" && plan.via !== "gitlab" || plan.prs.length > 1 || plan.prs.some(p => p.blockers.length > 0)) && plan.prs.map((p, i) => <View key={p.key} style={{ flexDirection: "row", gap: 8 }}>
         <Text style={[t.meta, { width: 16, textAlign: "right", fontVariant: ["tabular-nums"] }]}>{i + 1}.</Text>
         <View style={{ flex: 1, gap: 2 }}>
@@ -139,7 +142,7 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
       {plan.blockers.map(blocker => <Text key={blocker} style={[t.meta, { color: c.statusWarning }]}>{blocker}</Text>)}
       {/* Phones: the confirm is full width with Cancel under it; desktop keeps one row. */}
       <View style={compact ? { gap: 8, marginTop: 4 } : { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 }}>
-        <Button grow={compact} title={plan.kind === "merge" ? plan.mergeQueue ? `Add ${refOf(plan.prs[0].repo, plan.prs[0].number)} to merge queue` : plan.prs.length > 1 ? `Merge all ${plan.prs.length} PRs` : `Merge ${refOf(pr.repo, pr.number)}` : `${plan.kind === "enable_mwr" ? "Enable" : "Disable"} for all ${plan.prs.length} PRs`} kind="primary" theme={theme} compact={compact} loading={submit.isPending} disabled={submit.isPending || scopeBlocked("downstack")} onPress={() => act("downstack")} />
+        <Button grow={compact} title={plan.kind === "merge" ? plan.queue?.kind === "graphite" ? (plan.prs.length > 1 ? tr("prs.queue.addCount", { count: plan.prs.length }) : tr("prs.queue.addPr", { pr: refOf(pr.repo, pr.number) })) : plan.mergeQueue ? `Add ${refOf(plan.prs[0].repo, plan.prs[0].number)} to merge queue` : plan.prs.length > 1 ? `Merge all ${plan.prs.length} PRs` : `Merge ${refOf(pr.repo, pr.number)}` : `${plan.kind === "enable_mwr" ? "Enable" : "Disable"} for all ${plan.prs.length} PRs`} kind="primary" theme={theme} compact={compact} loading={submit.isPending} disabled={submit.isPending || scopeBlocked("downstack")} onPress={() => act("downstack")} />
         {plan.kind !== "merge" && plan.prs.length > 1 && <Button grow={compact} title="Just this PR" theme={theme} compact={compact} disabled={submit.isPending || scopeBlocked("target")} onPress={() => act("target")} />}
         <Button grow={compact} title="Cancel" kind="ghost" theme={theme} compact={compact} disabled={submit.isPending} onPress={() => { setPlan(null); checking.reset(); submit.reset(); }} />
       </View>

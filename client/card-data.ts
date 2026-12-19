@@ -1,7 +1,7 @@
 import { createContext, useEffect, useRef, useState } from "react";
 import { Image, Platform, type View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { cardActRpc, cardMediaRpc, cardsRpc } from "../shared/contracts";
 import type { Card } from "../shared/cards";
 

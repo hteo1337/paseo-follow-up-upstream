@@ -1,7 +1,9 @@
+import { english, type Tr } from "../shared/i18n";
+import { useText, textNow } from "./i18n";
 import { removedMessage } from "../shared/outside-run";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { dismissRpc } from "../shared/contracts";
@@ -15,6 +17,7 @@ import type { InboxStore } from "./inbox-store";
 import { confirmRemoval, dropRemoval, hideNow, restoreNow } from "./pending-removals";
 import { resyncLists } from "./live-copies";
 import { ALERTS, ISSUES, type Restore } from "../shared/optimistic-removals";
+import { hoverTitle } from "./hover-title";
 
 /**
  * Dismiss, the same on every Needs-you item (dismissing-anything-in-needs-you-sends-the-agent-nothing): a small muted x
@@ -40,13 +43,13 @@ import { ALERTS, ISSUES, type Restore } from "../shared/optimistic-removals";
 /** As long as sign-off's Undo (6 s): the toast holds while the pointer or focus is on it. */
 export const DISMISS_UNDO_MS = 6_000;
 /** The x's tooltip and the second half of its accessibility label. */
-export const DISMISS_HINT = "it no longer needs you, and the agent isn't messaged";
+export const DISMISS_HINT = textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe");
 /** How long an armed x waits for its second click (paused while the pointer is on it). */
 export const DISMISS_ARM_MS = 4_000;
 /** How long the pointer may be off the armed x's card before it disarms (a wobble isn't leaving). */
 export const DISMISS_LEAVE_GRACE_MS = 600;
 /** What a screen reader hears when the x arms. */
-export const DISMISS_CONFIRM = "Remove, or Keep to cancel";
+export const DISMISS_CONFIRM = textNow()("needsYou.dismiss.removeOrKeepToCancel");
 
 /** The one armed x, app-wide: arming another disarms this one. */
 let armedX: object | null = null;
@@ -61,7 +64,7 @@ export type DismissTarget = { workspaceId: string; key: string } | { agentId: st
 const targetKey = (t: DismissTarget) => "agentId" in t ? `agent:${t.agentId}` : "issue" in t ? `issue:${t.issue}` : "alert" in t ? `alert:${t.alert}` : `${t.workspaceId}:${t.key}`;
 
 /** What a Remove on an item that already left Needs you says. */
-export const ALREADY_GONE = "It was already gone from Needs you. The list is up to date now.";
+export const ALREADY_GONE = textNow()("needsYou.dismiss.itWasAlreadyGoneFromNeedsYou");
 
 /** The inbox store, bound once by the client entry, so dismissing a brief updates the rows at once. */
 let inbox: InboxStore | null = null;
@@ -72,6 +75,7 @@ export function bindDismissInbox(store: InboxStore | null): void { inbox = store
  * `restore` is what Undo needs to draw the item again where the client's copy no longer has it (a "Nobody's on it" row).
  */
 export function useDismiss(after?: () => void): (target: DismissTarget, options?: { onDismissed?: () => void; restore?: Restore }) => void {
+  const tr = useText();
   const rpc = useRpc(dismissRpc);
   const toast = useToast();
   const cache = useQueryClient();
@@ -89,21 +93,22 @@ export function useDismiss(after?: () => void): (target: DismissTarget, options?
   const hide = (t: DismissTarget) => { const a = at(t); if (a) hideNow(...a); };
   const settled = (t: DismissTarget) => { const a = at(t); if (a) confirmRemoval(...a); };
   const back = (t: DismissTarget) => { const a = at(t); if (a) dropRemoval(...a); };
-  const undo = (t: DismissTarget, name: string, restore: Restore) => void runAction({ label: `Undo remove ${name}`, toast,
+  const undo = (t: DismissTarget, name: string, restore: Restore) => void runAction({ label: tr("needsYou.dismiss.undoRemove", { name: name }), toast,
     run: () => { const a = at(t); if (a) restoreNow(...a, restore); return call(t, true); },
     onSuccess: () => { settled(t); refresh(t); }, onError: () => back(t),
-    success: () => `${name.charAt(0).toUpperCase()}${name.slice(1)} is back in Needs you`, failure: `Couldn't bring back ${name}` }, `dismiss:${targetKey(t)}`);
+    success: () => textNow()("needsYou.dismiss.isBackInNeedsYou", { subject: name.charAt(0).toUpperCase(), detail: name.slice(1) }), failure: tr("needsYou.dismiss.couldnTBringBack", { name: name }) }, `dismiss:${targetKey(t)}`);
   return (t, options = {}) => {
     options.onDismissed?.();
-    void runAction({ label: "Remove", toast, run: () => { hide(t); return call(t, false); }, onSuccess: () => { settled(t); refresh(t); }, failure: "Couldn't remove it",
+    void runAction({ label: tr("needsYou.dismiss.remove"), toast, run: () => { hide(t); return call(t, false); }, onSuccess: () => { settled(t); refresh(t); }, failure: tr("needsYou.dismiss.couldnTRemoveIt"),
       onError: () => back(t),
       // Already gone (merged, answered, sent elsewhere, its plugin cleared it): the screen was behind, so every list reads
       // whole and the toast says so; never silent (a-delta-feed-heals-itself, invariant 290).
-      reconcile: () => { settled(t); refresh(t); resyncLists(); if (hasToastHost()) pushToast("info", ALREADY_GONE); else toast.show(ALREADY_GONE, { variant: "info" }); },
+      reconcile: () => { settled(t); refresh(t); resyncLists(); if (hasToastHost()) pushToast("info", textNow()("needsYou.dismiss.itWasAlreadyGoneFromNeedsYou")); else toast.show(textNow()("needsYou.dismiss.itWasAlreadyGoneFromNeedsYou"), { variant: "info" }); },
       success: r => {
-        const message = removedMessage(r.name, "owner" in r ? r.owner : undefined);
+        // Another plugin's row: its note says whether the plugin was told or still has it (shared/alerts.ts dismissRpc).
+        const message = r.note ? `${removedMessage(r.name)} ${r.note}` : removedMessage(r.name, "owner" in r ? r.owner : undefined);
         if (!hasToastHost()) return message;
-        pushToast("success", message, [{ label: "Undo", onPress: () => undo(t, r.name, options.restore ?? {}) }], { durationMs: DISMISS_UNDO_MS, keep: true });
+        pushToast("success", message, [{ label: tr("needsYou.dismiss.undo"), onPress: () => undo(t, r.name, options.restore ?? {}) }], { durationMs: DISMISS_UNDO_MS, keep: true });
         return null;
       } }, `dismiss:${targetKey(t)}`);
   };
@@ -134,7 +139,7 @@ export function RevealScope({ children, style, ...rest }: { children: ReactNode;
 
 
 /** The armed pair's quiet button names the same item: "Remove Q1" → "Keep Q1". */
-export const keepLabel = (label: string) => /^Remove\b/.test(label) ? label.replace(/^Remove\b/, "Keep") : `Keep ${label}`;
+export const keepLabel = (label: string, t: Tr = english) => /^Remove\b/.test(label) ? label.replace(/^Remove\b/, t("needsYou.dismiss.keep")) : t("needsYou.dismiss.keep2", { subject: label });
 
 type PressEvent = { detail?: number; relatedTarget?: unknown; nativeEvent?: { detail?: number; relatedTarget?: unknown } } | undefined;
 /** The click count of a pointer press (the DOM's `detail`: 2 is a double-click's second click); 0 for keys and native. */
@@ -145,7 +150,10 @@ const clickCount = (e: PressEvent) => e?.nativeEvent?.detail ?? e?.detail ?? 0;
  * design: the muted foreground at 14 px (16 on phones), no fill until hovered, never the size or colour of an action.
  * Armed (the first click), it is a quiet "Keep" and a red "Remove" in the same place; Remove calls `onPress`.
  */
-export function DismissX({ theme, compact, label, onPress, disabled = false }: { theme: Theme; compact: boolean; label: string; onPress: () => void; disabled?: boolean }) {
+export function DismissX({ theme, compact, label, onPress, disabled = false, onArmed }: { theme: Theme; compact: boolean; label: string; onPress: () => void; disabled?: boolean;
+  /** Told when this x arms or disarms, for a row that clears room for the pair (the sources invite hides its Set up). */
+  onArmed?: (armed: boolean) => void }) {
+  const tr = useText();
   const c = theme.colors;
   const reveal = useContext(DismissReveal);
   const hovered = useContext(Hovered);
@@ -175,9 +183,9 @@ export function DismissX({ theme, compact, label, onPress, disabled = false }: {
    * pointer leaves it once, so the loudest thing on the card is never one nobody chose to point at. */
   const [fresh, setFresh] = useState(false);
   const dom = (r: { current: View | null }) => r.current as unknown as DomNode | null;
-  useEffect(() => { if (Platform.OS === "web" && !armed) dom(tip)?.setAttribute?.("title", `Remove: ${DISMISS_HINT}`); }, [armed]);
   // Gone (removed, the card moved on) or disabled: never leave an armed x behind.
   useEffect(() => () => disarm(), []);
+  useEffect(() => { onArmed?.(armed); }, [armed]);
   useEffect(() => { if (disabled) disarm(); }, [disabled, armed]);
   // Armed: focus lands on Keep (the safe default: a second Enter or Space keeps). Disarmed: the pair is gone, so its
   // focus is too, unless Esc or Keep hands it back to the x.
@@ -219,7 +227,7 @@ export function DismissX({ theme, compact, label, onPress, disabled = false }: {
     g.addEventListener("keydown", onKey, true);
     return () => { doc.removeEventListener?.("pointerdown", onDown, true); g.removeEventListener?.("keydown", onKey, true); };
   }, [armed]);
-  const arm = () => { setArmed(me); AccessibilityInfo.announceForAccessibility?.(DISMISS_CONFIRM); };
+  const arm = () => { setArmed(me); AccessibilityInfo.announceForAccessibility?.(textNow()("needsYou.dismiss.removeOrKeepToCancel")); };
   // A double-click on the x lands its second click where Remove now is: that click never removes.
   const remove = (e?: PressEvent) => { if (clickCount(e) >= 2) return; disarm(); onPress(); };
   const focusIn = () => { setFocused(true); setKeyed(Platform.OS === "web" && keyboardFocus()); };
@@ -247,13 +255,13 @@ export function DismissX({ theme, compact, label, onPress, disabled = false }: {
     : { width: box, height: box, margin: pull };
   // Web screen readers: react-native-web's announceForAccessibility is a no-op, so a polite live region (always
   // mounted, empty until armed) says it. Native announces through AccessibilityInfo above.
-  const live = Platform.OS === "web" ? <Text accessibilityLiveRegion="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0 }}>{armed ? DISMISS_CONFIRM : ""}</Text> : null;
+  const live = Platform.OS === "web" ? <Text accessibilityLiveRegion="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0 }}>{armed ? textNow()("needsYou.dismiss.removeOrKeepToCancel") : ""}</Text> : null;
   const hoverWeb = Platform.OS === "web" ? { onMouseEnter: () => setOver(true), onMouseLeave: () => setOver(false) } : {};
   const fontSize = touch ? 13 : 12;
   const pill = (w: number) => ({ width: w, height: box, borderRadius: box / 2, justifyContent: "center" as const });
   return <View ref={root} testID="dismiss-x" style={layout} {...(hoverWeb as object)}>
     {live}
-    {!armed ? <Pressable ref={tip} accessibilityRole="button" accessibilityLabel={`${label}: ${DISMISS_HINT}`} disabled={disabled} onPress={arm}
+    {!armed ? <Pressable {...hoverTitle(textNow()("needsYou.dismiss.remove2", { subject: textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe") }), tip)} accessibilityRole="button" accessibilityLabel={`${label}: ${textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe")}`} disabled={disabled} onPress={arm}
       hitSlop={4} onFocus={focusIn} onBlur={() => { setFocused(false); setKeyed(false); }}
       style={(state: { hovered?: boolean; pressed: boolean; focused?: boolean }) => ({ ...focusRing(state.focused, c), flex: 1, borderRadius: box / 2, alignItems: "center", justifyContent: "center",
         opacity: shown ? (disabled ? 0.4 : 1) : 0, backgroundColor: state.pressed ? c.surface2 : state.hovered ? withAlpha(c.foreground, 0.06) : "transparent" })}>
@@ -264,12 +272,12 @@ export function DismissX({ theme, compact, label, onPress, disabled = false }: {
       <View style={{ position: "absolute", left: 0, right: 0, top: (box - pillH) / 2, height: pillH, borderRadius: pillH / 2, backgroundColor: c.surface0 }} />
       {/* Keep: the way back, quiet and neutral (the card's own ground, a foreground hairline that still reads as a button
           in dark, body ink), first in reading order. */}
-      <Pressable ref={keep} accessibilityRole="button" accessibilityLabel={keepLabel(label)} hitSlop={touch ? 0 : 2} onPress={back} onFocus={focusIn} onBlur={focusOut as () => void}
+      <Pressable ref={keep} accessibilityRole="button" accessibilityLabel={keepLabel(label, tr)} hitSlop={touch ? 0 : 2} onPress={back} onFocus={focusIn} onBlur={focusOut as () => void}
         style={(state: { pressed: boolean; focused?: boolean }) => ({ ...focusRing(state.focused, c), ...pill(keepW) })}>
         {state => {
           const hot = state.pressed || !!(state as { hovered?: boolean }).hovered;
           return <View style={{ height: pillH, borderRadius: pillH / 2, borderWidth: 1, borderColor: withAlpha(c.foreground, isLight(c) ? 0.18 : 0.28), backgroundColor: hot ? c.surface2 : c.surface0, alignItems: "center", justifyContent: "center" }}>
-            <Text numberOfLines={1} style={{ color: c.foreground, fontSize, lineHeight: 14, fontWeight: "500" }}>Keep</Text>
+            <Text numberOfLines={1} style={{ color: c.foreground, fontSize, lineHeight: 14, fontWeight: "500" }}>{tr("needsYou.dismiss.keep")}</Text>
           </View>;
         }}
       </Pressable>
@@ -285,7 +293,7 @@ export function DismissX({ theme, compact, label, onPress, disabled = false }: {
             <View style={{ flex: 1, borderRadius: pillH / 2, borderWidth: 1, alignItems: "center", justifyContent: "center",
               borderColor: hot ? "transparent" : withAlpha(c.statusDanger, 0.35),
               backgroundColor: hot ? solidFor(c.statusDanger, state.pressed ? 0.82 : 1) : tint(c.statusDanger, c) }}>
-              <Text numberOfLines={1} style={{ color: hot ? "#ffffff" : ink, fontSize, lineHeight: 14, fontWeight: "600" }}>Remove</Text>
+              <Text numberOfLines={1} style={{ color: hot ? "#ffffff" : ink, fontSize, lineHeight: 14, fontWeight: "600" }}>{tr("needsYou.dismiss.remove")}</Text>
             </View>
           </View>;
         }}

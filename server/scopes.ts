@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import type { State, Workspace } from "../shared/model";
 import type { AgentMode, AgentWorkflow } from "../shared/pr-workflow";
 import { dueByAgent, type DueEntry } from "../shared/task-due";
+import { coordinatorsOf, ownedByAgent, rollupOf, type OwnedTask, type Rollup } from "../shared/coordination";
 import { askAgent, runOpen } from "../shared/outside-run";
+import { openTaskIds } from "../shared/task-links";
 
 export type Role = "main" | "contributor" | "recovery";
 /**
@@ -25,13 +27,15 @@ export type Role = "main" | "contributor" | "recovery";
  * the run, which the line names.
  */
 export type RunEntry = { plugin: string; open: boolean; asks: string[]; sameIds: string[] };
-type Entry = { role: Role; workspaceId: string; workflow?: AgentWorkflow; demoted?: { to: string; at: string; reason: string | null; by: string }; due?: DueEntry[]; run?: RunEntry; runFile?: string };
+/** `rollup` (pr-events-go-to-the-pr-owner): a main agent's one line on its coordinators' open PRs, said by its Stop hook when a PR's state differs from what the agent last heard (`prs`). */
+type Entry = { role: Role; workspaceId: string; workflow?: AgentWorkflow; demoted?: { to: string; at: string; reason: string | null; by: string }; due?: DueEntry[]; run?: RunEntry; runFile?: string; rollup?: Rollup };
 /**
  * `workflow` (1.4.0-beta.14) is the workspace's PR workflow and review-fix command, so the hook and bridge give
  * GitHub-only workspaces GitHub instructions. Absent: Graphite with /fix-pr, as every earlier version said.
  */
-export function scopes(state: State, workflow?: (w: Workspace) => AgentWorkflow, now = Date.now(), runFile?: (w: Workspace) => string | null): Record<string, Entry> {
+export function scopes(state: State, workflow?: (w: Workspace) => AgentWorkflow, now = Date.now(), runFile?: (w: Workspace) => string | null, dues?: Map<string, Record<string, DueEntry[]>>): Record<string, Entry> {
   const agents: Record<string, Entry> = {};
+  const coordinators = coordinatorsOf(state.workspaces);
   for (const w of state.workspaces) {
     if (!w.enable_tracking || w.archived) continue;
     const flow = workflow ? { workflow: workflow(w) } : {};
@@ -40,8 +44,10 @@ export function scopes(state: State, workflow?: (w: Workspace) => AgentWorkflow,
       agents[id] ??= { role: "contributor", workspaceId: w.id, ...flow, ...(lost ? { demoted: { to: lost.to, at: lost.at, reason: lost.reason, by: lost.by } } : {}) };
     }
     for (const b of w.batches) if (b.recipientAgentId && !b.settledAt && ["sending", "sent", "blocked", "uncertain"].includes(b.state) && b.tasks.every(t => t.kind === "inventory")) agents[b.recipientAgentId] = { role: "recovery", workspaceId: w.id, ...flow };
-    agents[w.mainAgentId] = { role: "main", workspaceId: w.id, ...flow };
-    for (const [id, due] of Object.entries(dueByAgent(w, now))) { const e = agents[id]; if (e && e.workspaceId === w.id && e.role !== "recovery") e.due = due; }
+    const rollup = coordinators.has(w.id) ? rollupOf(coordinators.get(w.id)!) : null;
+    agents[w.mainAgentId] = { role: "main", workspaceId: w.id, ...flow, ...(rollup ? { rollup } : {}) };
+    const byAgent = dueByAgent(w, now); dues?.set(w.id, byAgent);
+    for (const [id, due] of Object.entries(byAgent)) { const e = agents[id]; if (e && e.workspaceId === w.id && e.role !== "recovery") e.due = due; }
     // Where the workspace's run file is (or would be, before a run starts), so a turn that starts the run is
     // bookkeeping too (a-bookkeeping-turn-asks-nothing); null while the switch is off or the format is unknown.
     const file = runFile?.(w) ?? null;
@@ -59,16 +65,47 @@ export function scopes(state: State, workflow?: (w: Workspace) => AgentWorkflow,
   }
   return agents;
 }
+/**
+ * `owners` (coordination, docs/coordination.md): every agent that owns a task in a workspace it doesn't work in as main
+ * or contributor (a coordinator in its own workspace, or an untracked agent the main agent started), with those tasks
+ * (`tasks`, for the hook's owner line) and their due entries (`due`). Contributors of the task's own workspace keep
+ * theirs in `agents` as before; the main agent never owns its own workspace's tasks here. `dues`: each workspace's
+ * dueByAgent from the scopes() pass of the same commit, so a commit builds the due lists once (scope-writer cost).
+ */
+export type OwnerEntry = { due: DueEntry[]; tasks: OwnedTask[] };
+export function ownerScopes(state: State, agents: Record<string, Entry>, now = Date.now(), dues?: Map<string, Record<string, DueEntry[]>>): Record<string, OwnerEntry> {
+  const out: Record<string, OwnerEntry> = {};
+  const live = state.workspaces.filter(w => w.enable_tracking && !w.archived);
+  const here = (id: string, w: Workspace) => agents[id]?.workspaceId === w.id && agents[id]?.role !== "recovery";
+  for (const w of live) {
+    for (const [id, due] of Object.entries(dues?.get(w.id) ?? dueByAgent(w, now))) {
+      if (id === w.mainAgentId || here(id, w)) continue;
+      (out[id] ??= { due: [], tasks: [] }).due.push(...due);
+    }
+  }
+  for (const [id, tasks] of Object.entries(ownedByAgent(live))) (out[id] ??= { due: [], tasks: [] }).tasks.push(...tasks);
+  for (const e of Object.values(out)) e.due = e.due.sort((x, y) => x.dueAt.localeCompare(y.dueAt)).slice(0, 5);
+  return out;
+}
 /** One word for the action tools' descriptions: every known repository's workflow, or "mixed". */
 export function workflowSummary(modes: Iterable<AgentMode>): AgentMode | "mixed" | null {
   const set = new Set(modes);
   return set.size === 0 ? null : set.size === 1 ? [...set][0] : "mixed";
 }
 /** Writes scopes.json when it differs from the last write. */
-export function scopeWriter(directory: string, workflow?: { agent(w: Workspace): AgentWorkflow; summary(state: State): AgentMode | "mixed" | null; runFile?(w: Workspace): string | null }) {
+/**
+ * `tasks` (a-hand-off-carries-its-task): each tracked workspace's open task ids (8 characters), only while Hand-offs link
+ * their task is on (`taskLinks`), for the hook's line about a brief that names none of the caller's tasks.
+ */
+export function scopeWriter(directory: string, workflow?: { agent(w: Workspace): AgentWorkflow; summary(state: State): AgentMode | "mixed" | null; runFile?(w: Workspace): string | null; taskLinks?(): boolean }) {
   let last: string | null = null;
   return async (state: State): Promise<void> => {
-    const text = JSON.stringify(workflow ? { version: 1, agents: scopes(state, w => workflow.agent(w), Date.now(), workflow.runFile ? w => workflow.runFile!(w) : undefined), workflows: workflow.summary(state) } : { version: 1, agents: scopes(state) });
+    const now = Date.now();
+    const dues = new Map<string, Record<string, DueEntry[]>>();
+    const agents = workflow ? scopes(state, w => workflow.agent(w), now, workflow.runFile ? w => workflow.runFile!(w) : undefined, dues) : scopes(state, undefined, now, undefined, dues);
+    const owners = ownerScopes(state, agents, now, dues);
+    const tasks = workflow?.taskLinks?.() ? openTaskIds(state.workspaces) : {};
+    const text = JSON.stringify({ version: 1, agents, ...(workflow ? { workflows: workflow.summary(state) } : {}), ...(Object.keys(owners).length ? { owners } : {}), ...(Object.keys(tasks).length ? { tasks } : {}) });
     if (text === last) return;
     if (last === null && await readFile(join(directory, "scopes.json"), "utf8").catch(() => null) === text) { last = text; return; }
     const temporary = join(directory, `scopes.${randomUUID()}.tmp`);

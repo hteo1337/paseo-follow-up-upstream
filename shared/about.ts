@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { modelName } from "./agent-settings";
-import { numberOfKey, prKeyOf, prOfUrl, prUrl, prRef } from "./forge";
+import { prKeyOf, prOfUrl, prUrl } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Summary: one short sentence under the workspace's title saying what the workspace is for, a reminder for a developer
@@ -11,10 +12,8 @@ import { numberOfKey, prKeyOf, prOfUrl, prUrl, prRef } from "./forge";
  */
 
 export const LINK_KINDS = ["linear", "pr", "slack", "artifact", "doc", "link"] as const;
-export type LinkKind = typeof LINK_KINDS[number];
-export const SOURCE_LABEL: Record<LinkKind, string> = { linear: "Linear", pr: "GitHub", slack: "Slack", artifact: "Claude", doc: "Doc", link: "Link" };
 
-export const aboutLinkSchema = z.object({
+export const aboutLinkSchema = lazySchema(() => z.object({
   kind: z.enum(LINK_KINDS),
   /** Stable identity for dedupe: ACME-1312, owner/repo#12, slack:C1/1700000000.000100, or the URL. */
   key: z.string().max(300),
@@ -26,10 +25,10 @@ export const aboutLinkSchema = z.object({
   due: z.string().max(40).nullable(),
   who: z.string().max(120).nullable(),
   excerpt: z.string().max(300).nullable(),
-});
+}));
 export type AboutLink = z.infer<typeof aboutLinkSchema>;
 
-export const aboutRecordSchema = z.object({
+export const aboutRecordSchema = lazySchema(() => z.object({
   workspaceId: z.string(),
   inputsHash: z.string(),
   generatedAt: z.string(),
@@ -43,14 +42,14 @@ export const aboutRecordSchema = z.object({
   costUsd: z.number().nonnegative().nullable(),
   /** "sentence": the one-line Summary (`gist`). Missing on the older long overviews, which are treated as none. */
   form: z.literal("sentence").optional(),
-  /** Which agent wrote it (Settings → Agents): "Summarized by Haiku". Older records have none. */
+  /** Which agent wrote it (Settings -> Agents): "Summarized by Haiku". Older records have none. */
   by: z.object({ provider: z.string().max(60), model: z.string().max(120) }).nullable().optional(),
-});
+}));
 export type AboutRecord = z.infer<typeof aboutRecordSchema>;
 
 /** `off`: Summaries are turned off (Display `enable_summaries`): nothing is written, read back or drawn. */
 export const ABOUT_STATUS = ["idle", "pending", "ready", "failed", "off"] as const;
-export const aboutViewSchema = z.object({
+export const aboutViewSchema = lazySchema(() => z.object({
   status: z.enum(ABOUT_STATUS),
   /** The cached overview, also while a newer one is being written. */
   record: aboutRecordSchema.nullable(),
@@ -59,7 +58,7 @@ export const aboutViewSchema = z.object({
   /** Links found so far, before any overview exists. */
   links: z.array(aboutLinkSchema).max(40),
   error: z.string().max(300).nullable(),
-});
+}));
 export type AboutView = z.infer<typeof aboutViewSchema>;
 
 /** The Summary's hard cap. About 20 words; anything longer is rejected, never cut. */
@@ -68,9 +67,9 @@ export const SUMMARY_MAX_CHARS = 140;
  * What the model returns: one sentence on one line. Anything else (too long, two lines, extra fields) is rejected and
  * the job counts as failed, so the previous sentence stays. No retry at higher effort.
  */
-export const summaryOutputSchema = z.strictObject({
+export const summaryOutputSchema = lazySchema(() => z.strictObject({
   sentence: z.string().trim().min(10).max(SUMMARY_MAX_CHARS).refine(v => !/[\r\n]/.test(v), "One line only"),
-});
+}));
 export type SummaryOutput = z.infer<typeof summaryOutputSchema>;
 
 /** A record the Summary may show: written as one sentence. Older long overviews count as none. */
@@ -78,9 +77,43 @@ export const currentSummary = <T extends Pick<AboutRecord, "form">>(r: T | null 
 
 // ---------- link extraction ----------
 
-/** Things shaped like Linear keys that never are. */
-const NOT_ISSUES = new Set(["UTF", "ISO", "SHA", "GPT", "RFC", "HTTP", "TLS", "SSL", "MD", "AES", "RSA", "ES", "PEP", "CVE", "CWE", "COVID", "ECMA", "IPV", "X", "MP", "H", "W", "UTC", "GMT", "LTS", "V", "API", "PR", "ID"]);
-const LINEAR_KEY = /\b([A-Z][A-Z0-9]{1,9})-(\d{1,6})\b/g;
+/**
+ * Things shaped like Linear keys that never are: standards and units, and AI model names ("GPT-6.2", "Opus-5.5").
+ */
+const NOT_ISSUES = new Set(["UTF", "ISO", "SHA", "GPT", "RFC", "HTTP", "TLS", "SSL", "MD", "AES", "RSA", "ES", "PEP", "CVE", "CWE", "COVID", "ECMA", "IPV", "X", "MP", "H", "W", "UTC", "GMT", "LTS", "V", "API", "PR", "ID",
+  "OPUS", "SONNET", "HAIKU", "CLAUDE", "FABLE", "GEMINI", "GEMMA", "LLAMA", "MISTRAL", "MIXTRAL", "CODEX", "QWEN", "GROK", "DEEPSEEK", "PHI", "KIMI", "GLM"]);
+/** A key-shaped token, any case, not glued to a longer word or hyphenated run, and not a version ("GPT-6.2"). */
+const KEY_SHAPE = /(?<![\w-])([A-Za-z][A-Za-z0-9]{1,9})-(\d{1,6})(?![\w-]|\.\d)/g;
+const UUID_RE = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
+/** A prefix of hex digits with a digit in it ("E5DB", "DE5B") is a piece of an id, never a team. */
+const hexPiece = (prefix: string) => /^[0-9A-F]+$/i.test(prefix) && /\d/.test(prefix);
+/** Whether a team prefix can name a Linear issue at all (not a standard, a model or an id piece). */
+export const issuePrefix = (prefix: string) => !NOT_ISSUES.has(prefix.toUpperCase()) && !hexPiece(prefix);
+
+/**
+ * THE Linear key matcher for free text (invariant 365): every place that reads keys out of prose, a title, a card or
+ * the developer's message goes through here, never its own regex. A key counts when it is written in capitals (Linear
+ * writes them so) and isn't a standard, a model name, a piece of a UUID or id, or a version. `teams`: the Linear team
+ * prefixes Follow-up knows; when there are any, only keys of those teams count, in any case ("acme-12"). `anyCase`:
+ * lower-case keys count too, for callers that check the result against keys they already hold (routing). Keys come
+ * back upper-cased, deduped, in first-seen order, each with where it starts.
+ */
+export function linearKeyMatches(text: string | null | undefined, o: { teams?: readonly string[] | null; anyCase?: boolean } = {}): { key: string; at: number; length: number }[] {
+  if (!text) return [];
+  const teams = o.teams?.length ? new Set(o.teams.map(t => t.toUpperCase())) : null;
+  const scan = text.replace(UUID_RE, id => " ".repeat(id.length));
+  const out: { key: string; at: number; length: number }[] = [];
+  for (const m of scan.matchAll(KEY_SHAPE)) {
+    const prefix = m[1]!.toUpperCase();
+    if (Number(m[2]) === 0 || !issuePrefix(prefix)) continue;
+    if (teams ? !teams.has(prefix) : !o.anyCase && m[1] !== prefix) continue;
+    out.push({ key: `${prefix}-${Number(m[2])}`, at: m.index ?? 0, length: m[0].length });
+  }
+  return out;
+}
+/** The Linear keys in some texts (`linearKeyMatches`), upper-cased and deduped. */
+export const linearKeysIn = (texts: readonly (string | null | undefined)[], o: { teams?: readonly string[] | null; anyCase?: boolean } = {}): string[] =>
+  [...new Set(texts.flatMap(t => linearKeyMatches(t, o).map(m => m.key)))];
 const URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/g;
 
 const trimUrl = (url: string) => url.replace(/[.,;:!?*]+$/, "");
@@ -126,9 +159,8 @@ export function extractLinks(texts: readonly (string | null | undefined)[], limi
     for (const m of text.matchAll(URL_RE)) hits.push({ at: m.index ?? 0, link: classifyUrl(m[0]) });
     // Keys inside URLs (branch names, Linear slugs) count once through the URL; blank them before the bare scan.
     const bare = text.replace(URL_RE, url => " ".repeat(url.length));
-    for (const m of bare.matchAll(LINEAR_KEY)) {
-      if (NOT_ISSUES.has(m[1]) || Number(m[2]) === 0) continue;
-      hits.push({ at: m.index ?? 0, link: { kind: "linear", key: `${m[1]}-${Number(m[2])}`, url: null, title: null, state: null, priority: null, due: null, who: null, excerpt: null } });
+    for (const m of linearKeyMatches(bare)) {
+      hits.push({ at: m.at, link: { kind: "linear", key: m.key, url: null, title: null, state: null, priority: null, due: null, who: null, excerpt: null } });
     }
     for (const h of hits.sort((a, b) => a.at - b.at)) add(h.link);
   }
@@ -138,7 +170,8 @@ export function extractLinks(texts: readonly (string | null | undefined)[], limi
 /** Branch names carry keys in lower case ("tom/acme-1312-vendor-fix"). */
 export function keysFromBranch(branch: string | null | undefined): string[] {
   if (!branch) return [];
-  return [...branch.matchAll(/(?:^|[/_-])([a-z][a-z0-9]{1,9})-(\d{1,6})(?=$|[/_-])/gi)].map(m => `${m[1].toUpperCase()}-${Number(m[2])}`).filter(k => !NOT_ISSUES.has(k.split("-")[0]));
+  return [...branch.matchAll(/(?:^|[/_-])([a-z][a-z0-9]{1,9})-(\d{1,6})(?=$|[/_-])/gi)].filter(m => Number(m[2]) > 0 && issuePrefix(m[1]))
+    .map(m => `${m[1].toUpperCase()}-${Number(m[2])}`);
 }
 
 // ---------- cache ----------
@@ -200,7 +233,7 @@ export function footerText(r: Pick<AboutRecord, "generatedAt" | "basis" | "faile
   const from = parts.length ? ` from ${parts.join(", ")}` : "";
   return r.by?.model ? `Summarized by ${modelName(r.by.model)} · ${ageWords(r.generatedAt, now)}${from}` : `Summarized ${ageWords(r.generatedAt, now)}${from}`;
 }
-/** Phones' one meta line: "Summarized by Haiku · 2m ago from the chat, 2 PRs" → "Haiku · 2m ago". */
+/** Phones' one meta line: "Summarized by Haiku · 2m ago from the chat, 2 PRs" -> "Haiku · 2m ago". */
 export const shortFooter = (footer: string | null): string => (footer ?? "").split(" from ")[0].replace(/^Summarized (by )?/, "");
 /**
  * What the line under the title and the panel's Summary row show. Never invents: only a sentence-form record is shown
@@ -222,7 +255,7 @@ export function pendingPollMs(pending: number): number {
   return Math.min(3_000, 500 * 2 ** Math.max(0, pending - 1));
 }
 
-/** Under the title: the sentence, else the goal when it says more than the title, else "Writing a summary…" while one is being written. */
+/** Under the title: the sentence, else the goal when it says more than the title, else "Writing a summary..." while one is being written. */
 export function summaryLine(d: Pick<ReturnType<typeof summaryDisplay>, "sentence" | "pending">, w: { title: string; goal: string }): { text: string; kind: "summary" | "goal" | "writing" } | null {
   if (d.sentence) return { text: d.sentence, kind: "summary" };
   const goal = w.goal?.trim();
@@ -230,14 +263,3 @@ export function summaryLine(d: Pick<ReturnType<typeof summaryDisplay>, "sentence
   return d.pending ? { text: "Writing a summary…", kind: "writing" } : null;
 }
 
-/** One row's text: "ACME-1312 · Vendor service accounts… · In Progress · High · due Nov 12". */
-export function linkLine(l: AboutLink): { lead: string; title: string | null; meta: string[] } {
-  const lead = l.kind === "linear" ? l.key : l.kind === "pr" ? `${prRef(l.key)}` : l.kind === "slack" ? (l.title ?? "Slack thread") : l.title ?? hostOf(l.url);
-  const title = l.kind === "slack" ? l.excerpt : l.kind === "linear" || l.kind === "pr" ? l.title : null;
-  const meta = [l.state, l.priority, l.due ? `due ${l.due}` : null, l.kind === "slack" ? l.who : null].filter((x): x is string => !!x);
-  return { lead, title, meta };
-}
-function hostOf(url: string | null): string {
-  if (!url) return "Link";
-  try { const u = new URL(url); return u.hostname.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname.slice(0, 32) : ""); } catch { return url.slice(0, 40); }
-}

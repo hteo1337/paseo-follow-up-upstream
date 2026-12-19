@@ -39,9 +39,9 @@ agents and anything without `PASEO_AGENT_ID`.
 | Event | Effect |
 | --- | --- |
 | SessionStart | Adds Follow-up's instructions for tracked agents (worded for the agent's PR workflow, contributor or main; in a workspace whose repositories are all No review, `workflow.noReview` in `scopes.json`, the agent merges its own PR once CI is green, see `mergeLine`; one team repository keeps the team wording), the native tools' guidance (`nativeExtras`, since native tools carry no MCP instructions), and Wait's guidance (`waitExtras`: `waitInstruction` when `FOLLOW_UP_WAIT=1`, or on Paseo 0.16 `backgroundWorkInstruction` when `FOLLOW_UP_BACKGROUND_WORK=1`). Root agents, tracked or not, also get one line on waiting for CI without polling (`checksLine`). Untracked Claude sessions with Wait get only Wait's guidance. On Paseo 0.17 all of it goes in the system prompt instead and the hook leaves it out (see [Session text in the system prompt](#session-text-in-the-system-prompt-paseo-017)). |
-| UserPromptSubmit | Starts a turn marker. Repeats the context when it changed (Codex always repeats). Tells a demoted agent once that it lost the main role. For the Overseer, injects the digest. |
-| PostToolUse | Marks the turn dirty after shell or edit tools. Says once per session that native tools are detached after a reload. When a shell command polls GitHub or GitLab for CI (`pollsGithub`, `pollsGitlab`), adds once per turn, never blocking, that the agent should call `wait_for_checks` and end its turn ([wait-for-checks.md](wait-for-checks.md)); tracked and untracked root agents. |
-| Stop | Blocks the stop once if the turn didn't `sync_workspace` (only after a turn that changed something, [how](#where-each-rule-lives)) (read from `hook-state/sync-<agent>.json`, written by the RPC handler, so any tool spelling counts), or if a root agent (Claude Code or Codex) didn't call `needs_you` (`shouldNudge`, from the one decision below), unless the turn already asked the developer through another tool (PostToolUse records `askedAt` when a call's input is an ask, `isAskInput`; [one decision, one card](#another-plugins-ask)). Also names the agent's due tasks (`pickNudges` over `scopes.json`'s `due`: at most 3, each at most twice and once a day; nothing when none is due; [due by fact](workspaces.md)), though `sync_workspace` and `needs_you` name them first ([below](#a-turn-end-reminder-is-never-an-error)). On Claude Code it continues the turn with `additionalContext`, never a block; Codex gets the block. Never twice in one turn, or while background tasks run. |
+| UserPromptSubmit | Starts a turn marker. Repeats the context when it changed (Codex always repeats). Tells a demoted agent once that it lost the main role. For the Assistant, injects the digest. |
+| PostToolUse | Marks the turn dirty after shell or edit tools. Says once per session that native tools are detached after a reload. When a shell command polls GitHub or GitLab for CI (`pollsGithub`, `pollsGitlab`), adds once per turn, never blocking, that the agent should call `wait_for_checks` and end its turn ([wait-for-checks.md](wait-for-checks.md)); tracked and untracked root agents. Appends each gh command's words to `hook-state/gh-commands.jsonl` (`ghCommands`; invariant 439). |
+| Stop | Blocks the stop once if the turn didn't `sync_workspace` (only after a turn that changed something, [how](#where-each-rule-lives)) (read from `hook-state/sync-<agent>.json`, written by the RPC handler, so any tool spelling counts), or if a root agent (Claude Code or Codex) didn't call `needs_you` after a turn that changed something (`shouldNudge`, from the one decision below; [what counts](#where-each-rule-lives)), unless the turn already asked the developer through another tool (PostToolUse records `askedAt` when a call's input is an ask, `isAskInput`; [one decision, one card](#another-plugins-ask)). Also names the agent's due tasks (`pickNudges` over `scopes.json`'s `due`: at most 3, each at most twice and once a day; nothing when none is due; [due by fact](workspaces.md)), though `sync_workspace` and `needs_you` name them first ([below](#a-turn-end-reminder-is-never-an-error)). Names the tasks handed to this agent that it left unreported (`ownerBlock`, from `scopes.json` `owners`; [coordination](workspaces.md#tasks-obligations)). A main agent with coordinators hears their PRs' roll-up once per change (`scopes.json` `rollup`, receipt `hook-state/rollup-<agent>.json`; [PR routing](workspaces.md#tasks-obligations)). On Claude Code it continues the turn with `additionalContext`, never a block; Codex gets the block. Never twice in one turn, or while background tasks run. |
 
 ## A turn-end reminder is never an error
 
@@ -59,7 +59,7 @@ gets "Stop hook feedback" and the hook worked as designed. So:
   "block"`, the only way its Stop hook continues a turn; Codex turns it into a hidden hook prompt Paseo doesn't draw.
 - **Never twice in one turn**: the turn marker's `stopped`, as before.
 
-Measured on the harness's agent runs (`scripts/check-agent-guidance.mjs` hook logs): see the PR.
+Measured on the harness's agent runs (the hook logs of `scripts/agent-check-harness.mjs`): see the PR.
 
 ## Session text in the system prompt (Paseo 0.17)
 
@@ -91,10 +91,12 @@ this path the SessionStart hook adds nothing.
   without stored questions "Your card is still open: if their message answered it, call record_answer with id
   "card"."): the Stop hook from
   the note (skipped once the turn called `record_answer`, `answeredAt`), the turn-end event from the note and the
-  workspace's questions (`stillOpen` in `turnEndDecision`). Ordinary turns read one missing file and say nothing; an
+  workspace's questions (`stillOpen` in `turnEndDecision`). `card` is named only while the card still takes
+  `record_answer` (`cardHoldsRow`, the rule the note and `Inbox.recordReply` share) and never after a turn that called
+  `needs_you`, which replaced it (`no-record-answer-loop`, invariant 432). Ordinary turns read one missing file and say nothing; an
   affected turn end costs the line (about 18 tokens) plus the continuation it opens.
 - **Who gets what doesn't change**: `tests/session-prompt.test.ts` runs every role (main native and stdio, contributor,
-  untracked root, the Overseer, a subagent, recovery, a background helper) on both paths and checks that the system
+  untracked root, the Assistant, a subagent, recovery, a background helper) on both paths and checks that the system
   prompt plus the hook equal what the hook alone added, each part once. Recovery and background agents get nothing
   (invariant 9). `tests/tool-budget.test.ts` holds each role's injected text, per event, to a budget.
 - On an older host or provider, nothing changes: no `appendSystemPrompt`, no flag, the hook adds it all.
@@ -114,7 +116,21 @@ provider id of its own.
   hook alone adds on Claude. Paseo passes it to OpenCode, Pi and plugin providers. ACP agents don't take a plugin's
   system prompt yet, so the same text is a tool, `follow_session_instructions` (`instructionsTool`), whose description
   tells the agent to read it first and after compaction; no `FOLLOW_UP_SYSTEM_PROMPT` claim. Which providers are ACP
-  comes from Paseo's config (`isAcp`): a built-in ACP id, or any provider whose `extends` chain reaches one.
+  comes from Paseo's config (`isAcp`): a built-in ACP id, or any provider whose `extends` chain reaches one. On Paseo
+  0.21+ the session says itself (`request.capabilities`, `openCapabilities`): `appendSystemPrompt` picks the system
+  prompt or the tool, and a session with no plugin tools (or with the tool blocked) gets the text in its first
+  turn-end message; the config and the list are only the fallback for an older host (invariant 484). The result never
+  carries `capabilities` (`withoutCapabilities`): Paseo fails the hook on a changed one.
+- **Tool policies** (Paseo 0.21+, `capabilities.tools` and `disabledTools`): Follow-up's own tools the developer's Paseo
+  tool policy blocks on a session are named to the agent (`blockedToolsInstruction`, in its system prompt or the
+  instructions tool) and to the developer in Settings → Agents' notes and `agent_settings`' `notes`
+  (`blockedToolsNote`, from the last session on each provider, `server/session-capabilities.ts`). A session that gets
+  none of them says why, in the same words in both places (`toolsOffWhy`, `toolsOffText`, invariant
+  `tools-blocked-says-why`; see [settings.md](settings.md#when-agents-get-no-follow-up-tools)).
+- **A custom provider** (`agents.providers.<id>` with `extends`) gets what the built-in provider its chain reaches gets
+  (`baseProvider`, invariant 396): one extending `claude` has the hook and the Stop hook's turn-end checks, never a
+  second chat message, and runs read-only jobs with its own command and env. One whose env sets another
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` has no Follow-up hook in that home, so its checks come from the turn-end event.
 - **Turn-end checks** (`turnEnd: "event"`, also a Codex that won't run the Stop hook, [above](#when-codex-doesnt-run-the-hooks)): the Stop hook's checks (sync after a turn that changed something, the
   `needs_you` nudge, due tasks) run from Paseo's turn-end event instead (`server/turn-end.ts`), with the hook's own
   words and the same decision (`turnEndDecision`, [one turn-end decision](#one-place-for-the-words-one-turn-end-decision)). An event can't block a
@@ -122,7 +138,7 @@ provider id of its own.
   never after the agent started a newer turn (that turn's own end is checked; `turnEndDelivery`, invariant 247), never for the turn that message
   started (told from that turn's own prompt, so a worker restart in between can't start a loop), and only to the agent
   whose turn just ended (it is loaded). The `needs_you` nudge, free in-turn on a hook but a whole turn here, follows
-  only a turn the developer started (their message or a card answer), never a repair, a recovery or another agent's
+  only a turn the developer started (their message or a card answer) that changed something ([below](#where-each-rule-lives)), never a repair, a recovery or another agent's
   message. Due tasks share the hook's receipt. A turn that only compacted is never checked (`compactionOnly`,
   invariant 130). A turn that asked the developer through another tool gets no `needs_you` nudge, and that call
   counts as no change for the sync check (`askedElsewhere`). The check reads only the ended turn's own items, each
@@ -132,7 +148,7 @@ provider id of its own.
   Claude Code, so no render draws the check as the developer's own bubble; unset in a real install.
 - **Wait** (`wait`): every provider with a shell tool. Outside Claude Code the prepared command detaches itself
   (`nohup … &`, its output in the job's `output.log`), so any shell tool can start it; see [wait.md](wait.md).
-- **Not there**: the per-turn context (the Overseer's digest, the demoted and detached notices, which the Overseer and
+- **Not there**: the per-turn context (the Assistant's digest, the demoted and detached notices, which the Assistant and
   the tools' own results carry instead) and the polling nudge, which only a hook can add mid-turn.
 - **Read-only jobs** (`guard`): see [ai-roles.md](ai-roles.md). `providerNotes` says in Settings → Agents' one block
   only what a provider the developer has can't do: an ACP agent's instructions come through a tool, and with Summaries
@@ -191,8 +207,28 @@ The decision takes facts, never a provider: a tracked agent (main or contributor
 sync is reminded to; a root agent that isn't a contributor (a tracked main, or a root agent outside any tracked
 workspace), with the inbox and its nudge on and no permission prompt, that didn't call `needs_you` or ask through
 another tool, is nudged; a tracked agent's due tasks are named. Both count only a turn that changed
-something (below); the Stop hook acts in the turn, and the turn-end event nudges only a turn the developer started,
-since its message costs a turn.
+something (below); the nudge also counts a turn that changed only the developer's report (`reportChanged`). The Stop
+hook acts in the turn, and the turn-end event nudges only a turn the developer started, since its message costs a turn.
+
+### A check asks only for tools the session has
+
+A session's Follow-up tools are fixed when it opens; its role, the inbox and the Display switches can change while it
+runs (invariant 921, `checks-ask-only-for-tools-the-session-has`). At session open, `withTools` in `index.server.ts`
+records what each role can call in that session, after Paseo's tool policy, in `hook-state/tools-<agent>.json`
+(`server/session-tools.ts`). The worker's turn-end event and the Stop hook both pass the list for the agent's role now
+(`sessionToolsFor`) to `turnEndDecision`, which says a part only when the session has its tool (`PART_TOOLS`: the sync
+reminder needs `sync_workspace`, the nudge `needs_you`, due tasks `update_obligation`, a still-open question
+`record_answer`). A session opened before the record existed has none, and its role decides as before.
+
+A root agent that isn't main when its session opens (a contributor) gets `needs_you` attached while the inbox is on,
+so being made main mid-session needs no new session; until then its role refuses the call, and only the main agent's
+system prompt and Stop hook carry `FOLLOW_UP_BRIEF`. When the agent's role lists tools the session still lacks (a
+stdio-bridge session, or the inbox turned on after it opened), it is told once per role which ones, and that they
+arrive with the agent's next session (`restartNoticeFor` in `shared/turn-checks.mjs`, text `restartToolsLine`): by
+whichever comes first of a native tool result, a bridge tool result (`restartLead`, unprefixed names) or the hook's
+next prompt, each recording the role in the record's `told`. The record's `missing` is computed at open under the same
+tool policy, so a tool Paseo blocks is never promised. 2026-12-16 (#854): a contributor made main
+was asked by the turn-end check to call `follow_needs_you`, which its session didn't have.
 
 ## Where each rule lives
 
@@ -228,11 +264,13 @@ Invariant `a-turn-end-check-reads-only-its-turn`: whatever decides a turn end re
   finished; the unfinished copy counted as a change (sync reminder) while the finished one kept the nudge quiet.
   Guarded by `tests/turn-end-own-items.test.ts`.
 - **The Stop hook** (Claude Code, Codex) never reads a timeline: its facts are this turn's own by construction, from
-  the turn marker UserPromptSubmit writes (`startedAt`) and what PostToolUse records after it (`askedAt`, `dirtyAt`, `workAt`).
+  the turn marker UserPromptSubmit writes (`startedAt`) and what PostToolUse records after it (`askedAt`, `dirtyAt`, `workAt`, `reportAt`).
 - **How the hook decides "changed"** (`sync-only-after-a-changing-turn`). The same rule as the event's: a tool call
   that isn't Follow-up's, isn't an ask and isn't read-only (`READ_ONLY_TOOL`: ToolSearch, Read, Grep, Glob, LS, web
-  reads, view_image; a closed list, so an unknown tool counts). PostToolUse records `workAt`; Codex's code-mode `exec`
-  counts. Opus loading a deferred schema with ToolSearch on a question turn was enough to get the reminder before. PostToolUse
+  reads, view_image; a closed list, so an unknown tool counts), and isn't a shell call that only reads (`readOnlyCall`,
+  `shared/turn-checks.mjs`, invariant 420: every segment of the command a known reader such as grep, cat, git log or
+  gh … view, with no redirect, substitution or writing flag; anything unknown counts, so a push or a deploy still gets
+  the reminder). PostToolUse records `workAt`; Codex's code-mode `exec` counts. Opus loading a deferred schema with ToolSearch on a question turn was enough to get the reminder before. PostToolUse
   runs only for a call that finished without an error, so a call that failed part way (a script that wrote files, then
   exited non-zero) leaves no trace there: the hook also takes the working tree's fingerprint (`treePrint`: git status
   with the branch line, plus each changed path's size and mtime) at UserPromptSubmit and compares it at Stop when no
@@ -241,6 +279,19 @@ Invariant `a-turn-end-check-reads-only-its-turn`: whatever decides a turn end re
   Stop only after a turn with no tool call. Before 2026-12-05 the hook passed `changed: true`, and the reminder after a
   turn that only answered in words cost two extra model requests (the bookkeeping call and a second reply; measured
   with `scripts/measure-tokens.mjs`).
+- **The `needs_you` nudge takes the same rule** (`needs-you-only-after-a-changing-turn`, invariant 147), plus what
+  changes the developer's report without touching the work (`reportChanged`): a Follow-up call to `ask_question`,
+  `record_answer`, `update_obligation` or `acknowledge_batch` under any spelling (`reportCall`: native, bridge or
+  `run_action`'s action name; PostToolUse records `reportAt`, the event reads the turn's calls), a card's answer
+  arriving as the turn's prompt (`answerPrompt`: "Follow-up answer …"), and a card the developer replied to in
+  free text (invariant 280's `"card"` in `stillOpen`). A root agent outside any tracked workspace has no tree print,
+  so its tool calls alone decide (PostToolUse records its `workAt` too). A turn of words only gets no nudge and its
+  card stands: the inbox keeps a still-asking card after such a turn (`changingTurn` in `server/turn-end.ts`,
+  `standing` in `Inbox.turnEnded`) instead of the "No ask stated" fallback. The session text says the same
+  (`needsYouInstruction`), so after a words-only turn agents call it only when the developer has something to decide or do, never for a
+  kind=done report. Q235, measured 2026-12-16
+  (`scripts/measure-tokens.mjs`): `needs_you` still ran after every turn, and each one after a turn that changed
+  nothing cost one extra model request, about 5.7k weighted tokens at a 40k context.
 
 ## Env flags
 
@@ -257,8 +308,11 @@ The worker sets these at `agent.session_open`:
 - `FOLLOW_UP_WAIT`.
 - `FOLLOW_UP_BACKGROUND_WORK` (Paseo 0.16, instead of `FOLLOW_UP_WAIT`).
 
-Tests: `tests/agent-hooks.test.ts` and `tests/hook-native.test.ts` (the hook is imported with
-`FOLLOW_UP_HOOK_IMPORT=1`, so `main()` doesn't run), plus `tests/session-mcp.test.ts`.
+Tests: `tests/agent-hooks.test.ts` and `tests/hook-native.test.ts`, plus `tests/session-mcp.test.ts`. The hook's
+`main()` runs only when the file is the script node started (the hook command, `node <path>`). Importing it, whether
+from a test or from the worker's system-prompt copy, only loads its functions, with or without `FOLLOW_UP_HOOK_IMPORT=1`.
+Inside an agent's shell `PASEO_AGENT_ID` is set and stdin never closes, so an import that ran `main()` waited forever
+(hook-import-never-runs-main, `tests/hook-import-never-runs.test.ts`).
 
 ## Another plugin's ask
 

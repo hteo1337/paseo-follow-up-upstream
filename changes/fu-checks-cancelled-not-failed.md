@@ -1,0 +1,1 @@
+- Cancelled checks no longer read as failed: Follow-up waits for the newer run that cancelled them, and a required check cancelled with nothing newer (a time limit, a manual cancel) reads "Check cancelled" with Rerun one click away.

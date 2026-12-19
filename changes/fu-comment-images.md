@@ -1,0 +1,1 @@
+- Pull requests: review bots' badges and buttons in comments now show, SVG badges included, inline at text height and still opening their links; an image that can't load shows its alt text instead of a broken icon.

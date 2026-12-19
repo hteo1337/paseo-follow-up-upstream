@@ -1,9 +1,11 @@
+import { latestChecks } from "../shared/latest-checks";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { Pr, Snapshot } from "../shared/model";
 import { cadence, dueForRead, GITLAB_RESERVE, paceKey, paceLimited, paceNow, paceRoom, paceTake, type ServerRate, PACE_PAUSE_MAX_MS, PACE_PAUSE_MS, type Budget } from "../shared/poll";
 import { cacheAge } from "../shared/cache-age";
-import { gitlabMrApi, gitlabParts, gitlabProjectApi, repoUrl, prKeyOf } from "../shared/forge";
+import { gitlabMrApi, gitlabParts, gitlabProjectApi, parsePrKey, repoUrl, prKeyOf, prOfUrl, prUrl } from "../shared/forge";
+import type { InboxPr } from "../shared/pr-inbox";
 import { GITLAB_USER } from "../shared/reviewers";
 import { GITLAB_LIMITED, GITLAB_NO_PIPELINE, gitlabPipelineOnHead, realPrError } from "../shared/pr-actions";
 import { GithubWriteError, ReviewRequestError, type Observation } from "./github";
@@ -40,7 +42,7 @@ import { httpStatusOf } from "./http-status";
  * successful read ends the doubling.
  * Writes (the developer's Merge, When ready, a stacked MR's retarget, Add reviewers; never on its own, invariant 6) run
  * `glab mr update` with `--repo <project URL>` (`glabRun`), and `glab api` for merging and turning auto-merge off. Merge
- * and When ready are one `PUT …/merge` pinned to the reviewed head (`sha`): glab 1.132.0's `mr merge --auto-merge` asks for
+ * and When ready are one `PUT .../merge` pinned to the reviewed head (`sha`): glab 1.132.0's `mr merge --auto-merge` asks for
  * auto-merge only while the MR's deprecated `pipeline` field runs, which gitlab.com leaves null, so it merged at once.
  */
 export type GlabApi = (host: string, path: string) => Promise<unknown>;
@@ -125,9 +127,27 @@ export function glabRun(env: NodeJS.ProcessEnv = process.env, timeoutMs = TIMEOU
     });
   });
 }
+/** `glab api` for a file's raw bytes (an upload GitLab serves as stored, never JSON), at most `max` bytes. */
+export type GlabBytes = (host: string, path: string, max: number) => Promise<Buffer>;
+export function glabBytes(env: NodeJS.ProcessEnv = process.env): GlabBytes {
+  const bin = env.FOLLOW_UP_GLAB_BIN || "glab";
+  return (host, path, max) => new Promise((resolve, reject) => {
+    const run = glabArgs(host, path, env);
+    // One byte over the cap fails the read: an image over 5 MB is never held whole.
+    execFile(bin, run.args, { env: run.env, cwd: tmpdir(), timeout: TIMEOUT_MS, maxBuffer: max + 1, encoding: "buffer", windowsHide: true }, (error, stdout, stderr) => {
+      if (error) {
+        const text = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr ?? "");
+        if ((error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") { reject(new GlabError("The image is over 5 MB.", null)); return; }
+        reject(new GlabError(text.trim().split("\n")[0] || error.message, glabStatus(text), (error as NodeJS.ErrnoException).code === "ENOENT", glabRetryAfterMs(text)));
+        return;
+      }
+      resolve(stdout as Buffer);
+    });
+  });
+}
 type Method = "squash" | "merge" | "rebase";
 /**
- * Merge or When ready as one `glab api --method PUT …/merge` (never `glab mr merge`, see above), pinned to the reviewed
+ * Merge or When ready as one `glab api --method PUT .../merge` (never `glab mr merge`, see above), pinned to the reviewed
  * head. When ready sends `auto_merge` and its pre-17 name `merge_when_pipeline_succeeds` (self-managed GitLab before
  * `auto_merge` ignores the new key and would merge at once). `squash` only when chosen: otherwise, and for "rebase", the
  * project's own merge method and squash setting apply. Fields go with -f (string) and -F (typed booleans), the path last.
@@ -141,6 +161,21 @@ export function glabMergeArgs(repo: string, iid: number, o: { method?: Method | 
 export const glabRetargetArgs = (repo: string, iid: number, base: string) => ["mr", "update", String(iid), "--repo", repoUrl(repo), "--yes", "--target-branch", base];
 /** `glab mr update` adding reviewers (`+login` adds, never replaces who is already asked). */
 export const glabReviewerArgs = (repo: string, iid: number, logins: string[]) => ["mr", "update", String(iid), "--repo", repoUrl(repo), "--yes", ...logins.flatMap(l => ["--reviewer", `+${l}`])];
+/** `glab mr update` taking review requests back (`-login` removes only that reviewer; Undo of Add reviewers). */
+export const glabRemoveReviewerArgs = (repo: string, iid: number, logins: string[]) => ["mr", "update", String(iid), "--repo", repoUrl(repo), "--yes", ...logins.flatMap(l => ["--reviewer", `-${l}`])];
+/**
+ * Approve (invariant 409, `gitlab-approve-is-pinned`): `POST .../approve` with `sha`, the head the developer saw, so a push
+ * since answers 409 and nothing is approved; `POST .../unapprove` takes the developer's own approval back (the page's Undo).
+ */
+export function glabApproveArgs(repo: string, iid: number, head: string | null): string[] {
+  const call = glabArgs(gitlabParts(repo).host, gitlabMrApi(repo, iid, head === null ? "/unapprove" : "/approve"), {});
+  return ["api", "--method", "POST", ...(head === null ? [] : ["-f", `sha=${head}`]), ...call.args.slice(1)];
+}
+/** What GitLab's 409 on a pinned approve means, in the page's words. */
+/** Rerun failed checks on GitLab: a push since the developer looked, or no pipeline on the head to retry. */
+export const GITLAB_RETRY_PUSHED_SINCE = "New commits on it since you looked, so no pipeline was retried. Look again first.";
+export const GITLAB_NO_PIPELINE_TO_RETRY = "Its latest commit has no pipeline on GitLab to retry.";
+export const GITLAB_PUSHED_SINCE = "New commits on it since you looked, so nothing was approved. Look again first.";
 /** What a rate-limited write says: GitLab refused it before doing anything, so it's certain. */
 export const gitlabRateLimited = (nothing: string) => `GitLab is rate-limiting requests right now; ${nothing}. Try again in a minute.`;
 /**
@@ -170,7 +205,9 @@ const rateLimited = (error: unknown) => statusOf(error) === 429;
 const RUNNING_JOB = new Set(["created", "pending", "running", "preparing", "waiting_for_resource", "waiting_for_callback", "scheduled", "canceling"]);
 /** Jobs that never ran and won't on their own: they count as nothing reported, like a skipped GitHub check. */
 const NOT_RUN = new Set(["skipped", "manual"]);
-const FAILED_JOB = new Set(["failed", "canceled"]);
+/** A canceled job is never a failure (invariant 855, `checkVerdict` in shared/latest-checks.ts). */
+const FAILED_JOB = new Set(["failed"]);
+const CANCELED_JOB = new Set(["canceled"]);
 const RUNNING_PIPELINE = new Set(["created", "pending", "running", "preparing", "waiting_for_resource", "scheduled", "canceling"]);
 /** GitLab's detailed_merge_status in GitHub's mergeStateStatus words (shared/poll.ts and the merge blockers read those). */
 const MERGE_STATE: Record<string, string> = {
@@ -192,34 +229,46 @@ export function reviewDecision(mr: Node, approvals: Node | null): string {
   if (Number(approvals.approvals_left) > 0) return "REVIEW_REQUIRED";
   return "";
 }
-/** Unresolved resolvable discussions, as threads (id, when their last note changed). */
-export function threadsOf(discussions: Node[], observedAt: string): Snapshot["threads"] {
+/**
+ * Unresolved resolvable discussions, as threads (id, when their last note changed). With the signed-in username (`me`),
+ * also who started each and whether the developer did, or wrote its newest note (invariant 382); without it, unknown.
+ */
+export function threadsOf(discussions: Node[], observedAt: string, me?: string | null): Snapshot["threads"] {
+  const user = (n: Node | undefined) => typeof n?.author?.username === "string" ? n.author.username as string : null;
+  const isMe = (n: Node | undefined) => !!me && user(n)?.toLowerCase() === me.toLowerCase();
   return discussions.flatMap(d => {
     const notes: Node[] = Array.isArray(d.notes) ? d.notes : [];
     const resolvable = notes.filter(n => n.resolvable);
     if (!resolvable.length || resolvable.every(n => n.resolved)) return [];
     const at = notes.map(n => n.updated_at ?? n.created_at).filter((t): t is string => typeof t === "string").sort().at(-1);
-    return [{ id: String(d.id), updatedAt: at ?? observedAt }];
+    const people = notes.filter(n => !n.system);
+    const first = people[0]; const last = people.at(-1);
+    return [{ id: String(d.id), updatedAt: at ?? observedAt,
+      ...(user(first) ? { by: user(first)! } : {}),
+      ...(me && isMe(first) ? { own: true } : {}), ...(me && isMe(last) ? { answered: true } : {}) }];
   });
 }
 /** The head pipeline's jobs as checks. Results for a pipeline on another commit count as nothing reported on the head yet. */
-export function checksOf(mr: Node, jobs: Node[]): Pick<Snapshot, "failedChecks" | "otherFailedChecks" | "checksPending" | "checksRunning" | "checksSeen"> & { checksHead?: string } {
+export function checksOf(mr: Node, jobs: Node[]): Pick<Snapshot, "failedChecks" | "otherFailedChecks" | "cancelledChecks" | "checksPending" | "checksRunning" | "checksSeen"> & { checksHead?: string } {
   const pipeline = mr.head_pipeline;
   if (!pipeline) return { failedChecks: [], otherFailedChecks: [], checksPending: false, checksRunning: false, checksSeen: 0 };
   const checksHead: string | undefined = typeof pipeline.sha === "string" ? pipeline.sha : undefined;
   if (checksHead && checksHead !== mr.sha) return { failedChecks: [], otherFailedChecks: [], checksPending: true, checksRunning: true, checksSeen: 0, checksHead };
-  const failedChecks: string[] = []; const otherFailedChecks: string[] = [];
+  const failedChecks: string[] = []; const otherFailedChecks: string[] = []; const cancelledChecks: string[] = [];
   let checksPending = false, checksRunning = false, checksSeen = 0;
-  for (const job of jobs) {
+  // A retried job lists beside its retry when GitLab sends both: only the newest of each name counts (invariant 497).
+  for (const job of latestChecks<Node>(jobs)) {
     const name = String(job.name ?? job.id);
     if (NOT_RUN.has(job.status)) continue;
+    // A canceled required job (no newer one: latestChecks) is its own final state; an allowed-to-fail one is left out.
+    if (CANCELED_JOB.has(job.status)) { if (!job.allow_failure) { cancelledChecks.push(name); checksSeen++; } continue; }
     checksSeen++;
     if (RUNNING_JOB.has(job.status)) { checksRunning = true; if (!job.allow_failure) checksPending = true; continue; }
     if (FAILED_JOB.has(job.status)) (job.allow_failure ? otherFailedChecks : failedChecks).push(name);
   }
   // A pipeline that started but has no job listed yet is running, like a push before CI has created its runs.
   if (!jobs.length && RUNNING_PIPELINE.has(pipeline.status)) { checksRunning = true; checksPending = true; }
-  return { failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], checksPending, checksRunning, checksSeen, ...(checksHead ? { checksHead } : {}) };
+  return { failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelledChecks.length ? { cancelledChecks: [...new Set(cancelledChecks)] } : {}), checksPending, checksRunning, checksSeen, ...(checksHead ? { checksHead } : {}) };
 }
 /** Who is asked to review and who approved, in the Snapshot's reviewers shape (GitLab has no team reviewers). */
 export function reviewersOf(mr: Node, approvals: Node | null): Snapshot["reviewers"] {
@@ -229,7 +278,7 @@ export function reviewersOf(mr: Node, approvals: Node | null): Snapshot["reviewe
   return { author: name(mr.author), requested: asked.filter((u: string) => !reviewed.some((r: string) => r.toLowerCase() === u.toLowerCase())), teams: [], reviewed, complete: Array.isArray(mr.reviewers) && !!approvals };
 }
 /** One merge request as a Snapshot. `complete`: every list came back whole, and GitLab knew whether it can merge. */
-export function parseMr(mr: Node, parts: { trunk: string; approvals: Node | null; threads: Snapshot["threads"]; jobs: Node[]; whole: boolean; observedAt: string }): Snapshot {
+export function parseMr(mr: Node, parts: { trunk: string; approvals: Node | null; threads: Snapshot["threads"]; jobs: Node[]; whole: boolean; observedAt: string; me?: string | null }): Snapshot {
   const state = STATE[mr.state] ?? "OPEN";
   const mergeStateStatus = mergeState(mr);
   const open = state === "OPEN";
@@ -242,6 +291,8 @@ export function parseMr(mr: Node, parts: { trunk: string; approvals: Node | null
     mergeCommit: mr.merge_commit_sha ?? mr.squash_commit_sha ?? null, mergedAt: mr.merged_at ?? null, closedAt: mr.closed_at ?? mr.merged_at ?? null,
     complete: parts.whole && (!open || mergeStateStatus !== "UNKNOWN"), observedAt: parts.observedAt,
     prWorkflow: "gitlab", mergeStateStatus,
+    // Invariant 381: the developer opened it when its author is the signed-in user; unknown when glab didn't say.
+    ...(parts.me && typeof mr.author?.username === "string" ? { mine: mr.author.username.toLowerCase() === parts.me.toLowerCase() } : {}),
   };
 }
 /**
@@ -297,13 +348,28 @@ export class Gitlab {
   /** The last full read of each MR: its print, when, and the parts a lone MR read can't see. */
   private full = new Map<string, { notes: string; pipe: string; at: number; approvals: Node | null; threads: Snapshot["threads"]; whole: boolean; jobs: Node[]; jobsWhole: boolean }>();
   private trunks = new Map<string, { until: number; branch: Promise<string> }>();
+  /** The signed-in username per host (`user`), read once per TRUNK_TTL_MS; null when glab didn't say (invariant 381). */
+  private users = new Map<string, { until: number; login: Promise<string | null> }>();
   /**
    * glab calls made, for tests and the poll-cost harness. `reused`: MRs whose lone read settled them; `held`: due MRs the
    * host's pace held back to a later tick.
    */
   readonly stats = { calls: 0, skipped: 0, reused: 0, limited: 0, held: 0, coalesced: 0, spared: 0 };
   /** `budgets`: the read budgets keyed per forge host, shared with Github's (one governor); each host's pace is `paceKey(host)`. */
-  constructor(private api: GlabApi = glabApi(), private now = Date.now, private budgets = new Map<string, Budget>(), private run: GlabRun = glabRun()) {}
+  constructor(private api: GlabApi = glabApi(), private now = Date.now, private budgets = new Map<string, Budget>(), private run: GlabRun = glabRun(), private bytes: GlabBytes = glabBytes()) {}
+
+  /**
+   * The review's foreground reads and writes (server/gitlab-review.ts, invariant 410): counted against the host's pace
+   * like every call, never held back by it (the developer's Submit), and a 429 pauses the host's reads like any write's.
+   */
+  readNow(repo: string, path: string): Promise<unknown> { return this.call(repo, path); }
+  /** A file's raw bytes at `host` (an upload: a description image), at most `max`. */
+  async bytesNow(host: string, path: string, max: number): Promise<Buffer> {
+    this.stats.calls++; this.spend(host, 1);
+    try { return await this.bytes(host, path, max); }
+    catch (error) { if (rateLimited(error)) this.limit(host, error instanceof GlabError ? error.retryAfterMs : null); throw error; }
+  }
+  writeOn(repo: string, args: string[], uncertain: string, nothing?: string): Promise<string> { return this.write(repo, args, uncertain, nothing); }
 
   private async write(repo: string, args: string[], uncertain: string, nothing?: string): Promise<string> {
     try { return await this.run(args, gitlabParts(repo).host); } catch (error) { throw this.writeFailed(repo, error, uncertain, nothing); }
@@ -354,6 +420,29 @@ export class Gitlab {
     const call = glabArgs(gitlabParts(pr.repo).host, gitlabMrApi(pr.repo, pr.number, "/cancel_merge_when_pipeline_succeeds"), {});
     await this.write(pr.repo, ["api", "--method", "POST", ...call.args.slice(1)], fallback);
   }
+  /**
+   * Rerun failed checks on GitLab (invariant 476): one read of the MR, then GitLab's retry of its head pipeline, which
+   * runs that pipeline's failed and canceled jobs again (`POST .../pipelines/:id/retry`). Pinned to the head the
+   * developer saw: a push since, or a head pipeline on another commit, is refused with nothing retried. During the
+   * host's pause no call goes out (gitlab-pause-spares-actions). `failedNames`: the jobs the snapshot read as failed,
+   * for the result's words.
+   */
+  async retryPipeline(pr: Pick<Pr, "repo" | "number">, head: string, failedNames: readonly string[] = []): Promise<{ reran: string[]; external: string[]; statuses: string[]; refused: string[] }> {
+    const host = gitlabParts(pr.repo).host;
+    const uncertain = "GitLab did not confirm the pipeline retry. Check its pipeline before trying again.";
+    if (this.paused(host)) throw new GithubWriteError(gitlabRateLimited("nothing was retried"), false);
+    const mr = await this.call(pr.repo, gitlabMrApi(pr.repo, pr.number)).catch(error => {
+      if (rateLimited(error)) throw this.writeFailed(pr.repo, error, uncertain, "nothing was retried");
+      return null;
+    }) as Node | null;
+    if (!mr) throw new GithubWriteError("Couldn't read the merge request from GitLab, so nothing was retried. Try again.", false);
+    if (typeof mr.sha === "string" && mr.sha !== head) throw new GithubWriteError(GITLAB_RETRY_PUSHED_SINCE, false);
+    const pipeline = mr.head_pipeline;
+    if (!pipeline?.id || (typeof pipeline.sha === "string" && pipeline.sha !== head)) throw new GithubWriteError(GITLAB_NO_PIPELINE_TO_RETRY, false);
+    const call = glabArgs(host, gitlabProjectApi(pr.repo, `/pipelines/${Number(pipeline.id)}/retry`), {});
+    await this.write(pr.repo, ["api", "--method", "POST", ...call.args.slice(1)], uncertain, "nothing was retried");
+    return { reran: [...failedNames], external: [], statuses: [], refused: [] };
+  }
   /** Point a stacked MR at a new target branch after its parent merged, when GitLab didn't already. */
   async retarget(pr: Pick<Pr, "repo" | "number">, base: string): Promise<void> {
     await this.write(pr.repo, glabRetargetArgs(pr.repo, pr.number, base), "GitLab did not confirm the new target branch. Check state before trying again.");
@@ -365,6 +454,28 @@ export class Gitlab {
     catch (error) {
       const e = this.writeFailed(pr.repo, error, "GitLab did not confirm the review request. Check state before retrying.", "no one was asked");
       throw new ReviewRequestError(e.uncertain ? e.message : `${e.message.replace(/^GitLab refused it: /, "GitLab refused the review request: ")}`, e.uncertain);
+    }
+  }
+  /** Approve at the head the developer saw (invariant 409); a push since is GitLab's 409, a certain refusal. */
+  async approve(pr: Pick<Pr, "repo" | "number">, head: string): Promise<void> {
+    if (!head) throw new GithubWriteError("Follow-up doesn't know which commit you looked at; refresh and try again.", false);
+    try { await this.run(glabApproveArgs(pr.repo, pr.number, head), gitlabParts(pr.repo).host); }
+    catch (error) {
+      if (statusOf(error) === 409) throw new GithubWriteError(GITLAB_PUSHED_SINCE, false);
+      throw this.writeFailed(pr.repo, error, "GitLab did not confirm the approval. Check state before trying again.", "nothing was approved");
+    }
+  }
+  /** Take the developer's approval back (the page's Undo of Approve on GitLab, invariant 409). */
+  async unapprove(pr: Pick<Pr, "repo" | "number">): Promise<void> {
+    await this.write(pr.repo, glabApproveArgs(pr.repo, pr.number, null), "GitLab did not confirm taking the approval back. Check state before trying again.", "the approval stands");
+  }
+  /** Take review requests back by GitLab username (the Pull requests page's Undo of Add reviewers). */
+  async removeReviewers(pr: Pick<Pr, "repo" | "number">, logins: string[]): Promise<void> {
+    if (!logins.length || logins.some(l => !GITLAB_USER.test(l))) throw new ReviewRequestError("GitLab takes reviewers back by username. Name GitLab usernames.", false);
+    try { await this.run(glabRemoveReviewerArgs(pr.repo, pr.number, logins), gitlabParts(pr.repo).host); }
+    catch (error) {
+      const e = this.writeFailed(pr.repo, error, "GitLab did not confirm taking the review request back. Check state before retrying.", "no request was taken back");
+      throw new ReviewRequestError(e.message, e.uncertain);
     }
   }
 
@@ -417,6 +528,20 @@ export class Gitlab {
       if (got.length < PAGE) return { items, whole: true };
     }
     return { items, whole: false };
+  }
+  /**
+   * Who is signed in at the merge request's host: one `user` read per host per TRUNK_TTL_MS, a failure included (unknown
+   * until then, which reads as before: shared/pr-ownership.ts), so a host that refuses it never costs a call per read.
+   */
+  private me(repo: string): Promise<string | null> {
+    const host = gitlabParts(repo).host;
+    const hit = this.users.get(host);
+    if (hit && hit.until > this.now()) return hit.login;
+    // Counted as a call, but outside the MR reads' pace: once an hour per host is not what a pace is for.
+    this.stats.calls++;
+    const login = this.api(host, "user").then(u => typeof (u as Node)?.username === "string" ? (u as Node).username as string : null, () => null);
+    this.users.set(host, { until: this.now() + TRUNK_TTL_MS, login });
+    return login;
   }
   private trunk(repo: string, spend?: Spend): Promise<string> {
     const hit = this.trunks.get(repo);
@@ -509,19 +634,20 @@ export class Gitlab {
       if (keep) {
         const reread = before!.threads.length > 0 || fresh;
         const [approvals, discussions] = await Promise.all([approvalsRead, reread ? this.pages(p.repo, gitlabMrApi(p.repo, p.number, "/discussions"), spend) : Promise.resolve(null)]);
-        const threads = discussions ? threadsOf(discussions.items, askedAt) : before!.threads;
+        const me = await this.me(p.repo);
+        const threads = discussions ? threadsOf(discussions.items, askedAt, me) : before!.threads;
         const whole = discussions ? discussions.whole : before!.whole;
         if (!jobsMoved && !reread) this.stats.reused++;
         this.full.set(p.key, { ...before!, pipe, approvals, threads, whole, jobs: jobs.items, jobsWhole: jobs.whole });
-        return { snapshot: parseMr(mr, { trunk: last!.snapshot!.trunk, approvals, threads, jobs: jobs.items, whole: whole && jobs.whole, observedAt: askedAt }), error: null };
+        return { snapshot: parseMr(mr, { trunk: last!.snapshot!.trunk, approvals, threads, jobs: jobs.items, whole: whole && jobs.whole, observedAt: askedAt, me }), error: null };
       }
-      const [trunk, approvals, discussions] = await Promise.all([
-        this.trunk(p.repo, spend), approvalsRead, this.pages(p.repo, gitlabMrApi(p.repo, p.number, "/discussions"), spend),
+      const [trunk, approvals, discussions, me] = await Promise.all([
+        this.trunk(p.repo, spend), approvalsRead, this.pages(p.repo, gitlabMrApi(p.repo, p.number, "/discussions"), spend), this.me(p.repo),
       ]);
-      const threads = threadsOf(discussions.items, askedAt);
+      const threads = threadsOf(discussions.items, askedAt, me);
       // Notes moved but the pipeline didn't: its jobs stand, and so does the full read's age (the backstop still comes).
       this.full.set(p.key, { notes, pipe, at: jobsMoved ? this.now() : before!.at, approvals, threads, whole: discussions.whole, jobs: jobs.items, jobsWhole: jobs.whole });
-      return { snapshot: parseMr(mr, { trunk, approvals, threads, jobs: jobs.items, whole: discussions.whole && jobs.whole, observedAt: askedAt }), error: null };
+      return { snapshot: parseMr(mr, { trunk, approvals, threads, jobs: jobs.items, whole: discussions.whole && jobs.whole, observedAt: askedAt, me }), error: null };
     } catch (error) {
       const e = error as GlabError;
       if (e?.status === 429) { this.limit(hostOf(p), e.retryAfterMs); return this.waiting(p); }
@@ -560,4 +686,109 @@ export class Gitlab {
     this.last.set(key, value);
     if (!this.seenAt.has(key)) this.seenAt.set(key, this.now());
   }
+}
+
+/**
+ * The Pull requests page's GitLab rows (invariant 347, `gitlab-mrs-on-the-pr-page`): the merge requests the developer
+ * is on at one host, in a few list reads (`mineQueries`: authored, asked to review, assigned, merged since `since`, and
+ * the open ones they approved), never one read per merge request. GitLab's list says nothing about pipelines, threads
+ * or line counts, so a row leaves them out (no glyph) rather than guess; its description rides along for the pane.
+ * Loaded only when the page lists a GitLab host (index.server.ts imports this module on demand, invariant 335).
+ */
+export function mineQueries(me: string, since: number) {
+  const u = encodeURIComponent(me); const open = "merge_requests?scope=all&state=opened";
+  return {
+    author: `${open}&author_username=${u}&per_page=100`,
+    reviewer: `${open}&reviewer_username=${u}&per_page=100`,
+    assignee: `${open}&assignee_username=${u}&per_page=100`,
+    // The day, as GitHub's merged search reads it: the page shows the last 24 hours of it (RECENT_MS).
+    merged: `merge_requests?scope=all&state=merged&author_username=${u}&updated_after=${new Date(since).toISOString().slice(0, 10)}&per_page=100`,
+    approved: `${open}&approved_by_usernames%5B%5D=${u}&per_page=100`,
+  };
+}
+const BLOCKED_BY: Record<string, string> = {
+  not_approved: "Needs review", requested_changes: "Changes requested", discussions_not_resolved: "Unresolved threads",
+  ci_must_pass: "Pipeline must pass", blocked_status: "Blocked by another merge request", jira_association_missing: "Required checks or rules",
+};
+const msOf = (s: unknown) => typeof s === "string" ? Date.parse(s) || 0 : 0;
+/** One GitLab list item as the page's row. `approved`: keys the developer approved; `canMerge`: by repository, unknown is no. */
+export function parseMrRow(mr: Node, host: string, me: string, approved: ReadonlySet<string>, canMerge: ReadonlyMap<string, boolean>): InboxPr | null {
+  const iid = Number(mr?.iid); if (!Number.isInteger(iid) || iid <= 0) return null;
+  // A closed merge request has no row (closed-prs-are-settled), never an open one.
+  if (mr.state === "closed") return null;
+  const full = typeof mr.references?.full === "string" ? mr.references.full : "";
+  const repo = prOfUrl(String(mr.web_url ?? ""))?.repo ?? (full.includes("!") ? `${host}/${full.slice(0, full.lastIndexOf("!"))}` : null);
+  if (!repo) return null;
+  const key = prKeyOf(repo, iid);
+  const same = (a: unknown) => typeof a === "string" && a.toLowerCase() === me.toLowerCase();
+  const author = String(mr.author?.username ?? "ghost");
+  const status = String(mr.detailed_merge_status ?? "");
+  const updatedAt = msOf(mr.updated_at);
+  const reviewers: InboxPr["reviewers"] = (mr.reviewers ?? []).filter((r: Node) => r?.username && r.username !== author)
+    .map((r: Node) => ({ login: String(r.username), ...(r.name ? { name: String(r.name) } : {}), state: same(r.username) && approved.has(key) ? "approved" as const : "waiting" as const }));
+  const mine = same(author);
+  const conflicts = !!mr.has_conflicts || status === "conflict";
+  const mergeable: InboxPr["mergeable"] = conflicts ? "conflicts" : status === "need_rebase" ? "behind" : status === "mergeable" ? "clean" : "blocked";
+  const blockedBy = mergeable === "blocked" ? mr.blocking_discussions_resolved === false ? "Unresolved threads" : BLOCKED_BY[status] : undefined;
+  return {
+    repo, number: iid, title: String(mr.title ?? ""), url: String(mr.web_url || "") || prUrl(repo, iid),
+    author: { login: author, name: String(mr.author?.name || author) },
+    state: mr.state === "merged" ? "MERGED" : "OPEN", draft: !!(mr.draft ?? mr.work_in_progress),
+    baseRef: String(mr.target_branch ?? ""), headRef: String(mr.source_branch ?? ""), headSha: String(mr.sha ?? ""),
+    // GitLab's list has no push time: its update time stands in for both.
+    pushedAt: updatedAt, updatedAt, ...(mr.merged_at ? { mergedAt: msOf(mr.merged_at) } : {}),
+    additions: 0, deletions: 0, files: 0,
+    threads: { resolved: 0, total: 0, fromOthers: false },
+    reviewers,
+    requested: !mine && (mr.reviewers ?? []).some((r: Node) => same(r?.username)) ? "you" : null,
+    yourReview: !mine && approved.has(key) ? { state: "approved", at: updatedAt } : null,
+    decision: status === "not_approved" ? "required" : status === "requested_changes" ? "changes" : "none",
+    checks: { state: status === "ci_still_running" ? "running" : "none", passed: 0, failed: 0, running: 0, failedNames: [] },
+    mergeable, ...(blockedBy ? { blockedBy } : {}),
+    canMerge: canMerge.get(repo) === true,
+    autoMerge: !!(mr.merge_when_pipeline_succeeds || mr.auto_merge_enabled), inQueue: false,
+    labels: (mr.labels ?? []).map((l: unknown) => typeof l === "string" ? l : String((l as Node)?.name ?? "")).filter(Boolean),
+    ...(Array.isArray(mr.assignees) && mr.assignees.length ? { assignees: mr.assignees.map((a: Node) => String(a?.username ?? "")).filter(Boolean) } : {}),
+  };
+}
+/** Whether the developer can merge in a project (Developer access or more), kept an hour per repository. */
+const ACCESS_MS = 3_600_000;
+const access = new Map<string, { can: boolean; at: number }>();
+export type GitlabList = { login: string | null; prs: InboxPr[]; bodies: Record<string, string> };
+/**
+ * One merge request's description (invariant 377): the workspace PR sheet's detail for a tracked merge request the
+ * Pull requests page's list never read (after a restart, or one the developer isn't on). One call, only on that miss.
+ */
+export async function mrDescription(api: GlabApi, key: string): Promise<string> {
+  const ref = parsePrKey(key);
+  if (!ref) return "";
+  const mr = await api(gitlabParts(ref.repo).host, gitlabMrApi(ref.repo, ref.number)) as Node;
+  return typeof mr?.description === "string" ? mr.description : "";
+}
+
+export async function listMine(api: GlabApi, host: string, since: number, now = Date.now()): Promise<GitlabList> {
+  const user = await api(host, "user") as Node;
+  const me = typeof user?.username === "string" ? user.username : null;
+  if (!me) throw new Error("GitLab didn't say who is signed in; check glab auth status.");
+  const q = mineQueries(me, since);
+  const lists = await Promise.all([q.author, q.reviewer, q.assignee, q.merged, q.approved].map(path => api(host, path).then(r => Array.isArray(r) ? r as Node[] : [])));
+  const approvedList = lists.pop()!;
+  const repoOf = (mr: Node) => prOfUrl(String(mr?.web_url ?? ""))?.repo ?? null;
+  const approved = new Set(approvedList.map(mr => { const r = repoOf(mr); return r ? prKeyOf(r, Number(mr.iid)) : ""; }).filter(Boolean));
+  const repos = [...new Set(lists.flat().map(repoOf).filter((r): r is string => !!r))];
+  const can = new Map<string, boolean>();
+  await Promise.all(repos.map(async repo => {
+    const kept = access.get(repo);
+    if (kept && cacheAge(now, kept.at) < ACCESS_MS) { can.set(repo, kept.can); return; }
+    const project = await api(host, gitlabProjectApi(repo)).catch(() => null) as Node | null;
+    const level = Math.max(Number(project?.permissions?.project_access?.access_level) || 0, Number(project?.permissions?.group_access?.access_level) || 0);
+    if (project) { access.set(repo, { can: level >= 30, at: now }); can.set(repo, level >= 30); }
+  }));
+  const byKey = new Map<string, InboxPr>(); const bodies: Record<string, string> = {};
+  for (const mr of lists.flat()) {
+    const p = parseMrRow(mr, host, me, approved, can); if (!p) continue;
+    const key = prKeyOf(p.repo, p.number); if (byKey.has(key)) continue;
+    byKey.set(key, p); if (typeof mr.description === "string") bodies[key] = mr.description;
+  }
+  return { login: me, prs: [...byKey.values()], bodies };
 }

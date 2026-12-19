@@ -1,14 +1,19 @@
 import { finishLine } from "./status";
+import { prLinkOf } from "./pr-link";
+import { isOpenDraft } from "./pr-glyph";
 import { CHECKS_NOT_STARTED, PR_CHECKING_WORD, checksState } from "./pr-status";
 import { finishedTask } from "./finished";
+import { threadsToCount } from "./pr-ownership";
 import type { ArchiveFacts } from "./row-menu";
 import { sendingOf, type Sending } from "./sending";
-import { activeNeeds, liveLine, workspaceNeeds, needsYou, prTone, sendAsk, stackOrder, workspaceSnoozed, type NeedItem, type PrTone } from "./attention";
+import { activeNeeds, liveLine, workspaceNeeds, needsYou, sendAsk, stackOrder, workspaceSnoozed, type NeedItem } from "./attention";
+import { prTone, type PrTone } from "./pr-tone";
 import { activity, type Activity } from "./activity";
 import { followUpObligations, recoveryBatch } from "./follow-up";
 import { rowLine, rowWord, flagAt, flagHeadline, FYI_KEYS, isNewsOnly, HEADLINE_ICON, HEADLINE_TONE, HEADLINE_WORD, workspaceHeadline, withoutBriefQuestions, type Headline, type HeadlineKey, type HeadlineTone } from "./headline";
 import { agentRunning, flagFate, quietFinish, rowTitle, sectionOf, type InboxRow } from "./inbox";
 import { settled, summary } from "./model";
+import { prTotal } from "./lite-list";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { isOpen as questionOpen } from "./questions";
 import { withSettledBrief } from "./optimistic-answers";
@@ -16,12 +21,13 @@ import { taskSchedule } from "./task-trigger";
 import { agentFacts, lowerLead, nowOf, positionText, type NowWorkspace } from "./now";
 import { freshPriorities, priorityRow, type Priority, type PrioritySourceKind } from "./priorities";
 import { DEFAULT_SORT, sortItems, type SortMode } from "./sort";
-import { messageSender, notificationText, senderLabel, workItems } from "./message-sender";
+import { forwardNote, isAgentNote, messageSender, notificationText, senderLabel, workItems } from "./message-sender";
 import { ANSWER_TIER, type ContextRequest } from "./catch-up";
-import { questionLine, questionsByWorkspace } from "./your-questions";
+import { answerLine, questionLine, questionsByWorkspace } from "./your-questions";
 import { chipsSig, rowChips, type RowChips } from "./row-chips";
 import { prLink } from "./presentation";
 import { refOf, changeNoun, leadingRef } from "./forge";
+import { english, type Tr } from "./i18n";
 
 /**
  * Home (design §3): every workstream in one list, grouped by what it needs from the developer. Pure, so the
@@ -62,12 +68,16 @@ export const blocksOn = (s: Pick<Workstream, "group" | "tier">): boolean => s.gr
  */
 export const LINE_KEEPS = 260;
 const CHAR_PX = 5.6;
-export const lineBasis = (text: string): number => Math.min(LINE_KEEPS, Math.ceil(text.length * CHAR_PX));
+/**
+ * Every width estimate here assumes Paseo's default text size; `ratio` is the type scale's (client/type-scale.tsx,
+ * invariant 479), 1 at the default, where each estimate is exactly what it was.
+ */
+export const lineBasis = (text: string, ratio = 1): number => Math.min(Math.round(LINE_KEEPS * ratio), Math.ceil(text.length * CHAR_PX * ratio));
 /**
  * The most a line grows to: its whole text (plus a character of slack), so leftover room goes to the chip rail. Not
  * wider: at 6.5 px a character the line kept blank room the rail's second chip needed (r7, 1440).
  */
-export const lineWidth = (text: string): number => Math.ceil((text.length + 1) * CHAR_PX);
+export const lineWidth = (text: string, ratio = 1): number => Math.ceil((text.length + 1) * CHAR_PX * ratio);
 export type BadgeTone = "warning" | "danger" | "success" | "merged" | "muted";
 export type Badge = { text: string; tone: BadgeTone };
 /**
@@ -79,10 +89,15 @@ export function recentMainChange(w: Pick<Workspace, "mainHistory" | "mainAgentId
   return last && last.by !== "developer" && last.to === w.mainAgentId && now - Date.parse(last.at) < 24 * 60 * 60_000 ? last : null;
 }
 /** `checks.spoken`: what a screen reader says for `text` when the glyph alone would be ambiguous ("4 PRs with failed checks"). */
-export type PrChip = { label: string; tone: PrTone; checks: { text: string; tone: BadgeTone; spoken?: string } | null; url: string | null };
+/** `draft`: the PR the chip names is an open draft, drawn with the draft glyph and a muted "Draft" (invariant 485). */
+export type PrChip = { label: string; tone: PrTone; checks: { text: string; tone: BadgeTone; spoken?: string } | null; url: string | null; draft?: boolean };
 /** A Paseo workspace as Home needs it. Untracked workspaces still get a row, in Quiet. */
 export type PaseoWorkspaceLite = {
   id: string; name: string; project: string | null; activityAt: string | null;
+  /** Paseo's project id, for its project icon (invariant 480). Absent on a row kept by an older client. */
+  projectId?: string | null;
+  /** The row's host, on a row from another host in the merged list; this client's own rows leave it out. */
+  hostId?: string;
   /** From the descriptor's git runtime (0.15.x); refreshed by Paseo, never by spawning git here. */
   branch?: string | null;
   /** The descriptor's own PR, when Paseo's GitHub runtime knows one. */
@@ -93,6 +108,12 @@ export type PaseoWorkspaceLite = {
   pinnedAt?: string | null;
   /** Paseo's workspace labels. */
   labels?: string[];
+  /** The host's label, on a row from another host in the merged sidebar list (a-host-label-names-only-the-others). */
+  host?: string;
+  /** Every row's host label, the main host's too, while more than one host is drawn: what Display's Host filter tests (invariant 414). */
+  hostName?: string;
+  /** Its host can't be reached: the row is as last seen, muted (one-list-covers-every-host). */
+  offline?: true;
   /** A workspace an agent or plugin started in the background; hidden unless Show background is on. */
   background?: boolean;
 };
@@ -112,6 +133,8 @@ export type Workstream = {
   tone: HeadlineTone | "running" | "success";
   /** Muted second part: the ask, the last action, or why it waits. */
   line: string;
+  /** Invariant 494: the quiet Smart Session line under a provider-quota row (it opens nothing when installed; Paseo opens only a plugin's own settings). */
+  quotaHint?: "settings" | "readme";
   /** The decisive word for the line ("Permission", "Merge"), when there is one. */
   word: string | null;
   /**
@@ -140,6 +163,11 @@ export type Workstream = {
   activeAt?: string | null;
   /** Existing importance data: a big open question. */
   urgent?: boolean;
+  /**
+   * The developer marked the row's workspace important (`Workspace.important`): in Needs you it sorts after blocking
+   * asks and before everything else (invariant 319), and the row wears a quiet star so the order explains itself.
+   */
+  important?: boolean;
   /** The nearest task deadline, when a scheduled task has one. */
   due?: string | null;
   /** A fresh external priority (Priority sort): the one-line reason and its sources. Never invented. */
@@ -194,8 +222,8 @@ function prChecks(s: Pr["snapshot"]): ChipChecks | null {
     : s.failedChecks?.length ? { text: `✗ ${s.failedChecks.length}`, tone: "danger", spoken: plural(s.failedChecks.length, "failed check") }
     : checksState(s) === "running" ? { text: PR_CHECKING_WORD, tone: "muted" }
     : checksState(s) === "not-started" ? { text: CHECKS_NOT_STARTED.toLowerCase(), tone: "muted" }
-    : s.draft ? { text: "draft", tone: "muted" }
-    : s.threads?.length ? { text: plural(s.threads.length, "thread"), tone: "warning" }
+    : checksState(s) === "cancelled" ? { text: `⊘ ${s.cancelledChecks!.length}`, tone: "warning", spoken: plural(s.cancelledChecks!.length, "cancelled check") }
+    : threadsToCount(s).length ? { text: plural(threadsToCount(s).length, "thread"), tone: "warning" }
     : { text: "✓", tone: "success", spoken: "checks passed" };
 }
 /**
@@ -207,14 +235,15 @@ export function prChipSpoken(pr: PrChip): string {
   const [, number, more] = /^([#!]\d+)(?:\+(\d+))?$/.exec(pr.label) ?? [, pr.label, undefined];
   // forge-refs: "!41" is a GitLab merge request.
   const name = `${number?.startsWith("!") ? "Merge request" : "Pull request"} ${number}${more ? ` and ${more} more` : ""}`;
-  return pr.checks ? `${name}, ${pr.checks.spoken ?? pr.checks.text}` : name;
+  const said = pr.draft ? `${name}, draft` : name;
+  return pr.checks ? `${said}, ${pr.checks.spoken ?? pr.checks.text}` : said;
 }
-/** How bad an open PR's checks are, worst first: failing, open threads, unknown, running, draft, clear. */
+/** How bad an open PR's checks are, worst first: failing, open threads or a cancelled required check (invariant 855), unknown, running, draft, clear. */
 function chipRank(s: Pr["snapshot"]): number {
   // A failed check read before a partial read is still a failure: the chip counts it as the live line does.
   if (s?.failedChecks?.length) return 0;
   if (!s?.complete) return 2;
-  return s.threads?.length ? 1 : s.checksPending ? 3 : s.draft ? 4 : 5;
+  return threadsToCount(s).length || s.cancelledChecks?.length ? 1 : s.checksPending ? 3 : s.draft ? 4 : 5;
 }
 /** A PR summary as a row draws it: "#2143 +5", the count apart from the number (the label keeps "#2143+5"). */
 export const prLabelText = (label: string): string => label.replace(/\+(\d)/, " +$1");
@@ -227,14 +256,16 @@ export const prLabelText = (label: string): string => label.replace(/\+(\d)/, " 
  * threads. An open PR whose status isn't known keeps it from saying ✓. 2026-11-22: a
  * 126-PR workspace with four PRs failing checks read "#1001+125 ✓", the first PR's state.
  */
+const chipDraft = (pr: Pr): boolean => isOpenDraft(pr.snapshot);
 export function prChip(w: Workspace | undefined): PrChip | null {
   if (!w?.prs.length) return null;
   const ordered = stackOrder(w.prs);
   const open = ordered.filter(p => !settled(p));
-  const more = (open.length || ordered.length) - 1;
+  // The list leaves most settled PRs out (shared/lite-list.ts): they still count in "+n" (prTotal).
+  const more = (open.length || prTotal(w)) - 1;
   if (open.length <= 1) {
     const pr: Pr = open[0] ?? ordered.at(-1)!;
-    return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks: prChecks(pr.snapshot), url: pr.snapshot?.url ?? null };
+    return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks: prChecks(pr.snapshot), url: pr.snapshot?.url ?? null, draft: chipDraft(pr) };
   }
   const ranks = open.map(p => chipRank(p.snapshot));
   const worst = Math.min(...ranks);
@@ -242,10 +273,10 @@ export function prChip(w: Workspace | undefined): PrChip | null {
   const pr = worst < 5 ? at[0]! : open[0]!;
   const sum = (f: (s: NonNullable<Pr["snapshot"]>) => number) => at.reduce((n, p) => n + f(p.snapshot!), 0);
   const checks: ChipChecks | null = worst === 0 ? { text: `✗ ${at.length}`, tone: "danger", spoken: `${plural(at.length, changeNoun(at.map(p => p.repo)).short)} with failed checks` }
-    : worst === 1 ? { text: plural(sum(s => s.threads?.length ?? 0), "thread"), tone: "warning" }
+    : worst === 1 ? { text: plural(sum(s => threadsToCount(s).length), "thread"), tone: "warning" }
     : worst === 2 ? null
     : prChecks(pr.snapshot);
-  return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks, url: pr.snapshot?.url ?? null };
+  return { label: `${refOf(pr.repo, pr.number)}${more > 0 ? `+${more}` : ""}`, tone: prTone(pr), checks, url: pr.snapshot?.url ?? null, draft: chipDraft(pr) };
 }
 
 /**
@@ -256,6 +287,8 @@ export function prChip(w: Workspace | undefined): PrChip | null {
  * shrank to "#142+1", cutting its red "✗ 1".
  */
 const CHIP_CHAR_PX = 5.1;
+/** "Draft", the chip's draft mark in English (`prs.draftMark`). */
+const DRAFT_WORD_CHARS = 5;
 export function railKeeps(s: Pick<Workstream, "badges" | "pr">): number {
   const first = railChips(s)[0];
   return first ? chipPx(first) : 0;
@@ -263,7 +296,8 @@ export function railKeeps(s: Pick<Workstream, "badges" | "pr">): number {
 /** One chip's drawn width at 11 px, whole. */
 function chipPx(c: RailChip): number {
   const px = c.kind === "badge" ? 12 + c.badge.text.length * CHIP_CHAR_PX
-    : 2 + 12 + 11 + 4 + prLabelText(c.pr.label).length * CHIP_CHAR_PX + (c.pr.checks ? 4 + c.pr.checks.text.length * CHIP_CHAR_PX : 0);
+    : 2 + 12 + 11 + 4 + prLabelText(c.pr.label).length * CHIP_CHAR_PX + (c.pr.checks ? 4 + c.pr.checks.text.length * CHIP_CHAR_PX : 0)
+      + (c.pr.draft ? 4 + DRAFT_WORD_CHARS * CHIP_CHAR_PX : 0);
   // +8: the rail starts at this width, and a few pixels short clipped the chip's last mark ("#142+1 ✗…", r7 1280). Whole:
   // the first chip takes its width from the line (down to LINE_FLOOR), or drops into "+N", never cut.
   return Math.ceil(px) + 8;
@@ -294,7 +328,7 @@ export function railHolds(s: Pick<Workstream, "badges" | "pr">): number {
  * so the line is never a stub.
  */
 export const LINE_FLOOR = 160;
-export const lineFloor = (text: string): number => Math.min(LINE_FLOOR, Math.ceil(text.length * CHAR_PX));
+export const lineFloor = (text: string, ratio = 1): number => Math.min(Math.round(LINE_FLOOR * ratio), Math.ceil(text.length * CHAR_PX * ratio));
 /**
  * Below this a squeezed line shows nothing, not a lone separator or "· …": its words wrap onto a hidden second line.
  * About "· " and three characters with the ellipsis at 12 px.
@@ -302,15 +336,15 @@ export const lineFloor = (text: string): number => Math.min(LINE_FLOOR, Math.cei
 export const LINE_SHOWS = 40;
 /** A wide row's title keeps this much (or its own width) when the list is too narrow for everything else. */
 export const TITLE_KEEPS = 80;
-export const titleFloor = (title: string): number => Math.min(TITLE_KEEPS, Math.ceil(title.length * 7));
+export const titleFloor = (title: string, ratio = 1): number => Math.min(Math.round(TITLE_KEEPS * ratio), Math.ceil(title.length * 7 * ratio));
 /**
  * nothing-runs-onto-the-time (invariant 34): what a wide row's line must leave for the rest of its line when the list is
  * narrow, generously estimated (7 px a character at 12-13 px): the title's floor, the word, the running mark, the rail
  * at "+N", Send now, the gaps. The line's floor is LINE_FLOOR only while the row has that much beside it; below, it
  * gives way before the title's floor does, so in a 400 px list the line shortens instead of drawing over the time.
  */
-export function rowReserve(r: { title: string; word: string | null; mark: string | null; rail: boolean; sendNow: boolean; read: boolean; holds?: number }): number {
-  return 10 + titleFloor(r.title) + (r.word ? r.word.length * 7 : 0) + (r.mark ? r.mark.length * 7 + 31 : 0) + (r.rail ? 40 : 0) + (r.holds ?? 0) + (r.sendNow ? 100 : 0) + (r.read ? READ_PX : 0) + 10;
+export function rowReserve(r: { title: string; word: string | null; mark: string | null; rail: boolean; sendNow: boolean; read: boolean; holds?: number }, ratio = 1): number {
+  return 10 + titleFloor(r.title, ratio) + Math.ceil(((r.word ? r.word.length * 7 : 0) + (r.mark ? r.mark.length * 7 + 31 : 0) + (r.rail ? 40 : 0) + (r.sendNow ? 100 : 0) + (r.read ? READ_PX : 0)) * ratio) + (r.holds ?? 0) + 10;
 }
 /**
  * An update's Read pill on a wide row (client/home-list.tsx `ReadPill`): about 59 px drawn, its 8 px margin and the
@@ -319,8 +353,8 @@ export function rowReserve(r: { title: string; word: string | null; mark: string
  */
 export const READ_PX = 80;
 /** What a wide row's title leaves for the rest of its line (`titleMaxCss`): the word, the line's floor, the mark, "+N", Send now, Read, the gaps. */
-export function titleRoom(r: { word: string | null; line: string; mark: string | null; rail: boolean; sendNow: boolean; read: boolean; holds?: number }): number {
-  return 10 + (r.word ? r.word.length * 7 + 10 : 0) + lineFloor(r.line) + (r.mark ? r.mark.length * 7 + 31 : 0) + (r.rail ? 40 : 0) + (r.holds ?? 0) + (r.sendNow ? 100 : 0) + (r.read ? READ_PX : 0);
+export function titleRoom(r: { word: string | null; line: string; mark: string | null; rail: boolean; sendNow: boolean; read: boolean; holds?: number }, ratio = 1): number {
+  return 10 + Math.ceil(((r.word ? r.word.length * 7 + 10 : 0) + (r.mark ? r.mark.length * 7 + 31 : 0) + (r.rail ? 40 : 0) + (r.sendNow ? 100 : 0) + (r.read ? READ_PX : 0)) * ratio) + lineFloor(r.line, ratio) + (r.holds ?? 0);
 }
 /**
  * A wide row's running mark ("· ◌ 2 running") keeps its whole width while the row has `reserve` (the title's floor,
@@ -334,13 +368,13 @@ export function titleRoom(r: { word: string | null; line: string; mark: string |
  * a pixel to its line ("acme-split-shipme…" at 1440), and a min-width from an estimate padded short titles with blank
  * room (2026-12-04); a max-width does neither: a title that fits is drawn at its own width.
  */
-export const titleMaxCss = (title: string, others: number): string => `max(${titleFloor(title)}px, min(55%, 100% - ${others}px))`;
+export const titleMaxCss = (title: string, others: number, ratio = 1): string => `max(${titleFloor(title, ratio)}px, min(55%, 100% - ${others}px))`;
 export const markFloorCss = (text: string, size: number, reserve: number): string => {
   const whole = 8 + 4 + size + 4 + Math.ceil(size * 0.62) * text.length + 4, spinner = 8 + 4 + size;
   return `min(${whole}px, max(${spinner}px, 100% - ${reserve}px))`;
 };
 /** The line's min-width as CSS: LINE_FLOOR (or its own width) while the row has `reserve` beside it, less below. */
-export const lineFloorCss = (text: string, reserve: number): string => `min(${lineFloor(text)}px, max(0px, 100% - ${reserve}px))`;
+export const lineFloorCss = (text: string, reserve: number, ratio = 1): string => `min(${lineFloor(text, ratio)}px, max(0px, 100% - ${reserve}px))`;
 /**
  * Which chips the rail can't show whole, from their laid-out boxes in a rail `width` wide that wraps onto hidden lines:
  * a chip on a later line, or one sticking out of the first (a lone chip wider than the rail). They are not drawn, and
@@ -428,7 +462,7 @@ export function badges(input: { headline: Headline | null; row?: InboxRow; works
 
 function sigOf(s: Omit<Workstream, "sig">): string {
   return [s.group, s.tier, s.icon, s.tone, s.title, s.agent, s.lead ? `${s.lead.text}:${s.lead.position}` : "", s.line, s.word, s.at, s.wakeAt ?? "", s.readyToArchive, s.badges.map(b => b.text).join("|"), s.pr ? `${s.pr.label}:${s.pr.checks?.text}` : "",
-    s.priority ? `${s.priority.reason}:${s.priority.source?.label}` : "", s.compass ?? "", s.sendNow ? `send:${s.sendNow.batchId}` : "", chipsSig(s.chips), s.running ?? 0].join("\u0001");
+    s.priority ? `${s.priority.reason}:${s.priority.source?.label}` : "", s.compass ?? "", s.sendNow ? `send:${s.sendNow.batchId}` : "", chipsSig(s.chips), s.running ?? 0, s.important ? "important" : "", s.quotaHint ?? ""].join("\u0001");
 }
 const sendNowOf = (s: Sending) => s.state === "queued" && s.canSendNow ? { batchId: s.batchId, count: s.count, what: s.what } : null;
 /** Where a review row's Open #N goes: the row's PR through prLink (Graphite or GitHub), like every row that names a PR. */
@@ -444,6 +478,8 @@ function chipsOf(key: HeadlineKey, agentId: string | null, w: Workspace | undefi
   const questions = [...order.map(id => qs.find(q => q.id === id)).filter(<T,>(q: T | undefined): q is T => !!q), ...qs.filter(q => !order.includes(q.id))];
   return rowChips({ key, agentId, workspaceId: w?.id ?? null, brief: brief ?? null, questions: questions as never, liveItems: items, pr: pr ? { label: pr.label, url: chipPrUrl(w, pr) } : null, send: sendAsk(items) });
 }
+/** The quiet mark an Important workspace's row and the view's head wear after the title (invariant 319); labels say "Important". */
+export const IMPORTANT_STAR = " ★";
 const make = (s: Omit<Workstream, "sig">): Workstream => ({ ...s, sig: sigOf(s) });
 const stripSig = ({ sig: _sig, ...s }: Workstream): Omit<Workstream, "sig"> => s;
 const lowerFirst = lowerLead;
@@ -504,6 +540,15 @@ export function rowFlagHeadline(row: Pick<InboxRow, "agentId" | "needs" | "snooz
   return flagHeadline(row, now, main ? withoutBriefQuestions(items ?? needsYou(w!, now), row) : [], main ? w!.outsideRun : null, main ? finishLine(w, now) : null);
 }
 
+/** A provider-quota row's line (invariant 494): when the limit resets, "reset time unknown", or that it has reset. */
+export function quotaLine(resetsAt: string | null, now: number, t: Tr = english): string {
+  const at = resetsAt ? new Date(resetsAt) : null;
+  if (!at || !Number.isFinite(at.getTime())) return t("home.quota.unknown");
+  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const time = new Date(now).toDateString() === at.toDateString() ? clock : `${at.toLocaleDateString([], { weekday: "short" })} ${clock}`;
+  return at.getTime() > now ? t("home.quota.resets", { time }) : t("home.quota.reset", { time });
+}
+
 /** Build every group from the inbox rows, Follow-up's tracked workspaces and Paseo's workspace list. */
 export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo: PaseoWorkspaceLite[]; now: number; sort?: SortMode; priorities?: readonly Priority[]; hidden?: readonly string[];
   /** Each workspace's newest agent activity (`newestActivity`, shared/home-arrange.ts): what Display's Active filter reads for a workspace with no row. */
@@ -517,7 +562,10 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
   /** Each workspace's first live Compass note as one line (the worker's, with the priorities). */
   compass?: Readonly<Record<string, string>>;
   /** Your questions (the home feed's `context`): an unread answer is a Needs-you row, a question asking is the row's line. */
-  questions?: readonly ContextRequest[] }): HomeModel {
+  questions?: readonly ContextRequest[];
+  /** The UI text lookup (shared/i18n.ts); English when absent. Converted so far: the provider-quota row (invariant 494). */
+  t?: Tr }): HomeModel {
+  const tr = input.t ?? english;
   const held = !!input.hold || !!input.autoSendsHeld;
   // Workspaces Follow-up keeps off the list (the Overseer's own): no row, no count.
   const hidden = new Set(input.hidden ?? []);
@@ -592,6 +640,13 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
       // approved PR to merge, a question). The workspace's own row goes to Needs you below, with "· N running", and
       // this Working row folds into it (invariant 240). 2026-12-03: an approved PR read as a plain Working row.
       if (row.workspaceId && !(w && eligible(w).length)) covered.add(row.workspaceId);
+    } else if (row.quota) {
+      // Invariant 494 (a-quota-stop-waits): a turn the provider's usage limit stopped waits under Waiting on others,
+      // never Needs you or Catch up. The row opens the agent, whose failed turn and its usual recovery are as they were.
+      out.push(make({ ...base, group: "waiting", tier: null, icon: "Clock", tone: "muted", word: null, line: quotaLine(row.quota.resetsAt, now, tr), badges: [], pr: prChip(w), at: row.lastActivityAt,
+        ...(row.quota.hint !== "none" ? { quotaHint: row.quota.hint } : {}) }));
+      // A question or an item of the workspace's own still shows in Needs you on the workspace's row.
+      if (row.workspaceId && !(w && eligible(w).length)) covered.add(row.workspaceId);
     }
   }
 
@@ -648,8 +703,11 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
       if (row.group === "needs" || row.group === "later") continue;
       const answer = q.unread[0];
       // An unread answer to the developer's own question is an update: Read marks it read (question_action done).
-      if (answer) out[at] = make({ ...stripSig(row), group: "updates", tier: ANSWER_TIER, icon: "MessageSquareReply", tone: "muted", word: "Answer", line: questionLine(answer.ask), at: answer.settledAt ?? answer.askedAt, readyToArchive: false,
-        chips: { target: { kind: "answer", requestId: answer.id }, chips: [{ kind: "signoff" }] } });
+      if (answer) {
+        const preview = answer.answer ? answerLine(answer.answer) : "";
+        out[at] = make({ ...stripSig(row), group: "updates", tier: ANSWER_TIER, icon: "MessageSquareReply", tone: "muted", word: "Answer", line: preview || questionLine(answer.ask), at: answer.settledAt ?? answer.askedAt, readyToArchive: false,
+          chips: { target: { kind: "answer", requestId: answer.id }, chips: [{ kind: "signoff" }] } });
+      }
       else if (q.asking[0]) out[at] = make({ ...stripSig(row), line: `Asking · ${questionLine(q.asking[0].ask)}` });
     }
   }
@@ -695,13 +753,18 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
     const activeAt = [lastActive.get(s.key) ?? null, s.workspaceId ? lastActive.get(s.workspaceId) ?? null : null].filter((x): x is string => !!x).sort().at(-1) ?? null;
     const urgent = !!w?.questions.some(q => questionOpen(q) && !!q.big);
     const due = w ? followUpObligations(w).filter(o => !finishedTask(o)).map(o => taskSchedule(o, w, now).dueAt).filter((x): x is string => !!x).sort()[0] ?? null : null;
-    const priority = p ? { score: p.score, reason: p.reason, source: p.sources[0] ? { kind: p.sources[0].kind, label: p.sources[0].label } : null } : null;
+    // An update that happened after its workspace was ranked (a merge, a close, a finish, an answer) outlives the
+    // reason: it was written about what the row said before. The score still orders the row; the line waits for the
+    // next ranking, which the row's change starts (a-reason-never-predates-its-update).
+    const outlived = !!p && s.group === "updates" && !!s.at && s.at > p.at;
+    const priority = p && !outlived ? { score: p.score, reason: p.reason, source: p.sources[0] ? { kind: p.sources[0].kind, label: p.sources[0].label } : null } : null;
     // Rule 5 of main-agent claims: a quiet badge for a day after an agent or Follow-up changed the main agent.
     // Last in line, so it never pushes out a badge that asks for something.
     const badges = w && recentMainChange(w, now) ? [...s.badges, { text: "Main agent changed", tone: "muted" as const }].slice(0, 2) : s.badges;
     const compass = s.workspaceId && noteOwner.get(s.workspaceId) === s.key ? input.compass![s.workspaceId] : null;
     const n = runningMarkOf(s, w);
-    return make({ ...stripSig(s), badges, activityAt, activeAt, urgent, due, priority, compass, ...(n ? { running: n } : {}) });
+    const important = !!w?.important;
+    return make({ ...stripSig(s), badges, activityAt, activeAt, urgent, due, priority, compass, ...(n ? { running: n } : {}), ...(important ? { important } : {}) });
   });
   const byGroup = new Map<HomeGroupId, Workstream[]>(HOME_GROUPS.map(g => [g, []]));
   for (const s of finished) byGroup.get(s.group)!.push(s);
@@ -824,6 +887,27 @@ export function nextNeeds(model: HomeModel, after: string | null): Workstream | 
   return model.groups.find(g => g.id === "needs")?.items.find(s => s.key !== after) ?? null;
 }
 
+/**
+ * The workspace's waiting Needs-you item (its first, in Home's order), for the Pull requests pane's line beside Open
+ * workspace: Home's own word and line, so the ask reads the same in both places; the item about the pane's own PR
+ * (`prKey`) when the workspace has one. Null when it waits on nothing.
+ */
+export function waitingFor(model: Pick<HomeModel, "groups">, workspaceId: string, prKey?: string): { key: string; word: string | null; line: string } | null {
+  const mine = model.groups.find(g => g.id === "needs")?.items.filter(x => x.workspaceId === workspaceId) ?? [];
+  // This PR's own ask first (pr-page-offers-what-the-panels-offer): the pane of #9 never leads with #7's.
+  const s = (prKey ? mine.find(x => !!x.pr?.url && prLinkOf(x.pr.url)?.key === prKey) : undefined) ?? mine[0];
+  return s ? { key: s.key, word: s.word, line: s.line } : null;
+}
+
+/**
+ * Whether the Needs-you item of the workspace that tracks this PR (`repo#n`) waits on the developer: the PR pane's
+ * waiting line, known from Home before the PR's own read, so the pane's head holds its place at first paint
+ * (invariant 874, `the-waiting-line-holds-its-place`).
+ */
+export function waitingForPr(model: Pick<HomeModel, "groups">, key: string): boolean {
+  return !!model.groups.find(g => g.id === "needs")?.items.some(x => !!x.workspaceId && !!x.pr?.url && prLinkOf(x.pr.url)?.key === key);
+}
+
 /** Quiet, folded by project. Projects with the most recent activity first. */
 export function quietFolds(items: Workstream[]): { project: string; items: Workstream[]; archivable: number }[] {
   const by = new Map<string, Workstream[]>();
@@ -851,24 +935,6 @@ export function followUpLog(workspaces: Workspace[], since: number): LogLine[] {
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
 }
 
-export type BriefPaneModel = {
-  headline: string;
-  /** The row the headline points at, so the pane can offer it as the first move. */
-  first: Workstream | null;
-  waiting: string | null;
-  cleared: string | null;
-  away: { count: number; top: LogLine[] };
-  counts: HomeCounts;
-};
-
-const MOVE: Partial<Record<HeadlineKey, string>> = {
-  permission: "It's waiting on a permission.", error: "It stopped on an error.", paused: "It's paused until you look.", blocked: "Follow-up is blocked on it.",
-  decision: "The agent is blocked on your answer.", question: "The agent is waiting on your answer.", merge: "It's approved and ready to merge.",
-  reviewers: "Its PR has no reviewers yet.", repairs: "Fixes are ready to send.", finish: "Its work is in: ask the main agent to check and declare Done.", review: "It has review feedback.", action: "It needs something only you can do.",
-  finished: "It finished; read it when you like.", pr_closed: "Its PR closed without merging.", pr_merged: "Its PR merged.",
-};
-const keyOfWord = (word: string | null): HeadlineKey | null => (Object.entries(HEADLINE_WORD).find(([, w]) => w === word)?.[0] as HeadlineKey | undefined) ?? null;
-
 /**
  * A Needs-you row with no workspace (another plugin's Home-level ask, an agent's request for approval, a raised issue):
  * they head the Needs-you group, so the brief's headline starts with the first of them (invariant 311).
@@ -877,45 +943,6 @@ export type RaisedLead = { title: string; urgent: boolean };
 /** Home-level rows as Needs you draws them: other plugins' asks (critical first, as given), then Nobody's on it. */
 export function raisedLeads(alerts: readonly { title: string; severity: string }[], nobody: readonly { title: string }[]): RaisedLead[] {
   return [...alerts.map(a => ({ title: a.title, urgent: a.severity === "critical" })), ...nobody.map(n => ({ title: n.title, urgent: false }))];
-}
-
-/** Brief pane v0 (design §4): a headline that names the first move, the waiting note, what cleared, Done while away. */
-/** `counts`: Home's status counts as the list shows them (arrangedCounts), the one Needs-you number; absent, the model's own. */
-/**
- * Invariant 311 (the-brief-counts-and-lists-what-needs-you-lists): the headline counts exactly what Needs you lists, Home-level
- * rows (`raised`, in the order they head the group) included, and never says "Nothing needs you" while it lists one.
- */
-export function briefPane(input: { model: HomeModel; rows: InboxRow[]; tracked: Workspace[]; now: number; counts?: HomeCounts; raised?: readonly RaisedLead[] }): BriefPaneModel {
-  const { model, rows, tracked, now } = input;
-  const since = lastWorkdayEnd(now);
-  const get = (id: HomeGroupId) => model.groups.find(g => g.id === id)?.items ?? [];
-  const needs = get("needs"), sending = get("sending"), waiting = get("waiting");
-  // invariant 240: "N running" counts every workspace with a running agent, whichever group it's in.
-  const running = model.running ?? get("running").length;
-  const raised = input.raised ?? [];
-  // Home-level rows head the group, so the first of them is the first move; then the first workspace row.
-  const lead = raised[0];
-  const first = lead ? null : needs[0] ?? null;
-  // The one Needs-you number (invariant 249): the brief line beside this headline says the same count.
-  const total = Math.max(input.counts?.needs ?? homeCounts(model).needs, raised.length + needs.length);
-  const more = total > 1 ? ` ${plural(total - 1, "other thing", "other things")} after that.` : "";
-  let headline: string;
-  if (lead) headline = `Start with ${lead.title.trim().replace(/[.?!:]+$/, "")}. ${lead.urgent ? "It's urgent." : "It needs you."}${more}`;
-  else if (first) {
-    const key = keyOfWord(first.word);
-    headline = `Start with ${first.title}. ${(key && MOVE[key]) ?? "It needs you."}${more}`;
-  } else if (total > 0) headline = `${plural(total, "thing needs", "things need")} you.`;
-  else headline = sending.length || running
-    ? `Nothing needs you. ${[running ? `${running} running` : "", sending.length ? `${sending.length} sending` : ""].filter(Boolean).join(", ")}.`
-    : "Nothing needs you.";
-  const oldestWait = waiting[0];
-  const waitingNote = oldestWait ? `${oldestWait.title}${oldestWait.pr ? ` (${oldestWait.pr.label})` : ""}: ${oldestWait.line || "waiting"}${waiting.length > 1 ? `, and ${waiting.length - 1} more waiting on others` : ""}.` : null;
-  const merged = tracked.flatMap(w => w.prs).filter(p => p.snapshot?.state === "MERGED" && p.snapshot.mergedAt && Date.parse(p.snapshot.mergedAt) >= since).length;
-  const signed = rows.filter(r => r.signedOffAt && Date.parse(r.signedOffAt) >= since).length;
-  const cleared = merged || signed ? [merged ? `${plural(merged, "PR")} merged` : "", signed ? `${signed} marked read` : ""].filter(Boolean).join(", ") : null;
-  const log = followUpLog(tracked, since);
-  return { headline, first, waiting: waitingNote, cleared, away: { count: log.length, top: log.slice(0, 4) },
-    counts: input.counts ?? homeCounts(model) };
 }
 
 /** "Mon 18:00": when "since you were away" starts, for the pane's labels. */
@@ -953,6 +980,13 @@ function projectedAgentStep(it: TimelineItem): TailStep | null {
   const text = event === "message" ? m.text.trim() : notificationText(m.text);
   return text ? { kind: "message", from, text } : null;
 }
+/** Either shape of a message that starts a turn, as its step: a user message (any sender) or a projected agent note. */
+export function itemStep(it: TimelineItem): TailStep | null {
+  if (it.type === "user_message") return it.text ? userStep(it.text) : null;
+  const forward = forwardNote(it);
+  if (forward) return userStep(forward.text);
+  return isAgentNote(it) ? projectedAgentStep(it) : null;
+}
 /**
  * The agent's last `n` steps for "Recent · last N steps": messages, one-line tool calls and errors. Reasoning,
  * todos and plugin rows (the brief card itself) are left out; the pane shows the brief above.
@@ -961,8 +995,7 @@ export function tailSteps(items: TimelineItem[], n = 6): TailStep[] {
   const out: TailStep[] = [];
   // Follow-up's hook feedback and the bookkeeping the agent did in answer to it are not the agent's work.
   for (const it of workItems(items)) {
-    if (it.type === "user_message" && it.text) { const step = userStep(it.text); if (step) out.push(step); }
-    else if (it.type === "tool_call" && (it.agentMessage || it.name === "agent_message")) { const step = projectedAgentStep(it); if (step) out.push(step); }
+    if (it.type === "user_message" || isAgentNote(it)) { const step = itemStep(it); if (step) out.push(step); }
     else if (it.type === "assistant_message" && it.text) {
       // Streaming arrives as several chunks of one message: join consecutive agent text.
       const last = out.at(-1);

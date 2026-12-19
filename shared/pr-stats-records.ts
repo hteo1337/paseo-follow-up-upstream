@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * PR statistics (docs/pr-stats.md): the compact record kept per PR of an opted-in repository, and how it is parsed
@@ -32,8 +33,8 @@ export const FLAG = {
   timelineTruncated: 4,
 } as const;
 
-const at = z.number().int().nonnegative();
-const login = z.string().min(1).max(100);
+const at = lazySchema(() => z.number().int().nonnegative());
+const login = lazySchema(() => z.string().min(1).max(100));
 /**
  * One PR. Short keys: a 50-person team's 90 days are ~3,250 of these (~1 MB on disk).
  * - `n` number, `a` author login (null: a deleted user, "ghost"), `ab` 1 when the author is a bot.
@@ -45,7 +46,7 @@ const login = z.string().min(1).max(100);
  *   states A approved, C changes requested, M commented, D dismissed.
  * - `fc` first comment `[login, at]` per non-author person, at or after readyAt (all of them while it's a draft).
  */
-export const statsRecordSchema = z.object({
+export const statsRecordSchema = lazySchema(() => z.object({
   n: z.number().int().positive(),
   a: login.nullable(),
   ab: z.literal(1).optional(),
@@ -62,7 +63,7 @@ export const statsRecordSchema = z.object({
   rv: z.array(z.tuple([login, z.enum(["A", "C", "M", "D"])]).rest(at)),
   fc: z.array(z.tuple([login, at])),
   fl: z.number().int().nonnegative().optional(),
-}).strict();
+}).strict());
 export type StatsRecord = z.infer<typeof statsRecordSchema>;
 
 type Node = Record<string, any>;

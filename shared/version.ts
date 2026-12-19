@@ -38,8 +38,6 @@ export const isPrerelease = (v: string) => (parseVersion(v)?.pre.length ?? 0) > 
 export type Channel = "stable" | "beta";
 export const CHANNELS: readonly Channel[] = ["stable", "beta"];
 export const isChannel = (v: unknown): v is Channel => v === "stable" || v === "beta";
-/** npm dist-tag behind each channel. */
-export const CHANNEL_TAG: Record<Channel, string> = { stable: "latest", beta: "beta" };
 /** Without a saved choice, the channel follows what is installed: a prerelease means Beta. */
 export const defaultChannel = (installed: string): Channel => isPrerelease(installed) ? "beta" : "stable";
 

@@ -1,0 +1,1 @@
+- Dictating in Follow-up's boxes on a phone: when the screen locks, a call comes or the mic is taken, what you said is kept and transcribed. A dropped connection or a reload never loses a recording.

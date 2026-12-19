@@ -44,8 +44,9 @@ export function submittedPrs(items: readonly unknown[], agentId: string, reposit
       if (glab) {
         const mr = /^https?:\/\/\S+$/.test(line.trim()) ? prOfUrl(line.trim()) : null;
         if (!mr || mr.forge !== "gitlab" || mr.repo.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(mr.number) || mr.number < 1) continue;
-        const key = prKeyOf(repository, mr.number);
-        found.set(key, { repo: repository, number: mr.number, agentId, branch: found.get(key)?.branch ?? null });
+        // GitLab repositories are keyed in lower case everywhere (register_pr lower-cases a merge request's link).
+        const key = prKeyOf(repository.toLowerCase(), mr.number);
+        found.set(key, { repo: repository.toLowerCase(), number: mr.number, agentId, branch: found.get(key)?.branch ?? null });
         continue;
       }
       const match = reference.exec(line);
@@ -55,9 +56,10 @@ export function submittedPrs(items: readonly unknown[], agentId: string, reposit
       if (repo.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(number) || number < 1) continue;
       const branch = gt ? /^(\S+): https:\/\/\S+ \((?:created|updated)\)\s*$/.exec(line)?.[1] ?? null : null;
       if (!(gh && line.trim() === match[0]) && !(gt && (branch || line.trim() === `View your PR at ${match[0]}`))) continue;
-      const key = prKeyOf(repository, number);
+      // The link's own case, never the project's lower-cased name: the agent's register_pr writes the same (invariant 418).
+      const key = prKeyOf(repo, number);
       const previous = found.get(key);
-      found.set(key, { repo: repository, number, agentId, branch: branch ?? previous?.branch ?? null });
+      found.set(key, { repo, number, agentId, branch: branch ?? previous?.branch ?? null });
     }
   }
   return [...found.values()];
@@ -68,7 +70,7 @@ export function reconcileSubmittedStacks(w: Workspace): void {
   for (const p of w.prs.filter(p => p.discoveredFromSubmission)) {
     const s = p.snapshot;
     if (realPrError(p.error) || !s?.complete || !s.headBranch || !s.base) continue;
-    const parents = w.prs.filter(row => row.key !== p.key && row.repo === p.repo && !realPrError(row.error) && row.snapshot?.complete && row.snapshot.headBranch && row.snapshot.headBranch !== row.snapshot.trunk && row.snapshot.headBranch === s.base);
+    const parents = w.prs.filter(row => row.key !== p.key && row.repo.toLowerCase() === p.repo.toLowerCase() && !realPrError(row.error) && row.snapshot?.complete && row.snapshot.headBranch && row.snapshot.headBranch !== row.snapshot.trunk && row.snapshot.headBranch === s.base);
     const parent = parents.length === 1 ? parents[0] : null;
     let cursor: Pr | undefined = parent ?? undefined;
     const seen = new Set([p.key]); let cycle = false;

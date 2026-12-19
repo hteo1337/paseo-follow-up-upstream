@@ -4,17 +4,10 @@
 // so there is no button and no space. 2026-11-23, review of PR #302: nothing on a field said it took images.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, colors, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
-type Node = { type: unknown; props: Record<string, any> };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] } }; act: (f: () => Promise<void> | void) => Promise<void> };
 const attach = await import("../client/image-attach") as typeof import("../client/image-attach") & { AttachImageButton?: unknown; PICKER_ON?: boolean; pickImageFiles?: () => Promise<File[]> };
-const colors = new Proxy({}, { get: () => "#888888" });
 const theme = { colors } as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A stand-in document: records the input it makes, and lets the test pick files or cancel. */
 function fakeDocument() {

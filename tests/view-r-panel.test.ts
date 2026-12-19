@@ -17,7 +17,7 @@ test("225: every tab section shows at most 5 rows; past that the 4 first and \"N
   assert.equal(CAP, 5);
 });
 
-test("225, 272, 349: the dock is one row in the index's order: no Resources tile (the strip has them), no tile at zero", () => {
+test("225, 272, 651: the dock is one row in the index's order: no Resources tile (the strip has them), no tile at zero", () => {
   const base = { prs: { count: 20, state: "1 to fix", tone: "danger" as const }, agents: 6, tasks: { count: 29, state: null, tone: "plain" as const }, cards: 3 };
   const full = dockTiles(base);
   assert.deepEqual(full.map(t => t.key), ["cards", "agents", "prs", "tasks"]);

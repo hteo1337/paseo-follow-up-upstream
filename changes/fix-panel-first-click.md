@@ -1,0 +1,1 @@
+- On a wide screen, a workspace's panel no longer draws one column for a moment before its columns, and a first click in it (such as More context on a question) is no longer lost.

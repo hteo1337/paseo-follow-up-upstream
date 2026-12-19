@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePrLinkSeam } from "./pr-link-seam";
 import { useOpenLink } from "./open-link";
-import { SpecCardChip } from "./shown-cards";
-import { useCardsOn } from "./display";
+import { SpecCardChip } from "./spec-card-chip";
+import { useCardsOn } from "./display-store";
 import { Platform, View, type TextInput as NativeTextInput } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, Modal, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { linkedIndexRpc, linkedItemsRpc, setLinkedItemsRpc, workspaceSpecRpc } from "../shared/contracts";
@@ -15,11 +16,11 @@ import type { ListWorkspace as Workspace } from "../shared/list";
 import { CHIP_MAX, LINKED_EMPTY, linkedChip, linkedFilter, linkedGroups, linkedRow, linkedSpec, pasteToAdd, referencesShown, type LinkedChipModel, type RowGlyph } from "../shared/linked-display";
 import { BRAND_ICONS } from "./brand-icons";
 import { Button, CardRow, IconButton, errorText, space, text, type Theme } from "./kit";
-import { Skeleton } from "./motion";
+import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
 import { SpecChip, SpecSheet } from "./spec";
 import type { Colors } from "./theme";
 import { Field } from "./field";
-import { LayoutNotice } from "./home-chrome";
+import { LayoutNotice } from "./layout-notice";
 import { usePhysicalQuery } from "./layout-capture";
 
 /**
@@ -133,12 +134,12 @@ export function LinkedItemsRow({ workspace: w, theme, compact }: { workspace: Wo
   const query = useLinked(w.id);
   const sheets = useLinkedSheets(w, theme, compact);
   const model = linkedChip(query.data?.counts as LinkedView["counts"] | undefined, 6);
-  const line = query.error ? `Couldn't load: ${errorText(query.error)}` : query.isPending ? "Loading…" : model ? model.tooltip : "None yet. Agents link the issues and threads they start from.";
+  const line = query.error ? `Couldn't load: ${errorText(query.error)}` : query.isPending ? null : model ? model.tooltip : "None yet. Agents link the issues and threads they start from.";
   return <CardRow theme={theme} compact={compact}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
       <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
         <Text style={t.label}>Linked items</Text>
-        <Text numberOfLines={2} style={t.meta}>{line}</Text>
+        {line === null ? <AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(theme.colors)} widths={["70%"]} label="Loading linked items" /></AfterDelay> : <Text numberOfLines={2} style={t.meta}>{line}</Text>}
       </View>
       <Button theme={theme} compact={compact} icon={model ? "List" : "Plus"} title={model ? "Open" : "Add"}
         accessibilityLabel={model ? "Open linked items" : "Add a linked item"} onPress={sheets.open} />
@@ -234,8 +235,8 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
 
       {query.isPending ? <View accessibilityLabel="Loading linked items" style={{ paddingHorizontal: gutter, paddingTop: 12, gap: 18 }}>
         {[0, 1, 2].map(i => <View key={i} style={{ flexDirection: "row", gap: 12 }}>
-          <Skeleton width={14} height={14} radius={7} color={c.surface2} />
-          <View style={{ flex: 1, gap: 7 }}><Skeleton width={i === 1 ? "62%" : "78%"} height={10} color={c.surface2} /><Skeleton width="44%" height={8} color={c.surface2} /></View>
+          <Skeleton width={14} height={14} radius={7} color={skeletonColor(c)} />
+          <View style={{ flex: 1, gap: 7 }}><Skeleton width={i === 1 ? "62%" : "78%"} height={10} color={skeletonColor(c)} /><Skeleton width="44%" height={8} color={skeletonColor(c)} /></View>
         </View>)}
       </View>
       : query.error ? <Text accessibilityRole="alert" style={[t.meta, { paddingHorizontal: gutter, paddingTop: 8, color: c.statusDanger }]}>Couldn't load the list: {errorText(query.error)}</Text>
@@ -288,13 +289,16 @@ function LinkedRow({ item: i, mainAgentId, theme, compact, gutter, menuOpen, onM
   const toast = useToast();
   const url = i.url;
   const showMenu = compact || hover || focus || menuOpen;
+  // A linked PR previews on hover and opens in Pull requests (invariants 461, 462); any other link opens the browser.
+  const rowRef = useRef<unknown>(null);
+  const pr = usePrLinkSeam(url, rowRef, () => url && openUrl(url));
   const finished = i.statusTone === "done" || i.statusTone === "cancelled";
   // Focus anywhere in the row (the row link or ⋯ itself) shows ⋯: a focused control is never left at opacity 0.
   return <View {...({ onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false), onFocus: () => setFocus(true), onBlur: () => setFocus(false) } as object)}
     style={{ backgroundColor: menuOpen ? c.surface1 : "transparent" }}>
     <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-      <Pressable accessibilityRole="link" accessibilityLabel={`${r.lead ? `${r.lead} ` : ""}${r.title}${r.spec ? ", spec" : ""}. ${r.meta}`} accessibilityHint={url ? "Opens in the browser" : undefined}
-        disabled={!url} onPress={() => url && openUrl(url)}
+      <Pressable ref={rowRef as never} accessibilityRole="link" accessibilityLabel={`${r.lead ? `${r.lead} ` : ""}${r.title}${r.spec ? ", spec" : ""}. ${r.meta}`} accessibilityHint={pr ? "Opens it in Pull requests; hover to preview" : url ? "Opens in the browser" : undefined}
+        disabled={!url} onPress={e => { if (pr) pr.onPress(e); else if (url) openUrl(url); }} onLongPress={pr?.onLongPress}
         style={state => ({ flex: 1, minWidth: 0, flexDirection: "row", gap: 12, paddingLeft: gutter, paddingRight: 4, paddingVertical: compact ? 10 : 8,
           backgroundColor: state.pressed ? c.surface2 : hovered(state) && !menuOpen ? c.surface1 : "transparent" })}>
         <View style={{ width: 16, alignItems: "center", paddingTop: compact ? 3 : 2 }}><LinkedGlyph glyph={r.glyph} colors={c} size={compact ? 15 : 14} /></View>
@@ -312,6 +316,7 @@ function LinkedRow({ item: i, mainAgentId, theme, compact, gutter, menuOpen, onM
         <IconButton theme={theme} compact={compact} icon="Ellipsis" label={`Actions for ${r.label}`} onPress={onMenu} />
       </View>
     </View>
+    {pr?.preview}
     {menuOpen && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingLeft: gutter + 28, paddingRight: gutter, paddingBottom: 10 }}>
       {url && <Button theme={theme} compact={compact} icon="Copy" title="Copy link" onPress={() => { void copyText(url).then(() => toast.show("Link copied"), () => toast.error("Couldn't copy the link")); onMenu(); }} />}
       {r.spec ? <Button theme={theme} compact={compact} icon="Pencil" title="Edit spec link…" onPress={onEditSpec} />

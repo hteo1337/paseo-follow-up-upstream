@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { writeFileAtomicSync } from "./atomic-write.mjs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureById } from "../shared/features.mjs";
@@ -13,7 +14,7 @@ import { featureById } from "../shared/features.mjs";
  * and the folds that must open to show it.
  *
  * Labels are read when they are static: a string, a template of constants, a constant (also a property of a constant
- * object or an `as const` table) or a `t("key")` lookup into `EN` (shared/i18n.ts). A row whose label is data (a
+ * object or an `as const` table) or a `t("key")`/`tr("key")` lookup into `EN` (shared/i18n.ts). A row whose label is data (a
  * project's name, a team key) is a value, not a setting: it is skipped, and so are load errors and Retry rows.
  * Anything else the walk can't read lands in `unread`, and tests/settings-search.test.ts fails until it is read or
  * listed in UNREAD_OK with the reason.
@@ -48,7 +49,7 @@ export const UNREAD_OK = {
   "client/pr-stats-settings.tsx:row.repo": "a repository's PR statistics switch; PR statistics is the setting",
   "client/settings.tsx:project.name": "a project's switch; Projects is the setting",
   "client/reviewers.tsx:repo": "a repository's reviewer list; Repositories is the setting",
-  "client/new-settings.tsx:`${rule.team} issues`": "a team's rule; the rules section is the setting",
+  'client/new-settings.tsx:tr("settings.routing.issues", { team: rule.team })': "a team's rule; the rules section is the setting",
   "client/new-settings.tsx:`${l.team} → ${l.project}`": "a learned team, shown under the rules",
   "client/new-settings.tsx:name": "a project's base branch; the bases section is the setting",
   // Only shown once another plugin's run file was seen; Progress is the one Follow-up reads (docs/outside-runs.md).
@@ -61,7 +62,7 @@ export const UNREAD_OK = {
  * no longer reaches that component, so a moved table can't go stale quietly.
  */
 export const TABLES = [
-  { file: "shared/agent-settings.ts", table: "ROLE_INFO", label: "title", hint: "does", drawnBy: "AgentSettings", section: "Helper agents", options: ["Provider", "Model", "Effort"] },
+  { file: "shared/agent-settings.ts", table: "ROLE_INFO", label: "title", hint: "does", drawnBy: "AgentSettings", section: "Follow-up's own agents", options: ["Provider", "Model", "Effort"] },
 ];
 
 export function buildSettingsIndex(root = ROOT) {
@@ -102,21 +103,34 @@ export function buildSettingsIndex(root = ROOT) {
     while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression?.(node) || ts.isTypeAssertionExpression?.(node))) node = node.expression;
     return node;
   };
-  /** EN (shared/i18n.ts) as a nested object of strings, for `t("a.b")`. */
-  let en;
+  /** UI text (shared/text/<area>.ts, each key `[English, note]`): t/tr lookups and exported English helpers. */
+  let areas;
   const enText = key => {
-    if (en === undefined) {
-      const hit = lookup(load(resolve(root, "shared/i18n.ts")), "EN");
-      en = hit ? hit : null;
+    if (areas === undefined) {
+      areas = [];
+      const dir = resolve(root, "shared/text");
+      for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+        if (!name.endsWith(".ts") || name === "define.ts") continue;
+        const file = load(resolve(dir, name));
+        const visit = n => {
+          // texts(() => ({ ... })): the table built on first use (text-tables-load-on-first-use); a plain literal reads too.
+          const table = arg => { const a = strip(arg); return ts.isArrowFunction(a) && !ts.isBlock(a.body) ? strip(a.body) : a; };
+          if (ts.isExportAssignment(n) && ts.isCallExpression(strip(n.expression)) && strip(n.expression).arguments[0]) areas.push(table(strip(n.expression).arguments[0]));
+          else ts.forEachChild(n, visit);
+        };
+        visit(file.sf);
+      }
     }
-    if (!en) return null;
-    let node = strip(en.node);
-    for (const part of key.split(".")) {
-      if (!node || !ts.isObjectLiteralExpression(node)) return null;
-      const prop = node.properties.find(p => ts.isPropertyAssignment(p) && (p.name.text ?? p.name.getText()) === part);
-      node = prop ? strip(prop.initializer) : null;
+    for (const area of areas) {
+      let node = area;
+      for (const part of key.split(".")) {
+        if (!node || !ts.isObjectLiteralExpression(node)) { node = null; break; }
+        const prop = node.properties.find(p => ts.isPropertyAssignment(p) && (p.name.text ?? p.name.getText()) === part);
+        node = prop ? strip(prop.initializer) : null;
+      }
+      if (node && ts.isArrayLiteralExpression(node) && node.elements[0] && ts.isStringLiteralLike(node.elements[0])) return node.elements[0].text;
     }
-    return node && ts.isStringLiteralLike(node) ? node.text : null;
+    return null;
   };
   /**
    * A static string, or the strings a ternary can show; null when the value is data. `env` holds the names the
@@ -158,9 +172,20 @@ export function buildSettingsIndex(root = ROOT) {
       }
       return [...new Set(out)];
     }
-    if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) && expr.expression.text === "t" && expr.arguments[0] && ts.isStringLiteralLike(expr.arguments[0])) {
+    if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) && (expr.expression.text === "t" || expr.expression.text === "tr" || expr.expression.text === "english") && expr.arguments[0] && ts.isStringLiteralLike(expr.arguments[0])) {
       const v = enText(expr.arguments[0].text);
-      return v ? [v] : null;
+      if (v == null) return null;
+      // The same static values as a literal template: each placeholder must resolve to exactly one string.
+      // Data labels remain unread, rather than becoming searchable text containing raw {{placeholders}}.
+      const vars = strip(expr.arguments[1]);
+      let unresolved = false;
+      const filled = v.replace(/{{([^}]+)}}/g, (_, name) => {
+        const prop = vars && ts.isObjectLiteralExpression(vars) ? propOf({ file, node: vars, env }, name) : null;
+        const values = prop ? strings(file, prop, env, depth + 1) : null;
+        if (!values || values.length !== 1) { unresolved = true; return ""; }
+        return values[0];
+      });
+      return unresolved ? null : [filled];
     }
     return null;
   };
@@ -396,10 +421,11 @@ ${entries.map(e => `  ${JSON.stringify(e)},`).join("\n")}
 `;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Resolved on both sides: import.meta.url is the real path, argv[1] the path as typed (a symlinked folder differs).
+if ((() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })()) {
   const built = buildSettingsIndex();
   const { entries, unread } = built;
-  writeFileSync(resolve(ROOT, OUT), renderSettingsIndex(built));
+  writeFileAtomicSync(resolve(ROOT, OUT), renderSettingsIndex(built));
   console.log(`${OUT}: ${entries.length} entries`);
   if (unread.length) { console.log(`unread (${unread.length}):`); for (const u of unread) console.log(`  ${u.at}  ${u.what}`); }
 }

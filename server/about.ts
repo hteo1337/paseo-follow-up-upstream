@@ -1,11 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { prState } from "../shared/finished";
+import { createHash } from "node:crypto";
+import { withGithub } from "./github-usage";
 import { SUMMARIES_PER_HOUR, type UsageTrigger } from "../shared/usage-record";
-import { isGithubOff } from "../shared/github-setup";
 import { guardedProvider } from "../shared/agent-settings";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
-import { liveRun, mcpproxyText, sourceDirectory } from "./source-tools";
+import { mcpproxyText, sourceDirectory, type SourceDirectory } from "./source-tools";
 import { z } from "zod";
 import {
   ABOUT_RETRY_MS, ABOUT_TTL_MS, aboutRecordSchema, currentSummary, dailyBudget, extractLinks, keysFromBranch, needsOverview, summaryOutputSchema, stableJson, usageAllows, SUMMARY_MAX_CHARS,
@@ -17,7 +17,7 @@ import type { AiJobs } from "./ai-jobs";
 import { githubApi, type GithubApi } from "./github-api";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 import { cacheAge } from "../shared/cache-age";
-import { forgeOf, gitlabMrApi, gitlabParts, parsePrKey, prKeyUrl } from "../shared/forge";
+import { forgeOf, gitlabMrApi, gitlabParts, prKeyUrl } from "../shared/forge";
 import type { GlabApi } from "./gitlab";
 
 
@@ -74,9 +74,8 @@ export function parseSlackThread(text: string): SlackThread | null {
  * mcpproxy for Linear and Slack; the PR read goes through `api`, in process (worker-reads-github-in-process). A GitLab
  * merge request is one `glab api` read of the MR instead, the GitLab module loaded on demand (invariant 335).
  */
-export function liveSources(run: Run = liveRun, api: Pick<GithubApi, "rest"> = githubApi(), lab: () => Promise<GlabApi> = () => import("./gitlab").then(m => m.glabApi())): AboutSources {
+export function liveSources(tools: SourceDirectory = sourceDirectory(), api: Pick<GithubApi, "rest"> = githubApi(), lab: () => Promise<GlabApi> = () => import("./gitlab").then(m => m.glabApi())): AboutSources {
   // Whichever servers have Linear's and the chat source's tools (found by shape: nothing-built-in-about-a-workplace).
-  const tools = sourceDirectory(run);
   const opts = { reason: "what a workspace is about", timeoutMs: 45_000, fit: false };
   return {
     async linear(key) { return parseLinearIssue(await tools.call("linear", "get_issue", { id: key }, opts)); },
@@ -88,7 +87,7 @@ export function liveSources(run: Run = liveRun, api: Pick<GithubApi, "rest"> = g
         const state = mr?.state === "opened" || mr?.state === "locked" ? "OPEN" : (mr?.state ?? "").toUpperCase();
         return typeof mr?.title === "string" ? { title: mr.title, state, body: (mr.description ?? "").slice(0, LIMITS.prBodyChars) } : null;
       }
-      const j = await api.rest(repo, `repos/${repo}/pulls/${number}`) as { title?: string; state?: string; merged_at?: string | null; body?: string | null } | null;
+      const j = await withGithub({ path: "linked" }, () => api.rest(repo, `repos/${repo}/pulls/${number}`)) as { title?: string; state?: string; merged_at?: string | null; body?: string | null } | null;
       // REST says open/closed plus merged_at; the prompt keeps gh's OPEN/CLOSED/MERGED.
       const state = j?.merged_at ? "MERGED" : (j?.state ?? "").toUpperCase();
       return typeof j?.title === "string" ? { title: j.title, state, body: (j.body ?? "").slice(0, LIMITS.prBodyChars) } : null;
@@ -140,7 +139,7 @@ export function tailLines(items: readonly unknown[]): { lines: string[]; users: 
       // Only the developer is "Developer"; Follow-up's own messages and system text aren't the work's story.
       const s = messageSender(text);
       if (s.kind === "developer" && s.text) { users.push(s.text); raw.push(s.text); lines.push(`Developer: ${clip(s.text, LIMITS.itemChars)}`); }
-      else if (s.kind === "overseer-forward" && s.text) { users.push(s.text); raw.push(s.text); lines.push(`Developer (via Overseer): ${clip(s.text, LIMITS.itemChars)}`); }
+      else if (s.kind === "overseer-forward" && s.text) { users.push(s.text); raw.push(s.text); lines.push(`Developer (via the Assistant): ${clip(s.text, LIMITS.itemChars)}`); }
       else if (s.kind === "agent" && s.text) lines.push(`${senderLabel(s)}: ${clip(s.text, LIMITS.itemChars)}`);
     } else if (v.type === "assistant_message") {
       if (!text.trim()) continue;
@@ -169,7 +168,7 @@ export async function collectInputs(w: Workspace, ctx: AboutContext): Promise<Ab
   return {
     workspaceId: w.id, title: w.title, goal: w.goal, branches, firstMessages, source: history.source,
     tail: tail.lines, subagents: subagents.slice(0, LIMITS.subagents).map(s => clip(s, 120)),
-    prs: w.prs.slice(0, LIMITS.prs).map(p => ({ key: p.key, title: p.snapshot?.title ?? "", state: p.snapshot?.state ?? "" })),
+    prs: w.prs.slice(0, LIMITS.prs).map(p => ({ key: p.key, title: p.snapshot?.title ?? "", state: prState(p) ?? "" })),
     linkTexts: [w.title, w.goal, ...branches, ...w.prs.map(p => p.snapshot?.title ?? ""), ...tail.raw, w.spec?.url ?? ""],
   };
 }
@@ -195,41 +194,6 @@ export function workspaceLinks(inputs: AboutInputs): AboutLink[] {
   return found.slice(0, 40);
 }
 
-/** Reads each linked item's details. Not found drops a Linear key (it may not be an issue); a failure keeps the bare link. */
-export async function enrichLinks(links: AboutLink[], sources: AboutSources): Promise<{ links: AboutLink[]; failed: string[]; issues: { key: string; title: string; description: string }[]; prBodies: { key: string; title: string; body: string }[] }> {
-  const failed = new Set<string>();
-  const issues: { key: string; title: string; description: string }[] = [];
-  const prBodies: { key: string; title: string; body: string }[] = [];
-  let linear = 0, slack = 0, prs = 0;
-  const out = await Promise.all(links.map(async (l): Promise<AboutLink | null> => {
-    try {
-      if (l.kind === "linear" && linear++ < LIMITS.issues + 3) {
-        const issue = await sources.linear(l.key);
-        if (!issue) return l.url ? l : null;
-        if (issues.length < LIMITS.issues) issues.push({ key: l.key, title: issue.title, description: issue.description });
-        return { ...l, url: issue.url ?? l.url, title: issue.title, state: issue.state, priority: issue.priority, due: issue.due };
-      }
-      if (l.kind === "slack" && slack++ < LIMITS.threads) {
-        const [channel, ts] = l.key.slice(6).split("/");
-        const thread = await sources.slack(channel, ts);
-        return thread ? { ...l, title: thread.channel ? `#${thread.channel.replace(/^#/, "")}` : null, who: thread.who, excerpt: thread.excerpt } : l;
-      }
-      if (l.kind === "pr" && prs++ < LIMITS.prBodies) {
-        const k = parsePrKey(l.key);
-        const pr = k ? await sources.pr(k.repo, k.number) : null;
-        if (!pr) return l;
-        prBodies.push({ key: l.key, title: pr.title, body: pr.body });
-        return { ...l, title: pr.title.slice(0, 300), state: pr.state ? pr.state.charAt(0) + pr.state.slice(1).toLowerCase() : l.state };
-      }
-    } catch (error) {
-      // GitHub off (works-without-github) isn't a failed read: the Summary runs on what it has and says nothing.
-      if (isGithubOff(error)) return l;
-      failed.add(l.kind === "linear" ? "Linear" : l.kind === "slack" ? "Slack" : forgeOf(parsePrKey(l.key)?.repo ?? "") === "gitlab" ? "GitLab" : "GitHub");
-    }
-    return l;
-  }));
-  return { links: out.filter((l): l is AboutLink => !!l), failed: [...failed], issues, prBodies };
-}
 
 /**
  * The Summary prompt: one sentence of purpose, from the workspace's name, goal, the developer's first asks and its PR

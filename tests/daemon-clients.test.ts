@@ -26,9 +26,10 @@ const { WebSocketServer, WebSocket: WsWebSocket } = ws;
 const scratch = () => mkdtemp("/tmp/fu-sock-");
 const REACH_MS = 10_000;
 
-type Listener = { listen: (port: number, dir: string) => string; bind: (server: Server, port: number, dir: string) => Promise<void> };
-const tcp = (host: string): Listener["bind"] => (server, port) => new Promise((ok, fail) => { server.once("error", fail); server.listen(port, host, () => ok()); });
-const unix: Listener["bind"] = (server, _port, dir) => new Promise((ok, fail) => { server.once("error", fail); server.listen(join(dir, "acme,daemon.sock"), () => ok()); });
+/** `bind` listens and answers the port it got: TCP asks for port 0 and reads the kernel's pick back (invariant 950). */
+type Listener = { listen: (port: number, dir: string) => string; bind: (server: Server, dir: string) => Promise<number> };
+const tcp = (host: string): Listener["bind"] => server => new Promise((ok, fail) => { server.once("error", fail); server.listen(0, host, () => ok((server.address() as { port: number }).port)); });
+const unix: Listener["bind"] = (server, dir) => new Promise((ok, fail) => { server.once("error", fail); server.listen(join(dir, "acme,daemon.sock"), () => ok(0)); });
 const LISTENERS: Record<string, Listener> = {
   "host:port": { listen: port => `127.0.0.1:${port}`, bind: tcp("127.0.0.1") },
   "port only": { listen: port => String(port), bind: tcp("127.0.0.1") },
@@ -42,8 +43,7 @@ const LISTENERS: Record<string, Listener> = {
 async function daemonOn(listener: Listener, dir: string) {
   const server = createServer();
   const wss = new WebSocketServer({ server });
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  await listener.bind(server, port, dir);
+  const port = await listener.bind(server, dir);
   // Bounded: a client that never arrives fails the test instead of hanging it.
   let timer: NodeJS.Timeout | undefined;
   const reached = new Promise<{ path: string; first: string }>((ok, fail) => {
@@ -261,7 +261,7 @@ test("daemon-clients: the local credential is read at each connect, in Paseo's s
 
 test("daemon-clients: the shared factory takes the real DaemonClient to a socket with a ~ path", async () => {
   const dir = await mkdtemp(join(homedir(), ".fu-sock-"));
-  const listener: Listener = { listen: (_port, d) => "~/" + d.slice(homedir().length + 1) + "/acme.sock", bind: (server, _port, d) => new Promise(ok => server.listen(join(d, "acme.sock"), () => ok())) };
+  const listener: Listener = { listen: (_port, d) => "~/" + d.slice(homedir().length + 1) + "/acme.sock", bind: (server, d) => new Promise(ok => server.listen(join(d, "acme.sock"), () => ok(0))) };
   const daemon = await daemonOn(listener, dir);
   try {
     const client = new DaemonClient({ url: daemonUrl({ daemon: { listen: daemon.listen } }), clientId: "acme", clientType: "cli", reconnect: { enabled: false }, connectTimeoutMs: 2000, webSocketFactory: daemonSocketFactory(WsWebSocket, homedir()) } as any);

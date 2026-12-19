@@ -8,7 +8,7 @@ import { PrActions } from "../server/pr-actions";
 import { BrowserBridge } from "../server/browser-bridge";
 import { Github } from "../server/github";
 import { ReviewerConfigStore, ReviewerSuggestions, seedFromHistory } from "../server/reviewer-config";
-import { allAssigned, configuredReviewers, emptyReviewerConfig, resolveReviewers, reviewerConfig, reviewerEntrySchema, setReviewerConfig, splitReviewers, withoutAuthor, type ReviewerConfig } from "../shared/reviewers";
+import { allAssigned, configuredReviewers, emptyReviewerConfig, resolveReviewers, reviewerConfig, reviewerEntrySchema, setLastAsked, setReviewerConfig, splitReviewers, withoutAuthor, type ReviewerConfig } from "../shared/reviewers";
 import { needsYou } from "../shared/attention";
 import { pickBrief } from "../shared/brief";
 import { snapshot, pr, workspace, clock } from "./fixtures";
@@ -84,6 +84,8 @@ test("the picker's Remember saves a repository list in reviewers.json (owner-onl
   const dir = await tmp(t);
   const reviewers = testStore(ReviewerConfigStore, dir);
   setReviewerConfig(emptyReviewerConfig());
+  // An earlier test's pick recorded who was asked on example/app (invariant 395); this one starts with nobody asked.
+  setLastAsked({});
   const w = workspace({ prs: [pr({ snapshot: snapshot({ reviewers: open() }) })] });
   assert.equal(needsYou(w).some(i => i.kind === "reviewers"), false, "nothing configured: no Needs-you row");
   await reviewers.save("Example/App", [{ login: "ana", name: "Ana" }, { login: "ana", name: "dup" }, { login: "acme/platform", name: null }]);
@@ -111,7 +113,7 @@ test("an unreadable reviewers.json is reported, never silently replaced", async 
 test("migration: an install that requested reviewers keeps them (latest submitted request per repo, logins only); it runs once and never overwrites", async t => {
   const state: State = { version: 1, workspaces: [
     workspace({ id: "w1", prActions: [
-      asked(["acme/acme-poc#1362"], ["reviewer-a", "reviewer-b"], "2026-10-01T00:00:00.000Z"),
+      asked(["acme/acme-poc#117"], ["reviewer-a", "reviewer-b"], "2026-10-01T00:00:00.000Z"),
       asked(["acme/acme-poc#1400"], ["someone-else"], "2026-09-01T00:00:00.000Z"),
       asked(["acme/acme-poc#1401"], ["failed-person"], "2026-11-01T00:00:00.000Z", "failed"),
     ] }),

@@ -1,7 +1,7 @@
 // Follow-up's tool text on a real agent (agent-text-has-one-home, invariant 208): does a main agent still make the right
 // calls once each rule is said once? Run it on two checkouts (before and after a text change) and compare.
 //
-// The same isolated in-process daemon and Claude setup as check-agent-guidance.mjs (its own PASEO_HOME, HOME and
+// The same isolated in-process daemon and Claude setup as agent-check-harness.mjs (its own PASEO_HOME, HOME and
 // CLAUDE_CONFIG_DIR; the real claude CLI on the harness-only Claude login, never the live one (scripts/harness-agents.mjs),
 // settingSources [], only Follow-up's hooks), plus check-install's fake GitHub: one synthetic PR, example/app#1, open with a merge conflict.
 // One tracked main agent (Haiku by default) gets four plain requests that never name a tool:
@@ -19,17 +19,17 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createRequire } from "node:module";
-import { chmod, access, mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath, copyFile, cp } from "node:fs/promises";
-import { join, dirname, delimiter, resolve } from "node:path";
+import { chmod, access, mkdtemp, mkdir, writeFile, readFile, readdir, rm, copyFile, cp } from "node:fs/promises";
+import { join, delimiter, resolve } from "node:path";
 import { tmpdir, homedir } from "node:os";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url";
 import { freePort } from "./free-port.mjs";
 import { harness, onShutdown, waitUntil } from "./harness.mjs";
 import { fakeGithub } from "./fake-github.mjs";
 import { claudeLoginOrExit, claudeDirFor, claudeProjectDir, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS } from "./harness-agents.mjs";
 import { harnessEnv, applyEnv, harnessConfig, harnessDaemonProviders, assertProviderStubsUnused } from "./harness-env.mjs";
 
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 const exec = promisify(execFile);
 const source = fileURLToPath(new URL("../", import.meta.url));
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -38,18 +38,7 @@ const claudeDir = claudeDirFor(claudeLoginOrExit("check-tool-text"));
 const model = arg("--model", "haiku");
 
 await harness();
-let cli;
-for (const directory of (process.env.PATH ?? "").split(delimiter)) { try { cli = await realpath(join(directory, "paseo")); break; } catch {} }
-if (!cli) throw new Error("The installed Paseo CLI is required");
-const requireInstalled = createRequire(cli);
-const load = async name => import(pathToFileURL(requireInstalled.resolve(name)).href);
-const { createPaseoDaemon } = await load("@getpaseo/server");
-const { BUILTIN_PROVIDER_IDS } = await load("@getpaseo/protocol/provider-manifest");
-const { DaemonClient } = await load("@getpaseo/client/internal/daemon-client");
-const serverRoot = dirname(requireInstalled.resolve("@getpaseo/server"));
-const { ClaudeAgentClient } = await import(pathToFileURL(join(serverRoot, "agent/providers/claude/agent.js")).href);
-const { query } = await load("@anthropic-ai/claude-agent-sdk");
-const { default: pino } = await load("pino");
+const { cli, createPaseoDaemon, BUILTIN_PROVIDER_IDS, DaemonClient, ClaudeAgentClient, query, pino } = await import("./installed-paseo.mjs");
 const paseoVersion = (await exec("paseo", ["--version"], { timeout: 30000 })).stdout.trim();
 
 const root = await mkdtemp(join(tmpdir(), "follow-tool-text-"));
@@ -203,6 +192,7 @@ try {
   await writeFile(join(home, "config.json"), JSON.stringify(harnessConfig({ port, mcp: true, real: REAL, extra: { plugins: { [pluginId]: { source: "directory", path: packedDirectory, enabled: true } } } })));
   const packageInfo = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { cwd: source, timeout: 120000, maxBuffer: 2 ** 22 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packageInfo.filename), "--strip-components=1", "-C", packedDirectory]);
+  await linkRuntimeDeps(packedDirectory);
   const logger = pino({ level: "warn" }, pino.destination(join(root, "daemon.log")));
   const settingsFile = join(process.env.CLAUDE_CONFIG_DIR, "settings.json");
   // Follow-up's installed hooks (server/agent-hooks.ts), each run through the shim.

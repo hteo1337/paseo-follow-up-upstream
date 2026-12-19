@@ -1,4 +1,5 @@
-import { readFile, writeFile, rename } from "node:fs/promises";
+import { writeFileAtomic } from "./atomic-write";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { quietWindow, QUIET_MS, type Busy } from "../shared/update-policy";
 import { LEGACY_PLUGIN_ID, PLUGIN_ID } from "../shared/legacy";
@@ -36,7 +37,7 @@ export class PluginMove {
   private now() { return (this.d.now ?? Date.now)(); }
   private get path() { return join(this.d.directory, "move.json"); }
   private async read(): Promise<MoveFile | null> { return readFile(this.path, "utf8").then(t => JSON.parse(t) as MoveFile, () => null); }
-  private async write(file: MoveFile) { const tmp = `${this.path}.${process.pid}.tmp`; await writeFile(tmp, JSON.stringify(file), { mode: 0o600 }); await rename(tmp, this.path); }
+  private async write(file: MoveFile) { await writeFileAtomic(this.path, JSON.stringify(file)); }
   private wake(ms: number) {
     if (this.timer) (this.d.clearTimer ?? clearTimeout)(this.timer as never);
     this.timer = (this.d.setTimer ?? setTimeout)(() => { this.timer = null; void this.evaluate().catch(() => undefined); }, Math.max(1_000, ms));
@@ -54,7 +55,7 @@ export class PluginMove {
     return this.evaluating = this.decide().finally(() => { this.evaluating = null; });
   }
 
-  /** Settings → General's Retry, or the retry_move tool: ask for one more move, under the same quiet rule. */
+  /** Settings -> General's Retry, or the retry_move tool: ask for one more move, under the same quiet rule. */
   async retry(): Promise<MoveView> {
     const view = await this.view();
     if (view.phase !== "rolled-back" && view.phase !== "failed") throw new Error(view.phase === "moved" || view.phase === "none" ? "Follow-up already runs under its new plugin id." : view.phase === "manual" ? "This copy isn't installed from npm; move it by hand (see Settings → General)." : "The move is already on its way.");

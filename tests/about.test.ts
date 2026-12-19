@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
 import {
-  summaryDisplay, summaryLine, classifyUrl, dailyBudget, extractLinks, footerText, keysFromBranch, linkLine, needsOverview, stableJson, usageAllows,
+  summaryDisplay, summaryLine, classifyUrl, dailyBudget, extractLinks, footerText, keysFromBranch, needsOverview, stableJson, usageAllows,
   ABOUT_TTL_MS, ABOUT_RETRY_MS, summaryOutputSchema, type AboutRecord, type AboutView,
 } from "../shared/about";
 import { AiJobs, claudeArgs, parseClaudeEnvelope, parseJsonReply, type Runner } from "../server/ai-jobs";
 import {
-  AboutService, AboutStore, collectInputs, enrichLinks, inputsHash, mcpproxyText, summaryPrompt, parseLinearIssue, parseSlackThread, tailLines, workspaceLinks,
-  DAILY_BACKGROUND_CAP, LIMITS, type AboutContext, type AboutSources,
+  AboutService, AboutStore, collectInputs, inputsHash, mcpproxyText, summaryPrompt, parseLinearIssue, parseSlackThread, tailLines, workspaceLinks,
+  DAILY_BACKGROUND_CAP, type AboutContext, type AboutSources,
 } from "../server/about";
 import { AgentActions, READ_ONLY_TOOLS } from "../server/agent-actions";
 import { rootHistory } from "../server/about";
@@ -63,9 +63,9 @@ test("Linear keys come from branch names", () => {
 });
 
 test("workspace links include the workspace's own PRs and keys from its branches", () => {
-  const w = workspace({ title: "Investigate and plan database query fix", goal: "Look into the vendor activity query (ACME-1290)", prs: [pr({ key: "acme/api#1352", repo: "acme/api", number: 1352, snapshot: snapshot({ title: "Speed up vendor activity", headBranch: "tom/acme-1312-index", state: "MERGED" }) })] });
-  const links = workspaceLinks({ workspaceId: w.id, source: "live", title: w.title, goal: w.goal, branches: ["tom/acme-1312-index"], firstMessages: [w.goal], tail: [], subagents: [], prs: [{ key: "acme/api#1352", title: "Speed up vendor activity", state: "MERGED" }], linkTexts: [w.title, w.goal] });
-  assert.deepEqual(links.map(l => l.key), ["ACME-1312", "ACME-1290", "acme/api#1352"]);
+  const w = workspace({ title: "Investigate and plan database query fix", goal: "Look into the vendor activity query (ACME-1290)", prs: [pr({ key: "acme/api#112", repo: "acme/api", number: 112, snapshot: snapshot({ title: "Speed up vendor activity", headBranch: "tom/acme-1312-index", state: "MERGED" }) })] });
+  const links = workspaceLinks({ workspaceId: w.id, source: "live", title: w.title, goal: w.goal, branches: ["tom/acme-1312-index"], firstMessages: [w.goal], tail: [], subagents: [], prs: [{ key: "acme/api#112", title: "Speed up vendor activity", state: "MERGED" }], linkTexts: [w.title, w.goal] });
+  assert.deepEqual(links.map(l => l.key), ["ACME-1312", "ACME-1290", "acme/api#112"]);
   assert.equal(links[2].title, "Speed up vendor activity");
 });
 
@@ -194,17 +194,6 @@ const fakeSources = (over: Partial<AboutSources> = {}): AboutSources => ({
   ...over,
 });
 
-test("never invent: unknown Linear keys drop, a failed source keeps the bare link and is named", async () => {
-  const links = extractLinks(["ACME-1 ACME-404 https://acme.slack.com/archives/C1/p1731140000123456 https://github.com/a/b/pull/2"]);
-  const ok = await enrichLinks(links, fakeSources());
-  assert.deepEqual(ok.links.map(l => l.key), ["ACME-1", "slack:C1/1731140000.123456", "a/b#2"]);
-  assert.equal(ok.links[0].title, "Issue ACME-1"); assert.equal(ok.links[1].who, "Dana Synthetic"); assert.deepEqual(ok.failed, []);
-  const down = await enrichLinks(links, fakeSources({ async slack() { throw new Error("mcpproxy down"); }, async linear() { throw new Error("mcpproxy down"); } }));
-  assert.deepEqual(down.failed.sort(), ["Linear", "Slack"]);
-  const slack = down.links.find(l => l.kind === "slack")!;
-  assert.equal(slack.title, null); assert.equal(slack.excerpt, null); assert.ok(slack.url);
-  assert.ok(down.links.some(l => l.key === "ACME-404"), "unread keys stay bare rather than dropped");
-});
 
 test("never invent: the line under the title is the sentence, else the goal, else Writing a summary… while one is written", () => {
   const empty: AboutView = { status: "idle", record: null, firstMessage: null, links: [], error: null };
@@ -222,7 +211,6 @@ test("never invent: the line under the title is the sentence, else the goal, els
   const failed = summaryDisplay({ ...empty, status: "failed", error: "The reply was longer than allowed." }, NOW);
   assert.deepEqual([failed.failed, failed.sentence], [true, null]);
   assert.equal(footerText({ ...record, basis: { chat: false, source: "live", prs: 0, issues: [] } }, NOW), "Summarized 2h ago");
-  assert.deepEqual(linkLine({ kind: "linear", key: "ACME-1", url: null, title: "T", state: "Todo", priority: "High", due: "2026-11-12", who: null, excerpt: null }), { lead: "ACME-1", title: "T", meta: ["Todo", "High", "due 2026-11-12"] });
 });
 
 // ---------- inputs and the service ----------
@@ -230,15 +218,15 @@ test("never invent: the line under the title is the sentence, else the goal, els
 const items = [
   { type: "user_message", text: "Investigate why the vendor activity query is slow (ACME-1312)" },
   { type: "reasoning", text: "secret thoughts" },
-  { type: "tool_call", name: "Bash", status: "completed", detail: { output: "https://github.com/acme/api/pull/1352" } },
-  { type: "assistant_message", text: "Opened PR #1352 with the index. Waiting on Mira to review." },
+  { type: "tool_call", name: "Bash", status: "completed", detail: { output: "https://github.com/acme/api/pull/112" } },
+  { type: "assistant_message", text: "Opened PR #112 with the index. Waiting on Mira to review." },
   { type: "user_message", text: "Workspace Follow-up batch 1: fix the CI" },
 ];
 
 test("timeline lines keep the developer and agent words, drop reasoning and Follow-up's own messages, and keep tool output for links only", () => {
   const t = tailLines(items);
-  assert.deepEqual(t.lines, ["Developer: Investigate why the vendor activity query is slow (ACME-1312)", "(tool: Bash)", "Agent: Opened PR #1352 with the index. Waiting on Mira to review."]);
-  assert.ok(t.raw.some(r => r.includes("acme/api/pull/1352")));
+  assert.deepEqual(t.lines, ["Developer: Investigate why the vendor activity query is slow (ACME-1312)", "(tool: Bash)", "Agent: Opened PR #112 with the index. Waiting on Mira to review."]);
+  assert.ok(t.raw.some(r => r.includes("acme/api/pull/112")));
   assert.ok(!t.lines.join("\n").includes("secret"));
 });
 
@@ -279,7 +267,7 @@ test("an over-long reply fails the job and keeps the previous sentence", async (
 test("older long overviews are never shown; the first view writes the sentence", async () => {
   const { s, dir, calls } = await service();
   try {
-    const old: AboutRecord = { workspaceId: "w1", inputsHash: "old", generatedAt: iso(5), gist: "Fix slow vendor-activity query; PR #1352 merged, waiting on Mira", overview: "A long overview.", links: [], basis: { chat: true, source: "live", prs: 1, issues: [] }, failed: [], costUsd: null };
+    const old: AboutRecord = { workspaceId: "w1", inputsHash: "old", generatedAt: iso(5), gist: "Fix slow vendor-activity query; PR #112 merged, waiting on Mira", overview: "A long overview.", links: [], basis: { chat: true, source: "live", prs: 1, issues: [] }, failed: [], costUsd: null };
     await testStore(AboutStore, dir).mutate(f => { f.entries.w1 = old; });
     const collapsed = await s.view("w1");
     assert.equal(collapsed.record, null, "nothing until the new sentence exists");
@@ -316,7 +304,7 @@ test("the service: collapsed reads only the cache; open writes once; unchanged i
     const done = await s.view("w1", { open: true, wait: true });
     assert.equal(done.status, "ready"); assert.equal(done.record?.gist, "Speed up the vendor activity query so the vendor page loads fast.");
     assert.equal(done.record?.costUsd, 0.0012);
-    assert.deepEqual(done.record?.links.map(l => l.key), ["ACME-1312", "acme/api#1352"]);
+    assert.deepEqual(done.record?.links.map(l => l.key), ["ACME-1312", "acme/api#112"]);
     assert.deepEqual(done.record?.basis.issues, [], "no source is read for the sentence");
     assert.equal(calls(), 1);
     await s.view("w1", { open: true, wait: true });

@@ -4,12 +4,10 @@
 // (ACME, OPS, acme/web, example/app).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { BUILTIN_ACTIONS, effectiveActions, type DispatchAction } from "../shared/dispatch";
 import { actionRows, isEdited, learnedTeams, newWorkSummary, teamKey, type SettingsView } from "../shared/new-settings";
 import { testQueryClient } from "./support/query-client";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement, theme } from "./support/render";
 
 const view = (over: Partial<SettingsView> = {}): SettingsView => ({
   rules: [{ team: "ACME", projectId: "p-web", project: "acme/web" }], bases: [{ projectId: "p-web", project: "acme/web", base: "develop" }],
@@ -51,15 +49,10 @@ test("the category's line counts what's set", () => {
   assert.equal(newWorkSummary(null, null), null);
 });
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown> };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 const { rpcCalls, rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpcCalls: { name: string; input: Record<string, unknown> }[]; rpc: { reply: (name: string, input: unknown) => unknown } };
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { NewWorkCategory } = await import("../client/new-settings");
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 rpc.reply = (name: string) => {
   if (name === "follow.dispatch-actions") return { actions: effectiveActions(null), edited: false };

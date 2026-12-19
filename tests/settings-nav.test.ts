@@ -2,22 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  SETTINGS_CATEGORIES, followingSummary, hasSavedCategory, isException, projectsOpenByDefault, reposSummary, workspacesOpenByDefault, projectsSummary, readCategory, readOpen, repoSummary, reviewersConfigured, reviewersSummary,
+  SETTINGS_CATEGORIES, followingSummary, hasSavedCategory, isException, projectsOpenByDefault, reposSummary, workspacesOpenByDefault, projectsSummary, readCategory, readOpen, repoSummary, reviewersConfigured, 
   workspaceRows, workspaceState, workspacesSummary, writeCategory, writeOpen, type KeyValue, type WorkspaceSetting,
 } from "../shared/settings-nav";
 
 const store = (): KeyValue & { data: Map<string, string> } => { const data = new Map<string, string>(); return { data, get: k => data.get(k) ?? null, set: (k, v) => { data.set(k, v); } }; };
 
-test("categories: seven, General first, in order; every setting the old page had is still rendered (moved, not dropped)", async () => {
+test("categories: seven, General first, in order (Reviewers is Pull requests since 2.9, same id); every setting the old page had is still rendered (moved, not dropped)", async () => {
   assert.deepEqual(SETTINGS_CATEGORIES.map(c => c.id), ["general", "following", "reviewers", "agents", "new", "display", "brief"]);
   const source = (await Promise.all(["client/settings.tsx", "client/display.tsx", "client/reviewers.tsx", "client/agents.tsx", "client/job-rows.tsx"].map(f => readFile(f, "utf8")))).join("\n");
-  for (const label of ["Follow every workspace", "Auto-send for new workspaces", "Pause auto-send after", "Repairs at once", "Follow this workspace", "While a question is open", "Sidebar item", "Workspace header button", "Composer pill",
-    "Needs-you inbox", "Flag merged and closed PRs", "Ask agents to state what they need", "DEFAULT_LIST", "Add reviewer", "Trust bypass agents"]) assert.ok(source.includes(label), label);
-  assert.ok(/<PermissionsSection theme=\{theme\} \/>[\s\S]*<ProjectsFold/.test(source), "Permissions sits in Following, after Defaults");
+  for (const label of ["settings.following.followEveryWorkspace", "settings.following.sendFixesToAgentsOnTheirOwn", "settings.following.pauseAutoSendAfter", "settings.following.repairsAtOnce", "settings.workspaces.followThisWorkspace", "settings.questions.whileAQuestionIsOpen", "settings.display.inTheSidebar", "settings.display.workspaceHeaderButton", "settings.display.pillAboveTheMessageBox",
+    "settings.display.flagAgentsThatNeedYou", "settings.display.flagMergedAndClosedPRs", "settings.agents.askAgentsToSayWhatTheyNeed", "DEFAULT_LIST", "Add reviewer", "settings.agents.approvePromptsForAgentsInBypassOr"]) assert.ok(source.includes(label), label);
+  // 2.9: what Follow-up does with agents sits together in Agents → With your agents, and Following keeps only following.
+  assert.ok(/title=\{tr\("settings\.questions\.withYourAgents"\)\}[\s\S]*<AgentDisplaySwitches theme=\{theme\} \/>[\s\S]*<WaitSettings theme=\{theme\} \/>/.test(source), "the nudge, approving prompts and Wait sit in With your agents");
   assert.ok(/<WorkspacesFold[\s\S]*<AdvancedSection[\s\S]*\n  <\/>;/.test(source), "Q177: Advanced is Following's last section, no tab of its own");
-  assert.ok(!/title="Permissions"[\s\S]{0,400}title="Needs-you inbox"|DisplaySections[\s\S]*<PermissionsSection/.test(source.slice(source.indexOf("export function DisplaySections"))), "and not under Inbox & display");
+  // Pull requests (the reviewers id): the PR page, shipping, reviewer lists and stats, none of them in Following any more.
+  const following = source.slice(source.indexOf("function FollowingCategory"), source.indexOf("function AlsoForFollowed"));
+  for (const part of ["<ShippingSettings", "<PrsSettings", "<PrStatsSettings", "PermissionsSection"]) assert.ok(!following.includes(part), `${part} left Following`);
+  assert.ok(/function PullRequestsCategory[\s\S]*<PrsSettings[\s\S]*<ShippingSettings[\s\S]*title=\{tr\("settings\.reviewers\.reviewerLists"\)\}[\s\S]*<PrStatsSettings/.test(source), "Pull requests holds them, in that order");
   // The Overseer's and AI priority's switches sit in their job rows, as feature switches (invariant 242).
-  assert.ok(/overseer: "overseer", ranker: "ranker"/.test(source), "the Overseer and AI priority switches sit in their job rows");
+  assert.ok(/overseer: "overseer", ranker: "ranker"/.test(source), "the Assistant and AI priority switches sit in their job rows");
   // Same RPCs as before: UI only.
   for (const rpc of ["followSettingsRpc", "setFollowSettingsRpc", "projectSettingsRpc", "setProjectTrackingRpc", "reviewerSettingsRpc", "saveReviewersRpc", "agentSettingsRpc", "setAgentSettingRpc"]) assert.ok(source.includes(rpc), rpc);
   assert.ok(!/SettingsSelect label="Workspace"/.test(source), "the 100-option workspace select is gone");
@@ -39,12 +43,9 @@ test("category and open state persist per device; unknown or missing values fall
 test("Reviewers summary: collapsed by default once anything is set, with a one-line summary", () => {
   const uri = { login: "uri-h", name: "Omar" }, yuval = { login: "yuval-g", name: "Lena" }, team = { login: "acme/backend", name: null };
   const empty = { defaults: [], repos: {} };
-  assert.equal(reviewersConfigured(empty), false); assert.equal(reviewersSummary(empty), "No lists yet; Add reviewers opens a picker");
+  assert.equal(reviewersConfigured(empty), false);
   const set = { defaults: [uri, yuval], repos: { "acme/app": [uri], "acme/api": [team], "acme/web": [yuval], "acme/old": [] } };
   assert.equal(reviewersConfigured(set), true);
-  assert.equal(reviewersSummary(set), "3 own lists · default: Omar, Lena");
-  assert.equal(reviewersSummary({ defaults: [], repos: { "a/b": [uri] } }), "1 own list");
-  assert.equal(reviewersSummary({ defaults: [uri, yuval, team, { login: "dana", name: null }], repos: {} }), "default: Omar, Lena, acme/backend +1");
   assert.equal(repoSummary([team, uri], [yuval]), "acme/backend, Omar");
   assert.equal(repoSummary([], [uri, yuval, team]), "Uses the default (Omar, Lena +1)");
   assert.equal(repoSummary([], []), "Nobody; opens the picker");
@@ -71,8 +72,8 @@ test("Workspaces: search by title words, exceptions first, capped with the rest 
   assert.equal(projectsSummary([{ enable_default_tracking: true }]), "All 1 followed");
   assert.equal(projectsOpenByDefault(6), true); assert.equal(projectsOpenByDefault(7), false);
   assert.equal(workspacesOpenByDefault(0), false); assert.equal(workspacesOpenByDefault(2), true);
-  assert.equal(followingSummary({ enable_follow_every: true, enable_auto_sends_default: true, workspaces: all }), "Following every workspace · 2 exceptions · Auto-send on for new workspaces");
-  assert.equal(followingSummary({ enable_follow_every: false, enable_auto_sends_default: false, workspaces: [] }), "Following chosen projects · no exceptions · Auto-send off for new workspaces");
+  assert.equal(followingSummary({ enable_follow_every: true, enable_auto_sends_default: true, workspaces: all }), "Following every workspace · 2 exceptions · Fixes sent on their own in new workspaces");
+  assert.equal(followingSummary({ enable_follow_every: false, enable_auto_sends_default: false, workspaces: [] }), "Following chosen projects · no exceptions · Fixes wait for you in new workspaces");
 });
 
 test("desktop Agents tab: no status line above the card; the Helper agents header says it once (phone list keeps it)", async () => {

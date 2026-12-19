@@ -1,12 +1,14 @@
-import { featureOnNow } from "./features";
-import { PriorityLine } from "./home-chrome";
+import { featureOnNow, useFeatureOn } from "./features";
+import { useStartSetup } from "./source-setup";
+import { PriorityLine } from "./priority-line";
 import { RichText } from "./rich-text";
 import { useKept } from "./kept";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useGrowHeight } from "./grow";
 import { Platform, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc, type PluginHostProps } from "@getpaseo/plugin/client";
+import { type PluginHostProps } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { BRAND_ICONS } from "./brand-icons";
 import { ScrollView } from "./keyboard";
@@ -23,14 +25,24 @@ import {
   ambiguousNote,
 } from "../shared/new-view";
 import { followDispatch, isFollowed } from "./dispatch-toast";
-import { errorText, useNow } from "./kit";
+import { bottomInset, errorText, useNow } from "./kit";
 import { ActionRow, Choices, focusRing } from "./action-row";
-import { Spinner } from "./motion";
+import { inPickSearch } from "../shared/pick-list";
+import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { pushToast } from "./toast-store";
 import { tint, withAlpha, type Colors, type Theme } from "./theme";
 import { createHostSlot } from "./host-slot";
 import { FILL, FullWindow } from "./full-window";
 import { NEW_NAME, NEW_OF, NEW_WORK } from "../shared/new-name";
+import { useText } from "./i18n";
+import type { Tr } from "../shared/i18n";
+import type { FleetCopy, FleetSources } from "./fleet";
+import { assistantRpc } from "./assistant-host";
+import { carryOverrides, defaultDispatchHost, dispatchHostOptions, hostReason, hostTag, hostWhyLine, lastDispatchHost, projectChoices, showHostRow, type DispatchHostOption, type HostWhy } from "../shared/dispatch-host";
+import { DictatedField } from "./dictation";
+import { hoverTitle } from "./hover-title";
+import { ProjectMark, projectRef } from "./project-icon";
+import { notedHost } from "./last-known";
 
 /**
  * New (docs/dispatch.md): start work from a Linear issue, a GitHub issue or PR, a link or a sentence. One dialog over
@@ -44,8 +56,14 @@ import { NEW_NAME, NEW_OF, NEW_WORK } from "../shared/new-name";
 
 // ---------- the request (new-opens-where-you-are: the host on screen shows it, client/host-slot.tsx) ----------
 
-/** `reopen`: a failed dispatch's remedy (its toast's Change agent / Change base) opens that field's choices. */
-export type NewRequest = { source?: string; reopen?: "agent" | "base" | null };
+/**
+ * `reopen`: a failed dispatch's remedy (its toast's Change agent / Change base) opens that field's choices. `note`: the
+ * words the form opens with in its note for the agent (the Pull requests page's Send to an agent, invariant 371); the
+ * developer can change or clear them, and nothing starts until they pick an action.
+ */
+export type NewRequest = { source?: string; reopen?: "agent" | "base" | null; note?: string;
+  /** The host to start on (dispatch-starts-on-the-chosen-host, invariant 505): a retry of a dispatch on that host. */
+  hostId?: string };
 const slot = createHostSlot<NewRequest>();
 /**
  * Opens New on the Home on screen. With none on screen (a chat in front, or only a Home Paseo keeps mounted behind),
@@ -85,21 +103,29 @@ function Kbd({ label, c }: { label: string; c: Colors }) {
  * A value chip: tapping opens its choices (a trailing ▾), or, with `choice`, commits at once (no ▾: it's a choice, not
  * a menu). A guess is dashed in the muted foreground, which keeps 3:1 against the surface in both themes.
  */
-function Chip({ label, icon, onPress, c, compact, dashed, mono, accessibilityLabel, open, choice, tag }: { label: string; icon?: string; onPress?: () => void; c: Colors; compact: boolean; dashed?: boolean; mono?: boolean; accessibilityLabel: string; open?: boolean; choice?: boolean; tag?: string }) {
+function Chip({ label, icon, lead, onPress, c, compact, dashed, mono, accessibilityLabel, open, choice, tag }: { label: string; icon?: string; /** Drawn in place of `icon` (a project's own icon). */ lead?: ReactNode; onPress?: () => void; c: Colors; compact: boolean; dashed?: boolean; mono?: boolean; accessibilityLabel: string; open?: boolean; choice?: boolean; tag?: string }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={choice ? {} : { expanded: !!open }} disabled={!onPress} onPress={onPress}
     style={(s: Hover & { focused?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1,
       borderStyle: dashed ? "dashed" : "solid", borderColor: open ? c.accent : dashed ? c.foregroundMuted : c.border, backgroundColor: s.pressed ? c.surface2 : s.hovered ? c.surface1 : c.surface0, alignSelf: "flex-start", maxWidth: "100%", ...focusRing(c, s.focused) })}>
-    {icon && <Icon name={icon} size={14} color={c.foregroundMuted} />}
+    {lead ?? (icon && <Icon name={icon} size={14} color={c.foregroundMuted} />)}
     <Text numberOfLines={1} style={{ color: c.foreground, fontSize: compact ? 14 : 13, flexShrink: 1, ...(mono ? { fontFamily: MONO, fontSize: 12 } : {}) }}>{label}</Text>
     {tag && <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11 }}>{tag}</Text>}
     {onPress && !choice && <Icon name="ChevronDown" size={13} color={c.foregroundMuted} />}
   </Pressable>;
 }
 
+/**
+ * A project's mark in New (project-rows-wear-paseo-s-icon, invariant 480): Paseo 0.21's icon for the project on
+ * `hostId` (the chosen host, else this client's own), else the folder New always drew.
+ */
+export function ProjectLead({ projectId, name, hostId, c, size = 14 }: { projectId: string | null | undefined; name: string; hostId: string | null; c: Colors; size?: number }) {
+  return <ProjectMark project={projectId && hostId ? projectRef(hostId, projectId) : null} name={name} size={size} fallback={<Icon name="Folder" size={size} color={c.foregroundMuted} />} />;
+}
+
 /** The ambiguous project's chips: the first CHOICES_SHOWN candidates, then "Other…" when there are more. */
-function ProjectChips({ plan, c, compact, onPick, other }: { plan: DispatchPlan; c: Colors; compact: boolean; onPick: (projectId: string) => void; other: { open: boolean; onPress: () => void } }) {
+function ProjectChips({ plan, c, compact, onPick, other, hostId }: { plan: DispatchPlan; c: Colors; compact: boolean; onPick: (projectId: string) => void; other: { open: boolean; onPress: () => void }; hostId: string | null }) {
   return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-    {plan.where.candidates.slice(0, CHOICES_SHOWN).map(p => <Chip key={p.id} c={c} compact={compact} icon="Folder" choice label={p.name} tag={p.named ? "in your words" : p.lastUsed ? "last used" : undefined} accessibilityLabel={`Start in ${p.name}`} onPress={() => onPick(p.id)} />)}
+    {plan.where.candidates.slice(0, CHOICES_SHOWN).map(p => <Chip key={p.id} c={c} compact={compact} lead={<ProjectLead projectId={p.id} name={p.name} hostId={hostId} c={c} />} choice label={p.name} tag={p.named ? "in your words" : p.lastUsed ? "last used" : undefined} accessibilityLabel={`Start in ${p.name}`} onPress={() => onPick(p.id)} />)}
     {plan.where.candidates.length > CHOICES_SHOWN && <Chip c={c} compact={compact} label="Other…" open={other.open} accessibilityLabel="Another project" onPress={other.onPress} />}
   </View>;
 }
@@ -108,11 +134,11 @@ function ProjectChips({ plan, c, compact, onPick, other }: { plan: DispatchPlan;
  * The phone dock's ask while the project is unknown (D-P2-1): the preview card's question and chips, in thumb reach on
  * the list screen. "Other…" opens the preview, where the full list is.
  */
-function ProjectAsk({ plan, c, compact, onPick, onOther }: { plan: DispatchPlan; c: Colors; compact: boolean; onPick: (projectId: string) => void; onOther: () => void }) {
+function ProjectAsk({ plan, c, compact, onPick, onOther, hostId }: { plan: DispatchPlan; c: Colors; compact: boolean; onPick: (projectId: string) => void; onOther: () => void; hostId: string | null }) {
   const { ask } = ambiguousNote(plan.source.team, plan.where.reason);
   return <View style={{ gap: 8 }}>
     <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{ask}</Text>
-    <ProjectChips plan={plan} c={c} compact={compact} onPick={onPick} other={{ open: false, onPress: onOther }} />
+    <ProjectChips plan={plan} c={c} compact={compact} onPick={onPick} other={{ open: false, onPress: onOther }} hostId={hostId} />
   </View>;
 }
 
@@ -170,11 +196,17 @@ function agentText(plan: DispatchPlan): string {
   return p?.mode ? `${plan.agent} · ${p.mode}` : plan.agent || `${NEW_OF} default agent`;
 }
 
-function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img }: {
+function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img, hostRow, pickProject, projectHost }: {
+  /** The host whose projects these are (the chosen host, else this client's): their icons come from it. */
+  projectHost: string | null;
+  /** Dispatch's Host row (two hosts or more, invariant 505), first above Project. */
+  hostRow?: ReactNode;
+  /** A project picked from the full list; with a Host row it may be another host's (that host comes with it). */
+  pickProject?: (id: string) => void;
   /** The dialog's pasted images: a paste or drop on the note adds them too (shown here on a phone, under the task field on desktop). */
   img: ImageAttachments;
   plan: DispatchPlan; overrides: Overrides; setOverrides: (o: Overrides) => void; c: Colors; compact: boolean; busy: boolean;
-  catalog: Catalog | null; loadCatalog: () => void; projects: { id: string; name: string }[] | null; loadProjects: () => void; saveBase: (projectId: string, base: string) => void;
+  catalog: Catalog | null; loadCatalog: () => void; projects: { id: string; name: string; hint?: string; hostId?: string; projectId?: string }[] | null; loadProjects: () => void; saveBase: (projectId: string, base: string) => void;
   instructions: boolean; setInstructions: (v: boolean) => void; reopen?: "agent" | "base" | null;
 }) {
   const [open, setOpen] = useState<Open>(reopen ?? null);
@@ -184,10 +216,13 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
   const pr = plan.source.kind === "pr";
   const ambiguous = plan.where.how === "ambiguous";
   const { ask: askLine, note: noteLine } = ambiguousNote(plan.source.team, plan.where.reason);
-  const candidates = (projects ?? plan.where.candidates.map(x => ({ id: x.id, name: x.name }))).map(p => ({ id: p.id, label: p.name, on: p.id === plan.where.projectId, hint: plan.where.candidates.find(x => x.id === p.id)?.lastUsed ? "last used" : undefined }));
+  const candidates = (projects ?? plan.where.candidates.map(x => ({ id: x.id, name: x.name }))).map(p => ({ id: p.id, label: p.name, on: p.id === plan.where.projectId, hint: (p as { hint?: string }).hint ?? (plan.where.candidates.find(x => x.id === p.id)?.lastUsed ? "last used" : undefined),
+    // Another host's project (a Host row's "other:N") wears that host's icon.
+    lead: <ProjectLead projectId={(p as { projectId?: string }).projectId ?? p.id} name={p.name} hostId={(p as { hostId?: string }).hostId ?? projectHost} c={c} /> }));
   const provider = catalog?.providers.find(p => p.id === (overrides.agent?.provider ?? plan.agentPick.picked?.provider));
   return <View style={{ gap: compact ? 16 : 14, opacity: busy ? 0.6 : 1 }} pointerEvents={busy ? "none" : "auto"}>
     <SourceCard plan={plan} c={c} compact={compact} images={img.images.length} />
+    {hostRow}
     {plan.existing && <View accessibilityRole="alert" style={{ flexDirection: "row", gap: 10, padding: 12, borderRadius: 8, backgroundColor: c.surface2 }}>
       <Icon name="ExternalLink" size={16} color={c.foreground} />
       <View style={{ flex: 1 }}>
@@ -198,12 +233,12 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
     {ambiguous ? <View style={{ gap: 8, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: withAlpha(c.statusWarning, 0.5), backgroundColor: tint(c.statusWarning, c) }}>
       <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>{askLine}</Text>
       {!!noteLine && <Text style={{ color: c.foreground, fontSize: 12 }}>{noteLine}</Text>}
-      <ProjectChips plan={plan} c={c} compact={compact} onPick={projectId => set({ projectId })} other={{ open: open === "project", onPress: () => { loadProjects(); toggle("project"); } }} />
+      <ProjectChips plan={plan} c={c} compact={compact} onPick={projectId => set({ projectId })} other={{ open: open === "project", onPress: () => { loadProjects(); toggle("project"); } }} hostId={projectHost} />
     </View>
       : <Field c={c} compact={compact} label="Project" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.where.how === "words" ? plan.where.reason : plan.where.guess ? "Guess: last used project" : plan.where.how === "picked" && plan.source.team ? `Saved for ${plan.source.team} · change it in Settings → ${NEW_WORK}` : plan.where.reason}</Text>}>
-        <Chip c={c} compact={compact} icon="Folder" label={plan.where.projectName ?? "Pick"} dashed={plan.where.guess} open={open === "project"} accessibilityLabel={`Project: ${plan.where.projectName}. Change`} onPress={() => { loadProjects(); toggle("project"); }} />
+        <Chip c={c} compact={compact} lead={<ProjectLead projectId={plan.where.projectId} name={plan.where.projectName ?? ""} hostId={projectHost} c={c} />} label={plan.where.projectName ?? "Pick"} dashed={plan.where.guess} open={open === "project"} accessibilityLabel={`Project: ${plan.where.projectName}. Change`} onPress={() => { loadProjects(); toggle("project"); }} />
       </Field>}
-    {open === "project" && <Choices c={c} compact={compact} items={candidates} onPick={id => { set({ projectId: id }); setOpen(null); }} />}
+    {open === "project" && <Choices c={c} compact={compact} items={candidates} onPick={id => { if (pickProject) pickProject(id); else set({ projectId: id }); setOpen(null); }} onClose={() => setOpen(null)} />}
     {ambiguous ? <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>From, branch and agent fill in once you pick a project.</Text> : <View style={{ gap: compact ? 16 : 14 }}>
       {plan.base && <Field c={c} compact={compact} label="From" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.base.reason}</Text>}>
         {open === "base" ? <EditLine c={c} compact={compact} label="Base branch" value={plan.base.name} onDone={v => { setOpen(null); if (v && v !== plan.base?.name) { set({ base: v }); if (plan.where.projectId) saveBase(plan.where.projectId, v); } }} />
@@ -228,9 +263,9 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
       <Field c={c} compact={compact} label="Agent" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.agentPick.isDefault ? "Follow-up's default" : "For this one"}</Text>}>
         <Chip c={c} compact={compact} icon="Bot" label={agentText(plan)} open={open === "agent"} accessibilityLabel={`Agent ${agentText(plan)}. Change`} onPress={() => { loadCatalog(); toggle("agent"); }} />
       </Field>
-      {open === "agent" && (!catalog ? <View style={{ padding: 10 }}><Spinner color={c.foregroundMuted} size={14} label="Loading agents" /></View> : <View style={{ gap: 6 }}>
+      {open === "agent" && (!catalog ? <AfterDelay><View accessible accessibilityLabel="Loading agents" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{[88, 72, 96].map(w => <Skeleton key={w} width={w} height={compact ? 44 : 32} radius={8} color={skeletonColor(c)} />)}</View></AfterDelay> : <View style={{ gap: 6 }}>
         <Choices c={c} compact={compact} items={catalog.providers.filter(p => p.available).map(p => ({ id: p.id, label: p.label, on: p.id === provider?.id }))} onPick={id => set({ agent: { provider: id } })} />
-        {provider && provider.models.length > 0 && <Choices c={c} compact={compact} items={provider.models.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.model ?? plan.agentPick.picked?.model) }))} onPick={id => set({ agent: { ...overrides.agent, provider: provider.id, model: id } })} />}
+        {provider && provider.models.length > 0 && <Choices c={c} compact={compact} items={provider.models.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.model ?? plan.agentPick.picked?.model) }))} onPick={id => set({ agent: { ...overrides.agent, provider: provider.id, model: id } })} onClose={() => setOpen(null)} />}
         {provider && provider.modes.length > 0 && <Choices c={c} compact={compact} items={provider.modes.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.mode ?? plan.agentPick.picked?.mode) }))} onPick={id => { set({ agent: { ...overrides.agent, provider: provider.id, mode: id } }); setOpen(null); }} />}
       </View>)}
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: instructions }} accessibilityLabel={instructions ? "Hide instructions" : "Show instructions"} onPress={() => setInstructions(!instructions)}
@@ -247,7 +282,7 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         </ScrollView>
         <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Follow-up then adds its usual workspace instructions.</Text>
       </View>}
-      {open === "note" || overrides.note ? <ImageField model={img} theme={{ colors: c }} compact={compact} row={compact}><TextField multiline autoFocus={open === "note"} value={overrides.note ?? ""} onChangeText={note => set({ note })} placeholder="A note for the agent" placeholderTextColor={c.foregroundMuted} accessibilityLabel="Note for the agent"
+      {open === "note" || overrides.note ? <ImageField model={img} theme={{ colors: c }} compact={compact} row={compact}><DictatedField theme={{ colors: c } as Theme} compact={compact} multiline autoFocus={open === "note"} value={overrides.note ?? ""} onChangeText={note => set({ note })} placeholder="A note for the agent" placeholderTextColor={c.foregroundMuted} accessibilityLabel="Note for the agent"
         style={{ minHeight: 64, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 10, color: c.foreground, backgroundColor: c.surface0, fontSize: 13, textAlignVertical: "top" }} /></ImageField>
         : <Pressable accessibilityRole="button" accessibilityLabel="Add a note for the agent" onPress={() => setOpen("note")} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
           <Icon name="Plus" size={15} color={c.foregroundMuted} />
@@ -256,6 +291,32 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         </Pressable>}
     </View>}
   </View>;
+}
+
+// ---------- the host (dispatch-starts-on-the-chosen-host, invariant 505) ----------
+
+/**
+ * Dispatch's Host row with two hosts or more: one chip per host Paseo lists, the chosen one ringed and checked. A host
+ * that can't take work (offline, no Follow-up) is muted with its reason and never pressed. Beside the chips, why
+ * this host (or that a picked project moved it).
+ */
+function HostRow({ options, chosen, why, moved, onPick, c, compact, tr }: { options: readonly DispatchHostOption[]; chosen: string; why: HostWhy | "picked"; moved: string | null; onPick: (hostId: string) => void; c: Colors; compact: boolean; tr: Tr }) {
+  return <Field c={c} compact={compact} label={tr("dispatch.host.label")} reason={<Text testID="follow-up-new-host-why" style={{ color: moved ? c.foreground : c.foregroundMuted, fontSize: 12 }}>{moved ?? hostWhyLine(why, tr)}</Text>}>
+    <View testID="follow-up-new-host" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {options.map(o => {
+        const on = o.hostId === chosen; const reason = hostReason(o, tr); const tag = hostTag(o, tr); const off = o.state !== "ready";
+        return <Pressable key={o.hostId} testID={`follow-up-new-host-${o.hostId}`} accessibilityRole="radio" aria-checked={on} aria-disabled={off} accessibilityState={{ checked: on, disabled: off }} accessibilityLabel={reason ?? tr("dispatch.host.chipLabel", { host: o.label })}
+          disabled={off} onPress={() => onPick(o.hostId)}
+          style={(s: Hover) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderStyle: off ? "dashed" : "solid",
+            borderColor: on ? c.accent : c.border, backgroundColor: off ? "transparent" : s.pressed ? c.surface2 : s.hovered || on ? c.surface1 : c.surface0, maxWidth: "100%", ...focusRing(c, s.focused) })}>
+          <Icon name="Server" size={14} color={off ? c.foregroundMuted : c.foreground} />
+          <Text numberOfLines={1} style={{ color: off ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, fontWeight: on ? "600" : "400", flexShrink: 1 }}>{o.label}</Text>
+          {tag && <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, flexShrink: 1 }}>{tag}</Text>}
+          {on && <Icon name="Check" size={13} color={c.foreground} />}
+        </Pressable>;
+      })}
+    </View>
+  </Field>;
 }
 
 // ---------- the list ----------
@@ -296,12 +357,12 @@ function ListRow({ row, selected, c, compact, onPress, chevron, picked }: { row:
   // A taken issue (inside the open fold) is muted: it's somebody's work already, and ↵ opens its workspace.
   const ink = row.taken && !selected ? c.foregroundMuted : c.foreground;
   const meta = [row.state, row.age].filter(Boolean).join(" · ");
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`${row.key} ${row.title}, ${row.reason ? `${row.reason}, from Compass, ` : ""}${row.state ? `${row.state}, ` : ""}${row.taken ? `already in ${route.text}` : route.text}`} onPress={onPress} style={base}>
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`${row.key} ${row.title}, ${row.reason ? `${row.reason}, ` : ""}${row.state ? `${row.state}, ` : ""}${row.taken ? `already in ${route.text}` : route.text}`} onPress={onPress} style={base}>
     <View style={{ paddingTop: 2 }}><Icon name={row.icon} size={15} color={c.foregroundMuted} /></View>
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
       <Text numberOfLines={compact ? 2 : 1} style={{ color: ink, fontSize: compact ? 15 : 13 }}><Text style={{ color: c.foregroundMuted }}>{row.key}  </Text>{row.title}</Text>
       {/* A Compass suggestion says why it's on top, as Home's rows do (the reason line with its source). */}
-      {!!row.reason && <PriorityLine reason={row.reason} source={{ kind: "compass", label: "Compass" }} c={c} size={12} lines={compact ? 2 : 1} />}
+      {!!row.reason && <PriorityLine reason={row.reason} source={{ kind: "compass", label: "Sources" }} c={c} size={12} lines={compact ? 2 : 1} />}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
         {!!meta && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{meta} · </Text>}
         {route.tone === "open" && <Icon name="ExternalLink" size={12} color={routeColor} />}
@@ -324,6 +385,7 @@ const FIELD_LINES = { desktop: { min: 96, max: 176 }, phone: { min: 88, max: 160
  * dialog's key listener); pasted text keeps its lines.
  */
 function TaskField({ query, setQuery, img, c, compact }: { query: string; setQuery: (q: string) => void; img: ImageAttachments; c: Colors; compact: boolean }) {
+  const tr = useText();
   // The field opens focused (desktop) and says so: an accent border while it has focus.
   const [focused, setFocused] = useState(false);
   const size = compact ? FIELD_LINES.phone : FIELD_LINES.desktop;
@@ -332,7 +394,7 @@ function TaskField({ query, setQuery, img, c, compact }: { query: string; setQue
   const input = grow.ref;
   return <ImageField model={img} theme={{ colors: c }} compact={compact} attach="inline">
     <View style={{ borderWidth: focused ? 2 : 1, borderColor: focused ? c.accent : c.border, borderRadius: 10, padding: focused ? 0 : 1, backgroundColor: c.surface0 }}>
-      <TextField ref={input as never} nativeID={NEW_FIELD_ID} value={query} onChangeText={setQuery} autoFocus={!compact} multiline placeholder="Describe the task, or paste a link" placeholderTextColor={c.foregroundMuted}
+      <DictatedField theme={{ colors: c } as Theme} compact={compact} ref={input as never} nativeID={NEW_FIELD_ID} value={query} onChangeText={setQuery} autoFocus={!compact} multiline placeholder="Describe the task, or paste a link" placeholderTextColor={c.foregroundMuted}
         accessibilityLabel="Task" accessibilityHint={FIELD_HINT.desktop} autoCorrect={false} autoCapitalize="none" blurOnSubmit={false} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         onContentSizeChange={grow.onContentSizeChange}
         style={{ height: grow.height, color: c.foreground, fontSize: compact ? 16 : 15, lineHeight: 22, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4, textAlignVertical: "top", ...(Platform.OS === "web" ? { outlineStyle: "none", ...grow.resizeStyle } as object : {}) }} />
@@ -341,13 +403,15 @@ function TaskField({ query, setQuery, img, c, compact }: { query: string; setQue
         {/* After ⌘V, the field's own paste hint, so the chip never reads as this button's key. */}
         {!compact && !query && <Kbd c={c} label={isMac() ? "⌘V" : "Ctrl V"} />}
         <AttachImageButton model={img} theme={{ colors: c }} compact={compact} />
-        {!!query && <Pressable accessibilityRole="button" accessibilityLabel="Clear" onPress={() => setQuery("")} style={{ width: compact ? 44 : 32, height: compact ? 44 : 32, alignItems: "center", justifyContent: "center" }}><Icon name="X" size={14} color={c.foregroundMuted} /></Pressable>}
+        {!!query && <Pressable {...hoverTitle(tr("common.clear"))} accessibilityRole="button" accessibilityLabel={tr("common.clear")} onPress={() => setQuery("")} style={{ width: compact ? 44 : 32, height: compact ? 44 : 32, alignItems: "center", justifyContent: "center" }}><Icon name="X" size={14} color={c.foregroundMuted} /></Pressable>}
       </View>
     </View>
   </ImageField>;
 }
 
-function SourcesPane({ sources, rows, selected, query, setQuery, onRow, onRefresh, c, compact, error, searching, chevrons, empty, img, field = true, picked }: {
+function SourcesPane({ sources, rows, selected, query, setQuery, onRow, onRefresh, c, compact, error, searching, chevrons, empty, img, field = true, picked, onSetup }: {
+  /** Opens setup with the Overseer (New's Linear line); absent while the Overseer is off. */
+  onSetup?: () => void;
   /** The selected row's project picked in this dialog, as its route line ("→ web"). */
   picked?: string | null;
   /** False on desktop, where the task field sits across the top of the dialog instead. */
@@ -357,26 +421,29 @@ function SourcesPane({ sources, rows, selected, query, setQuery, onRow, onRefres
   sources: DispatchSources | null; rows: NewRow[]; selected: string | null; query: string; setQuery: (q: string) => void; onRow: (row: NewRow) => void; onRefresh: () => void; empty: string | null;
   c: Colors; compact: boolean; error: string | null; searching: string | null; chevrons: boolean;
 }) {
+  const tr = useText();
   const status = sources?.linear.status;
   return <View style={{ flex: 1, minHeight: 0 }}>
     {field && <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 }}><TaskField query={query} setQuery={setQuery} img={img} c={c} compact={compact} /></View>}
     <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: compact ? 16 : 16, paddingVertical: 6, gap: 6 }}>
       <Text style={{ color: c.foregroundMuted, fontSize: compact ? 13 : 11, fontWeight: "600", letterSpacing: compact ? 0 : 0.5, textTransform: compact ? "none" : "uppercase" }}>{searching ? "Linear" : status === "missing" ? "Start from" : "My issues"}</Text>
       <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>{searching ? `· “${searching}”` : status === "missing" ? "· a link or your words" : "· Linear · in progress and todo"}</Text>
-      {status === "ok" && <Pressable accessibilityRole="button" accessibilityLabel="Read Linear again" hitSlop={8} onPress={onRefresh} style={{ width: compact ? 44 : 28, height: compact ? 44 : 28, alignItems: "center", justifyContent: "center" }}><Icon name="RefreshCw" size={14} color={c.foregroundMuted} /></Pressable>}
+      {status === "ok" && <Pressable {...hoverTitle(tr("dispatch.iconLabel.readAgain"))} accessibilityRole="button" accessibilityLabel={tr("dispatch.iconLabel.readAgain")} hitSlop={8} onPress={onRefresh} style={{ width: compact ? 44 : 28, height: compact ? 44 : 28, alignItems: "center", justifyContent: "center" }}><Icon name="RefreshCw" size={14} color={c.foregroundMuted} /></Pressable>}
     </View>
     {!sources && !error ? <View style={{ padding: 16 }}><Spinner color={c.foregroundMuted} size={14} label="Reading your Linear issues" /></View>
       : <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? 0 : 8, paddingBottom: 12, gap: compact ? 0 : 2 }} keyboardShouldPersistTaps="handled">
         {(status === "error" || error) && <View accessibilityRole="alert" style={{ margin: compact ? 16 : 8, padding: 12, borderRadius: 8, backgroundColor: tint(c.statusWarning, c), gap: 8 }}>
           <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>Couldn't read Linear</Text>
           <Text style={{ color: c.foreground, fontSize: 12 }}>{error ?? (sources?.linear.status === "error" ? sources.linear.error : "")} Paste a key or link to start from it anyway.</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Read Linear again" onPress={onRefresh} style={(s: Hover & { focused?: boolean }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32, minWidth: 44, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: s.hovered ? c.surface1 : c.surface0, ...focusRing(c, s.focused) })}>
+          <Pressable accessibilityRole="button" accessibilityLabel={tr("dispatch.iconLabel.readAgain")} onPress={onRefresh} style={(s: Hover & { focused?: boolean }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32, minWidth: 44, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: s.hovered ? c.surface1 : c.surface0, ...focusRing(c, s.focused) })}>
             <Icon name="RefreshCw" size={14} color={c.foreground} /><Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>Retry</Text>
           </Pressable>
         </View>}
         {status === "missing" && !query && <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 6 }}>
           <Text style={{ color: c.foreground, fontSize: 13 }}>Start from a link or your words: paste a GitHub issue or PR link, or describe the task.</Text>
-          <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Your Linear issues show here once Linear is connected in mcpproxy, as for the Summary.</Text>
+          {/* New's Linear line opens setup: the Overseer connects Linear (setup by conversation). */}
+          {onSetup ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Connect Linear to see your issues here. <Text accessibilityRole="link" onPress={onSetup} style={{ color: c.foreground, textDecorationLine: "underline" }}>Set it up with the Assistant</Text></Text>
+            : <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Connect Linear to see your issues here: add it in Claude Code (or claude.ai's connectors), then turn it on in Settings → Sources.</Text>}
         </View>}
         {!!empty && <Text style={{ color: c.foreground, fontSize: 13, paddingHorizontal: compact ? 16 : 12, paddingTop: 4, paddingBottom: 8 }}>{empty}</Text>}
         {rows.map((row, i) => <View key={row.id} style={compact && i ? { borderTopWidth: 1, borderTopColor: c.border, marginHorizontal: 16 } : undefined}>
@@ -428,27 +495,62 @@ export function barKeyAction(bar: ReturnType<typeof actionBar>, k: "second" | "t
   const all = bar.kind === "existing" ? [...bar.others, ...bar.more] : [bar.primary, bar.second, ...bar.more];
   return all.find(b => b?.key === want)?.id ?? null;
 }
-export function NewDialog({ request, theme, layout, navigation, onClose, openSettings }: { request: NewRequest; theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string }): void }; onClose: () => void; openSettings?: () => void }) {
+type Call = <I, O>(contract: unknown, input: I) => Promise<O>;
+const callOf = (rpc: FleetCopy["rpc"]) => rpc as unknown as Call;
+export function NewDialog({ request, theme, layout, navigation, onClose, openSettings, fleet = null }: { request: NewRequest; theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string; serverId?: string }): void }; onClose: () => void; openSettings?: () => void; fleet?: FleetSources | null }) {
   const c = theme.colors; const compact = layout.compact;
+  const tr = useText();
+  // dispatch-starts-on-the-chosen-host (invariant 505): with two hosts or more, a Host row, and every read and the
+  // dispatch itself go through the chosen host's copy, so the record, the toast and Undo live with the workspace.
+  const hostCopies = useMemo(() => (fleet?.copies ?? []).filter(x => x.hostId), [fleet]);
+  const multi = !!fleet && showHostRow(hostCopies);
+  const hostOptions = useMemo(() => (multi ? dispatchHostOptions(fleet!.hosts, hostCopies) : []), [multi, fleet, hostCopies]);
+  const readyCopies = hostCopies.filter(x => hostOptions.some(o => o.hostId === x.hostId && o.state === "ready"));
+  const here = fleet?.lead.hostId ?? "";
+  const [host, setHost] = useState<{ hostId: string; why: HostWhy | "picked" } | null>(null);
+  const [moved, setMoved] = useState<string | null>(null);
+  const target = multi && host ? hostCopies.find(x => x.hostId === host.hostId) ?? null : null;
+  const hostLabel = (id: string) => hostOptions.find(o => o.hostId === id)?.label ?? id;
+  // The chosen copy's client, or null for this copy's own (one host, or this host chosen).
+  const viaRef = useRef<FleetCopy["rpc"] | null>(null);
+  viaRef.current = target && target !== fleet?.lead ? target.rpc : null;
+  // The default needs every host's last dispatch; nothing is previewed until it is known (one host: at once).
+  const [hostSettled, setHostSettled] = useState(!multi);
+  useEffect(() => {
+    if (!multi) return;
+    let done = false;
+    const settle = (last: string | null) => {
+      if (done) return; done = true;
+      // Counted when the default is decided, not at mount: a copy's live list may still be loading then (it read 0).
+      const tracked = Object.fromEntries(hostCopies.map(x => [x.hostId, x.sources.live.all().length]));
+      const d = defaultDispatchHost(hostOptions, { asked: request.hostId, last, tracked, here });
+      setHost(h => h ?? (d ? { hostId: d.hostId, why: d.why } : null)); setHostSettled(true);
+    };
+    const wait = setTimeout(() => settle(null), 1500);
+    void Promise.all(readyCopies.map(x => callOf(x.rpc)<object, { records: DispatchRecord[] }>(dispatchRecordsRpc, {}).then(o => ({ hostId: x.hostId, records: o.records }), () => ({ hostId: x.hostId, records: [] }))))
+      .then(all => settle(lastDispatchHost(all)));
+    return () => { clearTimeout(wait); done = true; };
+  }, [multi]); // eslint-disable-line react-hooks/exhaustive-deps
   // The callers, kept in a ref: effects below must not re-run (and re-read) because a host hands out new functions.
   const calls = { readSources: useRpc(dispatchSourcesRpc), readPreview: useRpc(dispatchPreviewRpc), send: useRpc(dispatchRpc), readRecords: useRpc(dispatchRecordsRpc),
     undoRpc: useRpc(dispatchUndoRpc), readSettings: useRpc(dispatchSettingsRpc), writeSettings: useRpc(setDispatchSettingsRpc), readAgents: useRpc(agentSettingsRpc) };
   const rpcs = useRef(calls); rpcs.current = calls;
-  const readSources = (i: Parameters<typeof calls.readSources>[0]) => rpcs.current.readSources(i);
-  const readPreview = (i: Parameters<typeof calls.readPreview>[0]) => rpcs.current.readPreview(i);
-  const send = (i: Parameters<typeof calls.send>[0]) => rpcs.current.send(i);
-  const readRecords = (i: Parameters<typeof calls.readRecords>[0]) => rpcs.current.readRecords(i);
-  const undoRpc = (i: Parameters<typeof calls.undoRpc>[0]) => rpcs.current.undoRpc(i);
-  const readSettings = (i: Parameters<typeof calls.readSettings>[0]) => rpcs.current.readSettings(i);
-  const writeSettings = (i: Parameters<typeof calls.writeSettings>[0]) => rpcs.current.writeSettings(i);
-  const readAgents = (i: Parameters<typeof calls.readAgents>[0]) => rpcs.current.readAgents(i);
+  /** `local`, or the same RPC through `rpc` (the chosen host's copy) when there is one. */
+  const via = <I, O>(contract: unknown, local: (i: I) => Promise<O>, rpc: FleetCopy["rpc"] | null = viaRef.current) => (i: I): Promise<O> => (rpc ? callOf(rpc)<I, O>(contract, i) : local(i));
+  // My issues are one list for every host: the Assistant's host's (it runs the Linear queue), whichever host is chosen.
+  const readSources = (i: Parameters<typeof calls.readSources>[0]) => via(dispatchSourcesRpc, rpcs.current.readSources, multi ? assistantRpc() : null)(i);
+  const readPreview = (i: Parameters<typeof calls.readPreview>[0]) => via(dispatchPreviewRpc, rpcs.current.readPreview)(i);
+  const send = (i: Parameters<typeof calls.send>[0]) => via(dispatchRpc, rpcs.current.send)(i);
+  const readSettings = (i: Parameters<typeof calls.readSettings>[0]) => via(dispatchSettingsRpc, rpcs.current.readSettings)(i);
+  const writeSettings = (i: Parameters<typeof calls.writeSettings>[0]) => via(setDispatchSettingsRpc, rpcs.current.writeSettings)(i);
+  const readAgents = (i: Parameters<typeof calls.readAgents>[0]) => via(agentSettingsRpc, rpcs.current.readAgents)(i);
   const [sources, setSources] = useState<DispatchSources | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   // The words typed survive a view rebuild; a request bringing its own source (a pasted link) starts from that source.
   const [query, setQuery] = useKept(`dispatch:query:${request.source ?? ""}`, request.source ?? "");
   const [searched, setSearched] = useState<{ query: string; sources: DispatchSources } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const [overrides, setOverrides] = useState<Overrides>({});
+  const [overrides, setOverrides] = useState<Overrides>(request.note ? { note: request.note } : {});
   const [planFor, setPlanFor] = useState<{ source: string; rowId: string | null; plan: DispatchPlan } | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "edit" });
@@ -491,7 +593,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   // One preview per selection or change, the newest winning.
   const seq = useRef(0);
   useEffect(() => {
-    if (!source) return;
+    if (!source || !hostSettled) return;
     const n = ++seq.current;
     const t = setTimeout(() => {
       readPreview({ source, ...overrides, note: overrides.note || undefined }).then(p => { if (n === seq.current) { setPlanFor(prev => samePlan(prev, source, rowId, p as DispatchPlan)); setPlanError(null); } })
@@ -499,7 +601,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     }, planFor?.source === source || planFor?.rowId === rowId ? 150 : 0);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, JSON.stringify(overrides)]);
+  }, [source, JSON.stringify(overrides), host?.hostId, hostSettled]);
   // The preview on screen is the selected row's: another row's shows nothing until its own arrives, and the same row
   // keeps its last preview while the next one loads (typing never blanks it, preview-stays-while-typing).
   const planNow = steadyPlan(planFor, source, rowId);
@@ -522,19 +624,24 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       // the-words-name-the-project: a project guessed from the words starts where the preview showed it, even if the
       // words moved on in the 150 ms before the next preview.
       const shownGuess = planNow?.where.how === "words" && !overrides.projectId && planNow.where.projectId ? { projectId: planNow.where.projectId } : {};
+      // The toast reads and undoes on the host the dispatch went to, whatever the dialog shows after it closes.
+      const sentVia = viaRef.current; const sentHost = target && target !== fleet?.lead ? target.hostId : null;
       const out = await send({ source, actionId, ...shownGuess, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
       // dispatch-is-quick: accepted is enough. The sheet closes now and a toast follows the dispatch to the end.
       img.clear(); setQuery(request.source ?? "");
       followDispatch(out.record, {
-        read: () => readRecords({}) as Promise<{ records: DispatchRecord[] }>,
-        undo: dispatchId => undoRpc({ dispatchId }) as Promise<DispatchRecord>,
-        openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId }) : undefined,
-        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field }),
+        read: () => via(dispatchRecordsRpc, rpcs.current.readRecords, sentVia)({}) as Promise<{ records: DispatchRecord[] }>,
+        undo: dispatchId => via(dispatchUndoRpc, rpcs.current.undoRpc, sentVia)({ dispatchId }) as Promise<DispatchRecord>,
+        openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId, ...(sentHost ? { serverId: sentHost } : {}) }) : undefined,
+        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field, ...(host ? { hostId: host.hostId } : {}) }),
       });
       onClose();
     } catch (e) { setPhase({ kind: "edit" }); setPlanError(errorText(e)); }
   };
-  const openWorkspace = (workspaceId: string) => { navigation?.openWorkspace({ workspaceId }); onClose(); };
+  const openWorkspace = (workspaceId: string) => { navigation?.openWorkspace({ workspaceId, ...(target && target !== fleet?.lead ? { serverId: target.hostId } : {}) }); onClose(); };
+  const overseerOn = useFeatureOn("overseer");
+  const { start: startSetup } = useStartSetup();
+  const setupLinear = overseerOn ? () => { onClose(); void startSetup(); } : undefined;
   // An agent that can't take the pasted images: the actions wait, and the field says why (before Start, never after).
   const plainBar = actionBar(planNow);
   const bar = img.blocked && plainBar.kind === "actions" ? { ...plainBar, disabled: img.blocked } : plainBar;
@@ -543,14 +650,17 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   const asking = planNow?.where.how === "ambiguous";
 
   // Desktop keys: one capture listener while the dialog is open (web).
-  const live = useRef({ rows, selected, bar, row, busy });
-  live.current = { rows, selected, bar, row, busy };
+  // The listener is bound once, so it reaches this render's actions through the ref: a captured start would send the
+  // source and choices on screen when the dialog opened.
+  const live = useRef({ rows, selected, bar, row, busy, start, search, openWorkspace });
+  live.current = { rows, selected, bar, row, busy, start, search, openWorkspace };
   useEffect(() => {
     if (Platform.OS !== "web" || compact) return;
     const doc = (globalThis as { document?: { addEventListener(t: string, f: (e: DomKey) => void, cap: boolean): void; removeEventListener(t: string, f: (e: DomKey) => void, cap: boolean): void } }).document;
     if (!doc) return;
     const onKey = (e: DomKey) => {
-      const k = newKey(e, isMac(), keyTarget(e.target as Parameters<typeof keyTarget>[0]));
+      const at = e.target as Parameters<typeof keyTarget>[0];
+      const k = newKey(e, isMac(), { ...keyTarget(at), list: inPickSearch(at) });
       if (!k) return;
       const s = live.current;
       if (k === "close") { e.preventDefault(); e.stopPropagation(); onClose(); return; }
@@ -558,10 +668,10 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       e.preventDefault(); e.stopPropagation();
       if (k === "down" || k === "up") setPicked(moveSelection(s.rows, s.selected, k === "down" ? 1 : -1));
       else if (k === "instructions") setInstructions(v => !v);
-      else if (k === "primary" && s.row?.kind === "search") search();
+      else if (k === "primary" && s.row?.kind === "search") s.search();
       else if (k === "primary" && s.row?.kind === "fold") setFoldOpen(v => !v);
-      else if (k === "primary") { if (s.bar.kind === "existing") openWorkspace(s.bar.workspaceId); else if (s.bar.primary && !s.bar.disabled) void start(s.bar.primary.id); }
-      else { const id = barKeyAction(s.bar, k); if (id) void start(id); }
+      else if (k === "primary") { if (s.bar.kind === "existing") s.openWorkspace(s.bar.workspaceId); else if (s.bar.primary && !s.bar.disabled) void s.start(s.bar.primary.id); }
+      else { const id = barKeyAction(s.bar, k); if (id) void s.start(id); }
     };
     doc.addEventListener("keydown", onKey, true);
     return () => doc.removeEventListener("keydown", onKey, true);
@@ -569,7 +679,34 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   }, [compact]);
 
   const loadCatalog = () => { if (!catalog) readAgents({ catalog: true }).then(v => setCatalog(v.catalog)).catch(() => setCatalog({ providers: [], error: null, fetchedAt: null })); };
-  const loadProjects = () => { if (!projects) readSettings({}).then(v => setProjects((v as { projects: { id: string; name: string }[] }).projects)).catch(() => undefined); };
+  type Projects = { id: string; name: string }[];
+  const projectsOf = (rpc: FleetCopy["rpc"]) => callOf(rpc)<object, { projects: Projects }>(dispatchSettingsRpc, {}).then(v => v.projects, () => [] as Projects);
+  // With a Host row, every ready host's projects: one only another host has is offered too, and picking it moves the host.
+  const [byHost, setByHost] = useState<{ hostId: string; projects: Projects }[] | null>(null);
+  const loadProjects = () => {
+    if (multi) { if (!byHost) void Promise.all(readyCopies.map(x => projectsOf(x.rpc).then(projects => ({ hostId: x.hostId, projects })))).then(setByHost); return; }
+    if (!projects) readSettings({}).then(v => setProjects((v as { projects: Projects }).projects)).catch(() => undefined);
+  };
+  const choices = multi && byHost && host ? projectChoices(host.hostId, byHost) : null;
+  const shownProjects = choices ? choices.map((p, i) => p.hostId === host!.hostId ? { id: p.id, name: p.name } : { id: `other:${i}`, name: p.name, hint: tr("dispatch.host.on", { host: hostLabel(p.hostId) }), hostId: p.hostId, projectId: p.id }) : projects;
+  const projectHost = host?.hostId ?? notedHost();
+  /** Moves Dispatch to another host: the developer's words stay, the project carries by name, the old host's base and agent go. */
+  const switchHost = async (hostId: string, pick?: { id: string; name: string }) => {
+    if (!host || hostId === host.hostId) return;
+    const copy = hostCopies.find(x => x.hostId === hostId);
+    if (!copy) return;
+    const from = planNow?.where.projectId && planNow.where.projectName ? [{ id: planNow.where.projectId, name: planNow.where.projectName }] : [];
+    const to = pick ? [] : byHost?.find(h => h.hostId === hostId)?.projects ?? (overrides.projectId ? await projectsOf(copy.rpc) : []);
+    const next = pick ? { ...carryOverrides(overrides, [], []), projectId: pick.id } : carryOverrides(overrides, from, to);
+    setHost({ hostId, why: "picked" }); setMoved(pick ? tr("dispatch.host.moved", { project: pick.name, host: hostLabel(hostId) }) : null);
+    setCatalog(null); setPlanFor(null); setOverrides(next);
+  };
+  const pickProject = choices ? (id: string) => {
+    const m = /^other:(\d+)$/.exec(id);
+    const p = m ? choices[Number(m[1])] : null;
+    if (p) void switchHost(p.hostId, { id: p.id, name: p.name }); else { setMoved(null); setOverrides({ ...overrides, projectId: id }); }
+  } : undefined;
+  const hostRow = multi && host ? <HostRow options={hostOptions} chosen={host.hostId} why={host.why} moved={moved} onPick={id => { void switchHost(id); }} c={c} compact={compact} tr={tr} /> : undefined;
   const saveBase = (projectId: string, base: string) => { void writeSettings({ bases: { [projectId]: base } }).catch(() => undefined); };
 
   const onRow = (r: NewRow) => {
@@ -579,7 +716,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     if (compact) setScreen("preview");
   };
 
-  const right = planNow ? <Preview plan={planNow} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={projects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} />
+  const right = planNow ? <Preview plan={planNow} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={shownProjects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} hostRow={hostRow} pickProject={pickProject} projectHost={projectHost} />
     : source ? <View style={{ padding: 16 }}><Spinner color={c.foregroundMuted} size={14} label="Reading the source" /></View>
     : row?.kind === "fold" ? <TakenPane row={row} rows={rows} c={c} />
     : <View style={{ padding: 24, gap: 6 }}>
@@ -594,7 +731,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       {/* Paseo's own header (with its back) sits above: this row is slim, and its one back arrow only ever means
           "back to the list" (the preview screen); × closes New. */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: onPreview ? 6 : 16, paddingRight: 6, minHeight: 48, borderBottomWidth: 1, borderBottomColor: c.border }}>
-        {onPreview && <Pressable accessibilityRole="button" accessibilityLabel="Back to the list" onPress={() => setScreen("list")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+        {onPreview && <Pressable {...hoverTitle(tr("dispatch.iconLabel.backToList"))} accessibilityRole="button" accessibilityLabel={tr("dispatch.iconLabel.backToList")} onPress={() => setScreen("list")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <Icon name="ChevronLeft" size={22} color={c.foreground} />
         </Pressable>}
         <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.foreground, fontSize: 16, fontWeight: "600", flex: 1 }}>{onPreview && planNow?.source.key ? planNow.source.key : NEW_NAME}</Text>
@@ -602,18 +739,18 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
         {openSettings && <Pressable accessibilityRole="button" accessibilityLabel={`${NEW_OF} actions in Settings`} onPress={openSettings} style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 10 }}>
           <Icon name="Settings" size={18} color={c.foregroundMuted} /><Text style={{ color: c.foregroundMuted, fontSize: 14 }}>Actions</Text>
         </Pressable>}
-        <Pressable accessibilityRole="button" accessibilityLabel={`Close ${NEW_NAME}`} onPress={onClose} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name="X" size={20} color={c.foreground} /></Pressable>
+        <Pressable {...hoverTitle(tr("dispatch.iconLabel.close", { name: NEW_NAME }))} accessibilityRole="button" accessibilityLabel={tr("dispatch.iconLabel.close", { name: NEW_NAME })} onPress={onClose} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name="X" size={20} color={c.foreground} /></Pressable>
       </View>
       {onPreview ? <ScrollView ref={pane as never} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">{right}{errorLine}</ScrollView>
-        : <SourcesPane sources={shown} rows={rows} selected={selected} query={query} setQuery={setQuery} onRow={onRow} onRefresh={() => load(true)} c={c} compact error={listError} searching={searched && searched.query === query.trim() ? searched.query : null} chevrons empty={empty} img={img} picked={pickedRoute} />}
-      {(planNow || planError) && <View style={{ borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface1, padding: 16, paddingBottom: Platform.OS === "ios" ? 34 : 16, gap: 8 }}>
+        : <SourcesPane onSetup={setupLinear} sources={shown} rows={rows} selected={selected} query={query} setQuery={setQuery} onRow={onRow} onRefresh={() => load(true)} c={c} compact error={listError} searching={searched && searched.query === query.trim() ? searched.query : null} chevrons empty={empty} img={img} picked={pickedRoute} />}
+      {(planNow || planError) && <View style={{ borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface1, padding: 16, ...bottomInset(true, 4), gap: 8 }}>
         <>
           {/* D-P2-1: "Pick a project first" never shows without a way to pick one. On the list screen the preview's
               project chips aren't on screen, so the dock asks itself: the question, then the same chips. */}
-          {planNow && askInDock ? <ProjectAsk plan={planNow} c={c} compact onPick={projectId => setOverrides({ ...overrides, projectId })} onOther={() => setScreen("preview")} />
+          {planNow && askInDock ? <ProjectAsk plan={planNow} c={c} compact onPick={projectId => setOverrides({ ...overrides, projectId })} onOther={() => setScreen("preview")} hostId={projectHost} />
             : planNow && <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
             <KindGlyph kind={planNow.source.kind} color={c.foregroundMuted} />
-            <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 13, flex: 1 }}>{[targetLine(planNow), img.images.length ? imagesWord(img.images.length) : ""].filter(Boolean).join(" · ")}</Text>
+            <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 13, flex: 1 }}>{[targetLine(planNow, host && multi ? tr("dispatch.host.on", { host: hostLabel(host.hostId) }) : null), img.images.length ? imagesWord(img.images.length) : ""].filter(Boolean).join(" · ")}</Text>
           </View>}
           {!onPreview && errorLine}
           {planNow ? <ActionRow bar={bar} c={c} compact reason={!asking} onAction={id => void start(id)} onOpen={openWorkspace} more={more} setMore={setMore} /> : null}
@@ -628,7 +765,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       {openSettings && <Pressable accessibilityRole="button" accessibilityLabel={`${NEW_OF} actions in Settings`} onPress={openSettings} style={(s: Hover) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, height: 32, borderRadius: 6, backgroundColor: s.hovered ? c.surface1 : "transparent" })}>
         <Icon name="Settings" size={15} color={c.foregroundMuted} /><Text style={{ color: c.foregroundMuted, fontSize: 13 }}>Actions</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" accessibilityLabel={`Close ${NEW_NAME}`} onPress={onClose} style={(s: Hover) => ({ width: 32, height: 32, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: s.hovered ? c.surface1 : "transparent" })}>
+      <Pressable {...hoverTitle(tr("dispatch.iconLabel.close", { name: NEW_NAME }))} accessibilityRole="button" accessibilityLabel={tr("dispatch.iconLabel.close", { name: NEW_NAME })} onPress={onClose} style={(s: Hover) => ({ width: 32, height: 32, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: s.hovered ? c.surface1 : "transparent" })}>
         <Icon name="X" size={17} color={c.foregroundMuted} />
       </Pressable>
     </View>
@@ -638,7 +775,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     </View>
     <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
       <View style={{ width: 360, borderRightWidth: 1, borderRightColor: c.border, opacity: busy ? 0.55 : 1 }} pointerEvents={busy ? "none" : "auto"}>
-        <SourcesPane field={false} sources={shown} rows={rows} selected={selected} query={query} setQuery={setQuery} onRow={onRow} onRefresh={() => load(true)} c={c} compact={false} error={listError} searching={searched && searched.query === query.trim() ? searched.query : null} chevrons={false} empty={empty} img={img} picked={pickedRoute} />
+        <SourcesPane onSetup={setupLinear} field={false} sources={shown} rows={rows} selected={selected} query={query} setQuery={setQuery} onRow={onRow} onRefresh={() => load(true)} c={c} compact={false} error={listError} searching={searched && searched.query === query.trim() ? searched.query : null} chevrons={false} empty={empty} img={img} picked={pickedRoute} />
       </View>
       <ScrollView ref={pane as never} style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 12 }} keyboardShouldPersistTaps="handled">{right}{errorLine}</ScrollView>
     </View>
@@ -656,12 +793,12 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
  * Mount on Home: the host on screen shows New while it's open (pickNewHost). Desktop web: a dialog over everything (FullWindow, one
  * scrim across Paseo's sidebar too). Phones: a full screen over Home.
  */
-export function NewHost({ theme, layout, navigation, openSettings }: { theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string }): void }; openSettings?: () => void }) {
+export function NewHost({ theme, layout, navigation, openSettings, fleet = null }: { theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string; serverId?: string }): void }; openSettings?: () => void; fleet?: FleetSources | null }) {
   const { request, probe: anchor } = slot.useHost();
   const win = useWindowDimensions();
   if (!request) return anchor;
   const c = theme.colors;
-  const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
+  const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} fleet={fleet} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
   if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
   const width = Math.min(1060, win.width - 64), height = Math.min(796, win.height - 64);
   return <>{anchor}<FullWindow onClose={closeNew}><View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, alignItems: "center", justifyContent: "center" }}>

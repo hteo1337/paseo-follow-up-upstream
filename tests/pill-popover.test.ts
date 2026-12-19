@@ -10,5 +10,5 @@ test("the composer pill is always a popover; Undo lives inside it", async () => 
   const source = await readFile(join(import.meta.dirname, "..", "client", "pill.tsx"), "utf8");
   assert.doesNotMatch(source, /kind:\s*"action"/, "a composer pill must not switch to an action pill");
   assert.match(source, /behavior: \{ kind: "popover" as const, Content \}/);
-  assert.match(source, /state\?\.mode === "undo"[\s\S]{0,800}title="Undo"[\s\S]{0,200}inbox\.undo\(\[agentId\]\)/, "the popover offers Undo in the undo window");
+  assert.match(source, /state\?\.mode === "undo"[\s\S]{0,800}title=\{tr\("app\.pill\.undo"\)\}[\s\S]{0,250}inbox\.undo\(\[agentId\]\)/, "the popover offers Undo in the undo window");
 });

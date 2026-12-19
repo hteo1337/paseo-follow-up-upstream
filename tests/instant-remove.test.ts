@@ -6,8 +6,6 @@
 // through one overlay (shared/optimistic-removals.ts), beside the answers in flight.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { ISSUES, cardRemoval, settledIssues, settledRemovals, withPendingIssues, withPendingRemovals } from "../shared/optimistic-removals";
 import { needsYou } from "../shared/attention";
 import { dismissItem } from "../server/dismiss";
@@ -16,10 +14,8 @@ import { INVARIANTS } from "../shared/status-invariants";
 import type { Workspace } from "../shared/model";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 import { until } from "./support/until";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 const removals = await import("../client/pending-removals");
 const { runCardAction } = await import("../client/row-actions");
 const toasts = await import("../client/toast-store");
@@ -27,7 +23,6 @@ const { useDismiss } = await import("../client/dismiss");
 const { rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown } };
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { testQueryClient } = await import("./support/query-client");
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Fictional: acme's checkout workspace shows two cards and has an approved PR to merge and an open question.
 const iso = (t = clock) => new Date(t).toISOString();

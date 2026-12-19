@@ -19,8 +19,6 @@ export const STATS_LOADED_MAX = 2;
 export const STATS_KEEP_MS = 5 * 60_000;
 /** Past this many records a repository's window shortens (oldest first) and the page says to which date. */
 export const STATS_RECORDS_MAX = 25_000;
-/** Allowed history windows in days (D7: 90 by default). */
-export const STATS_WINDOWS = [30, 90, 180] as const;
 export const STATS_WINDOW_DEFAULT = 90;
 
 const at = z.number().int().nonnegative();

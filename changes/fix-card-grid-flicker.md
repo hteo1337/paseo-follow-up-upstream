@@ -1,0 +1,1 @@
+- Fixed card images flickering between one and two columns several times a second when your scrollbars take space: scroll views now keep the scrollbar's room, and a card's width no longer ping-pongs.

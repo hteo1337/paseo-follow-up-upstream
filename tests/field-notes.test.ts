@@ -29,6 +29,8 @@ test("agent-text-has-one-home: update_obligation's reply says the trigger and co
     return compact("update_obligation", args, await run("follow.obligation", { agentId: FIXTURE.agentId, ...args })) as { note?: string };
   };
 
+  // This test is about the field rules; the third open task would add the coordination band note (its own test).
+  await run("follow.set-feature", { id: "coordination", on: false });
   const plain = await update({});
   assert.equal(plain.note, undefined, "no field rules when no field with rules is set");
   const timed = await update({ title: "Look at the invented registry again", trigger: { event: "at", inMinutes: 90 } });

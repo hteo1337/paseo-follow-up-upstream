@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { withGithub } from "./github-usage";
 import type { GithubOff } from "../shared/github-setup";
 import { join } from "node:path";
 import { graphitePrUrl } from "../shared/presentation";
@@ -37,6 +38,8 @@ const seconds = (ms: number) => Math.floor(ms / 1000);
 export type PrStatsDeps = {
   /** Why GitHub is off on the host (works-without-github), or null: while off, no sync starts on the timer. */
   githubOff?: () => Promise<GithubOff | null>;
+  /** A sync pass that had repositories due, and how it ended, for the job register (Follow-up activity). */
+  onRun?: (outcome: { ok: true } | { ok: false; error: unknown }) => void;
   directory: string;
   api: GithubApi;
   /** The gate's view of the shared budget and the governor. */
@@ -74,7 +77,7 @@ export class PrStats {
     this.sync = new StatsSync({ api: d.api, gate: this.gate, store: this.store, now: this.now, log: d.log });
   }
 
-  // ── Settings ──────────────────────────────────────────────────────────────────────────────────────────────────
+  // -- Settings --------------------------------------------------------------------------------------------------
 
   async settings(): Promise<StatsSettings> {
     if (this.cached) return this.cached;
@@ -104,7 +107,7 @@ export class PrStats {
     return { hours: settings.hours ?? defaultHours(timeZone), weekStart: settings.weekStart ?? defaultWeekStart(timeZone) };
   }
 
-  /** Settings → PR statistics and `pr_stats_settings`: every known repository and its state; `estimate` for the opt-in sheet. */
+  /** Settings -> PR statistics and `pr_stats_settings`: every known repository and its state; `estimate` for the opt-in sheet. */
   async view(known: Iterable<string>, o: { repo?: string; estimate?: boolean } = {}): Promise<StatsSettingsView> {
     const settings = await this.settings();
     const names = new Set<string>([...known, ...Object.keys(settings.repos)]);
@@ -129,7 +132,7 @@ export class PrStats {
     const query = `query($owner:String!,$name:String!,$q:String!){rateLimit{cost remaining resetAt limit} repository(owner:$owner,name:$name){id} search(type:ISSUE,query:$q,first:0){issueCount}}`;
     try {
       const answer = await this.gate.run(owner, async () => {
-        const body = await this.d.api.graphql(repo, query, { owner, name: repo.split("/")[1]!, q: `repo:${repo} is:pr updated:>=${since}` });
+        const body = await withGithub({ path: "pr-stats" }, () => this.d.api.graphql(repo, query, { owner, name: repo.split("/")[1]!, q: `repo:${repo} is:pr updated:>=${since}` }));
         return { value: body, rate: body?.data?.rateLimit as RateLimit | undefined };
       }, { origin });
       const none = { repo, prs: null, points: null, slicePoints, bytes: null, wait: null, unreadable: false };
@@ -189,7 +192,7 @@ export class PrStats {
     await this.mutate(s => { const own = s.repos[repo]; if (own) own.estimate = { prs: estimate.prs!, points: estimate.points!, at: seconds(this.now()) }; });
   }
 
-  // ── Reads ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  // -- Reads -----------------------------------------------------------------------------------------------------
 
   private prUrl(repo: string, number: number): string { return this.d.graphite?.(repo) ? graphitePrUrl({ repo, number }) : prUrl(repo, number); }
   /** The page's and `pr_stats`'s model for one repository and period (records load for this read only, invariant 68, `stats-are-computed-on-read`). */
@@ -204,9 +207,9 @@ export class PrStats {
     const range = periodRange(period, now, timeZone, weekStart);
     const clock = input.clock ?? settings.clock;
     const base: PrStatsOutput = { repo, repos: withStats, period, range, clock, timeZone, hours, model: null, person: null, sync: null, teamNotice: null, empty: null };
-    if (!repo) return { ...base, empty: "PR statistics aren't on for any repository. Turn them on per repository in Settings → Following → PR statistics (set_pr_stats)." };
+    if (!repo) return { ...base, empty: "PR statistics aren't on for any repository. Turn them on per repository in Settings → Pull requests → PR statistics (set_pr_stats)." };
     const own = settings.repos[repo];
-    if (!own) return { ...base, empty: `PR statistics aren't on for ${repo}. Turn them on in Settings → Following → PR statistics (set_pr_stats).` };
+    if (!own) return { ...base, empty: `PR statistics aren't on for ${repo}. Turn them on in Settings → Pull requests → PR statistics (set_pr_stats).` };
     // A refresh is the developer's read (the page's icon, `pr_stats fresh`): it skips the governor (invariant 106).
     if (input.fresh && own.enable_stats) await this.runRepo(repo, { backfillPages: 0, origin: "developer" });
     const stats = await this.store.open(repo);
@@ -232,7 +235,7 @@ export class PrStats {
     return { team: null, notice: `Reading the team @${own.team.team}; this shows everyone until then.` };
   }
 
-  // ── Sync ──────────────────────────────────────────────────────────────────────────────────────────────────────
+  // -- Sync ------------------------------------------------------------------------------------------------------
 
   /** What the page's feed pushes for a repository: its status summary from stats.json (never its records). */
   async feedState(repo: string): Promise<{ repo: string; state: "on" | "paused" | "off"; lastSyncAt: number | null; records: number; coveredTo: number | null; waiting: StatsStatus["waiting"]; error: StatsStatus["error"] }> {
@@ -267,8 +270,10 @@ export class PrStats {
     if (this.running) return;
     this.running = (async () => {
       if (await this.d.githubOff?.()) return;
-      for (const repo of await this.due()) await this.runRepo(repo);
-    })().catch(error => (this.d.log ?? console.warn)(`[follow-up] PR stats: sync failed: ${error instanceof Error ? error.message : String(error)}`)).finally(() => { this.running = null; });
+      const due = await this.due();
+      for (const repo of due) await this.runRepo(repo);
+      if (due.length) this.d.onRun?.({ ok: true });
+    })().catch(error => { this.d.onRun?.({ ok: false, error }); (this.d.log ?? console.warn)(`[follow-up] PR stats: sync failed: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { this.running = null; });
   }
   /** One run for a repository, then its status summary in stats.json and the team's members when due. */
   async runRepo(repo: string, o: { backfillPages?: number; origin?: ReadOrigin } = {}): Promise<void> {
@@ -290,7 +295,7 @@ export class PrStats {
     const owner = repo.split("/")[0]!;
     try {
       const answer = await this.gate.run(owner, async () => {
-        const body = await this.d.api.graphql(repo, `query($org:String!,$slug:String!){rateLimit{cost remaining resetAt limit} organization(login:$org){team(slug:$slug){members(first:100){nodes{login}}}}}`, { org, slug });
+        const body = await withGithub({ path: "pr-stats" }, () => this.d.api.graphql(repo, `query($org:String!,$slug:String!){rateLimit{cost remaining resetAt limit} organization(login:$org){team(slug:$slug){members(first:100){nodes{login}}}}}`, { org, slug }));
         return { value: body, rate: body?.data?.rateLimit as RateLimit | undefined };
       });
       if (!answer.ok) return undefined;

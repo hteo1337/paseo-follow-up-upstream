@@ -7,14 +7,13 @@ import { shortRefs } from "./attention";
 import { forgeMerges, prRefs } from "./pr-actions";
 import { answerLabel, answerStatus, closedLine } from "./questions";
 import { runActivity } from "./outside-run";
-import { numberOfKey, refOf, prRef } from "./forge";
+import { refOf, prRef } from "./forge";
 
 export type ActivityTone = "merged" | "success" | "warning" | "danger" | "muted";
 export type Activity = { key: string; at: string; icon: string; tone: ActivityTone; text: string; detail: string | null; took: string | null;
   /** A question's number: its row's text is the title, and the number is drawn muted after it (QuestionTitle, invariant 274). */
   number?: string };
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** "12m", "1h 05m", "3d": how long something took, for the activity log. */
 export function duration(from: string | null | undefined, to: string | null | undefined): string | null {
   const ms = Date.parse(to ?? "") - Date.parse(from ?? "");
@@ -61,7 +60,7 @@ export function activity(w: Workspace): Activity[] {
   for (const p of w.prs) if (p.snapshot?.state === "MERGED" && p.snapshot.mergedAt)
     rows.push({ key: `merged:${p.key}`, at: p.snapshot.mergedAt, icon: "GitMerge", tone: "merged", text: `${refOf(p.repo, p.number)} merged`, detail: p.snapshot.title, took: null });
   for (const a of w.prActions) {
-    // Say a merge once: when every PR it merged has its own "#N merged" row, the action's "Merged …" row would repeat it.
+    // Say a merge once: when every PR it merged has its own "#N merged" row, the action's "Merged ..." row would repeat it.
     if (a.kind === "merge" && a.merge === "merged" && a.prs.every(key => { const s = w.prs.find(p => p.key === key)?.snapshot; return s?.state === "MERGED" && !!s.mergedAt; })) continue;
     const numbers = prRefs(a.prs.map(prRef));
     const toggle = forgeMerges(w.prs.find(p => p.key === a.prs[0])?.snapshot) ? "Auto-merge" : "Merge when ready";
@@ -76,12 +75,12 @@ export function activity(w: Workspace): Activity[] {
     const number = q.need === "action" ? {} : { number: q.id };
     rows.push({ key: `asked:${q.id}`, at: q.askedAt, icon: q.need === "action" ? "Hand" : "MessageCircleQuestion", tone: "warning", text: ref, ...number, detail: q.need === "action" ? "Requested" : "Asked", took: null });
     if (q.answer) {
-      // "Answered" only once it reached the agent; until then the shared state ("Sending", "Failed"…), answerStatus.
+      // "Answered" only once it reached the agent; until then the shared state ("Sending", "Failed"...), answerStatus.
       const s = answerStatus(q)!;
       // an-answer-in-flight-reads-as-a-state (2026-11-29): until it reached the agent, the row is "<state> · <answer>":
-      // the state as a word (no "Sending…:" ellipsis and colon) and no "took", since nothing is done yet.
+      // the state as a word (no "Sending...:" ellipsis and colon) and no "took", since nothing is done yet.
       const label = answerLabel(q, q.answer.choice, q.answer.words);
-      const detail = s.delivered ? `${q.answer.by === "agent" ? "Answered in chat" : "Answered"}: ${label}` : `${s.label.replace(/…$/, "")} · ${label}`;
+      const detail = s.delivered ? `${q.answer.by === "agent" ? "Answered in chat" : "Answered"}: ${label}` : `${s.label.replace(/\u2026$/, "")} · ${label}`;
       rows.push({ key: `answered:${q.id}`, at: q.answer.at, icon: "MessageCircleReply", tone: s.delivered ? "success" : "muted", text: ref, ...number, detail, took: s.delivered ? duration(q.askedAt, q.answer.at) : null });
     }
     if (q.closed) rows.push({ key: `withdrawn:${q.id}`, at: q.closed.at, icon: "MessageCircleOff", tone: "muted", text: ref, ...number, detail: closedLine(q), took: null });

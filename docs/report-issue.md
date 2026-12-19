@@ -9,9 +9,12 @@ developer in Needs you, and archives its workspace when the report is filed, can
 
 ## The shared module: `server/report-issue/`
 
-Plugin-agnostic, so the developer's other plugins can drop it in with a small adapter and their own tool prefix.
-Nothing in the folder imports Follow-up; `tests/report-issue.test.ts` fails on an import from outside it (only `./`,
-`node:` and `zod`). One injected `ReportPluginConfig`: name, repo, tool name, assets folder, the reporter's GitHub,
+Vendored from paseo-plugin-kit (`report-issue`): every file starts with the kit version it came from, and CI's
+`vendor --check` fails when the copy differs from that tag (vendored-kit-matches-its-tag, `tests/vendored-kit.test.ts`).
+Change it in the kit, release the kit, bump the ref in `.github/workflows/ci.yml` and run
+`paseo-kit vendor report-issue server/report-issue`; never edit the copy. Nothing in the folder imports Follow-up
+(only its own files, `node:` and `zod`). One injected `ReportPluginConfig`: name, repo, tool name, assets folder, the
+reporter's GitHub, `diagnostics()` and `redaction()`. One injected `ReportPluginConfig`: name, repo, tool name, assets folder, the reporter's GitHub,
 `diagnostics()` and `redaction()`.
 
 | File | What it does |
@@ -21,6 +24,8 @@ Nothing in the folder imports Follow-up; `tests/report-issue.test.ts` fails on a
 | `server/report-issue/render.ts` | Required and recommended fields per kind, the body template, the diagnostics `<details>` block, labels, the prefilled new-issue URL (cut to 7,500 chars), the folder slug. |
 | `server/report-issue/github.ts` | Who the reporter is, which repositories are public (cached 6 h), likely duplicates (search, open and closed), the reporter's own recent issues and comments (REST list, for [filing once](#filing-once)), create issue, add comment, and screenshot upload to `<login>/paseo-issue-assets`. |
 | `server/report-issue/diagnostics.ts` | The shared environment section (OS, arch, kernel, distribution, Node, gh and whether it's signed in, provider CLIs) and `LogRing`, the worker's recent `[follow-up]` warnings and errors, in memory. |
+| `server/report-issue/session.ts` | `ReportSessions`: a report's own workspace (start, `sessionOf`, `end`, archive on the turn end, Don't file it from a dismissed question, `sweep`, outcomes), `reportPrompt`, `agentTitleFor`. |
+| `shared/report-issue-sheet/index.ts` | The kit's `report-issue-sheet` module: the sheet's words, `reportWorkspaceTitle`, `reportSubject`, `placeLine`, `ABOUT_LINE`. No imports; vendored beside the client code, checked by its own `vendor --check`. |
 
 ### The tool: `report_issue` (`mcp__paseo__follow_report_issue`)
 
@@ -78,8 +83,7 @@ rows that say nothing ("unknown", empty) are left out, and a section with nothin
 The template was checked against the issues people opened in the public plugin repositories (2026-12-05, 24 issues
 in 6 repositories): none of the template-made ones kept its kind label; half of all issues named a cause or a
 suggested fix and 7 a workaround, which the template had no place for; the link-made one's diagnostics said only
-"unknown" and its title carried markdown. Smart Session (`server/report-issue/render.ts`) and the plugin kit
-(`report-issue/render.ts`) carry copies of this module.
+"unknown" and its title carried markdown. Smart Session vendors the same module from the kit.
 
 ### Redaction (invariant `report-issue-never-carries-secrets`)
 
@@ -146,10 +150,14 @@ the place, confirm opens it), `follow.report-issue-link` is `report_issue`'s own
 
 ## Report workspaces
 
-`ReportWorkspaces` (`server/report-send.ts`). Send opens a `directory` workspace on the project's root with its
+`ReportWorkspaces` (`server/report-send.ts`), Follow-up's adapter over the kit's `ReportSessions`
+(`server/report-issue/session.ts`): the project from the directory, the records in Follow-up's own JSON store, the
+prompt in Follow-up's words and its questions in the kit's terms. The sheet's words and the title are the kit's
+`report-issue-sheet` module, vendored to `shared/report-issue-sheet/` (so the client never imports server code) and
+re-exported by `shared/report-send.ts`. Send opens a `directory` workspace on the project's root with its
 `projectId` (Paseo's default New workspace, not a worktree), titled "<Kind>: <first words>" (`reportWorkspaceTitle`:
 Bug, Idea or Feedback, the first sentence of the text or else of the error, at most 60 characters cut at a word with
-"…"; no AI call), and starts one agent there with the report (`reportPrompt` with `session`), on the Overseer role's
+"…"; no AI call), and starts one agent there with the report (`reportPrompt` with `session`), on the Assistant role's
 provider and its default model. Follow-up follows it at once (`engine.activate`, which waits for the new agent,
 invariant 25), so that agent is its main agent and can ask through the question card. When the agent can't start or
 the workspace can't be followed, it is archived again and the sheet shows Not sent with the text kept, so a retry
@@ -166,6 +174,31 @@ the failed start's rollback are its only archives (invariant 87). The developer 
 file on GitHub" with Open on GitHub (no sign-in on this machine), "Not filed", or "Couldn't file … : <reason>"
 (`outcomeToast`). One watcher per app reads `follow.report-issue-outcomes` when the app opens, then every 30 s only
 while a report is open, and marks what it showed.
+
+## Reports to a workspace
+
+Settings → General → **Developer** has one setting, **Send Follow-up reports to**: GitHub issues (the default) or a
+workspace on this host that Follow-up follows (`State.reportWorkspaceId`; `follow.report-destination`,
+`follow.set-report-destination`; agents set it with `set_report_destination`, planned, whose dry run shows the
+current one). A workspace no longer followed, or archived, reads as GitHub, and the setting says so.
+
+While one is set, `report_issue` delivers there instead of filing (the kit's `local` destination, read on every call,
+invariant 470): the agent still interviews and inspects, but there is no redaction, dry run, confirm or screenshot
+consent, since nothing leaves the machine. `deliverLocalReport` (`server/report-local.ts`) adds a task to that
+workspace, "Private bug report: <title>", pending with a now trigger, so it joins the next message to the workspace's
+main agent at send time through the normal batch path (sent when that agent is free, Needs you when it can't be). The
+message line says where the full record is and that it is private (`reportLine`): never copy its names, titles or
+numbers into public text. The record (the fields, the diagnostics unredacted, the subject's local view, screenshot
+paths) is a Markdown file in `reports/local/<task id>.md`, which the task's note points at.
+
+The same bug again (the kit's `fingerprint`: the same kind and title) while that task is open adds an occurrence to it
+(invariant 471): the file gets an "Occurrence N" section and the note the count, but the task's revision doesn't move,
+so its agent gets no second message. Once the task is done or waived, the next report is a new task. A report
+workspace's outcome is then `delivered` ("Sent to <workspace>: <title>"), and its agent's prompt asks for no yes. The
+sheet's lines and Help's hint name that workspace instead of promising an issue and a yes, and the subject chip says
+the report includes everything about that workspace, titles and text too (`shared/report-send.ts`).
+
+`destination: "github"` on `report_issue` still files on GitHub the usual way, for when the developer asks for it.
 
 ## The UI: `client/report-issue.tsx`
 

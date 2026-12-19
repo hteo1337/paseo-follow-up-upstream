@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Externally supplied priorities (1.3.0-beta.2). A ranker (the next build's Overseer, reading Linear, Slack and the
@@ -7,21 +8,21 @@ import { z } from "zod";
  */
 export const PRIORITY_SOURCES = ["linear", "slack", "planning", "github", "paseo", "calendar", "mail", "compass", "other"] as const;
 export type PrioritySourceKind = typeof PRIORITY_SOURCES[number];
-export const PRIORITY_SOURCE_LABEL: Record<PrioritySourceKind, string> = { linear: "Linear", slack: "Slack", planning: "Planning", github: "GitHub", paseo: "Paseo", calendar: "Calendar", mail: "Mail", compass: "Compass", other: "Other source" };
+export const PRIORITY_SOURCE_LABEL: Record<PrioritySourceKind, string> = { linear: "Linear", slack: "Slack", planning: "Planning", github: "GitHub", paseo: "Paseo", calendar: "Calendar", mail: "Mail", compass: "Your sources", other: "Other source" };
 
-export const prioritySourceSchema = z.strictObject({
+export const prioritySourceSchema = lazySchema(() => z.strictObject({
   kind: z.enum(PRIORITY_SOURCES),
   label: z.string().trim().min(1).max(60),
   url: z.string().url().max(2000).optional(),
-});
-export const priorityInputSchema = z.strictObject({
+}));
+export const priorityInputSchema = lazySchema(() => z.strictObject({
   workspace: z.string().trim().min(1).max(200),
   score: z.number().int().min(0).max(100),
   /** One line, shown muted under the row. */
   reason: z.string().trim().min(1).max(140).refine(s => !/[\r\n]/.test(s), "reason is one line"),
   sources: z.array(prioritySourceSchema).max(5).default([]),
-});
-export const prioritySchema = z.object({
+}));
+export const prioritySchema = lazySchema(() => z.object({
   workspaceId: z.string().min(1), score: z.number().int().min(0).max(100), reason: z.string(),
   sources: z.array(z.object({ kind: z.enum(PRIORITY_SOURCES), label: z.string(), url: z.string().optional() })),
   at: z.string(),
@@ -33,10 +34,9 @@ export const prioritySchema = z.object({
    * workspace as a whole (set_priorities, or stored before 1.4.0-beta.34).
    */
   row: z.string().optional(),
-});
+}));
 export type Priority = z.infer<typeof prioritySchema>;
-export const prioritiesFileSchema = z.object({ version: z.literal(1), items: z.array(prioritySchema) });
-export type PrioritiesFile = z.infer<typeof prioritiesFileSchema>;
+export const prioritiesFileSchema = lazySchema(() => z.object({ version: z.literal(1), items: z.array(prioritySchema) }));
 
 /** Priorities older than this don't steer the list. */
 export const PRIORITY_FRESH_MS = 6 * 3_600_000;

@@ -7,7 +7,7 @@ import { violations } from "../shared/status-invariants";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 
 /**
- * 2026-11-12, live sidebar: rows sat in NEEDS YOU as "PR closed · #37 merged" and "#1629 merged". followUpEvents emitted
+ * 2026-11-12, live sidebar: rows sat in NEEDS YOU as "PR closed · #37 merged" and "#42 merged". followUpEvents emitted
  * pr_closed for every MERGED or CLOSED PR, whoever merged it, and the headline called every one "PR closed". An agent
  * that merged its own PR (register_pr agentMerges: true, which promises the developer is never asked about it) flagged
  * the developer anyway. Invariants a-merge-the-agent-made-never-flags-the-developer and pr-label-matches-state.

@@ -1,0 +1,17 @@
+105. **The Overseer starts what the developer asked** (`the-overseer-starts-what-the-developer-asked`). The Overseer's
+   `start_workspace`, and New's `dispatch` when the Overseer calls it, start a workspace only for what the developer's
+   latest message approves (`startApproval`, `shared/overseer.ts`): a request in chat in any grammar (plurals,
+   imperatives, polite questions, keys on their own lines) approves the keys it names; "yes", "go ahead" or "do both"
+   approves the keys the Overseer proposed since the developer's previous message (its reply and its card); a card
+   answer approves exactly the decisions answered New workspace. A key the developer didn't approve, or declined (Skip,
+   "not ACME-14"), is refused by name; questions ("which open workspaces need me?") and refusals ("don't start a
+   workspace yet") approve nothing. The refusal says what counts and suggests one plain ask, never that only the card
+   counts. Deterministic: no model call. The new agent gets the issue by its key and the developer's own words
+   (`developerNote`), never the Overseer's paraphrase. New's built-ins are short: the source, one line telling the
+   agent to read all of it itself (dropped for typed words, which have no key), what to do, and only Follow-up's own
+   steps; they never paste its body (`{body}` only in an action that asks for it). 2026-11-23, the developer on 2.4.0-beta.4: "Can you create workspaces for
+   these" with two keys was refused (the gate's regex needed `\bworkspace\b`, which "workspaces" fails), and the
+   Overseer put up a card asking again; the same regex said yes to "which open workspace…" and let any approval start
+   any key. The same day: "the overseer read the linear issues and wrote their contents in the requests to the agents…
+   no need to chew their food for them". Guarded by `tests/start-approval-corpus.test.ts`, `tests/overseer-start-gate.test.ts` and
+   `tests/dispatch-flow.test.ts`.

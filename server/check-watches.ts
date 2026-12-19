@@ -4,11 +4,13 @@ import { randomUUID } from "node:crypto";
 import { WriteBehind } from "./write-behind";
 import type { MessageQueue, Resolution } from "./message-queue";
 import type { State, Workspace } from "../shared/model";
+import { routedVerdictText, toldState } from "../shared/coordination";
+import { writeFileAtomic } from "./atomic-write";
 import { WATCHES_PER_AGENT, checkWatchFileSchema, coveredByRepair, watchVerdict, type CheckWatch, type Verdict } from "../shared/check-watch";
 
 export const WATCH_FILE = "check-watches.json";
 /** Verdicts about one head: a held one is dropped when the PR's head moved before it went out. */
-const HEAD_VERDICTS = new Set<Verdict["kind"]>(["passed", "failed", "conflict"]);
+const HEAD_VERDICTS = new Set<Verdict["kind"]>(["passed", "failed", "cancelled", "conflict"]);
 export const checksItemId = (w: Pick<CheckWatch, "agentId" | "id">) => `checks:${w.agentId}:${w.id}`;
 
 /** What the channel needs to know about the agent when the message goes: nothing here loads it. */
@@ -57,7 +59,7 @@ export class CheckWatches {
     const all = await this.load();
     return agentId ? all.filter(w => w.agentId === agentId) : all;
   }
-  /** PR key → when its oldest watch began: github.ts reads it at the running-checks cadence, and once after that time. */
+  /** PR key -> when its oldest watch began: github.ts reads it at the running-checks cadence, and once after that time. */
   watched(): Map<string, number> {
     const out = new Map<string, number>();
     for (const w of this.value ?? []) { const at = Date.parse(w.createdAt); out.set(w.prKey, Math.min(out.get(w.prKey) ?? at, at)); }
@@ -133,9 +135,20 @@ export class CheckWatches {
     if (!this.queue) { this.fired.push({ watch, verdict, sent: false, why: "no queue" }); return; }
     // A verdict about a head (passed, failed, a conflict) names it, so the send can tell when the PR moved on (resolve).
     const head: Record<string, string> = HEAD_VERDICTS.has(verdict.kind) && verdict.head ? { head: verdict.head, until: watch.until } : {};
+    // pr-events-go-to-the-pr-owner: a coordinator's PR says who has it, so the agent that asked doesn't fix it too.
+    const route = w.prRoutes?.[watch.prKey];
     this.queue.enqueue({ id: checksItemId(watch), kind: "checks", key: watch.workspaceId, ref: { agentId: watch.agentId, workspaceId: watch.workspaceId, prKey: watch.prKey, ...head },
-      messageId: `checks-${watch.id}-${Date.parse(watch.createdAt).toString(36)}`, text: verdict.text, priority: "now", state: "queued" });
+      messageId: `checks-${watch.id}-${Date.parse(watch.createdAt).toString(36)}`, text: routedVerdictText(verdict.text, verdict.kind, route, watch.agentId), priority: "now", state: "queued" });
     this.fired.push({ watch, verdict, sent: true, why: "queued" });
+    if (route && watch.agentId === w.mainAgentId) await this.told(watch.agentId, watch.prKey, verdict.kind);
+  }
+  /** The main agent heard this routed PR's state from its own watch: its roll-up doesn't say it again (hook-state/rollup-<agent>.json). */
+  private async told(agentId: string, prKey: string, kind: string): Promise<void> {
+    const state = toldState(kind);
+    if (!state || !/^[\w-]+$/.test(agentId)) return;
+    const path = join(this.directory, "hook-state", `rollup-${agentId}.json`);
+    const said = await readFile(path, "utf8").then(t => JSON.parse(t) as { prs?: Record<string, string> }).catch(() => ({ prs: {} }));
+    await writeFileAtomic(path, JSON.stringify({ prs: { ...said.prs, [prKey]: state }, at: this.now() }), { mode: 0o600, mkdir: true }).catch(() => undefined);
   }
   /** The queue's `checks` channel: the agent is resolved when the message goes, Paseo reopens unloaded agents; archived targets cancel. */
   attachQueue(queue: MessageQueue): void {

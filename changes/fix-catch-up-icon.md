@@ -1,0 +1,1 @@
+- Catch up has its own icon: a card with the next one tilted behind it, in the sidebar, on Home's Catch up button and in the command menu.

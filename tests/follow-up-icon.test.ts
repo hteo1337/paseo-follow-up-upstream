@@ -50,7 +50,7 @@ test("the app tile is the same mark", async () => {
 test("Follow-up's own surfaces use the mark, never GitPullRequest", async () => {
   const entry = await readFile("index.client.tsx", "utf8");
   const settings = await readFile("client/settings-screens.ts", "utf8");
-  assert.match(settings, /addSettingsScreen\(\{ id: SETTINGS_SCREEN, title: "Follow-up", icon: FOLLOW_UP_ICON/, "the one-screen Settings (Paseo 0.15)");
+  assert.match(settings, /addSettingsScreen\(\{ id: SETTINGS_SCREEN, title: tr\("settings\.navigation\.followUp"\), icon: FOLLOW_UP_ICON/, "the one-screen Settings (Paseo 0.15)");
   for (const call of [/addWorkspacePanel\(\{ id: PANEL[^\n]*/, /addCommandCenterItem\(\{ id: "open-follow-up",[^\n]*/]) {
     const line = entry.match(call)?.[0];
     assert.ok(line, String(call));
@@ -65,7 +65,7 @@ test("Follow-up's own surfaces use the mark, never GitPullRequest", async () => 
   assert.match(sidebar, /<SidebarRow icon=\{FOLLOW_UP_ICON\}/, "sidebar row");
   assert.doesNotMatch(sidebar.slice(0, sidebar.indexOf("</>;")), /GitPullRequest/);
   const large = await readFile("client/large.tsx", "utf8");
-  assert.match(large, /icon=\{FOLLOW_UP_ICON\} title="Nothing to show here"/, "the retired larger view's empty state (a link with no workspace)");
+  assert.match(large, /icon=\{FOLLOW_UP_ICON\} title=\{tr\("app\.large\.nothingToShowHere"\)\}/, "the retired larger view's empty state (a link with no workspace)");
 });
 
 test("the header's Needs-you dot stays whole inside the icon box, on the end dot as near as fits", () => {

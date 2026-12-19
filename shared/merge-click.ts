@@ -1,4 +1,6 @@
-import { downstack, forgeMerges, type ActionPlan, type MergeStage } from "./pr-actions";
+import { english } from "./i18n";
+import { queueButton } from "./merge-queue";
+import { downstack, forgeMerges, prQueue, type ActionPlan, type MergeStage } from "./pr-actions";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { refOf, prRef, changeNoun } from "./forge";
 
@@ -14,13 +16,15 @@ import { refOf, prRef, changeNoun } from "./forge";
 export type MergeScope = {
   /** The PRs the click merges, bottom of the stack first; the button's PR last. */
   prs: { key: string; number: number; head: string }[];
+  /** Graphite's queue (invariant 829): the click queues the whole stack at once. */
+  graphite?: true;
   /** GitHub's merge queue: the click adds the bottom PR, and the queue merges it; the rest follow after it lands. */
   queue: boolean;
-  /** The button: "Merge #1630", "Merge 3 PRs", "Add #1628 to merge queue". */
+  /** The button: "Merge #43", "Merge 3 PRs", "Add #41 to merge queue". */
   label: string;
   /** A screen reader's name for the button, with the order. */
   a11y: string;
-  /** The row's line for a stack: "Merges #1628, #1629, then #1630". Null for one PR. */
+  /** The row's line for a stack: "Merges #41, #42, then #43". Null for one PR. */
   detail: string | null;
 };
 
@@ -37,9 +41,15 @@ export function mergeScope(w: Pick<Workspace, "prs">, prKey: string): MergeScope
   if (!prs.length || prs.at(-1)!.key !== prKey) return null;
   const numbers = prs.map(p => refOf(p.repo, p.number));
   const noun = changeNoun(prs.map(p => p.repo));
-  const queue = forgeMerges(prs.at(-1)!.snapshot) && !!prs[0].snapshot?.repoMerge?.mergeQueue;
+  // The repository's merge queue (invariant 829): GitHub's takes the stack's base and the rest after it lands;
+  // Graphite's takes the whole stack at once, by its label on the top PR.
+  const q = prQueue(prs.at(-1)!.snapshot);
   const rows = prs.map(p => ({ key: p.key, number: p.number, head: p.snapshot?.head ?? "" }));
   const first = numbers[0];
+  if (q.kind === "graphite" && q.label) return { prs: rows, queue: true, graphite: true, label: prs.length > 1 ? queueButton(prs.length) : english("prs.queue.addPr", { pr: first }),
+    a11y: prs.length > 1 ? `Add ${prs.length} ${noun.many} to the merge queue on Graphite, in order: ${list(numbers)}` : `Add ${noun.one} ${first} to the merge queue on Graphite`,
+    detail: prs.length > 1 ? `Queues ${list(numbers)} in order` : null };
+  const queue = q.kind === "github"; // whatever the workflow: Merge goes through GitHub then (mergeRoute)
   if (queue) return { prs: rows, queue, label: `Add ${first} to merge queue`,
     a11y: prs.length > 1 ? `Add ${noun.one} ${first} to the merge queue, the first of ${list(numbers)}` : `Add ${noun.one} ${first} to the merge queue`,
     detail: prs.length > 1 ? `${first} goes in first; merge ${list(numbers.slice(1))} after it lands` : null };
@@ -95,7 +105,8 @@ export function mergeWords(scope: MergeScope, outcome: MergeClickResult | null, 
   if (outcome?.state !== "submitted") return { button: scope.label, toast: null };
   switch (outcome.stage) {
     case "merged": return { button: "Merged", toast: { text: `Merged ${list(numbers)}.`, variant: "success" } };
-    case "queued": return { button: "Queued", toast: { text: `Queued ${numbers.length > 1 ? `${numbers[0]} to merge; ${list(numbers.slice(1))} follow after it lands` : `${numbers[0]} to merge`}.`, variant: "success" } };
+    case "queued": if (scope.graphite) return { button: "Queued", toast: { text: `Queued ${list(numbers)} in the merge queue on Graphite.`, variant: "success" } };
+      return { button: "Queued", toast: { text: `Queued ${numbers.length > 1 ? `${numbers[0]} to merge; ${list(numbers.slice(1))} follow after it lands` : `${numbers[0]} to merge`}.`, variant: "success" } };
     case "requested": return { button: compact ? "Requested" : "Merge requested", toast: { text: `Merge requested: ${list(numbers)}. Waiting for the merge result.`, variant: "success" } };
   }
 }

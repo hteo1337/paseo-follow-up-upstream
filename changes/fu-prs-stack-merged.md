@@ -1,0 +1,1 @@
+- A PR's Stack section on the Pull requests page folds its merged PRs into one "4 merged" row where they sit; press it to show them, press again to fold.

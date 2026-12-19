@@ -1,0 +1,1 @@
+- The app loads about 150 KB less code when Follow-up opens, so it starts a little faster, especially on phones.

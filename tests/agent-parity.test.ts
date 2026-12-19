@@ -99,7 +99,7 @@ test("never on yourself: an agent can't answer its own brief or act on its own i
 
 test("set_display: trust bypass and the other Display switches, planned, merged into the current document", async () => {
   const f = rpcFixture();
-  assert.deepEqual((await f.agent.run("a", "display_settings", {}) as { values: unknown }).values, { home_sort: "priority", sidebar_sort: "priority", home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: 0.42, catch_up_rail_fraction: 0.28, search_shortcut: "mod-shift-k", open_workspace_on: "view", language: "app", enable_trust_bypass: true, enable_inbox: true, enable_ranker: true });
+  assert.deepEqual((await f.agent.run("a", "display_settings", {}) as { values: unknown }).values, { home_sort: "priority", sidebar_sort: "priority", home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: 0.42, catch_up_rail_fraction: 0.28, search_shortcut: "mod-shift-k", open_workspace_on: "view", header_button_opens: "view", prs_files_view: "list", view_choices: {}, language: "app", enable_one_sidebar_row: false, enable_trust_bypass: true, enable_inbox: true, enable_ranker: true, enable_follow_up_sidebar_row: true, showSidebar: undefined });
   await assert.rejects(f.agent.run("a", "set_display", { values: { enable_everything: true } }), /unknown setting/);
   const same = await f.agent.run("a", "set_display", { values: { enable_inbox: true } }) as { planId: string | null };
   assert.equal(same.planId, null, "nothing changes, nothing to confirm");
@@ -108,6 +108,73 @@ test("set_display: trust bypass and the other Display switches, planned, merged 
   assert.deepEqual(f.writes, []);
   await f.agent.run("a", "set_display", { confirm: true, planId: plan.planId });
   assert.deepEqual(f.writes, [{ revision: "r1", values: { enable_trust_bypass: false, enable_inbox: true } }]);
+});
+
+test("use_sidebar_view: planned, audited, writes Display sidebar_view_request; set_display refuses that key (invariant 801)", async () => {
+  const f = rpcFixture();
+  await assert.rejects(f.agent.run("a", "set_display", { values: { sidebar_view_request: { at: new Date().toISOString(), by: "a" } } }), /use_sidebar_view/);
+  const plan = await f.agent.run("orchestrator", "use_sidebar_view", {}) as { dryRun: boolean; planId: string; next: string };
+  assert.equal(plan.dryRun, true);
+  assert.match(plan.next, /confirm=true/);
+  assert.deepEqual(f.writes, [], "the dry run writes nothing");
+  const before = Date.now();
+  const out = await f.agent.run("orchestrator", "use_sidebar_view", { confirm: true, planId: plan.planId }) as { older: string };
+  const written = (f.writes as { values: { sidebar_view_request: { at: string; by: string }; enable_inbox: boolean } }[])[0].values;
+  assert.equal(written.enable_inbox, true, "merged into the current document");
+  assert.equal(written.sidebar_view_request.by, "orchestrator");
+  assert.ok(Date.parse(written.sidebar_view_request.at) >= before - 1000);
+  assert.match(out.older, /Settings → Sidebar → View → Follow-up: Needs you/, "older Paseo: names the place");
+  assert.deepEqual(f.notes, ["agent:orchestrator>orchestrator:use_sidebar_view"], "audited in the ledger as the agent");
+});
+
+test("use_sidebar_view view=default: the request names Paseo's default view; the plan says which (one-click-sidebar-where-paseo-allows-it)", async () => {
+  const f = rpcFixture();
+  const plan = await f.agent.run("orchestrator", "use_sidebar_view", { view: "default" }) as { planId: string; view: string; next: string };
+  assert.equal(plan.view, "Paseo's default sidebar");
+  assert.match(plan.next, /view=default/);
+  await f.agent.run("orchestrator", "use_sidebar_view", { confirm: true, planId: plan.planId });
+  const written = (f.writes as { values: { sidebar_view_request: { view?: string } } }[])[0].values;
+  assert.equal(written.sidebar_view_request.view, "default");
+  const fu = await f.agent.run("orchestrator", "use_sidebar_view", {}) as { planId: string };
+  await f.agent.run("orchestrator", "use_sidebar_view", { confirm: true, planId: fu.planId });
+  assert.equal((f.writes as { values: { sidebar_view_request: { view?: string } } }[])[1].values.sidebar_view_request.view, "follow-up", "no view: Follow-up's, as before");
+  await assert.rejects(f.agent.run("orchestrator", "use_sidebar_view", { view: "other" }));
+});
+
+test("question_settings and set_question_mode: the questions document Settings writes, planned and confirmed (invariant 437)", async () => {
+  let doc = { revision: "q1", values: { mode: "work-around" } as Record<string, unknown> };
+  const writes: unknown[] = [];
+  const f = rpcFixture({ questions: { read: async () => doc, write: async (revision: string, values: Record<string, unknown>) => { writes.push({ revision, values }); doc = { revision: "q2", values }; return { status: "saved" }; } } } as Partial<AgentActionDeps>);
+  const read = await f.agent.run("a", "question_settings", {}) as { mode: string; modes: { id: string }[] };
+  assert.equal(read.mode, "work-around");
+  assert.deepEqual(read.modes.map(m => m.id), ["stop", "work-around", "keep-building"]);
+  assert.equal((await f.agent.run("a", "set_question_mode", { mode: "work-around" }) as { planId: string | null }).planId, null, "nothing changes");
+  const plan = await f.agent.run("a", "set_question_mode", { mode: "stop" }) as { planId: string; changes: unknown };
+  assert.deepEqual(plan.changes, [{ key: "mode", from: "work-around", to: "stop" }]);
+  assert.deepEqual(writes, [], "a plan writes nothing");
+  await f.agent.run("a", "set_question_mode", { confirm: true, planId: plan.planId });
+  assert.deepEqual(writes, [{ revision: "q1", values: { mode: "stop" } }]);
+  assert.ok(PLANNED_TOOLS.includes("set_question_mode" as never) && READ_ONLY_TOOLS.includes("question_settings" as never));
+});
+
+test("set_display: the one sidebar row is a planned Display switch, and display_settings reads it off by default", async () => {
+  const f = rpcFixture();
+  const read = await f.agent.run("a", "display_settings", {}) as { values: Record<string, unknown> };
+  assert.equal(read.values.enable_one_sidebar_row ?? false, false);
+  const plan = await f.agent.run("a", "set_display", { values: { enable_one_sidebar_row: true } }) as { planId: string; changes: unknown };
+  assert.deepEqual(plan.changes, [{ key: "enable_one_sidebar_row", from: false, to: true }]);
+  assert.deepEqual(f.writes, [], "a plan writes nothing");
+  await f.agent.run("a", "set_display", { confirm: true, planId: plan.planId });
+  assert.equal((f.writes.at(-1) as unknown as { values: Record<string, unknown> }).values.enable_one_sidebar_row, true);
+});
+
+test("set_display: 2.8's showSidebar still works and lands on enable_follow_up_sidebar_row", async () => {
+  const f = rpcFixture();
+  const plan = await f.agent.run("a", "set_display", { values: { showSidebar: false } }) as { planId: string; changes: unknown };
+  assert.deepEqual(plan.changes, [{ key: "enable_follow_up_sidebar_row", from: true, to: false }]);
+  await f.agent.run("a", "set_display", { confirm: true, planId: plan.planId });
+  assert.equal((f.writes.at(-1) as { values: Record<string, unknown> }).values.enable_follow_up_sidebar_row, false);
+  assert.equal("showSidebar" in (f.writes.at(-1) as { values: Record<string, unknown> }).values, false, "the old name is never written");
 });
 
 /**
@@ -155,6 +222,18 @@ test("sidebar_sort: an agent sets one surface's order without moving the other",
   const values = (await f.agent.run("a", "display_settings", {}) as { values: { home_sort: string; sidebar_sort: string } }).values;
   assert.deepEqual([values.home_sort, values.sidebar_sort], ["name", "recent"]);
   await assert.rejects(f.agent.run("a", "set_display", { values: { sidebar_sort: "loudest" } }), /sidebar_sort/);
+});
+
+test("header_button_opens (invariant 352): an agent reads the default and changes what the header button opens", async () => {
+  const f = rpcFixture();
+  const read = await f.agent.run("a", "display_settings", {}) as { values: { header_button_opens: string }; header_button_opens: string[] };
+  assert.equal(read.values.header_button_opens, "view");
+  assert.deepEqual(read.header_button_opens, ["view", "side"]);
+  const plan = await f.agent.run("a", "set_display", { values: { header_button_opens: "side" } }) as { planId: string; changes: unknown };
+  assert.deepEqual(plan.changes, [{ key: "header_button_opens", from: "view", to: "side" }]);
+  await f.agent.run("a", "set_display", { confirm: true, planId: plan.planId });
+  assert.equal((await f.agent.run("a", "display_settings", {}) as { values: { header_button_opens: string } }).values.header_button_opens, "side");
+  await assert.rejects(f.agent.run("a", "set_display", { values: { header_button_opens: "sidebar" } }), /header_button_opens/);
 });
 
 test("sidebar_active and home_active (invariant 294): an agent sets one surface's Active filter, the other stays", async () => {

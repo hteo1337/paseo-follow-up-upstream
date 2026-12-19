@@ -1,0 +1,1 @@
+- When an agent gets none of Follow-up's tools, it and Settings now say the real reason with its fix (Enable tools off, the provider's Paseo tools off, or a Pi without MCP) instead of always blaming your tool settings.

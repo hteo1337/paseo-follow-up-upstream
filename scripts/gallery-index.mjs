@@ -8,6 +8,7 @@ import { join } from "node:path";
 const dir = process.argv[2] ?? "docs/screenshots/gallery";
 /** What each surface shows. A new surface needs a line here, or INDEX.md says so. */
 export const SURFACES = {
+  "agent-tree": "The agents pill opened in a chat with subagents: the ask, then every agent under the chat at every depth with its line, blocked branches first, then the ask's moves.",
   home: "Home: every workspace grouped by what it needs from you, with agent work and PR status lines; the morning brief on the right (desktop), and the list (phone).",
   "decision-card": "A decision card: the agent's question with lettered options, the recommendation and what the agent does meanwhile, in Home's detail pane.",
   sidebar: "Follow-up's list as Paseo's sidebar view (Paseo 0.16+), with a workspace's chat beside it.",
@@ -15,7 +16,7 @@ export const SURFACES = {
   pill: "The composer pill opened above the chat: the open question and the workspace's other asks.",
   "pr-sheet": "The PR sheet for a PR whose checks failed: checks, reviewers and merge controls.",
   "catch-up": "Catch up: everything that needs you, one card at a time, on the question card.",
-  overseer: "The Overseer, asked from Home's search box, answering about every workspace.",
+  overseer: "The Assistant, asked from Home's search box, answering about every workspace.",
   new: "New: start work from a Linear issue, a link or your own words.",
   settings: "Settings, General tab.",
   "whats-new": "What's new after an update.",

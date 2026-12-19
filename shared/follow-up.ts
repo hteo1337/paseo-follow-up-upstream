@@ -4,7 +4,7 @@ import { REF_SOURCE } from "./forge";
 
 export const recoveryBatch = (batch: Pick<Batch, "tasks">): boolean => batch.tasks.length > 0 && batch.tasks.every(t => t.kind === "inventory");
 
-export function lifecycleOnly(o: Pick<Obligation, "title" | "afterPrs" | "category">): boolean {
+export function lifecycleOnly(o: Pick<Obligation, "title" | "category"> & { afterPrs: readonly string[] }): boolean {
   if (o.category) return o.category === "pr_lifecycle";
   if (!o.afterPrs.length || /\b(verify|confirm|check|test|run|decide|decision|monitor|resolve|reconcile)\b/i.test(o.title)) return false;
   return /^(merge|approve|publish|land|deploy)\b/i.test(o.title) || new RegExp(`^${REF_SOURCE}.*\\bneeds?\\b.*\\b(approval|merge)\\b`, "i").test(o.title);

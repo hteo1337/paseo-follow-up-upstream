@@ -1,9 +1,10 @@
 import test from "node:test";
+import { SourceDirectory } from "../server/source-tools";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { AiJobs, childEnv, type RunInput } from "../server/ai-jobs";
-import { canonicalArtifactUrl, ghAccounts, inputsHash, liveRankSources, PLAN_ENV, planReplySchema, rankKey, rankIssue, parseReviewRequests, parseSlackSearch, planArgs, Ranker, RANKER_ROLE_DEFAULT, type RankSources } from "../server/ranker";
+import { canonicalArtifactUrl, ghAccounts, inputsHash, liveRankSources, PLAN_ENV, planReplySchema, rankKey, rankIssue, parseSlackSearch, planArgs, Ranker, RANKER_ROLE_DEFAULT, type RankSources } from "../server/ranker";
 import { damped, emptyReasons, healthLine, inRankWindow, paseoReason, rankPrompt, reasonInputs, workspaceInputs, RANK_SYSTEM, rankWorkstream, toPriorities, type RankInputs } from "../shared/ranker";
 import { PriorityStore } from "../server/priorities";
 import { parseIssuePage, salvageArray } from "../shared/linear-issues";
@@ -19,7 +20,7 @@ const ws = (id: string, patch: Partial<WorkstreamRow> = {}): WorkstreamRow => ({
 });
 const ROWS = [
   ws("scim", { title: "Okta SCIM sync", keys: ["ACME-1312"], group: "needs", ask: "Pick A or B for nested groups" }),
-  ws("export", { title: "Vendor risk CSV export", keys: ["ACME-1425"] }),
+  ws("export", { title: "Vendor risk CSV export", keys: ["ACME-113"] }),
   ws("old", { title: "Old spike", dormant: true, group: "quiet" }),
 ];
 const LINEAR = [
@@ -28,7 +29,7 @@ const LINEAR = [
 ];
 const reply = (over: object = {}) => JSON.stringify({
   priorities: [
-    { workspace: "export", score: 60, reason: "Review requested by Avi", sources: [{ kind: "github", label: "#1425", url: "https://evil.example/x" }] },
+    { workspace: "export", score: 60, reason: "Review requested by Avi", sources: [{ kind: "github", label: "#113", url: "https://evil.example/x" }] },
     { workspace: "scim", score: 40, reason: "ACME-1312 · Urgent · due today\nsecond line", sources: [{ kind: "linear", label: "ACME-1312", url: "https://linear.app/x/issue/ACME-1312" }] },
     { workspace: "ghost", score: 99, reason: "made up", sources: [] },
   ],
@@ -46,7 +47,7 @@ function fixture(t: any, opts: { tight?: () => boolean; sources?: Partial<RankSo
     const sources: RankSources = {
       async linear() { reads.linear++; return LINEAR; },
       async slack() { reads.slack++; return [{ where: "DM with Tom", who: "Dana Levi", text: "can you look at the SCIM PR?", at: "2026-11-10 09:00" }]; },
-      async github() { reads.github++; return [{ repo: "acme/app", number: 1425, title: "Vendor risk CSV export", url: "https://github.com/acme/app/pull/1425", author: "avi" }]; },
+      async github() { reads.github++; return [{ repo: "acme/app", number: 113, title: "Vendor risk CSV export", url: "https://github.com/acme/app/pull/113", author: "avi" }]; },
       async planning() { reads.planning++; return { title: "Week 46", url: "https://claude.ai/artifact/abc", items: [{ level: "milestone", title: "Okta GA", keys: ["ACME-1312"] }] }; },
       ...opts.sources,
     };
@@ -214,7 +215,6 @@ test("sources: Linear, Slack and GitHub parse tolerantly; the plan reader may on
   assert.equal(parseIssuePage("not json").readable, false);
   const slack = parseSlackSearch(JSON.stringify({ results: "1. DM with Tom, Dana Levi - Dana Levi: can you look at the SCIM PR?… 2026-11-09 18:12:18 IST\n2. DM with Tom, GitHub - GitHub: Review completed. 2026-11-09 18:12:16 IST\n3. #dev, Tom Gringauz - Tom Gringauz: on it 2026-11-09 18:00:00 IST\n" }), "Tom Gringauz");
   assert.deepEqual(slack, [{ where: "DM with Tom", who: "Dana Levi", text: "can you look at the SCIM PR?", at: "2026-11-09 18:12:18 IST" }], "bots and Tom's own messages dropped");
-  assert.deepEqual(parseReviewRequests(JSON.stringify([{ number: 7, title: "Fix", url: "https://github.com/a/b/pull/7", repository: { nameWithOwner: "a/b" }, author: { login: "dana" } }, { title: "no number" }])).map(r => `${r.repo}#${r.number}`), ["a/b#7"]);
   assert.equal(canonicalArtifactUrl("https://claude.ai/artifact/Piy123?share=SECRET#x"), "https://claude.ai/artifact/Piy123", "no share key travels");
   assert.equal(canonicalArtifactUrl("https://evil.example/artifact/x"), null);
   const args = planArgs({ prompt: "", system: "s", provider: "claude", model: "sonnet", thinking: null, timeoutMs: 1, signal: new AbortController().signal });
@@ -354,37 +354,108 @@ test("sources: a Linear reply mcpproxy cut off keeps its whole issues but says i
   assert.equal(parseIssuePage(JSON.stringify({ issues: [issue(4)], hasNextPage: true, cursor: "c2" })).next, "c2");
   const run = async () => { throw new Error("the ranker makes no Linear call of its own"); };
   const queued = [{ key: "ACME-8", title: "Eight", priority: 2, state: "Todo", stateType: "unstarted", due: null, team: "ACME", project: null, milestone: null, url: null, updatedAt: null, createdAt: null, creator: null, creatorId: null, change: "raised Low → High" }];
-  const src = liveRankSources(new AiJobs(), { run, slackUser: null, queue: { forRanker: async () => queued } });
+  const src = liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), slackUser: null, queue: { forRanker: async () => queued } });
   assert.deepEqual((await src.linear()).map(i => [i.key, i.priority, i.change]), [["ACME-8", "High", "raised Low → High"]]);
-  const failing = liveRankSources(new AiJobs(), { run, slackUser: null, queue: { forRanker: async () => { throw new Error("Linear couldn't be read."); } } });
+  const failing = liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), slackUser: null, queue: { forRanker: async () => { throw new Error("Linear couldn't be read."); } } });
   await assert.rejects(failing.linear(), /couldn't be read/, "health says failed, not ok with nothing");
 });
 
-test("sources: review requests come from every logged-in gh account, each with its own token", async () => {
+test("sources: review requests come from the one shared reader (invariant 373), failures stay failures", async () => {
   assert.deepEqual(ghAccounts("✓ Logged in to github.com account tomgrin10 (keyring)\n  - Active account: true\n✓ Logged in to github.com account work-account (keyring)"), ["tomgrin10", "work-account"]);
-  const searches: (string | null)[] = [];
-  const github = (limitedAccount?: string) => ({
-    accounts: async () => ["personal", "work"],
-    restAs: async (account: string | null, path: string) => {
-      assert.match(path, /^search\/issues\?q=.*review-requested%3A%40me/);
-      searches.push(account); if (account === limitedAccount) throw new Error("API rate limit already exceeded");
-      return account === "work" ? { items: [{ number: 7, title: "Review me", html_url: "https://github.com/w/r/pull/7", repository_url: "https://api.github.com/repos/w/r", user: { login: "uri" } }] } : { items: [] };
-    },
-  });
   const run = async () => { throw new Error("no process for GitHub reads"); };
-  const reviews = await liveRankSources(new AiJobs(), { run, github: github(), slackUser: null }).github();
-  assert.deepEqual(searches, ["personal", "work"]);
-  assert.deepEqual(reviews.map(r => `${r.repo}#${r.number}`), ["w/r#7"], "the work account's request is found");
-  // The work account is rate-limited: nothing found plus a failed account reads as failed, not as "no requests".
-  await assert.rejects(liveRankSources(new AiJobs(), { run, github: github("work"), slackUser: null }).github(), /couldn't search/);
-});
-
-test("sources: review requests read from REST search (items with html_url and repository_url)", () => {
-  const rest = { total_count: 1, items: [{ number: 1579, title: "Pipeline health", html_url: "https://github.com/o/r/pull/1579", repository_url: "https://api.github.com/repos/o/r", user: { login: "yuval" } }] };
-  assert.deepEqual(parseReviewRequests(JSON.stringify(rest)), [{ repo: "o/r", number: 1579, title: "Pipeline health", url: "https://github.com/o/r/pull/1579", author: "yuval" }]);
+  const asked: { fresh?: boolean }[] = [];
+  const src = liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), slackUser: null, reviews: async o => { asked.push(o); return [{ repo: "w/r", number: 7, title: "Review me", url: "https://github.com/w/r/pull/7", author: "uri" }]; } });
+  assert.deepEqual((await src.github()).map(r => `${r.repo}#${r.number}`), ["w/r#7"]);
+  await src.github({ fresh: true });
+  assert.deepEqual(asked, [{}, { fresh: true }], "Retry asks for a fresh read");
+  await assert.rejects(liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), slackUser: null, reviews: async () => { throw new Error("2 gh account(s) couldn't search"); } }).github(), /couldn't search/);
+  await assert.rejects(liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), slackUser: null }).github(), /off/, "no reader: the source is off, not empty");
+  await assert.rejects(liveRankSources(new AiJobs(), { tools: new SourceDirectory(run), slackUser: null, gate: async () => ({ on: false }), reviews: async () => [] }).github(), /off/);
 });
 
 test("sources: a plan read that comes back empty counts as failed", async () => {
   const jobs = new AiJobs({ runner: async () => ({ text: JSON.stringify({ title: "Week", items: [] }), costUsd: 0.01, inputTokens: 1, outputTokens: 1 }) });
-  await assert.rejects(liveRankSources(jobs, { run: async () => "", slackUser: null }).planning("https://claude.ai/artifact/x"), /came back empty/);
+  await assert.rejects(liveRankSources(jobs, { tools: new SourceDirectory(async () => ""), slackUser: null }).planning("https://claude.ai/artifact/x"), /came back empty/);
+});
+
+// ---------- a broken reply never costs the whole ranking (ranker-reply-kept-item-by-item) ----------
+
+test("ranker reply: JSON with a stray closing brace, a trailing comma or a cut-off end is repaired", async () => {
+  const { parseJsonReply } = await import("../server/ai-jobs");
+  // The shape Sonnet sent in 6 of 60 eval runs: one `}` too many after an item.
+  const stray = '{"priorities":[{"workspace":"a","score":90,"reason":"ACME-1 · Urgent","sources":[{"kind":"linear","label":"ACME-1"}]}},{"workspace":"b","score":70,"reason":"Review requested by Avi","sources":[]}]}';
+  assert.deepEqual((parseJsonReply(stray) as { priorities: { workspace: string }[] }).priorities.map(p => p.workspace), ["a", "b"]);
+  assert.deepEqual(parseJsonReply('{"priorities":[{"workspace":"a","score":1,},]}'), { priorities: [{ workspace: "a", score: 1 }] });
+  assert.deepEqual(parseJsonReply('{"priorities":[{"workspace":"a","score":1},{"workspace":"b","sco'), { priorities: [{ workspace: "a", score: 1 }] }, "a cut-off reply keeps its whole items");
+  assert.deepEqual(parseJsonReply('{"a":"text with } and ] inside"}}'), { a: "text with } and ] inside" }, "braces inside strings are text");
+  assert.equal(parseJsonReply("Sorry, I can't rank these."), undefined, "no JSON stays no JSON");
+});
+
+test("ranker reply: one bad item is dropped and counted, the rest are kept", async () => {
+  const { rankReplySchema } = await import("../shared/ranker");
+  const r = rankReplySchema.safeParse({ priorities: [
+    { workspace: "a", score: 80, reason: "ACME-1 · Urgent", sources: [] },
+    { workspace: "b", score: "high", reason: "no number" },
+    { score: 50, reason: "no workspace" },
+    { workspace: "c", score: "65", reason: "a number as text" },
+    { workspace: "d", score: 140, reason: "over the top" },
+  ] });
+  assert.equal(r.success, true);
+  assert.deepEqual(r.data!.priorities.map(p => [p.workspace, p.score]), [["a", 80], ["c", 65], ["d", 100]]);
+  assert.equal(r.data!.invalid, 2);
+});
+
+test("ranker: a reply that isn't JSON is asked once more; a second failure fails the run after two calls", async t => {
+  let n = 0;
+  const f = await fixture(t, { reply: () => (n++ === 0 ? "Sorry, here is my ranking in prose." : reply()) });
+  const r = await f.ranker.run({ trigger: "manual" });
+  assert.equal(r.ok, true, r.error ?? "");
+  assert.equal(f.calls.length, 2);
+  assert.deepEqual((await f.priorities.read()).map(p => p.workspaceId), ["export", "scim"]);
+  assert.equal(r.costUsd, 0.024, "both calls are counted");
+
+  const g = await fixture(t, { reply: () => "still not JSON" });
+  const bad = await g.ranker.run({ trigger: "manual" });
+  assert.equal(bad.ok, false);
+  assert.equal(g.calls.length, 2, "one retry, never more");
+});
+
+test("ranker: a reply whose every item is bad is asked once more too", async t => {
+  let n = 0;
+  const f = await fixture(t, { reply: () => (n++ === 0 ? JSON.stringify({ priorities: [{ score: "x" }, { reason: "no id" }] }) : reply()) });
+  const r = await f.ranker.run({ trigger: "manual" });
+  assert.equal(r.ok, true); assert.equal(f.calls.length, 2);
+});
+
+test("ranker: chat and mail reach back to the start of the last workday, at most 7 days, never less than the setting", async t => {
+  const { rankChatSince, RANK_CHAT_MAX_DAYS } = await import("../shared/ranker");
+  const jlm = { timeZone: "Asia/Jerusalem", workdays: defaultWorkdays("Asia/Jerusalem") }; // Sunday to Thursday
+  // Tuesday 09:30: Monday began 33.5 h ago, so the 48 h setting reaches further.
+  assert.equal(rankChatSince(NOW, jlm, 48), NOW - 48 * 3_600_000);
+  // Sunday 09:30: the last workday is Thursday, from 00:00 local (Wednesday 22:00 UTC).
+  const sunday = Date.parse("2026-11-15T07:30:00.000Z");
+  assert.equal(new Date(rankChatSince(sunday, jlm, 48)).toISOString(), "2026-11-11T22:00:00.000Z");
+  // A week whose one workday is Sunday: last Sunday began more than 7 days ago, so the read is capped at 7 days.
+  assert.equal(RANK_CHAT_MAX_DAYS, 7);
+  assert.equal(rankChatSince(sunday, { timeZone: "UTC", workdays: ["Sun"] }, 24), sunday - 7 * 86_400_000);
+  // The ranker reads chat from there and says how far back it read.
+  const f = await fixture(t, { sources: { async slack(since) { seen.push(since); return []; } } });
+  const seen: number[] = [];
+  f.setNow(sunday);
+  await f.ranker.run({ trigger: "manual" });
+  assert.equal(new Date(seen[0]).toISOString(), "2026-11-11T22:00:00.000Z");
+  assert.match(f.calls[0].prompt, /SLACK \(DMs and mentions, last 82 h/);
+});
+
+test("ranker: the queue and the chat reads carry about 100 items", async () => {
+  const { RANK_LIMITS, RANK_READS } = await import("../shared/ranker");
+  const { QUEUE } = await import("../shared/linear-queue");
+  assert.equal(QUEUE.rankerTop, 100);
+  assert.equal(RANK_LIMITS.issues, 100);
+  assert.equal(RANK_LIMITS.messages, 100);
+  assert.deepEqual(RANK_READS, { chatPerSearch: 50, mail: 50 });
+  // The larger caps fit the prompt (about 75k characters at real sizes on 2026-12-16), so the default cap is 120k.
+  const { ROLE_DEFAULTS } = await import("../shared/agent-settings");
+  assert.equal(RANKER_ROLE_DEFAULT.maxPromptChars, 120_000);
+  assert.equal(ROLE_DEFAULTS.ranker.maxPromptChars, 120_000);
 });

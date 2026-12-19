@@ -1,11 +1,11 @@
-# AI roles: Summary, the Overseer, AI priority (the ranker), recovery
+# AI roles: Summary, the Assistant, AI priority (the ranker), recovery
 
 ## Settings → Agents (`agents.json`)
 
 - **Roles.** `shared/agent-settings.ts` defines the roles (`AGENT_ROLES`: `about`, `overseer`, `recovery`,
   `ranker`, `dispatch`), their defaults (`ROLE_DEFAULTS`) and lenient parsing. A missing or invalid entry means the
   default. `dispatch` is Settings → Agents → Dispatch, the agent Dispatch starts for an action without its own
-  ([dispatch.md](dispatch.md#settings)); like recovery it has `same` (`hasSame`), here "Same as the Overseer", its
+  ([dispatch.md](dispatch.md#settings)); like recovery it has `same` (`hasSame`), here "Same as the Assistant", its
   default. It's in Settings only, not setup's step.
   The file also holds `enable_wait` ([wait.md](wait.md)).
 - **Store.** `server/agent-settings.ts` has the store (`AgentSettingsStore`, with serialized atomic writes) and
@@ -16,7 +16,7 @@
     names the providers with a headless CLI fast path; any other provider runs jobs through `server/job-agent.ts`.
   - **Outside content stays on a guarded provider** (`a-job-that-reads-outside-content-can-only-read`, invariant 81).
     A job whose prompt carries words someone else wrote is marked `outside` (AI priority's `rank`, `rank-reasons` and
-    `rank-plan`, Ask's `ask-plan` and `ask-items`, `compass-extract`, and a Summary with linked issues or threads).
+    `rank-plan`, Ask's `ask-plan` and `ask-items`, the daily message's `day-asks`, `compass-extract`, and a Summary with linked issues or threads).
     `AiJobs.run` refuses it before any runner on a provider without a guard (`providerCaps(...).guard`,
     `shared/provider-support.ts`: Claude, Codex and Pi through their CLIs, OpenCode through a locked session; anything
     else, ACP agents included, can't promise a job no tools), with reason `unguarded`. The Summary leaves the linked
@@ -29,10 +29,10 @@
   `agent_settings`, `set_agent_setting` and `set_wait_for_jobs`.
 - **UI:** `client/agents.tsx` (Settings → Agents) and setup's step both render the shared job rows
   in `client/job-rows.tsx`; see [settings.md](settings.md).
-- **Names.** `ROLE_INFO` holds each role's title and what it does, the one copy both surfaces use. `ROLE_COST` says what a job costs in plain words, under its switch on both surfaces. Summaries has its own switch, Display `enable_summaries` (off means fully off, invariant 242: no job, nothing drawn, no `workspace_about`); AI priority's is `enable_ranker` (unset is off on a fresh install and on for an upgrade, `rankerEnabled`; every reader goes through it), the Overseer's `enable_overseer`. The ranker is
+- **Names.** `ROLE_INFO` holds each role's title and what it does, the one copy both surfaces use. `ROLE_COST` says what a job costs in plain words, under its switch on both surfaces. Summaries has its own switch, Display `enable_summaries` (off means fully off, invariant 242: no job, nothing drawn, no `workspace_about`); AI priority's is `enable_ranker` (unset is off on a fresh install and on for an upgrade, `rankerEnabled`; every reader goes through it), the Assistant's `enable_overseer`. The ranker is
   **AI priority** in all user-facing copy; code and files keep `ranker`.
 - **Recommendations** (`shared/recommend.ts`). `ROLE_TIER` says what size of model each job needs (Summary small,
-  AI priority mid, the Overseer strong, recovery the same as the main agent, Dispatch the same as the Overseer) and `ROLE_NEED` says it in one line.
+  AI priority mid, the Assistant strong, recovery the same as the main agent, Dispatch the same as the Assistant) and `ROLE_NEED` says it in one line.
   `recommend(role, catalog)` picks:
   - with Claude available, the declared `ROLE_DEFAULTS`;
   - otherwise the first ready provider (Claude, then Codex, then the rest), and in it the model whose description
@@ -43,7 +43,7 @@
 - **A role runs on a provider you have** (`runnableRole`, `shared/job-rows.ts`). A role whose provider was never
   picked runs on its declared default while Paseo has it; when Paseo's catalog says the default can't run and another
   provider can, `AgentSettingsStore.role()`/`all()` return the recommendation instead, so with no Claude installed
-  the Summary, AI priority and the Overseer run on what the developer has, and Settings → Agents shows that pick. A
+  the Summary, AI priority and the Assistant run on what the developer has, and Settings → Agents shows that pick. A
   picked provider is never moved, and an unknown catalog (not read, failed, still loading) keeps the default. The
   catalog is the last one read (the worker reads it once in the background when it first gets a Paseo handle, and
   Settings reads it when it opens); reading a role never waits on Paseo, so no RPC does (tests/rpc-ack.test.ts).
@@ -93,7 +93,7 @@ User-facing copy calls it **Summary** (the Settings → Agents role is "Summarie
 - **Reading an agent's steps.** It reads the root agent's latest steps from the live timeline only when Paseo
   already has the agent loaded. Otherwise it reads the provider transcript on disk (`server/transcript.ts`).
 - **Linked items.** Only the Linear issues and Slack threads the workspace itself links, through
-  `mcpproxy call tool-read`. It never searches. A linked PR's title and body come from one in-process GitHub REST
+  the source directory (`mcpproxy call tool-read`, or the agent reader without mcpproxy: [morning-brief.md](morning-brief.md#sources)). It never searches. A linked PR's title and body come from one in-process GitHub REST
   read, or for a GitLab merge request one `glab api` read of the MR (`liveSources`, the GitLab module loaded on demand),
   never a GitHub read of a GitLab link.
 - **When overviews are written:**
@@ -127,14 +127,19 @@ thinking with job-only environment settings; it does not change Summaries or sav
   `fetch_agent` (invariant `rename-never-wakes-an-agent`).
 - **Workspace lookup.** `findWorkspace(id)` on newer clients, otherwise 200-row cursor pages. Include background workspaces only when the client reports
   `supportsBackgroundWorkspaces() === true`; omit that option on older clients or unsupported hosts. Never use `idPrefix`: the server accepts but ignores it. No agent or timeline reads.
-- **The name.** One rule, `NAME_RULE` ("Start with a verb. Up to 8 words."), stated word for word under the
-  dialog's field and in the prompt, and enforced by `checkName`: sentence case, at most 60 characters, no quotes or
+- **The name.** One rule, `nameRule(limits)` ("Start with a verb. Up to 8 words."), stated word for word under the
+  dialog's field and in the prompt, and enforced by `checkName`: sentence case, at most 60 characters by default, no quotes or
   branch shapes. A linked Linear key may go inline after the verb (`Verify ABC-123 vendor mismatch`, not counted as a
   word), never first and never alone; an unlinked key is refused. The prompt carries two short examples. Before `checkName`, `normalizeSuggestion` removes quotes and trailing punctuation,
-  drops unlinked keys, moves a leading linked key after the verb, and cuts to eight words or 60 characters on a word
+  drops unlinked keys, moves a leading linked key after the verb, and cuts to the word and character limits on a word
   boundary. Only empty, unchanged or branch-like content needs one retry. If it is still unusable, the best candidate
   stays in the editable field with the rule hint. The developer's edits still pass the strict `checkName`; no invalid
   name is applied. `checkName` returns privacy-safe rule IDs for the job log, never the rejected name text.
+- **Name length.** The developer sets both limits in Settings → Agents → Summaries' More: words from 4 to 10
+  (`NAME_WORDS`, default 8) and characters from 20 to 120 (`NAME_CHARS`, default 60), saved on the `about` role as
+  `renameWords` and `renameChars` in `agents.json` (agents: `set_agent_setting` role `about`). `nameLimits` turns
+  them into the limits used; the prompt, `normalizeSuggestion`, both `checkName` calls (the suggestion and the
+  rename) and the dialog's counter and rule line all read them, and `follow.rename-status` returns them (`limits`).
 - **Limits.** 30 suggestions a day (each model run counts), separate from Summaries' cap. A developer's rename
   click may wait 250 ms for room but is never refused as busy.
   The daily cap leaves an editable field with a limit notice, rather than a suggestion-failure error.
@@ -160,7 +165,7 @@ wire-only `idPrefix` and `includeInternal`, applies background visibility and pa
 filters rather than inventing server behaviour. Rename tests share it.
 
 
-## The Overseer (beta)
+## The Assistant (beta)
 
 One long-lived agent the developer talks to about all workspaces. It routes asks and never does the work.
 
@@ -178,15 +183,35 @@ One long-lived agent the developer talks to about all workspaces. It routes asks
   while background work is paused. The hook injects it at each UserPromptSubmit.
 - **Its tools** come through `follow.overseer-act`: `workstreams`, `agent_digest` (the transcript on disk for an
   unloaded agent, never its timeline), `route_candidates`, `send_to_agent`, `start_workspace` (dry run, then
-  confirm; it runs as Dispatch's Create PR, [dispatch.md](dispatch.md)) and `rerank`.
+  confirm; it runs as Dispatch's Create PR, [dispatch.md](dispatch.md); `provider`, `model` and `thinking` pick the new
+  agent, as Dispatch's Agent chip does) and `rerank`.
+- **A forward comes from the Assistant.** `send_to_agent` queues the developer's words with the Assistant's own agent
+  as the sender (`from` on the queue item, Paseo's `sourceAgentId`), so the agent's chat shows Paseo's "Sent by
+  Assistant" bubble instead of a bubble that reads as the developer typing there. Under that header the text opens with
+  `From the developer:`. Where Paseo can't name the sender (a host before 0.21.5, without `agentMessageProvenance`; the
+  Assistant's agent not loaded or archived; an agent on another host, which goes through that host's copy) it goes as a
+  plain message opening `From the developer via the Assistant:`. Either way the agent knows whose words they are.
 - **Past conversations.** Transcript Search's native tools (`transcript_search_conversations`,
-  `transcript_read_conversation`) reach the Overseer like any interactive Claude or Codex agent with a workspace;
+  `transcript_read_conversation`) reach the Assistant like any interactive Claude or Codex agent with a workspace;
   Follow-up adds nothing. The prompt points "when did we decide X" questions at them with scope `host`, since the
   default scope (its own workspace) holds only its own chats.
 - **What it can't do:** merge, archive or post anywhere.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.
-- **UI.** Home's Overseer card (`client/home.tsx`) and the Command Center item "Ask the Overseer"
+- **UI.** Home's Assistant card (`client/home.tsx`) and the Command Center item "Ask the Assistant"
   (`follow.overseer-ask`).
+- **Several hosts, one Assistant** (invariant 478, `shared/assistant-host.ts`, `server/fleet.ts`,
+  `client/assistant-host.ts`). With Follow-up on two hosts or more there is one Assistant. The app chooses its host:
+  the newest choice stands while that host has Follow-up (asleep or not; nothing takes over on its own); two
+  Assistants meeting keep the one whose sources are set up, else the one started first; a fresh fleet takes the host
+  with most tracked workspaces. Every copy is told (`follow.set-fleet`); the others archive their own Assistant (its
+  `overseer.json` and daily messages stay) and skip the one-host jobs: the periodic recreation, the morning round
+  (Linear queue, sources, Compass), the daily message, the ranker, PR statistics and the Pull requests page's warm
+  read. The app routes those surfaces' RPCs to the Assistant's host from any route (`ONE_HOST_RPCS`,
+  `useRoutedRpc`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
+  ranker see every host (rows name their `host`; another host's say `asOf`). `send_to_agent` to an agent on another
+  host is queued ("Queued for laptop") and goes onto that host's own message queue the next time the app sees both;
+  one older than a day is dropped and `assistant_host` lists it. The panel's header says "on dev-box"; Settings'
+  host line says what runs there. A worker never told (one host, an older app) runs everything, as before.
 
 ## Priority ranker (beta)
 
@@ -195,14 +220,23 @@ One long-lived agent the developer talks to about all workspaces. It routes asks
 - **Inputs:**
   - Follow-up's own state.
   - The developer's Linear queue, from the Morning brief's snapshot ([morning-brief.md](morning-brief.md)): its top
-    40 issues by priority plus every issue that changed since the last workday's sweep, each with its change ("raised
+    100 issues by priority plus every issue that changed since the last workday's sweep, each with its change ("raised
     Low → High"). The ranker makes no Linear call of its own; with no snapshot yet it asks for one sweep first.
-  - Slack DMs and mentions from the last 48 h, through `mcpproxy call tool-read`.
-  - `gh search prs --review-requested=@me`.
+  - Slack DMs and mentions (and unread mail, when on) back to the start of the last workday before today
+    (`rankChatSince`: a Monday reads Friday's asks), or the brief's chat setting when that reaches further, never
+    more than 7 days. Up to 50 per search and 100 in the prompt (`RANK_READS`, `RANK_LIMITS`), read through the source directory (mcpproxy, or the agent reader). On the agent reader a background read of the same call reuses the morning's result for 3 h, so the hourly run adds no turns.
+  - Open review requests, from the Pull requests page's search (`PrInbox.reviewRequests`, invariant 373): its copy
+    under 10 minutes old, else that search once. The ranker runs no search of its own.
   - The weekly planning artifact, read through one Claude turn with only the Artifact tool's read (the job guard
     refuses every other action), at most once a day. Its link
     is Settings → Compass's ([morning-brief.md](morning-brief.md#settings)): `FOLLOW_UP_PLAN_URL`, else a pasted
     link, else the newest a Compass source with Posts the plan shared (or last week's).
+- **Prompt size.** The role's `maxPromptChars` defaults to 120k characters: at real sizes (2026-12-16) the larger
+  queue and chat window came to about 75k, 1.3× the earlier input. Over the cap, resting workstreams and list tails go first.
+- **Replies are kept item by item** (invariant 957, `ranker-reply-kept-item-by-item`). `parseJsonReply` repairs almost-JSON
+  (a stray closer, a trailing comma, a cut-off end; `repairJson`). `rankReplySchema` keeps every item with a workspace id and a
+  score (text numbers read as numbers, held to 0–100) and counts the rest in `invalid`, which goes to the log. A reply
+  that still isn't JSON, or whose every item was bad, is asked once more (`rank-retry`); a second failure fails the run.
 - **When it runs.** It hashes its inputs and calls the model only when they changed. It runs hourly on the
   developer's workdays, 08:00–20:00 in their zone (the brief's clock: Settings → Morning brief's zone, else the device's, else the host's; the workdays
   are the zone's usual week), within the daily cap, while the governor allows background work.

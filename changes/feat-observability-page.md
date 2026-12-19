@@ -1,0 +1,3 @@
+- Follow-up activity is one page for what Follow-up does on its own: whether it is healthy, what runs and when, what it did and what it cost. It replaces the usage page and the log. Open it from Activity on Home.
+- When something fails or waits, Home's Activity button shows a dot, and "Why", "See GitHub use", "History" and "Details" links lead to the cause.
+- Agents read the whole page with one tool.

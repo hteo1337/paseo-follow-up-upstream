@@ -3,20 +3,13 @@
 // makes no request). Fixtures are fictional (ACME, acme/web).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { until } from "./support/until";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, colors, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, unknown> };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void; update(el: unknown): void }; act: (f: () => Promise<void>) => Promise<void> };
 const { rpcCalls, rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpcCalls: { name: string; input: Record<string, unknown> }[]; rpc: { reply: (name: string, input: unknown) => unknown } };
 const { NewHost, NewDialog, DispatchRows, openNew, closeNew } = await import("../client/new");
 
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const phone = { compact: true } as never;
 
 const issue = { id: "u-142", key: "ACME-142", title: "Retry failed charges", state: "In Progress", stateType: "started", priority: null, updatedAt: new Date().toISOString(), team: "ACME", teamName: null, url: null, assigneeIsMe: true, branchName: "alice/acme-142-retry", description: null };
@@ -221,4 +214,19 @@ test("D-P2-1: on a phone, an unknown project is asked in the dock on the list sc
     assert.equal(asked.at(-1)?.projectId, "web", "the dock's chip picks the project for the preview");
     assert.ok(byLabel(r, /^ACME-142 Retry failed charges, .*→ acme\/web$/).length, "the selected row says the picked project at once");
   } finally { rpc.reply = before; r?.unmount(); }
+});
+
+test("Dispatch's keys run this render's actions, never the ones from when it opened", async () => {
+  // The desktop key listener is bound once per open ([compact]), so an action it calls directly is the first render's
+  // closure: Enter would start the source and choices on screen when Dispatch opened. Every action goes through `live`.
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../client/new.tsx", import.meta.url), "utf8");
+  const at = src.indexOf("const onKey = (e: DomKey) =>");
+  assert.ok(at > 0, "Dispatch's key listener");
+  const body = src.slice(at, src.indexOf("doc.addEventListener(\"keydown\", onKey", at));
+  const live = src.slice(src.lastIndexOf("live.current = {", at), at);
+  for (const action of ["start", "search", "openWorkspace"]) {
+    assert.match(live, new RegExp(`\\b${action}\\b`), `${action} is on the live ref`);
+    assert.doesNotMatch(body, new RegExp(`(?<![.\\w])${action}\\(`), `the listener calls a stale ${action}`);
+  }
 });

@@ -1,9 +1,10 @@
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
+import { SettingsSkeleton } from "./settings-skeleton";
 import { Pressable, Text } from "./text";
 import { OUTSIDE_RUNS_GUIDE, runsSettingsCopy } from "../shared/outside-run";
 import { outsideRunsKey, useOutsideRuns } from "./updates";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { openLink } from "./open-link";
 import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,10 +14,15 @@ import { WAIT_HOST_NOTE, WAIT_NOT_ATTACHED, waitNote, waitSwitchCopy } from "../
 import { hasSame, isJobRole, type AgentRole, type AgentSettingsView, type SavedRole } from "../shared/agent-settings";
 import { NO_PROMPT_MODE, SETTINGS_ORDER, isReset, resetEntry } from "../shared/job-rows";
 import { providerNotes } from "../shared/provider-support";
+import { useText } from "./i18n";
+import { NAME_CHARS, NAME_WORDS } from "../shared/rename";
 import { JobRows, agentSettingsKey, useAgentSettings, type JobExtra } from "./job-rows";
 import { Button, errorText, text, type Theme } from "./kit";
 
 export { agentSettingsKey } from "./job-rows";
+/** Opens Follow-up's usage page (set by index.client.tsx, like PR stats' setOpenStats). */
+let openUsagePage: (() => void) | null = null;
+export function setOpenUsage(open: () => void): void { openUsagePage = open; }
 const key = agentSettingsKey;
 const DEFAULT = "__default";
 
@@ -33,14 +39,20 @@ export function AgentSettings({ theme, compact }: Pick<PluginSurfaceProps, "them
   const data = query.data;
   // One block under the rows: what works on other providers, what needs Claude Code or Codex and what to do, then what
   // Paseo doesn't have (an-agent-on-any-provider-gets-follow-up; AI priority says its own case on its row).
-  const notes = data?.catalog ? providerNotes(data.catalog.providers, data.roles.find(r => r.role === "about")?.provider ?? null) : null;
+  const tr = useText();
+  const notes = data?.catalog ? providerNotes(data.catalog.providers, data.roles.find(r => r.role === "about")?.provider ?? null, tr) : null;
   const more: JobExtra = {
     // The toggle names what's inside, so nobody opens it to find out.
     label: r => r.role === "ranker" ? "Schedule, limits and reset" : isJobRole(r.role) ? "Limits and reset" : r.same ? null : "Permissions and reset",
     render: (r, save, busy) => <RoleMore r={r} save={save} busy={busy} theme={theme} compact={compact} invalid={!!data?.invalid.includes(r.role)} />,
   };
-  const info = "Which agent Follow-up uses for each of its own jobs. Recommended picks come from what Paseo has: with Claude, Haiku for summaries, Sonnet for AI priority, the newest Opus for the Overseer and the main agent's setup for recovery; otherwise a model of the size each job needs. Summaries and AI priority are one-shot jobs: on a provider other than Claude or Codex, each runs as a short hidden agent that's archived when it answers. Changes apply from the next call; the Overseer switches when you restart it.";
-  return <SettingsSection title="Helper agents" info={info}>
+  const info = "Which agent Follow-up uses for each of its own jobs. Recommended picks come from what Paseo has: with Claude, Haiku for summaries, Sonnet for AI priority, the newest Opus for the Assistant and the main agent's setup for recovery; otherwise a model of the size each job needs. Summaries and AI priority are one-shot jobs: on a provider other than Claude or Codex, each runs as a short hidden agent that's archived when it answers. Changes apply from the next call; the Assistant switches when you restart it.";
+  return <SettingsSection title="Follow-up's own agents" info={info}>
+    {/* One quiet link to what each job used (the usage page); no measured numbers here (decided: not now). */}
+    {openUsagePage && <Pressable accessibilityRole="link" accessibilityLabel="What each one used: open Follow-up's usage" hitSlop={6} onPress={() => openUsagePage?.()}
+      style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 28, justifyContent: "center", paddingHorizontal: 4 }}>
+      <Text style={[t.small, { color: c.accent }]}>What each one used →</Text>
+    </Pressable>}
     <SettingsCard>
       <JobRows theme={theme} compact={compact} order={SETTINGS_ORDER} extra={more} />
     </SettingsCard>
@@ -69,9 +81,10 @@ export function WaitSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
   const wait = query.data?.wait;
   const note = wait ? waitNote(wait) : null;
   const copy = waitSwitchCopy(wait);
-  return <SettingsSection title="Background jobs">
+  // Drawn inside Settings → Agents → With your agents (2.9), so no section of its own.
+  return <>
     {/* The card's place is kept while loading, so the Models section below doesn't jump. */}
-    {query.isPending && <SettingsCard><View style={{ minHeight: 72, justifyContent: "center", paddingHorizontal: 16 }}><ActivityIndicator accessibilityLabel="Loading the background jobs setting" color={c.foregroundMuted} style={{ alignSelf: "flex-start" }} /></View></SettingsCard>}
+    {query.isPending && <SettingsSkeleton rows={1} c={c} label="Loading the background jobs setting" />}
     {query.error && <SettingsCard><SettingsAction label="Couldn't load the background jobs setting" hint={errorText(query.error)} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>}
     {wait && <SettingsCard>
       {/* Paseo 0.16 (reason "host"): what the host does comes first and stays whether the switch is on or off; it's
@@ -81,7 +94,7 @@ export function WaitSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
       <SettingsSwitch label={copy.title} hint={copy.hint} value={wait.enable_wait} disabled={change.isPending} onValueChange={value => change.mutate(value)} />
       {note && wait.enable_wait && wait.reason !== "host" && <Text accessibilityRole="alert" style={[t.meta, { color: c.statusWarning, paddingHorizontal: 16, paddingBottom: 12 }]}>{`${WAIT_NOT_ATTACHED} ${note}`}</Text>}
     </SettingsCard>}
-  </SettingsSection>;
+  </>;
 }
 
 /**
@@ -135,7 +148,8 @@ function RoleMore({ r, save, busy, theme, compact, invalid }: { r: Role; save: (
   const jobs = isJobRole(role);
   const current = catalog.find(p => p.id === r.provider);
   const base: SavedRole = { provider: r.provider, model: r.model, thinking: r.thinking, ...(jobs ? {} : { mode: r.mode }), ...(hasSame(role) ? { same: r.same } : {}),
-    ...(jobs ? { dailyCap: r.dailyCap ?? undefined, maxPromptChars: r.maxPromptChars ?? undefined } : {}), ...(role === "ranker" ? { cadenceMinutes: r.cadenceMinutes ?? undefined } : {}) };
+    ...(jobs ? { dailyCap: r.dailyCap ?? undefined, maxPromptChars: r.maxPromptChars ?? undefined } : {}), ...(role === "ranker" ? { cadenceMinutes: r.cadenceMinutes ?? undefined } : {}),
+    ...(role === "about" ? { renameWords: r.renameWords ?? undefined, renameChars: r.renameChars ?? undefined } : {}) };
   const set = (patch: SavedRole) => save({ ...base, ...patch });
   const modes = current?.modes ?? [];
   const modeDefault = modes.find(m => m.id === current?.defaultMode);
@@ -153,6 +167,13 @@ function RoleMore({ r, save, busy, theme, compact, invalid }: { r: Role; save: (
     {role === "about" && <SettingsSelect label="Written ahead per day" hint="Summaries written in the background for workspaces in Needs you. Opening a workspace always writes one when needed."
       value={String(r.dailyCap ?? 60)} options={withCurrent([0, 20, 60, 120, 200], r.dailyCap ?? 60).map(n => ({ value: String(n), label: n === 0 ? "None" : String(n) }))} disabled={busy}
       onValueChange={value => set({ dailyCap: Number(value) })} />}
+    {role === "about" && <SettingsSelect label="Rename title with AI: words" hint="The longest name it suggests or accepts. Linked issue keys don't count."
+      value={String(r.renameWords ?? NAME_WORDS.default)} disabled={busy}
+      options={range(NAME_WORDS.min, NAME_WORDS.max).map(n => ({ value: String(n), label: `Up to ${n} words` }))}
+      onValueChange={value => set({ renameWords: Number(value) })} />}
+    {role === "about" && <SettingsSelect label="Rename title with AI: characters" value={String(r.renameChars ?? NAME_CHARS.default)} disabled={busy}
+      options={withCurrent([NAME_CHARS.min, 30, 40, 50, 60, 80, 100, NAME_CHARS.max], r.renameChars ?? NAME_CHARS.default).map(n => ({ value: String(n), label: `Up to ${n} characters` }))}
+      onValueChange={value => set({ renameChars: Number(value) })} />}
     {role === "ranker" && <SettingsSelect label="Ranks every" value={String(r.cadenceMinutes ?? 60)} disabled={busy}
       options={withCurrent([15, 30, 60, 120, 240], r.cadenceMinutes ?? 60).map(n => ({ value: String(n), label: n < 60 ? `${n} minutes` : n === 60 ? "Hour" : `${n / 60} hours` }))}
       onValueChange={value => set({ cadenceMinutes: Number(value) })} />}
@@ -166,5 +187,6 @@ function RoleMore({ r, save, busy, theme, compact, invalid }: { r: Role; save: (
   </>;
 }
 
-const roleDefaultText = (role: AgentRole) => role === "recovery" ? "the main agent's setup" : role === "dispatch" ? "the Overseer's agent" : role === "overseer" ? "Claude, newest Opus" : role === "about" ? "Claude Haiku" : "Claude Sonnet, hourly";
+const roleDefaultText = (role: AgentRole) => role === "recovery" ? "the main agent's setup" : role === "dispatch" ? "the Assistant's agent" : role === "overseer" ? "Claude, newest Opus" : role === "about" ? "Claude Haiku" : "Claude Sonnet, hourly";
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 const withCurrent = (list: number[], value: number) => [...new Set([...list, value])].sort((a, b) => a - b);

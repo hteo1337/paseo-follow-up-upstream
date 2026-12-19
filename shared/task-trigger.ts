@@ -3,6 +3,9 @@ import { z } from "zod";
 import type { ListObligation as Obligation, ListWorkspace as Workspace, ListPr as Pr } from "./list";
 import { deployed } from "./follow-up";
 import { dueLabel } from "./task-due";
+import { pendingAt } from "./task-due";
+import { lazySchema } from "./lazy-schema";
+import { refOf } from "./forge";
 
 /**
  * A task's trigger: what sends it to its agent as a message. now, merge and deploy join the next message and follow
@@ -14,11 +17,11 @@ export const TRIGGER_EVENTS = ["now", "merge", "deploy", "at"] as const;
 /** An at trigger is at least a minute out and at most this far: anything later is a re-check day. */
 export const AT_MIN_MS = 60_000;
 export const AT_MAX_DAYS = 30;
-const triggerFields = { event: z.enum(TRIGGER_EVENTS), delayDays: z.number().int().min(0).max(3650).default(0), at: z.string().max(40).optional() };
-export const taskTriggerSchema = z.object({ ...triggerFields, queuedAt: z.string().max(40).optional(), sentAt: z.string().max(40).optional(), notSent: z.string().max(200).optional() });
+const triggerFields = { event: lazySchema(() => z.enum(TRIGGER_EVENTS)), delayDays: lazySchema(() => z.number().int().min(0).max(3650).default(0)), at: lazySchema(() => z.string().max(40).optional()) };
+export const taskTriggerSchema = lazySchema(() => z.object({ ...triggerFields, queuedAt: z.string().max(40).optional(), sentAt: z.string().max(40).optional(), notSent: z.string().max(200).optional() }));
 export type TaskTrigger = z.infer<typeof taskTriggerSchema>;
 /** What a caller passes: `at` as an ISO time with its offset, or `inMinutes` from now; never sentAt or notSent. */
-export const taskTriggerInputSchema = z.object({ ...triggerFields, inMinutes: z.number().int().min(1).max(AT_MAX_DAYS * 1440).optional() });
+export const taskTriggerInputSchema = lazySchema(() => z.object({ ...triggerFields, inMinutes: z.number().int().min(1).max(AT_MAX_DAYS * 1440).optional() }));
 export type TaskTriggerInput = z.infer<typeof taskTriggerInputSchema>;
 const OFFSET = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 /**
@@ -45,8 +48,6 @@ export function storedTrigger(input: TaskTriggerInput | TaskTrigger | null | und
   const at = new Date(Math.floor(ms / 1000) * 1000).toISOString();
   return { event: "at", delayDays: 0, at };
 }
-/** An at trigger still waiting to go out: not sent and not refused. */
-export function pendingAt(t: TaskTrigger | null | undefined): t is TaskTrigger & { at: string } { return t?.event === "at" && !!t.at && !t.queuedAt && !t.sentAt && !t.notSent; }
 /** The message an at trigger sends: its header, the time as the agent reads it (ISO with offset) and what to do. */
 export const SCHEDULED_HEADER = "Follow-up scheduled task";
 export function scheduledText(o: Pick<Obligation, "id" | "title" | "evidence">, at: string, now: number): string {
@@ -82,7 +83,8 @@ export function atLabel(t: TaskTrigger, now: number, timeZone?: string): string 
 /** A merged PR whose repository has no deploy check here (invariant public-code-carries-no-host-identifiers). */
 export const notSetUpEvidence = (repo: string) => `Deploy check not set up for ${repo}.`;
 const timestamp = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
-export function taskSchedule(o: Obligation, w: Workspace, now = Date.now()): { ready: boolean; dueAt: string | null; label: string } {
+const timestampIso = (value?: string | null) => { const t = timestamp(value); return t === null ? null : new Date(t).toISOString(); };
+export function taskSchedule(o: Obligation, w: Workspace, now = Date.now()): { ready: boolean; dueAt: string | null; label: string; closed?: true } {
   const t = o.trigger;
   // due-by-fact: with no developer timing a task says what moves it ("Due · #231 merged", "After #232 merges",
   // "Re-check Nov 25", "Stale · …"); it is never "Manual".
@@ -96,6 +98,10 @@ export function taskSchedule(o: Obligation, w: Workspace, now = Date.now()): { r
   // No deploy check for a dependency's repository: wait, say why, and never read a kept observation as a deploy.
   const unchecked = t.event === "deploy" ? prs.find(p => p?.snapshot?.state === "MERGED" && p.snapshot.deployment?.notSetUp) : undefined;
   if (unchecked) return { ready: false, dueAt: null, label: `Deploy check not set up for ${unchecked.repo}` };
+  // closed-prs-are-settled: a PR closed unmerged never merges or deploys, so the task comes due now (as taskDue says
+  // for a task without a trigger) instead of reading "After merge" for good. The agent decides what it means.
+  const closed = prs.find(p => p && !realPrError(p.error) && p.snapshot?.complete && p.snapshot.state === "CLOSED");
+  if (closed) return { ready: true, dueAt: timestampIso(closed.snapshot!.closedAt), label: `${refOf(closed.repo, closed.number)} closed unmerged`, closed: true };
   if (prs.some(p => !p || realPrError(p.error) || !p.snapshot?.complete || p.snapshot.state !== "MERGED" || t.event === "deploy" && !deployed(p, now))) return { ready: false, dueAt: null, label };
   const times = (prs as Pr[]).map(p => t.event === "merge" ? timestamp(p.snapshot?.mergedAt) : p.deploymentAnchor?.mergeCommit === p.snapshot?.mergeCommit ? timestamp(p.deploymentAnchor?.at) : null);
   if (times.some(t => t === null)) return { ready: t.delayDays === 0, dueAt: null, label };
@@ -105,7 +111,7 @@ export function taskSchedule(o: Obligation, w: Workspace, now = Date.now()): { r
 
 /** The one line under the sheet's choices: what the selected one does. */
 export const TRIGGER_HELP = {
-  manual: "Comes due when its PRs merge or deploy, or on its re-check date; the agent is reminded at the end of its turn.",
+  manual: "Comes due when its PRs merge or deploy, or one closes unmerged (the agent gets a message), or on its re-check date; the agent is reminded at the end of its turn.",
   now: "Joins the next message to the agent, and follows your Auto-send choice.",
   at: "Sends once at this time, even with Auto-send off.",
   merge: "Joins the next message once the PRs merge, and follows your Auto-send choice.",

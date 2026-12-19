@@ -1,4 +1,5 @@
 import test, { type TestContext } from "node:test";
+import { SourceDirectory } from "../server/source-tools";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { rm, testStore, tempDir } from "./support/store-temp-dir";
@@ -80,7 +81,7 @@ test("the-queue-is-whole: a sweep reads every page of every queue state, through
     const json = JSON.stringify({ issues: page, hasNextPage: start + a.limit < mine.length, cursor: String(start + a.limit) });
     return wrap(json.length > 20_000 ? `${json.slice(0, 20_000)}\n\n... [truncated: response exceeded 20000 characters]` : json);
   };
-  const { queue } = await setup(t, new LinearIssues(run, () => TUE));
+  const { queue } = await setup(t, new LinearIssues(new SourceDirectory(run), () => TUE));
   const r = await queue.sweep("manual");
   assert.equal(r.ok, true); assert.equal(r.complete, true, r.error ?? "");
   assert.equal(r.total, 63, "every issue, none lost to a cut reply");
@@ -167,7 +168,7 @@ test("the-queue-is-whole: an issue raised while the sweep walks the pages is nei
     }
     return wrap(JSON.stringify({ issues: page, hasNextPage: start + a.limit < mine.length, cursor: String(start + a.limit) }));
   };
-  const { queue, time } = await setup(t, new LinearIssues(run, () => TUE));
+  const { queue, time } = await setup(t, new LinearIssues(new SourceDirectory(run), () => TUE));
   assert.equal((await queue.sweep("morning")).total, 30);
   time.now += 3 * H; raiseAfterFirstPage = true;
   const r = await queue.sweep("manual");
@@ -334,18 +335,18 @@ test("the-brief-has-one-timer: the morning sweep runs once a workday after the s
 });
 
 test("the ranker reads the snapshot: top issues by priority plus every changed one; a fresh install sweeps once first", async t => {
-  const many: Raw[] = Array.from({ length: 60 }, (_, n) => ({ key: `ACME-${n + 1}`, priority: n < 45 ? 3 : 4 }));
+  const many: Raw[] = Array.from({ length: 150 }, (_, n) => ({ key: `ACME-${n + 1}`, priority: n < 110 ? 3 : 4 }));
   const reader = fakeReader({ issues: many });
   const { queue, time } = await setup(t, reader);
   const first = await queue.forRanker();
-  assert.equal(first.length, QUEUE.rankerTop, "no snapshot: one sweep, then the top 40");
+  assert.equal(first.length, QUEUE.rankerTop, "no snapshot: one sweep, then the top 100");
   assert.ok(reader.calls.length > 0);
   time.now += 24 * H;
-  reader.set(many.map(r => r.key === "ACME-60" ? { ...r, priority: 2 } : r));
+  reader.set(many.map(r => r.key === "ACME-150" ? { ...r, priority: 2 } : r));
   await queue.sweep("morning");
   time.now += H;
   const next = await queue.forRanker();
-  assert.equal(next[0].key, "ACME-60", "the raised one, most urgent first");
+  assert.equal(next[0].key, "ACME-150", "the raised one, past the top 100, most urgent first");
   assert.equal(next[0].change, "raised Low → High");
   const calls = reader.calls.length;
   await queue.forRanker();

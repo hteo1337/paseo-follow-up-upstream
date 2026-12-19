@@ -1,10 +1,10 @@
 // every-search-forgives-the-keyboard-layout (invariant 283): every human search box finds what was meant when the
-// words were typed on the wrong keyboard layout, through the one fallback in shared/layout-swap.mjs.
+// words were typed on the wrong keyboard layout, through the one fallback in shared/layout-swap/ (vendored from paseo-plugin-kit).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { searchSettings, settingsForAgent, type SettingEntry } from "../shared/settings-search.mjs";
-import { layoutHint } from "../shared/layout-swap.mjs";
+import { layoutHint } from "../shared/layout-swap/index.mjs";
 import { filterItems } from "../shared/search";
 import { questionHistory, searchQuestionHistory } from "../shared/your-questions";
 import { linkedFilter, linkedGroups } from "../shared/linked-display";
@@ -76,7 +76,7 @@ test("Every human search box's field takes the physical keys (web)", () => {
 
 test("Settings: every feature switch row (#510's registry) is found the same from the Hebrew layout as typed", async () => {
   const { FEATURES } = await import("../shared/features.mjs");
-  const { swapLayout } = await import("../shared/layout-swap.mjs");
+  const { swapLayout } = await import("../shared/layout-swap/index.mjs");
   for (const f of FEATURES as { label: string }[]) {
     const top = (q: string) => searchSettings(q).slice(0, 3).map(h => h.entry.id);
     assert.ok(top(f.label.toLowerCase()).length > 0, `${f.label} is in the index`);

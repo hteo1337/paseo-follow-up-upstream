@@ -1,0 +1,1 @@
+- A child agent that Session Guard paused while it sat idle no longer holds the whole workspace: repairs and messages to the main agent go out when the main agent is free.

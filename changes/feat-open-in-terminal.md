@@ -1,0 +1,1 @@
+- When an agent asks you to run a command, Needs you shows the whole command with Copy and Open in terminal, which types it into a terminal tab named after the command in that workspace for you to check and run.

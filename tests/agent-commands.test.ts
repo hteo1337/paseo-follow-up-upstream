@@ -4,16 +4,15 @@
 // (invariant 1). The hook and list run under the strict native stand-in, switched to web for the keys.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createElement as ce, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { activeSlash, arrowOnScreen, listPlacement, cleanCommands, filterCommands, listHeight, listKey, nextIndex, pickCommand, slashQuery, type AgentCommand } from "../shared/agent-commands";
 import { AgentCommands, CommandsStore, COMMANDS_FRESH_MS, COMMANDS_KEPT } from "../server/agent-commands";
 import { trackPersistence, rm } from "./support/store-temp-dir";
 import { until } from "./support/until";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, colors, create, createElement } from "./support/render";
 
 const cmd = (name: string, extra: Partial<AgentCommand> = {}): AgentCommand => ({ name, description: `${name} it`, argumentHint: "", ...extra });
 const LIST = [cmd("review"), cmd("compact"), cmd("pr-comments"), cmd("security-review"), cmd("init"), cmd("acme:deploy", { kind: "skill" })];
@@ -151,16 +150,12 @@ test(`commands.json keeps the ${COMMANDS_KEPT} most recently asked agents`, asyn
 
 // ---------- the hook and the list, rendered ----------
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown, o?: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { View, Platform } = await import("./support/native/react-native.mjs" as string) as { View: unknown; Platform: { OS: string } };
 const client = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
 const { useSlashCommands, SlashCommandList, resetCommandCache, roomAbove, roomBelow } = await import("../client/slash-commands");
-const colors = new Proxy({}, { get: () => "#888888" });
 const theme = new Proxy({ colors }, { get: (tt, k) => (k in tt ? tt[k as keyof typeof tt] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Key = { key: string; shiftKey?: boolean; metaKey?: boolean; defaultPrevented?: boolean; preventDefault(): void; stopPropagation(): void };
 async function box(t: { after(f: () => void): void }, { agentId = "agent-1" as string | null, initial = "" } = {}) {
@@ -235,7 +230,7 @@ test("Tab picks; Esc closes until the words change; ⌘↵ is left to the box", 
   assert.equal(b.view.text, "/compact ");
 });
 
-test("an agent never seen loaded says how to get its commands; no agent (the Overseer) never opens", async t => {
+test("an agent never seen loaded says how to get its commands; no agent (the Assistant) never opens", async t => {
   reply([], "none");
   const b = await box(t);
   await b.type("/");

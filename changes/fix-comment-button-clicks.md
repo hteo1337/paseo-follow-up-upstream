@@ -1,0 +1,1 @@
+- In a pull request's description, the Comment button over selected text now takes the click even where it overlaps the Conversation header.

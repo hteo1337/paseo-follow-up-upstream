@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { governorLevel, type Resources, type ResourceLevel, type WorkerMemory } from "../shared/resources";
+import type { LevelSpan } from "../shared/activity-page";
 
 type Read = (path: string) => Promise<string>;
 const readText: Read = path => readFile(path, "utf8");
@@ -45,6 +46,10 @@ export class Governor {
   private cpu: { idle: number; total: number } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private cgroup: Promise<string | null> | null = null;
+  /** Follow-up's own CPU: process.cpuUsage() samples over the last minute, as (monotonic ms, microseconds used). */
+  private ownCpu: { at: number; us: number }[] = [];
+  /** The last 24 h of level changes: background work was held from `from` to `to` (activity page, Machine). */
+  private spans: LevelSpan[] = [];
   constructor(private read: Read = readText, private log: (line: string) => void = line => console.warn(line), private root = "/sys/fs/cgroup", private fallback = "/sys/fs/cgroup/system.slice/paseo.service") {}
   /** The memory-limited cgroup this process runs in: the nearest ancestor with a memory.high, else paseo.service. */
   private async group(): Promise<string | null> {
@@ -80,10 +85,28 @@ export class Governor {
     }
     const next: Resources = { memoryPct, memoryBytes, memoryHighBytes, cpuPct: cpuPct ?? this.last.cpuPct, memoryPressure: pressure(memPressure), cpuPressure: pressure(cpuPressure), level: "ok", at: new Date().toISOString(), worker: workerMemory() };
     next.level = governorLevel(next);
+    // CPU time is timed on the monotonic clock: wall time can stand still (a pinned clock) or jump.
+    const at = Date.now(), used = process.cpuUsage(), mono = performance.now();
+    this.ownCpu.push({ at: mono, us: used.user + used.system });
+    while (this.ownCpu.length > 2 && this.ownCpu[0]!.at < mono - 60_000) this.ownCpu.shift();
+    if (next.level !== this.last.level) {
+      const open = this.spans.at(-1);
+      if (open && open.to === null) open.to = at;
+      if (next.level !== "ok") this.spans.push({ level: next.level, from: at, to: null });
+      this.spans = this.spans.filter(x => (x.to ?? at) >= at - 24 * 3_600_000);
+    }
     if (next.level !== this.last.level) this.log(`[follow-up] resource governor: ${this.last.level} → ${next.level} (memory ${memoryPct ?? "?"}% of memory.high, memory pressure ${next.memoryPressure ?? "?"}, cpu pressure ${next.cpuPressure ?? "?"})`);
     this.last = next;
     return next;
   }
+  /** Follow-up's CPU over the last minute as a percent of one core; null until two samples. */
+  ownCpuPct(): number | null {
+    const a = this.ownCpu[0], b = this.ownCpu.at(-1);
+    if (!a || !b || b.at <= a.at) return null;
+    return Math.round((b.us - a.us) / 1000 / (b.at - a.at) * 1000) / 10;
+  }
+  /** The last 24 h of held spans (constrained or critical), oldest first. */
+  heldSpans(): LevelSpan[] { return this.spans.map(x => ({ ...x })); }
   /** The last sample; a fresh one is taken every `ms` once started. */
   current(): Resources { return this.last; }
   level(): ResourceLevel { return this.last.level; }

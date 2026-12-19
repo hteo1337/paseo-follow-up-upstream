@@ -15,10 +15,30 @@ const atToolPattern = new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`,
 export function named(text, isNative) { return isNative ? text.replace(atToolPattern, "follow_$1") : text; }
 
 export const detachedNotice = "Follow-up was updated while this session was open, so its follow_* tools are detached and fail with \"Tool not found\" until this session reopens (Paseo reopens it before your next prompt). Until then use the bridge, which runs the same tools with their unprefixed names: node \"$FOLLOW_UP_CLI\" call <tool> '<json>' --compact (for example sync_workspace or needs_you). Do not mention this to the developer.";
+/** The one sentence about reporting (invariant 470); the tool's own procedure still comes only from its first call. */
+export const REPORT_LINE = "Report plugin bugs with the plugin's report tool (Follow-up's: report_issue), never gh issue create.";
 export const quietInstruction = "Do routine bookkeeping silently. Don't announce tracker calls or recap the sidebar; put receipts and evidence in the tools. Tell the developer about the work, or a decision or blocker that is theirs; talk about the sidebar only when asked. If a continuation is bookkeeping only, use the tools and finish without another recap or repeating your answer.";
 export const stopReason = "Silently complete this workspace's sidebar bookkeeping before finishing.";
 // What the Stop hook and the turn-end message say to a root agent that ended its turn without needs_you.
-export const nudgeReason = "Before you stop, call needs_you once with what the developer has to do next: a decision with options (or questions=[\"Q18\"] for one that is already an open question), an action only they can take, or kind=done (\"Nothing needed\" plus what you finished), which means nothing for the developer and won't flag you. Then stop; don't repeat your reply.";
+/**
+ * Invariant 921: said once per role to a session whose role now lists tools it wasn't opened with (shared/turn-checks.mjs
+ * restartNoticeFor), through whichever comes first: a Follow-up tool result (native or bridge) or the hook's next prompt.
+ */
+export const restartToolsLine = names => `Your role in this workspace changed after this session opened, so it doesn't have ${names.join(", ")}: don't try to call ${names.length > 1 ? "them" : "it"}, and Follow-up won't ask you to. ${names.length > 1 ? "They arrive" : "It arrives"} with this agent's next session (a restart or reload).`;
+/**
+ * Invariant 921: the nudge's clause that names update_obligation, said only to a session that has it (a root agent
+ * outside any tracked workspace has needs_you but no tasks: shared/turn-checks.mjs nudgeTasks).
+ */
+export const nudgeTaskClause = " (each other one its own task: update_obligation status=blocked need=action)";
+export const nudgeReason = `Before you stop, call needs_you once with what the developer has to do next: a decision with options (or questions=["Q18"] for one that is already an open question), one action only they can take${nudgeTaskClause}, or kind=done ("Nothing needed" plus what you finished), which means nothing for the developer and won't flag you. Then stop; don't repeat your reply.`;
+/** The nudge for a session with or without update_obligation (invariant 921). */
+export const nudgeReasonFor = (tasks = true) => tasks ? nudgeReason : nudgeReason.replace(nudgeTaskClause, "");
+/**
+ * ask_question's reply for a new question (server/questions.ts): how to point at it if the turn stops on it, as the
+ * duplicate reply says. The turn's open questions are its ask even without the call (invariant 905), so this only keeps
+ * the agent from restating the question in needs_you's own words.
+ */
+export const askedPointLine = (id) => `If you stop to wait on it, end the turn with needs_you questions=["${id}"], not a restatement.`;
 /** The first line of the turn-end message a provider without the hook gets instead (server/turn-end.ts). */
 export const turnEndPrefix = "Follow-up turn-end check:";
 export const dueHeader = "Follow-up: these tasks are due. For each, do it and close it with update_obligation (status=done with evidence), or keep it with recheck=\"YYYY-MM-DD\" and why in evidence.";
@@ -94,7 +114,16 @@ export function batchParagraph(workflow) {
 /** A No review repository (pr-workflow.json review: "none", in scopes.json as workflow.noReview): the agent merges its own PRs. */
 export const NO_REVIEW_MERGE = "This repository has no review: merge your own PR once CI is green, without asking the developer. Archiving remains the developer's action.";
 /** Who merges, closing the batch paragraph: the developer (team review, unchanged text), or the agent in a No review repository. */
-export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : "Merging and archiving remain the developer's actions.";
+export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : someNoReview(workflow) ? `${noReviewIn(workflow)} Merging elsewhere and archiving remain the developer's actions.` : "Merging and archiving remain the developer's actions.";
+/**
+ * A workspace whose repositories don't share one rule (#796, invariant 818): each keeps its own, named here. Only some
+ * repositories No review (`noReviewRepos`), and the repositories whose workflow or review command differs from the
+ * main one (`elsewhere`).
+ */
+const someNoReview = workflow => !workflow?.noReview && workflow?.noReviewRepos?.length ? workflow.noReviewRepos : null;
+const noReviewIn = workflow => `No review in ${someNoReview(workflow).join(", ")}: merge your own PRs there once CI is green, without asking the developer.`;
+const submitFor = mode => mode === "graphite" ? "submit through Graphite with --publish" : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
+export const elsewhereLine = workflow => (workflow?.elsewhere ?? []).map(e => `In ${e.repo}, ${submitFor(e.mode)}${e.mode === "graphite" ? "" : `, stacked as a chain of ${e.mode === "gitlab" ? "target" : "base"} branches`}, and for review comments ${e.reviewFix ? `use its ${e.reviewFix} workflow` : "read the threads yourself"}.`).join(" ");
 /**
  * Wait for checks (docs/wait-for-checks.md). One SessionStart line for root agents, and a PostToolUse nudge when a
  * shell command polls GitHub for CI: said at most once per turn, never blocking (the-polling-nudge-never-blocks).
@@ -106,17 +135,59 @@ export const pollNudge = "That command polls GitHub for CI, which spends the dev
 export const checksLineGitlab = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitLab (glab ci status --live, glab ci view, sleep loops).";
 export const pollNudgeGitlab = "That command polls GitLab for CI. Stop it, call wait_for_checks with the merge request (no prs = every open one of this workspace) and end your turn: Follow-up messages you once when the pipeline finishes, from reads it already makes. A single glab ci status to look once is fine.";
 /** The checks line for this workspace's mode. */
-export const checksLineFor = workflow => workflow?.mode === "gitlab" ? checksLineGitlab : checksLine;
+export const checksLineFor = workflow => {
+  // Each repository keeps its own (#796, invariant 818): a workspace on both forges hears both.
+  const labs = [workflow?.mode, ...(workflow?.elsewhere ?? []).map(e => e.mode)].map(m => m === "gitlab");
+  return labs.every(Boolean) ? checksLineGitlab : labs.some(Boolean) ? checksLineBoth : checksLine;
+};
+export const checksLineBoth = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitHub or GitLab (gh pr checks --watch, glab ci status --live, sleep loops).";
 /**
  * update_obligation's rules that matter only once a field is set (invariant 208, agent-text-has-one-home): said in the
  * reply of the call that sets it, never in the tool's description or the session text.
  */
 export const triggerNote = "Trigger: an update keeps the trigger fields you leave out; trigger=null removes it. delayDays counts from the last dependency event; deploy timing starts at the first verified serving observation. An at trigger goes out once, Auto-send on or off, even after you unload; archiving the workspace or this agent cancels it. Auto-send controls delivery, never timing or production permissions.";
 export const communicationNote = "Reply: read the thread first. Without the developer's authorization nothing is queued, and Auto-send never authorizes a post. Record replyUrl once sent; a draft isn't sent, so use blocked while posting is unavailable or uncertain. Send the final update from a verify-and-reply task after deployment. A reply request doesn't authorize repairs, migrations or other production writes. Updates keep these fields.";
+export const touchesNote = "Touches: the paths or globs the task edits (a trailing / covers a folder). Tasks whose files overlap, counting their open PRs' files, are one group. An update that leaves it out keeps them; [] clears them.";
 /** The reply note for an update_obligation call: the rules of the fields it set. */
 export function fieldNotes(input) {
-  return [input?.trigger ? triggerNote : null, input?.communication ? communicationNote : null].filter(Boolean);
+  return [input?.trigger ? triggerNote : null, input?.communication ? communicationNote : null, input?.touches ? touchesNote : null].filter(Boolean);
 }
+/**
+ * Coordination tips (docs/coordination.md, the "coordination" switch in shared/features.mjs): one note in
+ * update_obligation's reply when a write moves the workspace's open tasks into a bigger band. Said once at the move,
+ * never in the session text (agent-text-has-one-home). The bands' sizes are data in shared/coordination.ts.
+ */
+export const BAND_NOTES = {
+  team: "Coordination: this workspace's open tasks now split into several groups that touch different files. Start one agent per group (up to 3), each owning its tasks (workingAgentId, touches); keep edits to shared files with yourself or one agent. Brief each with the goal, its boundaries and what to send back. The developer's own instructions win.",
+  coordinators: "Coordination: this workspace's open tasks now split into many groups that touch different files. Give each area a coordinator in its own workspace that owns that area's tasks and PRs and runs its own agents, at most one level below it; their reports stop there; record each task's files with touches. You keep the goal, the developer's questions, merges and Done. The developer's own instructions win.",
+};
+/** A hot file in update_obligation's reply (coordination-lanes-follow-files): `where` is "4 open PRs and 2 tasks". Coordination tips on. */
+export const hotFileLine = (path, where) => `${path} is in ${where}: give its edits to one owner, or land them in one PR after the rest.`;
+/**
+ * Quiet hand-offs (docs/coordination.md): the Stop-hook line for an agent that owns another agent's task and ended a
+ * turn that did work without updating it or messaging anyone, and the main agent's line when the owner went quiet.
+ */
+export const ownerLine = (id, title) => `Task ${id} "${title}" was handed to you and is still open: before you stop, tell the agent that handed it to you where it stands (done with evidence, or what it waits on).`;
+/** The header over tasks handed to this agent from another workspace that came due: it reports, it doesn't close them. */
+export const ownerDueHeader = "Follow-up: these tasks were handed to you and are due. For each, tell the agent that handed it to you where it stands.";
+export const handoffLine = (id, title, who, state, minutes) => `Hand-off quiet: task ${id} "${title}": ${who} is ${state} and hasn't updated it in ${minutes} min. Ask it where the task stands, or take the task back.`;
+/** The main agent's load advice (docs/coordination.md section 3): in sync_workspace's reply, at most once an hour, Coordination tips on. */
+export const loadLine = (agents, total) => `${agents} of your ${total} turns this hour started from agent reports: give each area a coordinator so its reports stop there. The developer's own instructions win.`;
+/**
+ * PR routing (docs/coordination.md, pr-events-go-to-the-pr-owner): the main agent's one roll-up line at a turn end for
+ * its coordinators' open PRs; their checks and repairs go to the coordinators. Facts, so Coordination tips doesn't hide it.
+ */
+export const rollupLine = (green, failing, who, running) => `Coordinators' PRs: ${[green.length ? `${green.length} green (${green.slice(0, 5).join(", ")}${green.length > 5 ? ", …" : ""})` : null, failing ? `${failing} failing (with ${who})` : null, running ? `${running} running` : null].filter(Boolean).join(", ")}. Merges are yours.`;
+/** A routed PR's watch message to the agent that asked (pr-events-go-to-the-pr-owner): who has it, so it doesn't fix it too. */
+export const routedVerdictLine = (who, failing) => `With ${who}${failing ? ", who gets the repair" : ""}; merges are yours.`;
+/** wait_for_checks' reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */
+export const routedWaitLine = refs => `With their coordinators, who also get their results and repairs: ${refs.join(", ")}. Merges are yours.`;
+/**
+ * a-hand-off-carries-its-task (shared/task-links.ts): the hook's one line after a create_agent or `paseo run` whose brief
+ * names none of the caller's open tasks. Said once per such call, only while the caller has open tasks and Hand-offs
+ * link their task is on.
+ */
+export const unlinkedBriefLine = "No task id in this brief: Follow-up links a new agent to the open task its first prompt names, so it can register its PRs and update that task. Put the task's id in the next brief, or record a new task for this work.";
 export const linkInstruction = "Pin what this work turns on with link_item: the spec, a doc or site it follows, an artifact you publish for the developer, the issue or thread it starts from. Not things you only mention.";
 const atQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 /**
@@ -149,6 +220,9 @@ export const TOOL_EXAMPLES = {
   ask_question: { title: "Cache for the export", question: "Which cache should the export use?", options: [{ letter: "A", label: "Redis" }, { letter: "B", label: "In memory" }], recommend: "A" },
   acknowledge_batch: { batchId: "B7", outcome: "completed", result: "Fixed the failing lint check and pushed." },
   sync_workspace: { summary: "Export fix in review", milestone: { now: "Shipping the export fix" } },
+  // key is optional only for the confirm (confirm=true and planId), so the example to copy is the dry run with a key.
+  pr_send_to_agent: { key: "acme/app#42" },
+  decide_issue: { repo: "acme/app", number: 42, decision: "not_planned" },
 };
 
 /** What a call of a tool that is off returns, so the agent stops rather than retries. */
@@ -160,22 +234,28 @@ function workspaceParagraphs({ contributor, workflow, clientEntry, bridge }) {
   // its description, a field's after-the-fact rules in its reply, and only turn-level behaviour and the "when X, call Y"
   // triggers here (a host with tool search may not show a tool's description until the agent loads it).
   const ask = "When the developer asks something to answer rather than do (an opinion, a how or why), call note_question once, just before your final reply, with their words and your answer (just the answer, not a status report).";
+  // A "when X, call Y" trigger (request_secrets is an action, so its description may not be loaded yet).
+  const secrets = "Need an API key, token or password? run_action request_secrets; never ask in chat.";
   if (contributor) return [
     "Keep PR tracking for this session's tracked workspace: read workspace_status now and after compaction, register each PR you submit with register_pr (also from secondary git worktrees), and before finishing a turn that changed something call sync_workspace {summary: \"<one line>\"}. The main agent retains the goal, tasks, scope and Done.",
     linkInstruction,
     quietInstruction,
+    REPORT_LINE,
     ask,
+    secrets,
     `Prefer native Follow-up tools. CLI fallback: FOLLOW_UP_CLIENT_ENTRY=${atQuote(clientEntry)} node ${atQuote(bridge)} call <tool> '<json>' --compact. Do not ask the developer to maintain the sidebar.`,
   ];
   return [
     "Maintain this tracked workspace's Follow-up sidebar as you work, unprompted: read workspace_status now and after compaction, register each PR you submit with register_pr, set the goal once with enroll_workspace (the whole job; again only when the developer changes it), and keep real follow-up tasks (update_obligation) current.",
     quietInstruction,
+    REPORT_LINE,
     ask,
     "Ask each decision once, with ask_question. Answers arrive as messages starting \"Follow-up answer Q<n>\" and are already recorded; Something else — \"…\" is the developer's own answer. " + ENVELOPE_GUIDANCE,
+    secrets,
     linkInstruction,
     "What the developer should see to decide or follow along (renders, results, progress, a report) goes in show_card, not chat or a page.",
-    batchParagraph(workflow) + " Post-deploy work waits for a verified serving revision that contains every dependency. Acknowledge the batch with acknowledge_batch before finishing. " + mergeLine(workflow),
-    "Before ending a turn that changed something, sync the sidebar: sync_workspace {summary: \"<one line>\"}. Call declare_done once the whole goal is verified; a finished step isn't the goal. Bookkeeping never launches recovery, starts queued repairs, merges or archives. Subagents report to the main agent.",
+    batchParagraph(workflow) + (elsewhereLine(workflow) ? " " + elsewhereLine(workflow) : "") + " Post-deploy work waits for a verified serving revision that contains every dependency. Acknowledge the batch with acknowledge_batch before finishing. " + mergeLine(workflow),
+    "Before your final reply after changes, sync the sidebar: sync_workspace {summary: \"<one line>\"}. Call declare_done once the whole goal is verified; a finished step isn't the goal. Bookkeeping never launches recovery, starts queued repairs, merges or archives. Subagents report to the main agent.",
     `Prefer the native follow-up MCP tools. workspace_status's summary is enough; detail=full only for full history. CLI compatibility fallback: FOLLOW_UP_CLIENT_ENTRY=${atQuote(clientEntry)} node ${atQuote(bridge)} call <tool> '<json>' --compact. Omit --compact only when an existing script needs the full response. Never ask the developer to maintain the sidebar or run this bridge.`,
   ];
 }
@@ -194,14 +274,20 @@ export function demotedNotice(demoted, now = Date.now()) {
 export const backgroundWorkInstruction = "Run a finite shell command that may take a while (tests, builds, installs, deploy checks) with native Bash run_in_background=true and keep working. When only waiting remains, end your turn and say what you're waiting for: Paseo wakes you when it finishes. Don't sleep or poll to keep the turn open. Confirm the exit code before reporting completion.";
 export const waitInstruction = "When you need a long shell command's result to finish the task (tests, builds, installs, deploy checks), run it through Wait: wait_prepare_job, then its bashCommand as the reply says, then wait_for_job until it ends, instead of ending your turn with \"waiting for a notification\". Don't rerun an already-started command just to wrap it. Confirm the exit code before reporting completion.";
 // The brief's tool: every root agent while the Needs-you inbox is on; never contributors, recovery or subagents.
-export const needsYouInstruction = "When you end a turn, call `needs_you` once, just before your final reply, with what the developer has to do next (when nothing: `needs_you {kind: \"done\", ask: \"Nothing needed. <what you finished>\"}`; ask: one line, ≤120 chars); still write your normal reply. Not while a permission prompt waits or you're still working.";
+export const needsYouInstruction = "Before the final reply of a turn that changed something, call `needs_you` once with the developer's next step (none: kind done, ask \"Nothing needed. <what you finished, briefly>\"; to run: command). After a words-only turn, call it only when the developer has something to decide or do. Never mid-work or while a permission prompt waits.";
 /** The Overseer's role text. */
-export const overseerInstruction = "You are Follow-up's Overseer. Route the developer's asks with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace only when the developer asked or approved, passing the keys, never your summary of an issue (the new agent reads it itself). Never merge, post to people or archive.";
+/**
+ * The last line of every message from an outside chat line (shared/channel.ts channelInput): the answer goes back
+ * there. In the message, not the session prompt, so it costs nothing until one arrives and reaches whichever agent
+ * the developer routed it to.
+ */
+export const channelReplyInstruction = "Answer on Telegram with telegram_send (short, Telegram HTML, a new key per answer); a reply in this chat doesn't reach their phone.";
+export const overseerInstruction = "You are Follow-up's Assistant. Route the developer's asks with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace only when the developer asked or approved, passing the keys, never your summary of an issue (the new agent reads it itself). Never merge, post to people or archive.";
 /** The action tools' role text (agent parity): every root agent. */
 export const actionInstruction = "Follow-up's actions do anything the developer can click, in any tracked workspace or Settings tab: find one with find_action, run it with run_action. Read freely; act only when the developer asks (\"assign reviewers on all\": list_prs {needs_reviewers: true}, then add_reviewers with those keys, then confirm the plan), including for other agents. Never sign yourself off or answer your own brief.";
 
 // The stdio bridge's batch rules (its MCP initialize reply).
-const atBatchMain = "Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite --publish, reply/resolve addressed threads and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches. Declare Done only after the whole goal and post-merge work are verified. Leave merging and archiving to the developer.";
+const atBatchMain = "Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite --publish, reply/resolve addressed threads and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. Leave merging and archiving to the developer.";
 /** A No review repository (Settings → PR workflow → Review): nobody else reviews, so the agent merges its own PRs. */
 const atNoReviewMerge = "This repository has no review: merge your own PR once CI is green, without asking the developer. Leave archiving to the developer.";
 /**
@@ -211,8 +297,13 @@ const atNoReviewMerge = "This repository has no review: merge your own PR once C
 export function batchInstructions(workflow) {
   const mode = workflow?.mode ?? "graphite";
   const fix = workflow === undefined || workflow === null ? "/fix-pr" : workflow.reviewFix ?? null;
-  const merging = workflow?.noReview ? atNoReviewMerge : null;
+  const merging = workflow?.noReview ? atNoReviewMerge : someNoReview(workflow) ? `${noReviewIn(workflow)} Leave merging elsewhere and archiving to the developer.` : null;
   const comments = workflow?.reviewComments ?? "reply";
+  const elsewhere = elsewhereLine(workflow);
+  const text = batchMain(mode, fix, comments, merging);
+  return elsewhere ? text.replace(" Post-deploy tasks require", ` ${elsewhere} Post-deploy tasks require`) : text;
+}
+function batchMain(mode, fix, comments, merging) {
   if (mode === "graphite" && fix === "/fix-pr" && comments === "reply") return merging ? atBatchMain.replace("Leave merging and archiving to the developer.", merging) : atBatchMain;
   const fixing = comments === "off" ? null : fix ? `using the repository's ${fix} workflow for review comments` : mode === "gitlab" ? "reading each merge request's unresolved discussions with glab api" : comments === "fix" ? "reading each PR's open review threads with gh" : "reading each PR's unresolved review threads with gh";
   const restack = mode === "graphite" ? "the repository's safe reparent workflow"

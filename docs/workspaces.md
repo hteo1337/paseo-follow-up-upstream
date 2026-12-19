@@ -32,6 +32,9 @@
     and never plain PR mentions or links in chat.
   - Receipts are constrained by the GitHub repository identity of the workspace's project.
   - Explicit registrations, exclusions (`server/exclusions.ts`) and existing owners are preserved.
+  - One PR whatever the case of its repo's name (invariant 418): a receipt keeps the link's case, every "already
+    tracked" check compares keys without case (`samePrKey`), `register_pr` (`server/register-pr.ts`) updates the PR it
+    finds that way, and a PR saved twice before is folded into one (`foldCaseCopies`).
   - Tests cover secondary worktrees and an unavailable recorded owner.
 
 ## Root agents, subagents and roles
@@ -104,7 +107,8 @@ Tests: `tests/main-claim.test.ts`, `tests/main-handover.test.ts`.
      `sendWait` is `stale` and it waits for their Send). Whether Paseo has it loaded doesn't matter (Q177): the send
      resumes it.
    - Fewer than `maxAutoSends` Auto-send turns run across all workspaces (invariant 133; else `sendWait` is `limit`,
-     and turns go oldest batch first). The developer's Send and messages an agent asked for skip this.
+     and turns go oldest batch first). The developer's Send and messages an agent asked for skip this, and so does a
+     batch with a restack (invariant 463, `paceExempt`): it counts toward this and the hourly pace but neither holds it.
    - The main agent is free: `mainBusy` (`server/daemon.ts`
      `observe`, the same read that sets `runtimeBusy`) is its own turn (`turn`), its own background job while Wait for
      background jobs is on (`jobs`), a permission prompt or question (`permission`), a Session Guard pause (`guard`) or
@@ -119,7 +123,9 @@ Tests: `tests/main-claim.test.ts`, `tests/main-handover.test.ts`.
 
    One pending batch per workspace is updated in place as tasks come and go, and its settle clock stays at the
    first queued task: a task that joins a batch older than 60 s goes out on the next refresh, and a flapping check
-   can't keep it "in a moment". A batch is cancelled only when nothing is left to send.
+   can't keep it "in a moment". A batch is cancelled only when nothing is left to send. Past its settle minute a batch
+   that still waits says since when on Home's Sending row, the PR row and Paseo's sidebar row ("Restack waiting since
+   16:09", the Waiting badge; invariant 463).
    A refused automatic send (the dispatch's own re-check: the agent just started a turn, task dependencies changed)
    is stored on the batch as `refusal` and is the line's reason ("didn't send: … · tries again shortly"). It is
    retried once per settle window, and cleared by a send or a changed task list. Otherwise the batch waits for the
@@ -221,6 +227,17 @@ wording. Nothing
 is stored per repair: a row comes from the message it rides (the pending or sent batch), the tasks `reconcile` held
 back (`heldTasks`), or a settled message (Done). The batch is the internal delivery record and never shows.
 
+- **Only the developer's own PRs get repairs** (invariants 381-383, `shared/pr-ownership.ts`). Every "this PR needs
+  work from our agent" decision goes through `repairable` and `reviewAsks` there: a PR someone else opened
+  (`Snapshot.mine` false: GitHub's `viewerDidAuthor`, GitLab's author against the signed-in user) gets no repair, and
+  push rights don't count, so a branch in the repository itself is treated like a fork. It still shows, with its
+  facts, and the Overview says "waiting for its author". A thread the developer started, or answered last, is never
+  fix work (`threadsToFix`). A change request on the developer's PR is fix work until they answer it
+  (`changeRequestAnswer`): a push past the reviewed commit (GitHub only; GitLab doesn't say which commit a review was
+  on), a re-request of that reviewer (GitLab clears its own state on a re-request), or a reply last on each of that
+  reviewer's threads (on GitLab, which doesn't name who asked, every open thread someone else started). Then the PR
+  row says "Waiting on <reviewer>" and no fix batch goes out. A snapshot from before 2.8 (no `mine`) reads as the
+  developer's until its next read.
 - **One rule for every task in a message.** Repairs and Auto tasks (obligations with Auto and a due trigger) ride the
   same message and get the same states: Queued, Sent, Needs you (capped), Done. The Done check isn't a task: it stays
   "Ready to finish" in Needs you.
@@ -291,7 +308,9 @@ all read it (`agentCard` stays as a pure helper for the invariants; the panel no
   and unloaded wait on you: Needs you offers Send (`waits-on-you-means-needs-you`).
 - The Done check uses one wording everywhere (`FINISH_WORD`, `FINISH_ASK`, `FINISH_LINE`) and its own icon, never
   a wrench or a green check. A stuck Done check reads "The Done check didn't go through", never "repairs"
-  (`stuckLine`).
+  (`stuckLine`), and an unconfirmed one "Check whether the Done request arrived", both with Retry. Only a refused
+  acknowledgment or an unconfirmed delivery leaves it stuck: the agent's own answer, `blocked` included, settles it
+  as Done not declared with the reason, on the workspace row with Ask to finish again (invariant 367).
 - A Done with an unconfirmed deploy says so in the header and live line, and both cards use `unconfirmedNote`.
 
 The invariants in `shared/status-invariants.ts` check these over a grid of states
@@ -382,6 +401,104 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   panel's live line spins on a task only while its agent runs, and otherwise reads "<task> · <the row's words>"; the
   summary says "Agent handling" (Home's Agent working) only for a running agent, never for the stored status alone.
 
+- **Coordination** (`shared/coordination.ts`; the design and its research: docs/coordination.md, from #846). Every
+  `update_obligation` write stamps the task's `updatedAt`, whatever changed (the revision moves only for structural
+  changes). A task is **handed off** when it is open, not blocked on the developer, and its `workingAgentId` isn't the
+  main agent (`handedOff`). Invariant `quiet-hand-offs-are-said-at-the-source`:
+  - **At the source.** `ownerScopes` (`server/scopes.ts`) writes `scopes.json` `owners`: every agent that owns a task in
+    a workspace it isn't main or contributor of (a coordinator in its own workspace, an untracked agent the main
+    agent started; contributors of the task's workspace are listed too, for the line), with those tasks
+    (`ownedByAgent`) and their due entries (`dueByAgent` now lists the recorded agent wherever it works). The Stop hook
+    names, at most 3 a turn and each at most twice for the same last update (`pickOwnerLines`), the owned tasks nobody
+    updated since the turn started, after a turn that did work and didn't tell another agent where things stand
+    (`isAgentReport`: `update_obligation`, Paseo's `send_agent_prompt`, a `paseo send` shell call, `SendMessage`,
+    `send_to_agent`): "Task <id> "<title>" was handed to you and is still open: before you stop, tell the agent that
+    handed it to you where it stands …". Owned due tasks come under `ownerDueHeader` (report, don't close: only the
+    main agent writes its tasks, invariant 4). Its receipt is `hook-state/owner-nudges-<agent>.json`. Only agents the
+    hook already serves hear it (tracked, or a root agent with the brief nudge or native tools); providers without the
+    hook don't yet.
+  - **The backstop.** `quietHandoffs` adds to the main agent's due list a handed-off task whose owner Paseo lists as
+    idle, closed or archived (`taskAgents`, metadata only) and which nobody updated for
+    `COORDINATION.handoffQuietMinutes` (30): "Hand-off quiet: task <id> "<title>": Copy pass is idle and hasn't
+    updated it in 30 min. Ask it where the task stands, or take the task back." It rides `pickNudges` like any due
+    task (3 a turn, twice, once a day) and never wakes an agent. A task already due by its own fact says that instead;
+    a task with no `updatedAt` (before 2.9) or an owner whose state isn't known says nothing. A parked task says
+    nothing until its wake (`parkedHandoff`, invariant 964): open `afterPrs` until
+    one merges or closes, or `waiting` with a re-check date ahead until it passes. The entry's key is the task and its
+    owner with a fixed revision, so a later write or idle turn only moves when it comes due, never re-arms a line
+    already said; a new owner does.
+  - **Tips** (invariant `coordination-tips-say-it-once`, the Coordination tips switch, `coordination:note`).
+    `update_obligation`'s reply `note` carries one tip (`BAND_NOTES` in `shared/agent-text.mjs`) only on the write that
+    moves the workspace's lanes into a bigger band (`bandNote`: Team from 3, Coordinators from 6, data in
+    `COORDINATION.bands`); Solo, a move down and a move within a band say nothing. Each tip ends "The developer's own
+    instructions win." Off drops the tip only.
+  - **Lanes and hot files** (invariant `coordination-lanes-follow-files`, docs/coordination.md section 2). A task's
+    files are `touches` (`update_obligation`: paths or globs, a trailing `/` covers a folder; left out keeps them, `[]`
+    clears them; its rule is `touchesNote` in the reply) plus the files its open `afterPrs` change: an open PR's
+    `snapshot.files`, the first 100 paths, asked on GitHub's full read only when none are stored or a probe saw the
+    head move (`needsFiles`; a head that moves unseen drops them, `keptFiles`, and the next read asks); merged, closed
+    and GitLab PRs carry none, and the lists leave them out. `lanesOf` joins open tasks whose
+    files overlap (`overlaps`: equal, a glob that covers the other, a `**` over a narrower glob) into one **lane**; a task
+    with no files is a lane of its own, so lanes never outnumber open tasks. The band counts lanes. A **hot file** is a
+    path in `COORDINATION.hotFile` (3) or more pieces of work: open PRs that change it and open tasks that declare it,
+    a task counted once when it already counts through one of those PRs. Facts, kept with Coordination tips off:
+    `workspace_status` `coordination` = `band`, `lanes` (task short ids, owners, `shared`: the files that joined them;
+    two owners in one lane is two agents on the same files) and `hotFiles` (`path`, `prs`, `tasks`, hottest first), and
+    one line at the top of the opened Agent's tasks card: "AGENTS.md is in 4 open PRs and 2 tasks" (`hotFilesLine`).
+    Advice, `coordination:note`: the write that makes a file hot (or, with a band tip, the hottest file) adds
+    `hotFileLine` to the reply: "AGENTS.md is in 4 open PRs and 2 tasks: give its edits to one owner, or land them in
+    one PR after the rest." Computed on demand (the write, the status read, the panel), nothing kept between calls.
+  - **The main agent's load** (invariant 886, `the-main-agents-load-is-counted`, `server/turn-load.ts`). The inbox's
+    `turnStarted` already classifies what started each root turn; `TurnLoad` keeps the last hour of those starts per
+    agent in memory (at most 200, nothing on the tick, an agent with an empty hour is dropped) by source (`loadSource`):
+    **developer** (their message or a decision they clicked), **agents** (another agent's message or a child's report),
+    **Follow-up** (a batch, recovery, hook continuation, Assistant forward or scheduled start) and **other** (Paseo
+    system prompts, session continuations, deferred messages, unknown). Facts, kept with Coordination tips off:
+    `workspace_status` `load` = `lastHour` (the counts; null while the Needs-you inbox is off, since that is what
+    classifies), `handoffsWaiting` (open tasks handed to another agent) and `agentMessagesPerHour` (the threshold,
+    agents.json `agent_messages_per_hour`, default 12, set with `set_agent_setting`). Advice, gated by
+    `coordination:load`: when the main agent's agent-started turns reach the threshold, its next `sync_workspace` reply
+    carries `coordination` (`loadLine`): "14 of your 20 turns this hour started from agent reports: give each area a
+    coordinator so its reports stop there. The developer's own instructions win.", at most once an hour. The
+    developer's phrase: above the threshold only, the main agent's line in the workspace view adds "20 messages in the
+    last hour · 14 from agents" (the inbox row carries the turn times, `load`, and the client counts them on its own
+    clock, so the phrase leaves when the hour passes with no new read; a time ahead of that clock, from a device behind
+    the host's, counts as now).
+  - **Hand-offs link their task** (invariant 977, `a-hand-off-carries-its-task`; switch
+    `enable_task_links`, feature `task-links`, on by default). `shared/task-links.ts` holds the rules, `server/task-links.ts`
+    the worker's side. Paseo's `agent.created` carries no prompt and the session opens before the first one, so a
+    created agent (not a background one) is remembered for up to 10 minutes and its first turn's start reads its
+    timeline tail once (6 items; the agent is live) for the first user message (`firstPrompt`). `briefTask` finds the
+    first id in it (a full task id or its 8-character head, as a whole word) that names exactly one open task of the
+    agent's or its parent's workspace, or one its parent owns (`workingAgentId`) anywhere; an agent with no parent
+    (another workspace's main agent made on purpose, `paseo run` with no caller) may name any tracked workspace's open
+    task. The link goes on the task (`Obligation.linked`: agent id, title, time; at most 20, linked once), which
+    `workspace_status` lists with the task, and on the agent's Paseo metadata (`follow-up.task` = workspace and task
+    ids; a host without entity metadata keeps only the task's). A linked agent that isn't a root agent gets the linked
+    role's tools ([rpcs-and-tools.md](rpcs-and-tools.md)); its calls take their own path (`linkedCaller`, never the
+    root path's recovery hand-off or contributor claim) and re-check the link inside the write (`linkedWorkspace`).
+    Root agents keep their own roles. A brief in Paseo's `create_agent` or a shell `paseo run` that names none of the
+    caller's open tasks (its workspace's, from `scopes.json` `tasks`, written only while the switch is on, and the
+    tasks handed to it) gets one hook line after the call (`unlinkedHandoff`, `unlinkedBriefLine`). Off: no new link,
+    no timeline read, no tools for linked agents and no line; links already made stay listed. The stdio bridge
+    serves no linked role.
+  - **PR routing** (invariant `pr-events-go-to-the-pr-owner`, docs/coordination.md question 1 = A). A workspace's
+    **coordinators** (`coordinatorsOf`) are the main agents of other active workspaces (tracked, not archived, not
+    dormant, the last read found them neither gone nor `MAIN_UNAVAILABLE`) that own one of its open handed-off tasks,
+    with the hand-off one way. An open PR of the workspace that exactly one coordinator also registered in its own
+    workspace is **routed** (`prRoutes`, recorded each engine pass as `Workspace.prRoutes`): that workspace repairs it
+    (its own batches), this one's `tasksFor` yields no conflict, review, checks or restack task for it, and
+    `wait_for_checks` from this workspace adds a watch for the coordinator, in its workspace, beside the caller's own
+    (an agent that asked to be told is told: it ended its turn and nothing else would wake it). The caller's message
+    names the owner (`routedVerdictText`: "… With Docs coordinator, who gets the repair; merges are yours."). A PR two
+    coordinators registered stays (never route by recency), and so does every other shared PR (a stack, a review
+    workspace). The main agent gets one roll-up line at its Stop hook (`rollupOf`, `scopes.json` `rollup` on its
+    entry): "Coordinators' PRs: 3 green (…), 1 failing (with Docs coordinator), 2 running. Merges are yours.",
+    said when a PR's green or failing state differs from the one the agent last heard (receipt
+    `hook-state/rollup-<agent>.json` `prs`, which the worker also writes when the agent's own watch told it), never for
+    running alone. Merges stay with the main agent. These are facts: Coordination tips off changes none of it.
+    Providers without the hook don't hear the roll-up yet.
+  Guarded by `tests/coordination.test.ts`, `tests/pr-routing.test.ts` (invariant 876), `tests/coordination-load.test.ts` (invariant 886) and `tests/coordination-lanes.test.ts` (invariant 934).
 - **Writing tasks.** `update_obligation` writes tasks (`server/obligations.ts`). `afterPrs` uses `owner/repo#number`
   keys. `title` is for a new task; an update by id keeps the stored title unless it passes a new one (invariant 256,
   `title-kept-by-id`). A refusal ends with one valid call, unless it already names the tasks by id (`tasksListed`).
@@ -420,12 +537,16 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   also holds a PR-made fact. A task blocked on a question the developer already answered or closed (`coveredBy`,
   `waitsOnDeveloper`) comes due at that answer ("Due · Q7 answered"): the agent acts on it and moves the task. A task
   still waiting on the developer (Needs you has it; it gets no default re-check) or on a trigger that hasn't sent it
-  yet (it is sent as a message) is left out. Due is a nudge, never an auto-send and never a done: the worker lists each agent's
+  yet (it is sent as a message) is left out. A merge or deploy trigger whose PR closed unmerged is sent at once,
+  labelled "#7 closed unmerged" (`taskSchedule`, invariant 63's `closed-prs-are-settled`): it never reads "After merge" for good. Due is a nudge, never an auto-send and never a done: the worker lists each agent's
   due tasks in `scopes.json` (`dueByAgent`: the task's working contributor and the main agent, oldest first, at most
   5), and the Stop hook names at most 3 whose time passed (`pickNudges`), each at most twice for the same fact and
   revision and at most once a day, sharing `hook-state/task-nudges-<workspace>.json`: "Task <id> "<title, 60 chars>":
   #231 deployed. Do it and close it with evidence, or keep it with recheck="YYYY-MM-DD" and why." Nothing due adds
-  nothing. Every 10 minutes the worker reads that receipt into each task's `nudged` (`maintainTasks`); two nudges with
+  nothing. A main agent's own waiting task with `afterPrs` and no trigger also goes to it as one message when the
+  fact is merged or deployed (`reachedDependency`, invariant `a-merged-dependency-reaches-its-agent`): an obligation
+  in the repair batch, so Auto-send, the hold and the active window decide when, and an archived agent or workspace
+  never gets it. Every 10 minutes the worker reads that receipt into each task's `nudged` (`maintainTasks`); two nudges with
   no change to the task make it **stale** (`isStale`: "Stale · #231 deployed · nudged twice, no answer"), and it is
   never closed for the agent (only a supersede by id waives one). The task row says the moving fact: "Due · #231
   merged", "After #232 merges", "Re-check Nov 25", "Due since Nov 22" (`dueLabel` through `taskSchedule`). A waiting task whose recorded agent (`workingAgentId`, not the main agent) is running names it first ("Waiting on Copy pass · working · re-check Nov 25"); an idle, closed or unlisted one is left out, since the field stays after an agent finishes (`waitingOn`, invariant 212). The same pass stamps tasks from
@@ -593,7 +714,7 @@ Another plugin that moves or copies a workspace to another Paseo host (Transfer)
 through three server RPCs (invariant 267, `shared/workspace-transfer.ts`):
 
 1. `follow.workspace-export { workspaceId, mode }` on the source returns a versioned bundle and its counts (open tasks,
-   timed ones, PRs, linked items), which the mover shows in its preview. Move: goal, tracking and Auto-send, every task
+   timed ones, PRs, linked items), which the mover shows in its preview. Move: goal, tracking and Auto-send, the Important mark, every task
    not already moved, the PRs (without their GitHub snapshot), the spec and the linked items. Copy: the linked items
    only. Questions, batches, cards and the inbox stay behind: they are conversations with this host's agents.
 2. `follow.workspace-import { workspaceId, bundle, agentMap }` on the destination, once the workspace and its agents
@@ -613,7 +734,7 @@ installed from a checkout (`--transfer <dir>`) and prints what each host holds b
 Follow-up sends an agent for the developer goes through one durable outbox, `queue.json`, and one sender per workspace.
 Kinds: Q answers (`Engine.answer`, `answer`), brief answers (`Inbox.briefAction`, `brief`), repair batches and Done
 checks (`Engine.sendPending` and auto-send, `repair`), recovery (`recovery`, its agent made when it goes out), and
-Overseer forwards and reports handed to an agent (`message`).
+Assistant forwards and reports handed to an agent (`message`).
 
 **Delivery receipts (Paseo 0.17.2+).** `sendMessage` there answers with a receipt (`deliveryStatus: "queued"` when
 Paseo holds the message until the agent's running turn ends, `activeTurnBehavior` for what it did with the turn: Follow-up
@@ -623,7 +744,7 @@ and the queue keeps it on the item (`receipt`, shown by `queue_list`), the batch
 the agent's current turn ends." for a held message, "Sent" plus "The agent's turn was stopped so it could read it." for
 a steer that fell back to interrupt (`deliveryStatus`, `receiptNote` in `shared/queue.ts`). Paseo 0.17.1 and older
 answer nothing, and nothing changes. A harness on an older host can render the wording with
-`FOLLOW_UP_HARNESS_RECEIPT` (`check-message-queue.mjs --receipt`), honoured only under the temp dir.
+`FOLLOW_UP_HARNESS_RECEIPT` (a receipt as JSON in the harness daemon's env), honoured only under the temp dir.
 
 - **One message per agent.** Everything due for one agent goes as one envelope, answers first (Q and brief answers,
   then forwards, reports and turn-end checks, then repairs; `envelopeRank`), each part with its own
@@ -645,8 +766,8 @@ answer nothing, and nothing changes. A harness on an older host can render the w
   arrival check confirms it never arrived asks its channel's `beforeResend` (both channels) before the stored text goes
   again, and a closed task cancels it there. An agent's confirmed `waive_task` records the agent (`waivedBy`
   `agent:<id>`), so the reason says an agent marked it.
-- **No Paseo call on the reply.** Send on a message, Retry, a Q or card answer, an Overseer forward and a report handed
-  to an agent reply once the item is saved. What needs fresh state (the agent idle, tasks still due, the recovery
+- **No Paseo call on the reply.** Send on a message, Retry, a Q or card answer and an Assistant forward reply once the
+  item is saved. (Report's Send opens a workspace of its own and doesn't use the queue: [report-issue.md](report-issue.md).) What needs fresh state (the agent idle, tasks still due, the recovery
   agent made) runs in the sender; a refusal lands on the batch (`refusal`, "didn't send: …").
 
 - **Saved before sent.** An action records its answer, adds a queue item and replies; it never waits on Paseo. The

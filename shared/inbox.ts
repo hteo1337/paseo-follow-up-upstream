@@ -1,9 +1,12 @@
+import type { TreeCounts } from "./agent-tree";
 import { realPrError } from "./pr-error";
 import { z } from "zod";
 import { briefAsks, briefSchema, cardHoldsRow, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
 export { reviewersBriefPr, reviewersBriefWithdrawn };
 import { agentMergesKey, developerMerges } from "./pr-workflow";
-import { numberOfKey, parsePrKey, refOf, prRef, KEY_PREFIX_SOURCE } from "./forge";
+import { parsePrKey, refOf, prRef, KEY_PREFIX_SOURCE } from "./forge";
+import { lazySchema } from "./lazy-schema";
+import { LOAD_TURNS_MAX } from "./coordination";
 
 /**
  * The "Needs you" inbox: one flag per root agent that only the developer clears, by signing it off or
@@ -16,21 +19,21 @@ export type Reason = typeof REASONS[number];
 /** Most urgent first. The displayed reason is the first unresolved one in this order. */
 export const reasonRank = (reason: Reason) => REASONS.indexOf(reason);
 
-const isoSchema = z.string();
-export const reasonEntrySchema = z.object({ reason: z.enum(REASONS), at: isoSchema, detail: z.string(), dedupeKey: z.string(),
+const isoSchema = lazySchema(() => z.string());
+export const reasonEntrySchema = lazySchema(() => z.object({ reason: z.enum(REASONS), at: isoSchema, detail: z.string(), dedupeKey: z.string(),
   /** "reviewers" only: the PR it asks about, so the client can withdraw it the moment that PR's repository goes No review. */
   prKey: z.string().optional(),
   /** pr_closed and pr_merged: the PR's title. The headline reads it rather than `detail` ("#240 merged"), which only repeats
    * the PR chip beside it (say-it-once). Flags stored before it existed have none. */
-  title: z.string().optional() });
+  title: z.string().optional() }));
 export type ReasonEntry = z.infer<typeof reasonEntrySchema>;
-export const needsSchema = z.object({ reasons: z.array(reasonEntrySchema), since: isoSchema });
+export const needsSchema = lazySchema(() => z.object({ reasons: z.array(reasonEntrySchema), since: isoSchema }));
 export type Needs = z.infer<typeof needsSchema>;
 /** `until` is an ISO time, "next-event" (any new flag wakes it) or "pr:<repo#n>" (wakes when that PR merges or closes). */
-export const snoozeSchema = z.object({ until: z.string(), at: isoSchema });
+export const snoozeSchema = lazySchema(() => z.object({ until: z.string(), at: isoSchema }));
 export type Snooze = z.infer<typeof snoozeSchema>;
 
-export const entrySchema = z.object({
+export const entrySchema = lazySchema(() => z.object({
   agentId: z.string(),
   needs: needsSchema.nullable().default(null),
   snooze: snoozeSchema.nullable().default(null),
@@ -66,18 +69,23 @@ export const entrySchema = z.object({
   lastEventAt: isoSchema.nullable().default(null),
   /** The brief card for this agent's newest flagged turn (additive; older builds ignore it). */
   brief: briefSchema.nullable().default(null),
-});
+  /**
+   * The agent's last turn stopped at a provider's usage limit (invariant 494, a-quota-stop-waits): no flag, the row
+   * waits under Waiting on others until the agent runs again. `resetsAt`: the first reset Smart Session's usage read
+   * gave for it, kept once known. Cleared by any message to the agent or its next turn end.
+   */
+  quota: z.object({ at: isoSchema, provider: z.enum(["claude", "codex"]), resetsAt: isoSchema.nullable().default(null) }).nullable().optional(),
+}));
 export type Entry = z.infer<typeof entrySchema>;
 
-export const outboxSchema = z.object({
+export const outboxSchema = lazySchema(() => z.object({
   answerId: z.string(), agentId: z.string(), briefId: z.string(), messageId: z.string(), text: z.string(), at: isoSchema,
   attempts: z.number().int().default(0), state: z.enum(["sending", "failed"]).default("sending"), error: z.string().nullable().default(null),
-});
-export type OutboxEntry = z.infer<typeof outboxSchema>;
+}));
 /** The newest flagged briefs' origins kept (InboxState.briefOrigins). */
 export const BRIEF_ORIGINS_MAX = 500;
-export const briefOriginSchema = z.object({ at: isoSchema, origin: z.enum(["tool", "structured", "extraction", "fallback"]) });
-export const inboxStateSchema = z.object({
+export const briefOriginSchema = lazySchema(() => z.object({ at: isoSchema, origin: z.enum(["tool", "structured", "extraction", "fallback"]) }));
+export const inboxStateSchema = lazySchema(() => z.object({
   version: z.literal(1),
   entries: z.record(z.string(), entrySchema).default({}),
   /** D4 first-run import. Null until it has run once. */
@@ -113,7 +121,7 @@ export const inboxStateSchema = z.object({
    * replaced whole (InboxStore drafts it as cow kind "frozen"), so it is readonly: a reader never changes it in place.
    */
   briefOrigins: z.array(briefOriginSchema).max(BRIEF_ORIGINS_MAX).default([]),
-});
+}));
 export type BriefOrigin = z.infer<typeof briefOriginSchema>;
 /** briefOrigins is readonly for every reader (the store deep-freezes it; see its schema). */
 export type InboxState = Omit<z.infer<typeof inboxStateSchema>, "briefOrigins"> & { briefOrigins: readonly BriefOrigin[] };
@@ -131,7 +139,9 @@ export type InboxEvent =
        */
       asked?: boolean }
   | { type: "turn_end"; outcome: "failed"; detail: string }
-  | { type: "turn_end"; outcome: "canceled"; guard: "attention" | "waiting" | null; detail: string }
+  | { type: "turn_end"; outcome: "canceled"; guard: "attention" | "waiting" | null; detail: string;
+      /** Invariant 494: a failed turn the provider's usage limit stopped, on Session Guard's waiting path (no flag). */
+      quota?: { provider: "claude" | "codex"; resetsAt: string | null } }
   | { type: "message"; from: "tom" | "automation" }
   | { type: "permission"; requestId: string; detail: string }
   | { type: "permission_resolved"; requestId: string }
@@ -189,7 +199,7 @@ function add(e: Entry, reason: Reason, detail: string, dedupeKey: string, at: st
   reasons.push({ reason, at, detail, dedupeKey, ...(extra.prKey ? { prKey: extra.prKey } : {}), ...(extra.title ? { title: extra.title } : {}) });
   e.needs = { reasons, since: e.needs?.since ?? at };
 }
-/** A PR flag's dedupe key ("owner/repo#7:<head>:checks", "…#7:MERGED"), split into its PR, flag kind and state. */
+/** A PR flag's dedupe key ("owner/repo#7:<head>:checks", "...#7:MERGED"), split into its PR, flag kind and state. */
 export function prNotice(key: string): { pr: string; kind: string; value: string } | null {
   const m = new RegExp(`^(${KEY_PREFIX_SOURCE}):(.+)$`).exec(key);
   if (!m) return null;
@@ -364,6 +374,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
   switch (event.type) {
     case "turn_end":
       e.lastEventAt = now;
+      // Invariant 494: only the newest turn end says whether the agent waits on its provider's quota.
+      if (event.outcome === "canceled" && event.quota) e.quota = { at: now, provider: event.quota.provider, resetsAt: event.quota.resetsAt };
+      else if (e.quota) e.quota = null;
       if (event.outcome === "completed") {
         // #1, #1b. D2 mute absorbs one finish; "Don't flag finishes" and D3 delegated agents skip it.
         if (e.muteTurn) { e.muteTurn = false; break; }
@@ -379,7 +392,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         if (event.delegated && !e.lastTomMessageAt) break;
         flag("finished", event.detail, "finished");
       } else if (event.outcome === "failed") flag("error", event.detail, "error"); // #2
-      else if (event.guard === "attention") flag("paused", event.detail, "paused"); // #3b → #7
+      else if (event.guard === "attention") flag("paused", event.detail, "paused"); // #3b -> #7
       // #3: the developer's own interrupt, or a Session Guard pause that will resume by itself.
       break;
     case "message":
@@ -387,6 +400,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       // failure or pause (RUN_STATE_REASONS): the agent is running again.
       // Invariant 280: an open card that asks keeps its row through the developer's message (cardHoldsRow): a chat
       // message settles nothing, so only its run-state flags go; Done, the card's Reply or record_answer clear it.
+      if (e.quota) e.quota = null; // invariant 494: the agent runs again.
       if (event.from === "tom") { e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
       else { e.needs = withoutRunState(e.needs); if (!e.needs) e.snooze = null; }
       break;
@@ -534,7 +548,7 @@ export function isTimeZone(timeZone: string | null | undefined): timeZone is str
 }
 
 /**
- * Snooze presets offered by "Later…". Times are local to the device that picks them, or, given `timeZone`, to that
+ * Snooze presets offered by "Later...". Times are local to the device that picks them, or, given `timeZone`, to that
  * zone: the daemon resolves an agent tool's "tonight"/"tomorrow" in the developer's timezone (the one their Follow-up
  * client last reported), not the host's, which is often UTC.
  */
@@ -619,12 +633,12 @@ export function replay(pending: PendingAction[], entries: Record<string, Entry>,
 }
 
 /** What the list RPC returns per root agent. Agent facts come from Paseo; the flag comes from the store. */
-export const inboxRowSchema = z.object({
+export const inboxRowSchema = lazySchema(() => z.object({
   agentId: z.string(),
   workspaceId: z.string().nullable(),
   title: z.string(),
   workspaceTitle: z.string().nullable(),
-  /** The workspace has more than one root agent, so the row reads "Workspace › Agent". */
+  /** The workspace has more than one root agent, so the row reads "Workspace > Agent". */
   multiRoot: z.boolean(),
   status: z.string(),
   delegatedFrom: z.string().nullable(),
@@ -645,7 +659,18 @@ export const inboxRowSchema = z.object({
   turnStartedAt: z.string().nullable().optional(),
   /** Paseo 0.16: the agent's live background work (shells, tasks); absent means none or a 0.15 host. */
   backgroundWork: z.number().int().positive().optional(),
-});
+  /**
+   * Invariant 494: the agent's last turn stopped at its provider's usage limit. Home lists it under Waiting on others
+   * ("Waiting for provider quota · resets 15:40"), never Needs you or Catch up. `hint`: the quiet Smart Session line.
+   */
+  quota: z.object({ provider: z.enum(["claude", "codex"]), resetsAt: z.string().nullable(), hint: z.enum(["none", "settings", "readme"]) }).nullable().optional(),
+  /**
+   * The main agent's load (docs/coordination.md section 3), only while its agent-started turns in the last hour are at
+   * or above `threshold`: those turns' start times and the rest's (ms). The line counts them on its own clock, so the
+   * phrase leaves on time with no new read.
+   */
+  load: z.object({ threshold: z.number(), agents: z.array(z.number()).max(LOAD_TURNS_MAX), other: z.array(z.number()).max(LOAD_TURNS_MAX) }).optional(),
+}));
 export type InboxRow = z.infer<typeof inboxRowSchema>;
 
 /**
@@ -716,15 +741,16 @@ export function sectionRows(rows: InboxRow[], section: Section, now: number): In
 /**
  * "Sign off & next" opens the top of Needs you, never the row below, so it can't walk past a permission. Only a row
  * Home shows is next (briefs-from-closed-agents): a row `flagFate` drops or folds into Older never is. `archived` holds
- * the archived workspaces' ids, as Home reads them from tracked state.
+ * the archived workspaces' ids, as Home reads them from tracked state. `keep` is Display's filters (shared/filters.ts): next never
+ * leaves them, so "& next" opens the next ask they keep, never a row the list hides.
  */
-export function nextAfter(rows: InboxRow[], currentAgentId: string | null, now: number, archived: ReadonlySet<string> = new Set()): InboxRow | null {
-  return sectionRows(rows, "needs", now).find(r => r.agentId !== currentAgentId && flagFate(r, now, !!r.workspaceId && archived.has(r.workspaceId)) === "show") ?? null;
+export function nextAfter(rows: InboxRow[], currentAgentId: string | null, now: number, archived: ReadonlySet<string> = new Set(), keep: (r: InboxRow) => boolean = () => true): InboxRow | null {
+  return sectionRows(rows, "needs", now).find(r => r.agentId !== currentAgentId && flagFate(r, now, !!r.workspaceId && archived.has(r.workspaceId)) === "show" && keep(r)) ?? null;
 }
 
 /**
- * Title for a row: "Workspace › Agent" only when the workspace has more than one root agent, and only when the agent's
- * name says something the workspace's doesn't ("Retry failed card payments › Retry failed card payments" said it twice).
+ * Title for a row: "Workspace > Agent" only when the workspace has more than one root agent, and only when the agent's
+ * name says something the workspace's doesn't ("Retry failed card payments > Retry failed card payments" said it twice).
  */
 export function rowTitle(row: Pick<InboxRow, "title" | "workspaceTitle" | "multiRoot">): { primary: string; agent: string | null } {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -779,13 +805,18 @@ export const DISMISSED_ASK_NOTE = "The developer dismissed this ask: it no longe
  * idle unload ends a finished subagent, never archives it; invariant 271), `all` every live (not archived) one, closed
  * ones included (the "Show all N" count). follow.agent-tree lists them.
  */
-export const subagentCountSchema = z.object({ live: z.number().int().nonnegative(), all: z.number().int().positive() });
+export const subagentCountSchema = lazySchema(() => z.object({ live: z.number().int().nonnegative(), all: z.number().int().positive(),
+  /**
+   * How many descendants (any depth) are in each of Paseo's live states (shared/agent-tree.ts `stateOf`): the agents
+   * pill's counts, read from the list the pill already polls. Absent on older workers and when none is live.
+   */
+  states: z.object({ needs_input: z.number().int().positive().optional(), failed: z.number().int().positive().optional(), working: z.number().int().positive().optional(), waiting: z.number().int().positive().optional() }).optional() }));
 /**
  * Every agent's subagent counts by agent id (follow.inbox-list `subagents`); an agent with none is absent. Kept apart
  * from the inbox rows (invariant 316, a-subagent-count-is-the-tree-s): a row exists only while its agent is flagged,
  * running or signed off today, and the count doesn't depend on the parent's run state.
  */
-export const subagentCountsSchema = z.record(z.string(), subagentCountSchema);
+export const subagentCountsSchema = lazySchema(() => z.record(z.string(), subagentCountSchema));
 export type SubagentCounts = z.infer<typeof subagentCountsSchema>;
 /** One empty map, never a fresh {} per read: readers memoize on it. */
 export const NO_SUBAGENTS: SubagentCounts = Object.freeze({}) as SubagentCounts;
@@ -794,8 +825,19 @@ export function subagentsOf(counts: SubagentCounts | null | undefined, agentId: 
   const c = counts?.[agentId];
   return c ? { live: c.live, all: Math.max(c.live, c.all) } : { live: 0, all: 0 };
 }
+/** One agent's tree counts for the agents pill (every depth, by state), from a list's `subagents`. */
+export function treeCountsOf(counts: SubagentCounts | null | undefined, agentId: string): TreeCounts {
+  const c = counts?.[agentId];
+  return c ? { ...c.states, all: Math.max(c.live, c.all) } : { all: 0 };
+}
 /** The most subagents follow.agent-tree lists for one agent (the rest are counted, not listed). */
 export const AGENT_TREE_MAX = 200;
 /** One subagent under a root agent (follow.agent-tree): its parent, its depth under the root (1 = a child) and its state. */
-export const agentTreeNodeSchema = z.object({ agentId: z.string(), parentAgentId: z.string(), depth: z.number().int().positive(), title: z.string().nullable(), status: z.string(), workspaceId: z.string().nullable(), lastActivityAt: z.string().nullable() });
+export const agentTreeNodeSchema = lazySchema(() => z.object({ agentId: z.string(), parentAgentId: z.string(), depth: z.number().int().positive(), title: z.string().nullable(), status: z.string(), workspaceId: z.string().nullable(), lastActivityAt: z.string().nullable(),
+  /** A permission prompt is open for it (the tree's "needs input"); absent when none. */
+  permission: z.boolean().optional(),
+  /** Shells and monitors it left running (the tree's "waiting"); absent when none. */
+  backgroundWork: z.number().int().nonnegative().optional(),
+  /** What it is doing now (asked with `lines`): the first source that has one, never a model call (server/agent-tree-lines.ts). */
+  line: z.string().nullable().optional() }));
 export type AgentTreeNode = z.infer<typeof agentTreeNodeSchema>;

@@ -4,17 +4,12 @@
 // props for the words and layout for the outer box, once: no inner piece ever carries the caller's layout.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
-import { createElement as ce } from "react";
+import { act, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
 type Json = { type: string; props: Record<string, unknown>; children: (Json | string)[] | null };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { toJSON(): Json | Json[] | null }; act: (f: () => Promise<void>) => Promise<void> };
 const { StyleSheet } = await import("react-native");
 const { RichText } = await import("../client/rich-text");
 const colors = new Proxy({}, { get: () => "#888888" }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
  * A caller's style with layout (flex, padding, margins) and text props, like questions.tsx's question and answer. The

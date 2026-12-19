@@ -9,13 +9,14 @@ import { batchSchema, deploymentSchema, obligationSchema, prObjectSchema, snapsh
 import { questionSchema } from "./questions";
 import { finishedPr, finishedTask, finishedQuestion, finishedBatch, finishedPrAction } from "./finished";
 import type { ListPr, ListWorkspace } from "./list";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * A workspace's history is sent in pages, never whole (invariant pr-scale-lists-batch-not-throw, "every list pages").
  * Questions, sent batches and PR actions only grow; a busy workspace (175 questions, 400 sent batches) made follow.get
- * ~680 KB and its follow.list entry ~515 KB, read on every change. follow.get and follow.list carry what is live in
- * full and the newest `HISTORY_KEPT` settled items of each; the rest is one `follow.activity` page away (the Activity
- * card, which searches every page on the worker). Agent tools read the stored workspace.
+ * ~680 KB and its follow.list entry ~515 KB, read on every change. follow.get carries what is live in full and the
+ * newest `HISTORY_KEPT` settled items of each; the rest is one `follow.activity` page away (the Activity card, which
+ * searches every page on the worker). follow.list carries less (shared/lite-list.ts). Agent tools read the stored workspace.
  */
 export const HISTORY_KEPT = 30;
 
@@ -139,18 +140,18 @@ function agentViewOf<W extends AgentW>(w: W, { kind, live, offset, limit, compac
  * pages them whole. Each shape is picked from the stored item's own schema, and follow.agent-status's contract takes either
  * (shared/contracts.ts), so what agentView builds and what the RPC validates are one definition.
  */
-const glance = z.literal(true);
-export const prGlanceSchema = prObjectSchema.pick({ key: true, repo: true, number: true, stack: true, parent: true, disposition: true, error: true }).extend({
+const glance = lazySchema(() => z.literal(true));
+export const prGlanceSchema = lazySchema(() => prObjectSchema.pick({ key: true, repo: true, number: true, stack: true, parent: true, disposition: true, error: true }).extend({
   snapshot: snapshotSchema.pick({ title: true, url: true, state: true, mergedAt: true, observedAt: true, mergeCommit: true, reviewDecision: true, conflict: true, draft: true })
     .extend({ deployment: deploymentSchema.pick({ state: true, environment: true }).nullable().optional(), failedChecksCount: z.number().optional(), openThreadsCount: z.number().optional() }).nullable(),
   glance,
-});
-export const taskGlanceSchema = obligationSchema.pick({ id: true, title: true, status: true, afterPrs: true, finishedAt: true, category: true, coveredBy: true, need: true })
-  .extend({ glance });
-export const questionGlanceSchema = questionSchema.pick({ id: true, title: true, prKey: true, taskId: true, askedBy: true, askedAt: true, mode: true, answer: true, closed: true }).extend({ glance });
-export const batchGlanceSchema = batchSchema.pick({ id: true, state: true, createdAt: true, sentAt: true, settledAt: true, result: true, recipientAgentId: true })
-  .extend({ tasks: z.array(taskSchema.pick({ key: true, kind: true, target: true, title: true })), glance });
-export const prActionGlanceSchema = workspaceSchema.shape.prActions.unwrap().element.pick({ id: true, kind: true, prs: true, createdAt: true, state: true, merge: true }).extend({ glance });
+}));
+export const taskGlanceSchema = lazySchema(() => obligationSchema.pick({ id: true, title: true, status: true, afterPrs: true, finishedAt: true, category: true, coveredBy: true, need: true })
+  .extend({ glance }));
+export const questionGlanceSchema = lazySchema(() => questionSchema.pick({ id: true, title: true, prKey: true, taskId: true, askedBy: true, askedAt: true, mode: true, answer: true, closed: true }).extend({ glance }));
+export const batchGlanceSchema = lazySchema(() => batchSchema.pick({ id: true, state: true, createdAt: true, sentAt: true, settledAt: true, result: true, recipientAgentId: true })
+  .extend({ tasks: z.array(taskSchema.pick({ key: true, kind: true, target: true, title: true })), glance }));
+export const prActionGlanceSchema = lazySchema(() => workspaceSchema.shape.prActions.unwrap().element.pick({ id: true, kind: true, prs: true, createdAt: true, state: true, merge: true }).extend({ glance }));
 /** The glance of one item; an item its glance schema can't read (an older record) comes whole, which the contract takes too. */
 const brief = (schema: z.ZodTypeAny) => (x: Record<string, any>, chars = 250) => {
   const short = (s: unknown, n: number) => typeof s === "string" && s.length > n ? `${s.slice(0, n - 1)}…` : s;

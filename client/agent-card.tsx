@@ -8,7 +8,7 @@ import { useInbox } from "./inbox";
 import { AgentLines } from "./now-lines";
 import { FoldButton, PANEL_FOLDS, useFold } from "./fold";
 import { HintBubble, HintIcon, useHint } from "./hint";
-import { ReplyBox } from "./home";
+import { ReplyBox } from "./reply-box";
 import { LetListOut, RaiseSlot } from "./float-over";
 import { TurnView, useTurn } from "./turn-view";
 import { useMarkTimelineOnScreen } from "./on-screen";
@@ -22,6 +22,7 @@ import type { InboxRow } from "../shared/inbox";
 import { MAX_TURNS, NO_SAVED_TURN, turnPhase, turnSource, type Turn } from "../shared/turn";
 import { useChatBeside } from "./composers";
 import { IconButton } from "./kit";
+import { STABLE_GUTTER } from "./scroll-gutter";
 
 /** Where the workspace view is mounted. Only two things differ by place: the head's own controls and the reply box. */
 export type ViewPlace = "home" | "panel" | "tab";
@@ -134,7 +135,7 @@ function ChatControls({ chat, agentId, name, theme, compact, openAgent, reply = 
         {chat.turn.running && !chat.stale && <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: runningColor(c) }} />}
         {!!chat.caption && <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12 }}>{chat.caption}</Text>}
       </FoldButton>
-      {openAgent && agentId && <IconButton icon="Maximize2" label={`Open ${name}'s chat`} theme={theme} compact={compact} tooltip onPress={() => openAgent(agentId)} />}
+      {openAgent && agentId && <IconButton icon="Maximize2" label={`Open ${name}'s chat`} theme={theme} compact={compact} onPress={() => openAgent(agentId)} />}
     </View>
     <HintBubble hint={chat.help} text={hint} theme={theme} align="end" />
   </>;
@@ -256,7 +257,7 @@ function StepsBody({ height, theme, compact, turn, error, waiting, none = false,
   if (turn.empty) return note(empty);
   const more = !!turn.older && turns < MAX_TURNS;
   return <View style={{ height }}>
-    <ScrollView ref={ref} style={{ flex: 1 }} contentContainerStyle={{ paddingTop: more ? 0 : 4, paddingBottom: 8, gap: 8 }} onScroll={onScroll} scrollEventThrottle={32}
+    <ScrollView ref={ref} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingTop: more ? 0 : 4, paddingBottom: 8, gap: 8 }} onScroll={onScroll} scrollEventThrottle={32}
       onContentSizeChange={onContent} onLayout={e => { m.current.view = e.nativeEvent.layout.height; if (m.current.pinned) ref.current?.scrollToEnd({ animated: false }); }}
       showsVerticalScrollIndicator nestedScrollEnabled {...({ dataSet: { followSteps: "" } } as object)}>
       {more && <EarlierButton c={c} compact={compact} loading={loadingEarlier} onPress={earlier} />}

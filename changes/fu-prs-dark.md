@@ -1,0 +1,1 @@
+- In dark mode on Paseo 0.21, the lines between pull requests and in Home, Catch up and chat lists are quiet again instead of near-white.

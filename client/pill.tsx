@@ -1,13 +1,14 @@
 import { MOVE_TEST_IDS } from "./move-testids";
 import { allQuestions, ownerPillShows, withoutOwnerItems } from "../shared/outside-run";
 import { useKept } from "./kept";
-import { createElement, Fragment, useState, useSyncExternalStore, type ComponentType } from "react";
+import { createElement, Fragment, useSyncExternalStore, type ComponentType } from "react";
 import { browserKey } from "./keys";
 import { openRowCopy, useDetailGate, useWorkspace } from "./workspace-data";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc, type PluginButtonContentProps, type PluginButtonIconProps, type PluginButtonRegistration, type PluginClientContext } from "@getpaseo/plugin/client";
+import { type PluginButtonContentProps, type PluginButtonIconProps, type PluginButtonRegistration, type PluginClientContext } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { hostPopoversAreRawCanvas, popoverCanvas, type PopoverCanvasProps } from "./popover-canvas/index";
 import { browserStatusRpc } from "../shared/contracts";
@@ -28,6 +29,10 @@ import { PrSheet } from "./pr-sheet";
 import { QuestionSheet, QuestionStepper } from "./questions";
 import { useReviewerSettings } from "./reviewers";
 import { textNow, useText } from "./i18n";
+import { visibleAgents } from "./visible-agents";
+import { AgentTreeSection, contributeAgentsPillItem, Mark, type Replaced, type TreeDeps } from "./agent-tree";
+import { leadState, pillLabel, pillShown, pillTitle, withAsk } from "../shared/agent-tree";
+import { treeCountsOf } from "../shared/inbox";
 import type { TextKey } from "../shared/i18n";
 
 export const PILL_ID = "follow-up";
@@ -35,7 +40,7 @@ export const PILL_ID = "follow-up";
 const UNDO_TITLE: Record<string, TextKey> = { sign_off: "moves.signedOff", later: "moves.movedToLater" };
 
 
-type Deps = { inbox: InboxStore; live: LiveStore; openPanel: (workspaceId: string) => void; openNext: (from: string) => void };
+type Deps = { inbox: InboxStore; live: LiveStore; openPanel: (workspaceId: string) => void; openNext: (from: string) => void; tree?: TreeDeps };
 type Target = { agentId: string; workspaceId: string; row: InboxRow | null; workspace: ListWorkspace | null; items: NeedItem[] };
 
 /** Every agent that may carry the pill: inbox rows with a workspace, plus each tracked workspace's main agent. */
@@ -67,7 +72,17 @@ function useTarget(deps: Deps, agentId: string, workspaceId: string) {
   const w = deps.live.get(workspaceId) ?? null;
   const items = w && w.mainAgentId === agentId ? withoutOwnerItems(needsYou(w, now), w) : [];
   const target: Target = { agentId, workspaceId, row, workspace: w, items };
-  return { target, state: stateFor(target, deps.inbox.recent(), now, deps.inbox.doneWindow(agentId)), now };
+  return { target, state: stateFor(target, deps.inbox.recent(), now, deps.inbox.doneWindow(agentId)), now, counts: treeCountsOf(deps.inbox.subagents(), agentId) };
+}
+
+/** This chat's ask as the pill words it ("Decision 4m"), or null; read outside React for the replacement pill. */
+function askNow(deps: Deps, agentId: string, workspaceId: string): { label: string } | null {
+  const now = Date.now();
+  const row = deps.inbox.rows().find(r => r.agentId === agentId) ?? null;
+  const w = deps.live.get(workspaceId) ?? null;
+  const items = w && w.mainAgentId === agentId ? withoutOwnerItems(needsYou(w, now), w) : [];
+  const state = stateFor({ agentId, workspaceId, row, workspace: w, items }, deps.inbox.recent(), now, deps.inbox.doneWindow(agentId));
+  return state && state.mode !== "undo" ? { label: state.headline.label } : null;
 }
 
 /**
@@ -82,8 +97,10 @@ export function contributeFollowUpPill(client: PluginClientContext, deps: Deps) 
 
   function PillIcon(props: PluginButtonIconProps) {
     const agentId = props.context === "agent" ? props.agentId : "";
-    const { state } = useTarget(deps, agentId, props.workspaceId);
+    const { state, counts } = useTarget(deps, agentId, props.workspaceId);
     const c = props.theme.colors;
+    // the-agents-pill-counts-the-whole-tree: a chat with subagents shows its most urgent state's mark, the ask counted.
+    if (counts.all > 0 && state?.mode !== "undo") return <Mark state={leadState(withAsk(counts, !!state))} c={c} size={props.size} />;
     if (!state || state.mode === "undo") return <Icon name="Undo2" size={props.size} color={c.foregroundMuted} />;
     return <Icon name={HEADLINE_ICON[state.headline.key]} size={props.size} color={headlineColor(HEADLINE_TONE[state.headline.key], c)} />;
   }
@@ -93,29 +110,53 @@ export function contributeFollowUpPill(client: PluginClientContext, deps: Deps) 
   // the body through to the host's own padded scroller, so the padding never doubles.
   const raw = hostPopoversAreRawCanvas(client);
   const Canvas = popoverCanvas({ createElement, Fragment, View, ScrollView }, raw);
-  const Content = (props: PluginButtonContentProps) => <PillPopover {...props} deps={deps} Canvas={Canvas} raw={raw} />;
+  // Paseo titles a phone sheet with the pill's title (pillTitle: the ask and every count); the stand-in pill's item is
+  // titled "Follow-up", so only this pill's sheet already says the counts (`sheetTitled`).
+  const Content = (props: PluginButtonContentProps & { sheetTitled?: boolean }) => <PillPopover sheetTitled {...props} deps={deps} Canvas={Canvas} raw={raw} />;
 
+  // pill-registers-only-agents-on-screen: on Paseo 0.20+ a pill item reports the composers on screen, and only those
+  // agents get a pill registered; an older host registers one per wanted agent (client/visible-agents.ts).
+  const visible = visibleAgents(client, "Follow-up");
+  // On a Paseo that lets a plugin stand in for its subagents pill, Follow-up offers one; where the developer picked it,
+  // Paseo mounts it in that slot and this pill steps aside in that chat (client/agent-tree.tsx).
+  const item = deps.tree ? contributeAgentsPillItem(client, { ...deps.tree, inbox, ask: (agentId, workspaceId) => askNow(deps, agentId, workspaceId),
+    Popover: props => <Content {...props} context="agent" sheetTitled={false} />, }) : null;
+  const replaced: Replaced | null = item?.replaced ?? null;
   const publish = () => {
     const now = Date.now();
     const recent = inbox.recent();
-    const wanted = new Map<string, { target: Target; state: Exclude<PillState, null> }>();
-    for (const [agentId, target] of targets(inbox.rows(), live.all(), now)) {
+    const subagents = inbox.subagents();
+    const wanted = new Map<string, { target: Target; state: PillState }>();
+    const all = targets(inbox.rows(), live.all(), now);
+    // A chat with nothing of its own to ask whose tree has an agent needing input, anywhere below: Paseo's pill counts
+    // only direct children, so this is the one place it shows. Composers on screen (or, before pill items, main agents).
+    const onScreen = visible ? visible.list() : live.all().filter(w => w.mainAgentId).map(w => ({ agentId: w.mainAgentId!, workspaceId: w.id }));
+    for (const { agentId, workspaceId } of onScreen) if (!all.has(agentId) && treeCountsOf(subagents, agentId).all > 0) all.set(agentId, { agentId, workspaceId, row: null, workspace: null, items: [] });
+    for (const [agentId, target] of all) {
+      if (visible && !visible.has(agentId, target.workspaceId)) continue;
+      if (replaced?.has(agentId)) continue;
       const state = stateFor(target, recent, now, inbox.doneWindow(agentId));
-      if (state) wanted.set(agentId, { target, state });
+      const counts = treeCountsOf(subagents, agentId);
+      if (state?.mode === "undo" || pillShown({ replaced: false, counts, ask: !!state })) wanted.set(agentId, { target, state });
     }
     for (const [agentId, entry] of pills) {
       const next = wanted.get(agentId);
       if (!next || next.target.workspaceId !== entry.workspaceId) { entry.pill.remove(); pills.delete(agentId); }
     }
     for (const [agentId, { target, state }] of wanted) try {
-      const undo = state.mode === "undo";
+      const undo = state?.mode === "undo";
       const tr = textNow();
+      const counts = treeCountsOf(subagents, agentId);
+      const ask = state && state.mode !== "undo" ? state.headline.label : null;
+      // the-agents-pill-counts-the-whole-tree: with subagents, the label is the most urgent state within Paseo's cap (this
+      // chat's ask counted as one more "needs input"); the title says the ask and every count, one line at 390.
+      const tree = !undo && counts.all > 0;
       // The undo window's label is a status word ("Later" after the move), its own key apart from the move's.
-      const label = !undo ? state.headline.label : state.label === "Later" ? tr("moves.laterStatus") : state.label === "Marked read" ? tr("moves.signedOff") : state.label;
+      const label = tree ? pillLabel(withAsk(counts, !!ask), tr) : state?.mode !== "undo" ? state!.headline.label : state.label === "Later" ? tr("moves.laterStatus") : state.label === "Marked read" ? tr("moves.signedOff") : state.label;
       // The tooltip (and accessible name) says whose pill it is and what kind of ask. On phones the host shows it as the
       // sheet's title right above the popover, which carries the ask itself in full, so the title doesn't repeat it.
-      const title = undo ? `Follow-up · ${state.label === "Done" ? "Done" : tr(UNDO_TITLE[recent?.kind ?? "sign_off"] ?? "moves.signedOff")}` : `Follow-up · ${state.headline.label}`;
-      const key = `${state.mode}|${label}|${title}`;
+      const title = tree ? pillTitle(counts, ask, tr) : !state ? "" : tr("app.pill.title", { label: state.mode === "undo" ? state.label === "Done" ? tr("app.pill.done") : tr(UNDO_TITLE[recent?.kind ?? "sign_off"] ?? "moves.signedOff") : state.headline.label });
+      const key = `${state?.mode ?? "tree"}|${label}|${title}`;
       // Always a popover, Undo included: Paseo 0.16 draws a chevron on popover pills, so switching kinds for the undo
       // window made the chevron and the pill's width jump (tests/pill-popover.test.ts).
       const button = { title, label, behavior: { kind: "popover" as const, Content } };
@@ -127,10 +168,12 @@ export function contributeFollowUpPill(client: PluginClientContext, deps: Deps) 
   };
   const offInbox = inbox.subscribe(publish);
   const offLive = live.subscribe(publish);
+  const offVisible = visible?.subscribe(publish);
+  const offReplaced = replaced?.subscribe(publish);
   // Ages count up between polls.
   const ticker = setInterval(publish, 60_000);
   publish();
-  return () => { offInbox(); offLive(); clearInterval(ticker); if (undoTimer) clearTimeout(undoTimer); for (const p of pills.values()) p.pill.remove(); pills.clear(); };
+  return () => { offInbox(); offLive(); offVisible?.(); offReplaced?.(); item?.dispose(); visible?.dispose(); clearInterval(ticker); if (undoTimer) clearTimeout(undoTimer); for (const p of pills.values()) p.pill.remove(); pills.clear(); };
 }
 
 function Chip({ title, onPress, theme, compact, testID, laterLabel }: { testID: string; title: string; laterLabel: string; onPress: () => void; theme: Theme; compact: boolean }) {
@@ -156,12 +199,14 @@ function FooterLink({ title, icon, onPress, theme, compact, hint }: { title: str
  * does no work on mount beyond shared, de-duplicated queries; every write is a click, and the inbox store
  * drops a second sign-off or snooze for the same agent while the first is in flight.
  */
-export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canvas: ComponentType<PopoverCanvasProps>; raw: boolean }) {
+export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canvas: ComponentType<PopoverCanvasProps>; raw: boolean; sheetTitled?: boolean }) {
   const { deps, Canvas } = props;
   const agentId = props.context === "agent" ? props.agentId : "";
   const touch = props.layout.compact;
   const c = props.theme.colors; const t = text(c, touch); const tr = useText();
-  const { target, state, now } = useTarget(deps, agentId, props.workspaceId);
+  const { target, state, now, counts } = useTarget(deps, agentId, props.workspaceId);
+  // the-agents-pill-counts-the-whole-tree: a chat with subagents carries its tree under the ask.
+  const treeShown = counts.all > 0 && !!deps.tree;
   const browserRead = useRpc(browserStatusRpc);
   const main = !!target.workspace && target.workspace.mainAgentId === agentId;
   // The live store holds this workspace's list form; the popover reads it in full once on open (Paseo can leave a stray
@@ -199,12 +244,15 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
 
   // 3. The workspace's own items, only when there are some: above Sign off while they are the ask (askFirst), else below it.
   const workspaceSection = w && (asking || items.length > 0) && <View style={{ gap: 8, paddingTop: flagged && !askFirst ? 12 : 0, borderTopWidth: flagged && !askFirst ? 1 : 0, borderTopColor: c.border }}>
-    {count.section && <Text style={touch ? t.section : [t.small, { fontWeight: "600" }]}>In this workspace · {todoLabel(items)}</Text>}
+    {count.section && <Text style={touch ? t.section : [t.small, { fontWeight: "600" }]}>{tr("app.pill.inWorkspace", { todos: todoLabel(items) })}</Text>}
     {asking
       ? <QuestionStepper workspace={w} theme={props.theme} compact={touch} bodyMaxHeight={touch ? undefined : 200} onDetails={setQuestion} onAnswered={() => deps.live.refresh()} />
       : <NeedsYouList workspace={w} theme={props.theme} compact={touch} flush untitled={echoed}
         actions={{ after: () => deps.live.refresh(), openPr: (key, intent) => setSheet({ key, intent }), openQuestion: setQuestion }} />}
-    {asking && items.some(i => i.kind !== "question" && !echoed.has(i.key)) && <Text numberOfLines={2} style={t.small}>Also: {items.filter(i => i.kind !== "question" && !echoed.has(i.key)).map(i => i.title).join(" · ")}</Text>}
+    {/* one-needs-you-item-per-ask: the workspace's other asks under the questions are rows, each with its own move,
+        never their titles joined into one "Also: A · B" line. */}
+    {asking && items.some(i => i.kind !== "question" && !echoed.has(i.key)) && <NeedsYouList workspace={w} theme={props.theme} compact={touch} flush
+      rows={items.filter(i => i.kind !== "question" && !echoed.has(i.key))} actions={{ after: () => deps.live.refresh(), openPr: (key, intent) => setSheet({ key, intent }), openQuestion: setQuestion }} />}
     {full && <PrSheet workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />}
     {full && <QuestionSheet workspace={full} questionId={question} theme={props.theme} compact={touch} onClose={() => { setQuestion(null); deps.live.refresh(); }} />}
   </View>;
@@ -214,10 +262,10 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
   if (state?.mode === "undo") return <Canvas testID="follow-up-pill-popover"><View style={{ width: 380, maxWidth: "100%", gap: 10, marginTop: touch ? -12 : 0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
       <Icon name="Check" size={14} color={c.foregroundMuted} />
-      <Text style={t.meta}>{doneWindow ? "Done. The agent hears it in a few seconds." : "Marked read. It leaves the list in a few seconds."}</Text>
+      <Text style={t.meta}>{doneWindow ? tr("app.pill.doneUndo") : tr("app.pill.readUndo")}</Text>
     </View>
     <View style={{ flexDirection: "row" }}>
-      <Button theme={props.theme} compact={touch} grow={touch} kind="secondary" icon="Undo2" title="Undo" accessibilityHint={doneWindow ? "Keeps the ask open; nothing is sent" : "Puts this agent back in Needs you"}
+      <Button theme={props.theme} compact={touch} grow={touch} kind="secondary" icon="Undo2" title={tr("app.pill.undo")} accessibilityHint={doneWindow ? tr("app.pill.undoDoneHint") : tr("app.pill.undoReadHint")}
         onPress={() => done(() => void deps.inbox.undo([agentId]))} />
     </View>
   </View></Canvas>;
@@ -226,11 +274,11 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
   // as before (the host's gap is 8).
   const footer = <View style={{ width: 380, maxWidth: "100%", marginTop: props.raw ? 0 : 4 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2, rowGap: 0, marginHorizontal: -6, paddingTop: 8, borderTopWidth: 1, borderTopColor: withAlpha(c.border, 0.8) }}>
-      {flagged && running && <FooterLink theme={props.theme} compact={touch} icon="BellOff" title="Read & mute this turn" onPress={() => done(() => void deps.inbox.signOff([agentId], { muteTurn: true }))} />}
-      {row && <FooterLink theme={props.theme} compact={touch} icon={row.enable_finish_flags ? "BellMinus" : "Bell"} title={row.enable_finish_flags ? "Don't flag finishes" : "Flag finishes again"}
-        hint="Permission prompts and errors still flag this agent" onPress={() => void deps.inbox.setFinishFlags(agentId, !row.enable_finish_flags)} />}
+      {flagged && running && <FooterLink theme={props.theme} compact={touch} icon="BellOff" title={tr("app.pill.readMute")} onPress={() => done(() => void deps.inbox.signOff([agentId], { muteTurn: true }))} />}
+      {row && <FooterLink theme={props.theme} compact={touch} icon={row.enable_finish_flags ? "BellMinus" : "Bell"} title={row.enable_finish_flags ? tr("app.pill.muteFinishes") : tr("app.pill.unmuteFinishes")}
+        hint={tr("app.pill.finishesHint")} onPress={() => void deps.inbox.setFinishFlags(agentId, !row.enable_finish_flags)} />}
       <View style={{ flex: 1 }} />
-      <FooterLink theme={props.theme} compact={touch} icon="PanelRight" title="Open Follow-up" onPress={() => done(() => deps.openPanel(props.workspaceId))} />
+      <FooterLink theme={props.theme} compact={touch} icon="PanelRight" title={tr("app.pill.open")} onPress={() => done(() => deps.openPanel(props.workspaceId))} />
     </View>
   </View>;
 
@@ -241,16 +289,20 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
         <Icon name={HEADLINE_ICON[headline.key]} size={14} color={tone} />
         {/* Phones: the host's sheet title already says "Follow-up · <label>", so the meta line doesn't repeat it. */}
         {touch
-          ? <Text style={t.small}>{main ? "Main agent" : "This agent"}{count.meta && countText ? ` · ${countText} in this workspace` : ""}</Text>
+          ? <Text style={t.small}>{main ? tr("app.pill.mainAgent") : tr("app.pill.thisAgent")}{count.meta && countText ? tr("app.pill.countInWorkspace", { todos: countText }) : ""}</Text>
           : <>
             <Text style={{ color: tone, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{headline.label}</Text>
-            {count.meta && !!countText && <Text style={t.small}>· {countText} in this workspace</Text>}
+            {count.meta && !!countText && <Text style={t.small}>{tr("app.pill.countInWorkspaceDesktop", { todos: countText })}</Text>}
           </>}
       </View>
       {/* say-it-once: a question headline that isn't the brief's own decision (those leave the stepper) is the stepper's
           first card below, so its line isn't said twice. */}
       {!(asking && headline.key === "question" && !asked.size) && <Text numberOfLines={touch ? 3 : 2} style={touch ? t.ask : { color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{headline.line}</Text>}
-    </View> : <Text style={t.meta}>Nothing needs you here right now.</Text>}
+    </View> : treeShown ? null : <Text style={t.meta}>{tr("app.pill.nothing")}</Text>}
+
+    {/* the-agents-pill-counts-the-whole-tree: the tree right under the ask, above its moves, so a blocked agent shows first; capped at ROWS_ABOVE_MOVES rows while moves follow, so they stay on screen; its heading leaves
+        the counts to a phone sheet's title that already says them (invariant 176). */}
+    {treeShown && <AgentTreeSection agentId={agentId} workspaceId={props.workspaceId} theme={props.theme} compact={touch} close={props.close} deps={deps.tree!} divided={!!headline} capped={flagged || askFirst} sheetTitled={!!props.sheetTitled} />}
 
     {askFirst && workspaceSection}
 
@@ -270,7 +322,7 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
     </View>}
 
     {!askFirst && workspaceSection}
-    {main && !w && query.error && <Text style={t.meta}>Couldn't read Follow-up: {errorText(query.error)}</Text>}
+    {main && !w && query.error && <Text style={t.meta}>{tr("app.pill.readFailed", { error: errorText(query.error) })}</Text>}
 
   </View></Canvas>;
 }

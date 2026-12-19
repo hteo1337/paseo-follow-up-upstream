@@ -2,7 +2,9 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import * as plugin from "@getpaseo/plugin";
 import * as sdk from "@getpaseo/plugin/client";
 import { z } from "zod";
+import { useKeptDevice } from "./last-known-device";
 import { isViewKey, localViewStorage, setDeviceBackend, setViewStatus, subscribeView, viewChanged, viewSnapshot, type KeyValue } from "../shared/settings-nav";
+import { lazySchema } from "../shared/lazy-schema";
 
 /**
  * The device settings document `follow-up-view` (Paseo 0.16, `scope: "device"`): view state only, keyed by the same
@@ -11,7 +13,7 @@ import { isViewKey, localViewStorage, setDeviceBackend, setViewStatus, subscribe
  * survives reopening the app. On 0.15, `defineSettings({ scope: "device" })` throws and nothing here runs: view state
  * stays in localStorage or memory, as before.
  */
-export const VIEW_SCHEMA = z.object({ migrated: z.boolean().default(false), entries: z.record(z.string(), z.string()).default({}) });
+export const VIEW_SCHEMA = lazySchema(() => z.object({ migrated: z.boolean().default(false), entries: z.record(z.string(), z.string()).default({}) }));
 export type ViewValues = z.output<typeof VIEW_SCHEMA>;
 
 type Define = (definition: { id: string; scope: "device"; version: number; schema: typeof VIEW_SCHEMA }) => unknown;
@@ -145,8 +147,8 @@ function useViewSyncLive() {
 /** Mount once per Follow-up surface. On 0.15 (no device settings) it does nothing. */
 export const useViewSync: () => void = viewDocumentExpected ? useViewSyncLive : () => undefined;
 
-/** useViewSync as a component, for surfaces that mount it beside their body. */
-export function ViewSync() { useViewSync(); return null; }
+/** useViewSync as a component, for surfaces that mount it beside their body; it also reads the phone's last-known records (invariant 873). */
+export function ViewSync() { useViewSync(); useKeptDevice(); return null; }
 
 /** Re-render on any view-state change (the document arriving, or a write). */
 export const useViewVersion = (): number => useSyncExternalStore(subscribeView, viewSnapshot, viewSnapshot);

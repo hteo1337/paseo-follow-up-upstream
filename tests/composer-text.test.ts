@@ -6,10 +6,8 @@
 // and Put in chat with such a composer, under the strict native stand-in.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { createElement as ce } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { questionSchema, type Question } from "../shared/questions";
@@ -18,12 +16,10 @@ import { composerText, readsText } from "../shared/composer-text";
 import { putInChat, putInChatOrCopy } from "../shared/put-in-chat";
 import { until } from "./support/until";
 import { clock, workspace } from "./fixtures";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, colors, create, createElement, theme } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; children: unknown[] };
 type Rendered = { root: Node & { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
 const native = await import("./support/native/plugin-client.mjs" as string) as { composersHost: { set(fn: ((sel: unknown) => readonly unknown[]) | null): void }; rpc: { reply: (name: string, input: unknown) => unknown } };
 /** The Android app's composer for the asking agent: every command there, no `prompt`. */
 const asked: unknown[] = [];
@@ -35,9 +31,6 @@ const { BriefCard } = await import("../client/brief");
 const { useDraftText } = await import("../client/draft-text");
 const { useChatComposer } = await import("../client/put-in-chat");
 const { forgetDrafts } = await import("../client/question-draft");
-const colors = new Proxy({}, { get: () => "#888888" });
-const theme = new Proxy({ colors }, { get: (t, k) => (k in t ? t[k as keyof typeof t] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mem = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
 

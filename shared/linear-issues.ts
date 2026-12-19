@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { linearKey, teamOf } from "./linked";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * One Linear issue as every Follow-up surface reads it (New's list, a pasted key, later the Morning brief's sweep).
@@ -9,7 +10,7 @@ import { linearKey, teamOf } from "./linked";
  * and learned routing are keyed by); `teamName` is Linear's display name. `assigneeIsMe` is true for a list read with
  * `assignee: "me"`, null when the read can't tell.
  */
-export const linearIssueSchema = z.object({
+export const linearIssueSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(200),
   key: z.string().min(1).max(30),
   title: z.string().max(500),
@@ -36,7 +37,7 @@ export const linearIssueSchema = z.object({
   createdAt: z.string().max(40).nullable().default(null),
   creator: z.string().max(200).nullable().default(null),
   creatorId: z.string().max(100).nullable().default(null),
-});
+}));
 export type LinearIssue = z.infer<typeof linearIssueSchema>;
 
 /** Fields a list read asks for: small enough that a page of 25 stays under mcpproxy's reply cap. */

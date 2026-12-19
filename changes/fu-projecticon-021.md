@@ -1,0 +1,1 @@
+- With your list grouped by project, each project's header shows the project's icon from Paseo's sidebar. Needs Paseo 0.21 or later.

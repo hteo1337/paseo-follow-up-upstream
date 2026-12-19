@@ -1,3 +1,4 @@
+import { useText } from "./i18n";
 import { type ReactNode } from "react";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
@@ -65,9 +66,10 @@ export function CategoryList({ onOpen, summaries, theme }: { onOpen: (id: Settin
 
 /** Phone: the back row above a drilled-in category. */
 export function BackHeader({ title, onBack, theme }: { title: string; onBack: () => void; theme: Theme }) {
+  const tr = useText();
   const c = theme.colors;
   // The whole row goes back (44 px tall), not just the chevron.
-  return <Pressable accessibilityRole="button" accessibilityLabel={`Back to settings from ${title}`} onPress={onBack}
+  return <Pressable accessibilityRole="button" accessibilityLabel={tr("settings.navigation.backToSettingsFrom", { title: title })} onPress={onBack}
     style={state => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, marginHorizontal: -8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: state.pressed ? c.surface2 : "transparent" })}>
     <Icon name="ChevronLeft" size={18} color={c.foregroundMuted} />
     <Text accessibilityRole="header" style={text(c, true).title}>{title}</Text>

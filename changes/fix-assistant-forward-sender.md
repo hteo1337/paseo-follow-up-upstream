@@ -1,0 +1,1 @@
+- When the Assistant passes your words to an agent, the agent's chat shows them as a message sent by the Assistant, not as if you had typed them there. The message still says the words are yours.

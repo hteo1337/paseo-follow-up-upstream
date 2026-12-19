@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * The usage record (invariant 203, follow-up-model-use-is-bounded): one row per model call Follow-up causes, in
@@ -11,8 +12,8 @@ export type UsageTrigger = typeof USAGE_TRIGGERS[number];
 /** Work nobody asked for this moment: held by the hourly ceiling. A click (open, developer) or an agent's call never is. */
 export const isBackground = (t: UsageTrigger) => t === "background" || t === "schedule";
 
-const tokens = z.number().int().nonnegative().nullable();
-export const usageRowSchema = z.object({
+const tokens = lazySchema(() => z.number().int().nonnegative().nullable());
+export const usageRowSchema = lazySchema(() => z.object({
   v: z.literal(1),
   /** When the call started (ISO). */
   at: z.string(),
@@ -24,12 +25,18 @@ export const usageRowSchema = z.object({
   model: z.string().max(120),
   workspaceId: z.string().max(200).nullable(),
   ok: z.boolean(),
-  /** Why it failed or was held ("ceiling", "usage", "timeout"…); null when it ran. */
+  /** Why it failed or was held ("ceiling", "usage", "timeout"...); null when it ran. */
   reason: z.string().max(40).nullable(),
   inputTokens: tokens,
   cachedInputTokens: tokens,
   outputTokens: tokens,
   costUsd: z.number().nonnegative().nullable(),
+  /**
+   * An agent turn's cost is the change in the agent's running total across the turn (invariant 391,
+   * `a-turn-costs-its-own-delta`). Rows written before that recorded the running total itself, so an agent-turn row
+   * without this mark reads as uncosted (`parseUsageLine`).
+   */
+  costFrom: z.literal("delta").optional(),
   durationMs: z.number().int().nonnegative(),
   /** The prompt's size, for the ceiling when a provider reports no tokens (chars / 4). */
   promptChars: z.number().int().nonnegative().nullable().optional(),
@@ -37,7 +44,7 @@ export const usageRowSchema = z.object({
   validationReason: z.string().max(80).optional(),
   /** Tool calls the job guard refused, "Tool.action" names only. */
   refused: z.array(z.string().max(80)).max(20).optional(),
-});
+}));
 export type UsageRow = z.infer<typeof usageRowSchema>;
 
 /**
@@ -58,7 +65,7 @@ export function rowTokens(r: Pick<UsageRow, "inputTokens" | "outputTokens" | "pr
   return Math.ceil((r.promptChars ?? 0) / 4);
 }
 
-/** Rows that spent something: a held or refused call (ceiling, usage, too large…) never counts against the hour. */
+/** Rows that spent something: a held or refused call (ceiling, usage, too large...) never counts against the hour. */
 const spent = (r: UsageRow) => r.reason !== "ceiling" && r.reason !== "usage" && r.reason !== "paced";
 
 export type CeilingVerdict = { allowed: boolean; tokens: number; calls: number; resetsAt: string | null };
@@ -80,5 +87,10 @@ const within = (r: UsageRow, now: number) => { const at = Date.parse(r.at); retu
 
 /** One line of the record, or null for anything that isn't a valid row (an old ai-jobs line, a torn write). */
 export function parseUsageLine(line: string): UsageRow | null {
-  try { const r = usageRowSchema.safeParse(JSON.parse(line)); return r.success ? r.data : null; } catch { return null; }
+  try {
+    const r = usageRowSchema.safeParse(JSON.parse(line));
+    if (!r.success) return null;
+    // Invariant 391: an agent turn's cost from before the delta was the agent's running total, never the turn's.
+    return r.data.kind === "agent-turn" && r.data.costFrom !== "delta" && r.data.costUsd !== null ? { ...r.data, costUsd: null } : r.data;
+  } catch { return null; }
 }

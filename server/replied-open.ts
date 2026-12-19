@@ -19,12 +19,17 @@ const stillApplies = (id: string, byId: Map<string, Q>) => id === "card" || isOp
 export const RECORD_ANSWER = /record_answer/;
 
 /** The note's ids that still apply to this turn: written at or after its start (less the slack), still open, not recorded in it. */
-export function stillOpenAfterReply(note: { at: number; ids: string[] } | null, startedAt: number | null, questions: readonly Q[], items: readonly unknown[] | null = null): string[] {
+/**
+ * `cardAsks`: whether the agent's live card still takes record_answer "card" (`cardHoldsRow`, the rule `Inbox.recordReply`
+ * and the note itself use; no-record-answer-loop, invariant 432). A card that went done, fell back or settled has nothing
+ * to record, so "card" never asks the agent for a call that would be refused.
+ */
+export function stillOpenAfterReply(note: { at: number; ids: string[] } | null, startedAt: number | null, questions: readonly Q[], items: readonly unknown[] | null = null, cardAsks = true): string[] {
   if (!note || !Array.isArray(note.ids) || typeof note.at !== "number") return [];
   if (startedAt !== null && note.at < startedAt - REPLIED_SLACK_MS) return [];
   if (turnCalls(items).some((c: unknown) => RECORD_ANSWER.test(String((c as { name?: unknown }).name ?? "")))) return [];
   const byId = new Map(questions.map(q => [q.id, q]));
-  return note.ids.filter(id => stillApplies(id, byId));
+  return note.ids.filter(id => stillApplies(id, byId) && (id !== "card" || cardAsks));
 }
 
 export class RepliedOpen {

@@ -60,7 +60,7 @@ jobs:
             exit 1
           fi
           echo "$RELEASE_TAG ships from release/$RELEASE_TAG, a stable hotfix."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -97,14 +97,7 @@ jobs:
           JS
 
       - run: npm ci
-      # npm ci's prepare rebuilds server/*-source.ts from its source (scripts/build.mjs). A hand edit to a generated
-      # file is silently replaced there and only its behaviour tests fail; this names the cause instead (2026-12-02).
-      - name: Generated files match their sources
-        run: |
-          if ! git diff --exit-code -- 'server/*-source.ts'; then
-            echo "::error::A server/*-source.ts file was edited by hand. scripts/build.mjs makes it from its source (server/agent-hook.mjs, server/mcp.mjs, ...): edit the source, then run node scripts/build.mjs."
-            exit 1
-          fi
+      # npm ci's prepare builds server/*-source.ts from their sources (scripts/build.mjs); they're never committed.
       - name: Install CLIs for isolated integration checks
         run: npm install --global @getpaseo/cli@0.15.2 @anthropic-ai/claude-code@2.1.300 @openai/codex@0.162.1
       - run: npm run verify
@@ -137,7 +130,7 @@ jobs:
           ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # No dependency cache in a job with a write token (cache poisoning).

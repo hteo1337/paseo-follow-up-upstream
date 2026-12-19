@@ -53,6 +53,7 @@ test("a stacked PR inherits trunk's legacy and ruleset checks instead of losing 
   assert.equal(observed.error, null);
   assert.deepEqual(observed.snapshot!.failedChecks, ["required", "optional"]);
   assert.deepEqual(observed.snapshot!.otherFailedChecks, []);
+  assert.equal(observed.snapshot!.baseIsPr, true, "419: its base is another open PR's branch");
 });
 test("non-stack branch targets retain their own requirements while other failing CI remains visible", async () => {
   const row = { ...data(), baseRefName: "release", baseRef: { associatedPullRequests: { nodes: [{ number: 2, headRefName: "release", state: "OPEN", headRepository: { nameWithOwner: "foreign/fork" } }] } } };
@@ -62,4 +63,5 @@ test("non-stack branch targets retain their own requirements while other failing
   const snapshot = (await github.observe([pr()])).get("example/app#1")!.snapshot!;
   assert.deepEqual(snapshot.failedChecks, []);
   assert.deepEqual(snapshot.otherFailedChecks, ["required", "optional"]);
+  assert.equal(snapshot.baseIsPr, false, "419: a fork's PR doesn't own this repository's release branch, so a stack may land on it");
 });

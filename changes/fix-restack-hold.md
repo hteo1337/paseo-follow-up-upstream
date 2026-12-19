@@ -1,0 +1,1 @@
+- A restack goes to the agent a minute after its parent merges, even when Auto-send has used its hourly pace. A repair that waits longer now says since when and why on its pull request and in the sidebar.

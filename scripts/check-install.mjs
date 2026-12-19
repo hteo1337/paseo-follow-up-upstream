@@ -10,6 +10,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { harness, spawnDaemon, waitUntil } from "./harness.mjs";
 import { harnessEnv, harnessConfig } from "./harness-env.mjs";
 import { fakeGithub } from "./fake-github.mjs";
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 await harness();
 const exec = promisify(execFile);
 const root = await mkdtemp(join(tmpdir(), "follow-install-"));
@@ -30,10 +31,11 @@ try {
   await writeFile(join(home, "config.json"), JSON.stringify(harnessConfig({ port, webUi: true })));
   const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 30000 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
+  await linkRuntimeDeps(plugin);
   await writeFile(join(fixture, "paseo-plugin.json"), JSON.stringify({ id: "followup-fixture", requirements: { paseo: ">=0.11.0" } }));
   await writeFile(join(fixture, "index.server.ts"), await readFile("scripts/fixture-provider.ts", "utf8"));
   await writeFile(join(home, "github-fixture.json"), JSON.stringify({ state: "OPEN", conflict: true }));
-  const gh = `#!/usr/bin/env node\nif(process.env.GH_REPO!=='example/app')throw new Error('Missing repository authentication context');const fs=require('fs'); const d=JSON.parse(fs.readFileSync(${JSON.stringify(join(home, "github-fixture.json"))},'utf8')); if(process.argv[3]!=='graphql'){console.log('[]');process.exit(0)} const pr={number:1,title:'Migration rollout',url:'https://github.com/example/app/pull/1',state:d.state,headRefName:'fixture-bottom',headRefOid:d.head??'fixture-head',baseRefName:'main',isDraft:false,mergeable:d.conflict?'CONFLICTING':'MERGEABLE',mergeStateStatus:d.conflict?'DIRTY':'CLEAN',reviewDecision:'APPROVED',baseRef:null,reviewThreads:{nodes:[],pageInfo:{hasNextPage:false}},commits:{nodes:[]}};console.log(JSON.stringify({data:{repository:{defaultBranchRef:{name:'main'},p0:pr}}}));\n`;
+  const gh = `#!/usr/bin/env node\nif(process.env.GH_REPO!=='example/app')throw new Error('Missing repository authentication context');const fs=require('fs'); const d=JSON.parse(fs.readFileSync(${JSON.stringify(join(home, "github-fixture.json"))},'utf8')); if(process.argv[3]!=='graphql'){console.log('[]');process.exit(0)} const n=Number((process.argv.join(' ').match(/pullRequest[(]number:([0-9]+)[)]/)||[])[1]||1); const pr={number:n,title:'Migration rollout',url:'https://github.com/example/app/pull/'+n,state:d.state,headRefName:'fixture-bottom',headRefOid:d.head??'fixture-head',baseRefName:'main',isDraft:false,mergeable:d.conflict?'CONFLICTING':'MERGEABLE',mergeStateStatus:d.conflict?'DIRTY':'CLEAN',reviewDecision:'APPROVED',baseRef:null,reviewThreads:{nodes:[],pageInfo:{hasNextPage:false}},commits:{nodes:[]}};console.log(JSON.stringify({data:{repository:{defaultBranchRef:{name:'main'},p0:pr}}}));\n`;
   await writeFile(join(bin, "gh"), gh); await chmod(join(bin, "gh"), 0o700);
   // Reads go over HTTPS to this fake, answered by the same fixture gh; writes still run the gh on PATH.
   github = await fakeGithub({ dir: root, gh: join(bin, "gh") });
@@ -256,9 +258,10 @@ try {
   // The rest checks that a workspace with Auto off is never sent to, so turn it off here.
   await call("follow.control", { workspaceId: other.id, enable_auto_sends: false });
   await writeFile(join(home, "github-fixture.json"), JSON.stringify({ state: "OPEN", conflict: true, head: "auto-head" }));
-  // The fixture reuses the merged PR as an open one; a merged PR is only read again on its workspace's Refresh (a
-  // Refresh during another tick joins it, so ask until the reopened PR is seen).
-  await waitUntil("the reopened PR", async () => { await call("follow.refresh", { workspaceId: w.id }); return (await call("follow.get", { workspaceId: w.id })).workspace.prs[0]?.snapshot?.state === "OPEN"; }, { baseMs: 30_000, everyMs: 1000 });
+  // A new open PR with a conflict: the merged one is final and never read again, not even on a Refresh
+  // (a-full-read-never-bursts; GitHub can't reopen a merged PR). Ask until it's read (a Refresh during a tick joins it).
+  await call("follow.register-pr", { agentId: agent.id, repo: "example/app", number: 2, stack: "Conflict fix" });
+  await waitUntil("the new open PR", async () => { await call("follow.refresh", { workspaceId: w.id }); return (await call("follow.get", { workspaceId: w.id })).workspace.prs.find(p => p.number === 2)?.snapshot?.state === "OPEN"; }, { baseMs: 30_000, everyMs: 1000 });
   const guardDirectory = join(home, "plugin-data/session-guard"); await mkdir(guardDirectory, { recursive: true });
   const guardPause = { id: "fixture-guard-pause", agentId: agent.id, workspaceId: w.id, phase: "waiting", turnId: "fixture-turn", pausedAt: new Date().toISOString(), settledAt: null };
   const saveGuard = () => writeFile(join(guardDirectory, "state.json"), JSON.stringify({ version: 1, pauses: [guardPause] }));

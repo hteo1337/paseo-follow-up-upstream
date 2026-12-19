@@ -5,24 +5,18 @@
 // Next mid-window; each card's column slot is its own stacking context and the fixed layer was drawn inside it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createElement as ce } from "react";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, colors, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; parent: Node | null };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Root; act: (f: () => Promise<void> | void) => Promise<void> };
 const { Platform, Image } = await import("./support/native/react-native.mjs" as string) as { Platform: { OS: string }; Image: { getSize?: unknown } };
 // The viewer measures each loaded image (useMediaData); the stand-in has no layout, so every image is 960x540.
 Image.getSize ??= (_uri: string, ok: (w: number, h: number) => void) => ok(960, 540);
 const { MediaViewer } = await import("../client/card-viewer");
 const { ImageViewer } = await import("../client/image-viewer");
-const colors = new Proxy({}, { get: () => "#888888" });
 const theme = new Proxy({ colors }, { get: (tt, k) => (k in tt ? tt[k as keyof typeof tt] : colors) }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 async function render(t: { after(f: () => void): void }, el: unknown) {
   const saved = Platform.OS; Platform.OS = "web"; t.after(() => { Platform.OS = saved; });

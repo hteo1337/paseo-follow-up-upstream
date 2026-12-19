@@ -16,12 +16,13 @@ import { rm } from "./support/store-temp-dir";
 // (shared/list.ts); detail is one follow.get away.
 
 /**
- * A full list reply on the live-sized seed (140 workspaces, 40 of them archived), measured 2026-11-13 on the list form
- * and given 15% headroom: whole workspaces were 1904 KB, the list form is 1168 KB. What still goes out is what the
- * lists draw: every merged PR's identity and title, settled batches, answered questions. Capping that history is the
- * next step; this budget then comes down with it.
+ * A full list reply on the live-sized seed (140 workspaces, 40 of them archived), with 15% headroom. 2026-11-13: whole
+ * workspaces were 1904 KB, the list form 1168 KB (budget 1344). 2026-12-16 (a-list-carries-live-work, shared/lite-list.ts):
+ * settled history goes out as counts and settled PRs in link form, 654 KB against 1183 KB for the same seed's whole list
+ * form, so the budget came down to 752. Then settled tasks and questions in link form too (the view's first-frame counts,
+ * chat cards without a read): 770 KB, budget 886.
  */
-export const LIST_REPLY_BUDGET_KB = 1344;
+export const LIST_REPLY_BUDGET_KB = 886;
 /** An archived workspace is only a search hit (name, PR numbers, titles, stacks): 0.55 KB each on the seed. */
 export const ARCHIVED_ENTRY_BUDGET_BYTES = 1024;
 const ARCHIVED = 40;

@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { isMac } from "../shared/search-key";
-import { actionKeyLabel, type ActionKey, type Bar, type BarButton } from "../shared/new-view";
+import { PLAN_READING, actionKeyLabel, type ActionKey, type Bar, type BarButton } from "../shared/new-view";
+import { AfterDelay, Skeleton, skeletonColor } from "./motion";
+import { useText } from "./i18n";
 import { disabledPrimary, withAlpha, type Colors } from "./theme";
+import { PickSearch, usePickList } from "./pick-list";
 
 /**
  * New's action row, on its own so any surface can mount it (New's dialog, the Morning brief's queue): the bar from
@@ -16,11 +19,22 @@ import { disabledPrimary, withAlpha, type Colors } from "./theme";
 
 type Hover = { hovered?: boolean; pressed?: boolean };
 
-/** A tappable list of choices under a control (More's actions; New's pickers). */
-export function Choices<T extends string>({ items, onPick, c, compact }: { items: { id: T; label: string; hint?: string; on?: boolean }[]; onPick: (id: T) => void; c: Colors; compact: boolean }) {
+/**
+ * A tappable list of choices under a control (More's actions; New's pickers). Past SEARCH_ABOVE choices a search field
+ * sits on top (invariant 866, `PickSearch`): typing filters by the choice's words, the arrows and Enter pick, Escape
+ * clears, then closes (`onClose`).
+ */
+export function Choices<T extends string>({ items, onPick, onClose, c, compact }: { items: { id: T; label: string; hint?: string; on?: boolean; /** Drawn before the label (a project's icon). */ lead?: ReactNode }[]; onPick: (id: T) => void; onClose?: () => void; c: Colors; compact: boolean }) {
+  const list = usePickList(items.map(it => ({ ...it, key: it.id })), { onPick, onClose: () => onClose?.() });
+  // The highlighted choice stays in view as the arrows walk a long list (focus stays in the field), as RepoMenu's does.
+  const nodes = useRef<({ scrollIntoView?(o: object): void } | null)[]>([]);
+  useEffect(() => { if (list.searchable) nodes.current[list.active]?.scrollIntoView?.({ block: "nearest" }); }, [list.active, list.searchable]);
   return <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface0, overflow: "hidden", marginTop: 6 }}>
-    {items.map((it, i) => <Pressable key={it.id} accessibilityRole="button" accessibilityState={{ selected: !!it.on }} onPress={() => onPick(it.id)}
-      style={(s: Hover) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, backgroundColor: s.hovered || s.pressed ? c.surface2 : "transparent" })}>
+    {list.searchable && <PickSearch c={c} compact={compact} value={list.query} onChange={list.setQuery} onKey={list.onKey} count={list.shown.length} />}
+    {list.shown.map((it, i) => <Pressable key={it.id} ref={(n: unknown) => { nodes.current[i] = n as { scrollIntoView?(o: object): void } | null; }} accessibilityRole="button" accessibilityState={{ selected: !!it.on }} onPress={() => onPick(it.id)}
+      onHoverIn={list.searchable ? () => list.setActive(i) : undefined}
+      style={(s: Hover) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderTopWidth: i || list.searchable ? 1 : 0, borderTopColor: c.border, backgroundColor: (list.searchable ? i === list.active : s.hovered) || s.pressed ? c.surface2 : "transparent" })}>
+      {it.lead}
       <Text numberOfLines={1} style={{ color: c.foreground, fontSize: compact ? 14 : 13, flexShrink: 1 }}>{it.label}</Text>
       {it.hint && <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12, flexShrink: 1 }}>{it.hint}</Text>}
       <View style={{ flex: 1 }} />
@@ -68,6 +82,7 @@ const moreItems = (more: BarButton[], compact: boolean) => more.map(b => ({ id: 
 
 /** `reason: false` drops the "why disabled" line when the caller already asks the question above the row (New's phone dock). */
 export function ActionRow({ bar, c, compact, onAction, onOpen, more: moreProp, setMore: setMoreProp, reason = true }: { bar: Bar; c: Colors; compact: boolean; onAction: (id: string) => void; onOpen: (workspaceId: string) => void; more?: boolean; setMore?: (v: boolean) => void; reason?: boolean }) {
+  const tr = useText();
   const [ownMore, setOwnMore] = useState(false);
   const more = moreProp ?? ownMore; const setMore = setMoreProp ?? setOwnMore;
   if (bar.kind === "existing") {
@@ -88,6 +103,11 @@ export function ActionRow({ bar, c, compact, onAction, onOpen, more: moreProp, s
       </View>}
     </View>;
   }
+  // The plan is still being read: the buttons' shapes where they'll stand, never "Reading…" (invariant 819).
+  if (bar.disabled === PLAN_READING) return <AfterDelay><View accessible accessibilityLabel={tr("dispatch.actions.readingThePlan")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    <Skeleton width={compact ? "100%" : 148} height={compact ? 44 : 32} radius={6} color={skeletonColor(c)} />
+    <Skeleton width={compact ? 132 : 116} height={compact ? 44 : 32} radius={6} color={skeletonColor(c)} />
+  </View></AfterDelay>;
   const disabled = !!bar.disabled;
   const moreBtn = bar.more.length > 0 && <BarBtn c={c} compact={compact} primary={false} disabled={disabled} trailing b={{ name: "More", icon: more ? "ChevronUp" : "ChevronDown", key: null }} onPress={() => setMore(!more)} />;
   return <View style={{ gap: 8 }}>

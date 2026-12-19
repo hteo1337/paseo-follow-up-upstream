@@ -11,7 +11,6 @@ export type Actor = { kind: "developer" } | { kind: "agent"; agentId: string; ti
 export const DEVELOPER: Actor = { kind: "developer" };
 
 export const agentActor = (agentId: string, title?: string | null): Actor => ({ kind: "agent", agentId, title: title?.trim() || null });
-export const isDeveloperActor = (a: Actor | null | undefined): boolean => !a || a.kind === "developer";
 export function actorOf(context: unknown): Actor {
   const a = (context as { actor?: Actor } | null)?.actor;
   return a && a.kind === "agent" && typeof a.agentId === "string" ? a : DEVELOPER;

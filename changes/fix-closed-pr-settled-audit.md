@@ -1,0 +1,2 @@
+- A task set to follow a PR's merge or deploy no longer waits forever when that PR is closed without merging: it goes to the agent at once, saying the PR closed unmerged.
+- A closed pull request never shows as an open row on the Pull requests page.

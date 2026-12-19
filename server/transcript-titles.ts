@@ -11,7 +11,6 @@ import { JsonFileStore } from "./json-file-store";
 import { transcriptFile, type AgentRecordLite, type TranscriptRoots } from "./transcript";
 import { cacheAge } from "../shared/cache-age";
 
-export const TITLE_SCAN_BYTES = 2 * 1024 * 1024;
 /** Ordered replay still puts p90 beyond two hours; boost only while an unnamed backlog has unread bytes. */
 export const TITLE_BACKLOG_BYTES = 4 * 1024 * 1024;
 const pendingSchema = z.record(z.string(), z.object({ title: z.string().optional(), file_path: z.string().optional(), description: z.string().optional(), action: z.string().optional() }));

@@ -6,52 +6,21 @@
 // rail or time, and the results follow the typed query at low priority.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { createElement } from "react";
 import { workspace, pr, snapshot, clock } from "./fixtures";
 import { buildHome } from "../shared/home";
 import { homeSearchDocs, indexDocs, omniboxResults, rowHit, workspaceProvider, sameHit, type OmniboxItem } from "../shared/search";
-import * as React from "react";
+import { bundleClient } from "./support/view-probe";
 
 const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { update(el: unknown): void; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const root = join(import.meta.dirname, "..");
 type ListModule = { HomeList: (p: Record<string, unknown>) => unknown; rowRenders(): { rows: number; rails: number } };
-/** HomeList bundled for Node: React Native's views draw their children, FlatList draws every item. */
-async function bundleList(): Promise<ListModule> {
-  const dir = join(root, "node_modules", ".cache", "follow-search-rows");
-  await mkdir(dir, { recursive: true });
-  const stub = join(dir, "stub.cjs");
-  // Named exports are listed (esbuild's CommonJS interop copies own keys), read from the client's own imports.
-  const names = new Set<string>();
-  for (const f of (await readdir(join(root, "client"))).filter(f => /\.tsx?$/.test(f))) {
-    const src = await readFile(join(root, "client", f), "utf8");
-    for (const m of src.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"(react-native|@getpaseo\/plugin\/client(?:\/ui)?)"/g)) for (const n of m[1]!.split(",")) { const name = n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]; if (name) names.add(name); }
-  }
-  // The bundle shares the test's React (one copy, so hooks work): the stub reads it from a global, not a require.
-  (globalThis as { __searchRowsReact?: unknown }).__searchRowsReact = React;
-  await writeFile(stub, `const R = globalThis.__searchRowsReact;
-const pass = p => R.createElement(R.Fragment, null, typeof p.children === "function" ? p.children({}) : p.children ?? null);
-// A component draws its children; anything else (Easing.bezier, Animated.Value…) is an inert value of any shape.
-const statics = new Set(["prototype", "$$typeof", "defaultProps", "displayName", "contextType", "contextTypes", "childContextTypes", "getDerivedStateFromProps", "propTypes", "compare", "render", "type", "then"]);
-const deep = new Proxy(function Stub() {}, { get: (_t, k) => typeof k === "symbol" || statics.has(k) ? undefined : deep, construct: () => deep,
-  apply: (_t, _self, args) => args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args.length <= 2 ? pass(args[0]) : deep });
-const FlatList = p => R.createElement(R.Fragment, null, ...(p.data ?? []).map((item, index) => R.createElement(R.Fragment, { key: p.keyExtractor(item, index) }, p.renderItem({ item, index }))));
-const special = { FlatList, Platform: { OS: "web", select: o => o.web ?? o.default }, StyleSheet: { create: s => s, hairlineWidth: 1 }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } };
-for (const name of ${JSON.stringify([...names])}) exports[name] = special[name] ?? deep;`);
-  const out = join(dir, "list.mjs");
-  await build({
-    stdin: { contents: `export { HomeList, rowRenders } from "./client/home-list";`, resolveDir: root, loader: "ts" },
-    bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent", jsx: "automatic",
-    alias: { "react-native": stub, "@getpaseo/plugin/client/ui": stub, "@getpaseo/plugin/client": stub },
-    external: ["react", "react/*", "zod", "@tanstack/*", "@getpaseo/plugin", "lucide-react-native"],
-  });
-  return import(`${pathToFileURL(out).href}?t=${Date.now()}`) as Promise<ListModule>;
-}
+/** HomeList bundled for Node (tests/support/view-probe.ts): only FlatList draws (every item); every other component is inert. */
+const bundleList = () => bundleClient(root, "follow-search-rows", `export { HomeList, rowRenders } from "./client/home-list";`, `for (const k of Object.keys(special)) if (!["FlatList", "Platform", "AppState", "AccessibilityInfo"].includes(k)) special[k] = deep;
+special.StyleSheet = { create: s => s, hairlineWidth: 1 };`) as Promise<ListModule>;
 
 // Twelve followed workspaces, each with an open PR so its row carries a chip rail: four Ledger ones, the rest not.
 const titles = ["Ledger sync", "Ledger export", "Fix ledger totals", "Ledger import", "Webhook retries", "Billing page", "Search index", "Login flow", "Audit log", "Rate limits", "Docs site", "Release notes"];

@@ -1,0 +1,2 @@
+- AI priority reads back to the start of your last workday, so on a Monday it sees what people asked for on Friday, and it reads more of your Linear queue.
+- AI priority no longer skips a ranking when the model's answer comes back slightly malformed: it repairs the answer, keeps every usable item, and asks once more only when nothing could be used.

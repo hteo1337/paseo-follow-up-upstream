@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * 1.3.0-beta.4: the VM's memory and CPU, as the resource governor sees them. Null means unreadable. memoryBytes is
@@ -7,14 +8,14 @@ import { z } from "zod";
 export const resourceLevels = ["ok", "constrained", "critical"] as const;
 export type ResourceLevel = typeof resourceLevels[number];
 /** The Follow-up worker's own memory (process.memoryUsage, MB), so its footprint is visible next to the VM's. */
-export const workerMemorySchema = z.object({ rssMb: z.number(), heapUsedMb: z.number(), heapTotalMb: z.number(), externalMb: z.number(), arrayBuffersMb: z.number() });
+export const workerMemorySchema = lazySchema(() => z.object({ rssMb: z.number(), heapUsedMb: z.number(), heapTotalMb: z.number(), externalMb: z.number(), arrayBuffersMb: z.number() }));
 export type WorkerMemory = z.infer<typeof workerMemorySchema>;
-export const resourcesSchema = z.object({
+export const resourcesSchema = lazySchema(() => z.object({
   memoryPct: z.number().nullable(), memoryBytes: z.number().nullable(), memoryHighBytes: z.number().nullable(),
   cpuPct: z.number().nullable(), memoryPressure: z.number().nullable(), cpuPressure: z.number().nullable(),
   level: z.enum(resourceLevels), at: z.string().nullable(),
   worker: workerMemorySchema.nullable().optional(),
-});
+}));
 export type Resources = z.infer<typeof resourcesSchema>;
 
 /** Percent of memory.high at which background work pauses, and at which non-essential RPC work stops too. */

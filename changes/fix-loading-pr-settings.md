@@ -1,0 +1,1 @@
+- Settings → PR statistics, its Turn on sheet and the reviewer lists now show placeholders shaped like what is loading, instead of a spinner or a "Loading…" line.

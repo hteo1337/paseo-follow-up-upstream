@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Image, Platform, View, type StyleProp, type TextStyle } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
-import { isLight, withAlpha, type Colors } from "./theme";
-import { ImageViewer, refocus, useImageViewer, type ViewedImage } from "./image-viewer";
+import { inkOn, isLight, withAlpha, type Colors } from "./theme";
+import { ImageCommentsContext, ImageViewer, refocus, useImageViewer, type ViewedImage } from "./image-viewer";
+import { coverRect } from "../shared/image-fit";
 import { attachmentImageRpc } from "../shared/contracts";
-import { attachmentImagePath } from "../shared/images";
+import { attachmentImagePath, dataImageSize } from "../shared/images";
 
 /**
  * An image in agent text (`an-image-in-text-is-never-its-link`, docs/client.md#images-in-agent-text): the
@@ -25,7 +26,69 @@ import { attachmentImagePath } from "../shared/images";
  * restart) or whose bytes don't draw falls back to the chip.
  */
 
-const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * A PR's images (invariant 443, `every-pr-image-shows`): inside the PR pane every image in its words (description,
+ * reviews, thread comments) the daemon read is drawn from its data URL, by the source as written, and fits the
+ * column at its own shape instead of a small thumbnail. An image it couldn't read stays the link chip.
+ */
+export const PrImagesContext = createContext<Record<string, string> | null>(null);
+
+/**
+ * Invariant 490 (`every-comment-image-renders`): a small image in the pane (a review bot's severity badge, a "Fix
+ * with …" button) is a badge, drawn inline at the text's height inside its link, never on a line of its own. Small is
+ * at most BADGE_MAX_H pixels tall, read from the bytes the daemon sent (`dataImageSize`), so it never waits on a decode.
+ */
+export const BADGE_MAX_H = 48;
+/** A badge is drawn at most this tall, the body text's line. */
+export const BADGE_H = 20;
+/** An inline image taller than BADGE_H (a bot's button, drawn at 2x for sharp screens) is drawn at most this tall. */
+export const BUTTON_MAX_H = 32;
+/**
+ * An inline image's drawn height, from its own pixels: a badge (up to BADGE_H) at its own height, within the line;
+ * anything taller (a button) at half its pixels, between BADGE_H and BUTTON_MAX_H, so its own words stay readable.
+ * 2026-12-15 render review: a 236×64 "Fix with …" button capped to the 20 px line drew its words about 7 px tall.
+ */
+export function inlineHeight(natural: number, line?: number): number {
+  if (!(natural > 0)) return BADGE_H;
+  if (natural <= BADGE_H) return Math.max(1, Math.min(natural, line ?? BADGE_H));
+  return Math.min(BUTTON_MAX_H, Math.max(BADGE_H, Math.round(natural / 2)));
+}
+export type PrPicture = { data: string; width: number; height: number; badge: boolean };
+/** What the pane holds for an image source as written (or the data URL the description already carries), or null. */
+export function prPicture(shown: Record<string, string> | null, src: string): PrPicture | null {
+  if (!shown) return null;
+  const s = src.trim();
+  const data = s.startsWith("data:image/") ? s : shown[s];
+  if (!data || !DATA_IMAGE.test(data)) return null;
+  const size = dataImageSize(data);
+  return size ? { data, ...size, badge: size.height <= BADGE_MAX_H } : { data, width: 0, height: 0, badge: false };
+}
+/** Whether a source draws as a badge in the pane (inline), so a paragraph keeps it among its words. */
+export const isBadge = (shown: Record<string, string> | null, src: string | undefined) => !!src && !!prPicture(shown, src)?.badge;
+
+/**
+ * A badge inline in its text, at `inlineHeight` (a badge within the line, a button at half its pixels) and its own shape. It is
+ * part of whatever holds it (a link opens the link; its alt names it for a reader). One that doesn't draw (the phone
+ * app has no SVG decoder) becomes its alt text in place.
+ */
+export function InlinePicture({ picture, alt, lineHeight }: { picture: PrPicture; alt: string; lineHeight?: number }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <>{alt}</>;
+  const height = inlineHeight(picture.height, lineHeight);
+  const width = picture.width && picture.height ? Math.round(height * picture.width / picture.height) : height * 4;
+  return <Image source={{ uri: picture.data }} accessibilityLabel={alt} accessibilityIgnoresInvertColors onError={() => setFailed(true)} resizeMode="contain"
+    style={{ width, height, ...(Platform.OS === "web" ? { display: "inline-flex", verticalAlign: "middle", marginVertical: -2 } as object : null) }} />;
+}
+/** A fitted image is at most this tall; its width follows its shape, within the column and its own pixels. */
+export const FIT_MAX_H = 480;
+/** A fitted image's size: within the column, its own width and FIT_MAX_H, at its own shape. */
+export function fitSize(column: number, natural: { width: number; height: number } | null): { width: number; height: number } {
+  const aspect = natural && natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 16 / 9;
+  const width = Math.max(1, Math.floor(Math.min(column > 0 ? column : 320, natural?.width ?? Infinity, FIT_MAX_H * aspect)));
+  return { width, height: Math.max(1, Math.round(width / aspect)) };
+}
+
+const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
 export type ImageSource = { kind: "attachment" | "data" | "remote" | "other"; src: string };
 export function imageSource(src: string): ImageSource {
   const s = src.trim();
@@ -79,6 +142,9 @@ export function ImageChip({ alt, src, colors: c, linkColor, open, style }: { alt
   const label = chipLabel(alt);
   const source = imageSource(src);
   const remote = source.kind === "remote" && !!open;
+  // In the PR pane an image the daemon couldn't read is its alt text, a link to where it lives (invariant 490): no
+  // image glyph, which reads as a broken image there.
+  const pane = useContext(PrImagesContext) !== null;
   const ink = remote ? (linkColor ?? c?.foreground) : c?.foregroundMuted;
   const glyph = (name: string) => <Icon name={name} size={12} color={ink ?? "#888888"} />;
   // Light themes: an 8% tint keeps the muted words at AA (a 14% one measured 4.0:1); dark keeps 14%.
@@ -88,7 +154,7 @@ export function ImageChip({ alt, src, colors: c, linkColor, open, style }: { alt
     return <Text accessibilityRole="link" accessibilityLabel={`Open image: ${label}`} accessibilityHint="Opens in your browser"
       {...(Platform.OS === "web" ? { href: source.src, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" }, title: "Open the image in your browser" } : {})}
       onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); open!(source.src); }}
-      style={look}>{glyph("Image")}{` ${label} `}{glyph("ExternalLink")}</Text>;
+      style={look}>{pane ? null : glyph("Image")}{pane ? `${label} ` : ` ${label} `}{glyph("ExternalLink")}</Text>;
   }
   const reason = chipReason(source);
   return <Text accessibilityLabel={`${label === "Image" ? "Image" : `Image: ${label}`}. ${reason}`} {...(Platform.OS === "web" ? { title: reason } : {})} style={look}>{glyph("Image")}{` ${label}`}</Text>;
@@ -97,7 +163,10 @@ export function ImageChip({ alt, src, colors: c, linkColor, open, style }: { alt
 /**
  * A thumbnail on its own line, or the chip when the source can't load here. `style` is the text's, for the chip's size.
  */
-export function TextImage({ alt, src, colors, linkColor, open, style }: { alt: string; src: string; colors?: Colors; linkColor?: string; open?: (url: string) => void; style?: StyleProp<TextStyle> }) {
+export function TextImage({ alt, src: written, colors, linkColor, open, style }: { alt: string; src: string; colors?: Colors; linkColor?: string; open?: (url: string) => void; style?: StyleProp<TextStyle> }) {
+  const prImages = useContext(PrImagesContext);
+  const fit = !!prImages;
+  const src = prImages?.[written.trim()] ?? written;
   const source = imageSource(src);
   const read = useRpc(attachmentImageRpc);
   const [shown, setShown] = useState<string | null | undefined>(source.kind === "data" ? source.src : source.kind === "attachment" ? undefined : null);
@@ -105,7 +174,12 @@ export function TextImage({ alt, src, colors, linkColor, open, style }: { alt: s
   const aspect = natural ? natural.width / natural.height : null;
   const [viewed, setViewed] = useState<ViewedImage | null>(null);
   const viewer = useImageViewer();
+  // A PR description's image (the pane, invariant 386): its comments' boxes drawn on it, and it opens to draw.
+  const comments = useContext(ImageCommentsContext)?.(src) ?? null;
   const self = useRef<View>(null);
+  // The source can change under the same thumbnail (the PR pane draws a description's link, then its loaded data URL):
+  // what shows follows it, never the first source's outcome.
+  useEffect(() => { if (source.kind === "data") setShown(source.src); else if (source.kind !== "attachment") setShown(null); }, [source.kind, source.src]);
   useEffect(() => {
     if (source.kind !== "attachment") return;
     let live = true;
@@ -118,29 +192,49 @@ export function TextImage({ alt, src, colors, linkColor, open, style }: { alt: s
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.kind, source.src]);
+  // The image's own size, from its bytes (onLoad doesn't carry it on every host), so it keeps its shape.
+  useEffect(() => {
+    if (!shown) return;
+    let live = true;
+    try { Image.getSize(shown, (width, height) => { if (live && width > 0 && height > 0) setNatural(n => n && n.width === width && n.height === height ? n : { width, height }); }, () => undefined); } catch { /* no getSize here */ }
+    return () => { live = false; };
+  }, [shown]);
   const label = chipLabel(alt);
   // On its own line a chip gets the tap height a phone needs (44 pt, DESIGN.md: chips get hit slop); inline it can't.
-  if (shown === null) return <View style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }} hitSlop={{ top: 10, bottom: 10 }}><Text style={style}><ImageChip alt={alt} src={src} colors={colors} linkColor={linkColor} open={open} style={style} /></Text></View>;
+  // A chip keeps the link as written, so a PR image that didn't load still opens where it lives.
+  if (shown === null) return <View style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }} hitSlop={{ top: 10, bottom: 10 }}><Text style={style}><ImageChip alt={alt} src={written} colors={colors} linkColor={linkColor} open={open} style={style} /></Text></View>;
   const c = colors;
-  const width = aspect ? Math.round(Math.min(THUMB_MAX_W, Math.max(THUMB_MIN_W, THUMB_H * aspect))) : Math.round(THUMB_H * 4 / 3);
-  const frame = { width, height: THUMB_H, borderRadius: 6, borderWidth: 1, borderColor: c ? withAlpha(c.border, 0.9) : neutral, backgroundColor: c ? withAlpha(c.foregroundMuted, 0.08) : neutral, overflow: "hidden" as const };
+  // Fitted: its own width (or FIT_MAX_H's), never past the column (maxWidth), at its own shape; the browser does the
+  // fitting, so a column that shrink-wraps its content still gets the whole image (a measured column read 320 there).
+  const fitted = fit ? (natural ? fitSize(Number.MAX_SAFE_INTEGER, natural) : { width: 320, height: 180 }) : null;
+  const width = fitted ? fitted.width : aspect ? Math.round(Math.min(THUMB_MAX_W, Math.max(THUMB_MIN_W, THUMB_H * aspect))) : Math.round(THUMB_H * 4 / 3);
+  const height = fitted ? fitted.height : THUMB_H;
+  const size = fitted ? { width, maxWidth: "100%" as const, aspectRatio: width / height } : { width, height };
+  const frame = { ...size, borderRadius: 6, borderWidth: 1, borderColor: c ? withAlpha(c.border, 0.9) : neutral, backgroundColor: c ? withAlpha(c.foregroundMuted, 0.08) : neutral, overflow: "hidden" as const };
   // Still reading: the frame alone, at the thumbnail's size, so nothing below moves when it lands.
   if (shown === undefined) return <View accessibilityLabel={label === "Image" ? "An image, loading" : `An image, loading: ${label}`} style={[frame, { alignSelf: "flex-start" }]} />;
   const image: ViewedImage = { url: shown, label: label === "Image" ? "Image" : label, width: natural?.width ?? null, aspect: aspect ?? 4 / 3 };
-  const show = () => { if (viewer) viewer(image, self.current); else setViewed(image); };
-  return <>
+  const show = () => { if (comments) comments.open(image, self.current); else if (viewer) viewer(image, self.current); else setViewed(image); };
+  return <View style={fit ? { width: "100%", alignItems: "flex-start" } : { alignSelf: "flex-start" }}>
     <Pressable ref={self} accessibilityRole="button" accessibilityLabel={label === "Image" ? "View image" : `View image: ${label}`} accessibilityHint="Shows the image larger"
       onPress={show} {...(Platform.OS === "web" ? { title: label === "Image" ? "View image" : label } as object : {})}
-      style={state => ({ alignSelf: "flex-start", borderRadius: 6, opacity: state.pressed ? 0.85 : 1, ...(Platform.OS === "web" ? { cursor: "zoom-in" } : null),
+      style={state => ({ alignSelf: "flex-start", ...(fitted ? { maxWidth: "100%" } : null), borderRadius: 6, opacity: state.pressed ? 0.85 : 1, ...(Platform.OS === "web" ? { cursor: "zoom-in" } : null),
         ...((state as { focused?: boolean }).focused && c ? { outlineStyle: "solid", outlineWidth: 2, outlineColor: c.accent } : null) } as object)}>
       {state => <View style={[frame, (state as { hovered?: boolean }).hovered && c ? { borderColor: c.foregroundMuted } : null]}>
-        <Image source={{ uri: shown }} accessibilityIgnoresInvertColors resizeMode="cover" style={{ width: "100%", height: "100%" }}
+        <Image source={{ uri: shown }} accessibilityIgnoresInvertColors resizeMode={fit ? "contain" : "cover"} style={{ width: "100%", height: "100%" }}
           onError={() => setShown(null)}
           onLoad={e => { const s = (e?.nativeEvent as { source?: { width?: number; height?: number } } | undefined)?.source; if (s?.width && s?.height) setNatural({ width: s.width, height: s.height }); }} />
+        {comments?.boxes.map(b => { const pct = (n: number) => `${n * 100}%` as `${number}%`;
+          const r: { left: number | `${number}%`; top: number | `${number}%`; width: number | `${number}%`; height: number | `${number}%` } = fitted ? { left: pct(b.box.x), top: pct(b.box.y), width: pct(b.box.w), height: pct(b.box.h) } : coverRect(b.box, { width, height }, aspect ?? 4 / 3);
+          return (fitted ? b.box.w > 0 && b.box.h > 0 : (r.width as number) > 0 && (r.height as number) > 0) ? <View key={b.id} pointerEvents="none" style={{ position: "absolute", left: r.left, top: r.top, width: r.width, height: r.height, borderWidth: 2, borderColor: comments.color, borderRadius: 2 }}>
+            <View style={{ position: "absolute", left: 1, top: 1, minWidth: 14, height: 14, borderRadius: 7, paddingHorizontal: 3, backgroundColor: comments.color, alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ color: inkOn(comments.color), fontSize: 9, lineHeight: 12, fontWeight: "700" }}>{String(b.n)}</Text>
+            </View>
+          </View> : null; })}
       </View>}
     </Pressable>
     {/* Its own Modal everywhere: a chat row sits inside panes whose layout traps a fixed-position layer (2026-11-29 render:
         the inline viewer drew inside the Chat card, clipped). A notes dialog's viewer (the context) stays its own. */}
     {viewed && <ImageViewer image={viewed} onClose={() => { setViewed(null); refocus(self.current); }} />}
-  </>;
+  </View>;
 }

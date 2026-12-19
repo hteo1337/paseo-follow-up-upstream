@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * Send to Paseo on the pull request (invariant 260, `send-to-paseo-setup-says-what-is-true`): the optional companion
@@ -38,9 +39,8 @@ export const SEND_TO_PASEO_PITCH = "On any pull request in Chrome, see which wor
  * - `checking`: no answer yet (a read still running past the reply deadline, or a turn-on just asked for).
  */
 export const SEND_STATES = ["absent", "installing", "off", "unpaired", "working", "unknown", "checking"] as const;
-export type SendState = typeof SEND_STATES[number];
 
-export const sendToPaseoViewSchema = z.object({
+export const sendToPaseoViewSchema = lazySchema(() => z.object({
   state: z.enum(SEND_STATES),
   /** Why it is off, or what the last install said when it failed. */
   detail: z.string().max(300).nullable(),
@@ -49,7 +49,7 @@ export const sendToPaseoViewSchema = z.object({
   /** Whether this Paseo can install a plugin for Follow-up (the one-click Install); else the command. */
   canInstall: z.boolean(),
   checkedAt: z.string(),
-});
+}));
 export type SendToPaseoView = z.infer<typeof sendToPaseoViewSchema>;
 
 export type PluginRow = { id: string; enabled?: boolean; status?: string; error?: string | null };
@@ -101,6 +101,20 @@ export function sendToPaseoLine(view: Pick<SendToPaseoView, "state" | "detail"> 
     case "absent": return { tone: view.detail ? "warning" : "muted", text: view.detail ?? "Not installed" };
     // A reply this version doesn't know (an older worker mid-update): said as checking, never a crash.
     default: return { tone: "muted", text: "Checking…" };
+  }
+}
+
+/** What to do next, for each state, in one plain sentence (setup-does-it-in-place, invariant 451). */
+export function sendToPaseoNext(view: Pick<SendToPaseoView, "state" | "detail" | "disabled" | "canInstall">): string {
+  switch (view.state) {
+    case "absent": return view.canInstall ? "Next: press Install. Paseo adds the plugin from npm; no restart." : "Next: run the command below on the computer running Paseo.";
+    case "installing": return "Installing the plugin. This takes a few seconds.";
+    case "off": return view.disabled ? "Next: press Turn on. The plugin is installed but switched off in Paseo." : "Next: the plugin didn't start. Its line below says why.";
+    case "unpaired": return "Next: add the Chrome extension and pair it with this Paseo.";
+    case "unknown": return view.detail ? "Next: press Check again in a moment." : "Next: pair the Chrome extension if you haven't, then Check again.";
+    case "working": return "Done. Open any pull request on GitHub in Chrome to see it.";
+    case "checking": return "Checking what is installed…";
+    default: return "Checking what is installed…";
   }
 }
 

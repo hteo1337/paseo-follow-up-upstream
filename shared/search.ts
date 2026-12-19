@@ -1,9 +1,10 @@
-import { layoutHint, withLayouts } from "./layout-swap.mjs";
+import { layoutHint, withLayouts } from "./layout-swap/index.mjs";
 import { queryTokens, tokenize, tokenMatch, withinOneEdit, type Token } from "./match.mjs";
 import type { HomeGroupId, HomeModel, PaseoWorkspaceLite } from "./home";
 import type { ArchivedListWorkspace, ListWorkspace as Workspace } from "./list";
+import type { SettledPr } from "./lite-list";
 import { linkedSearchText, type LinkedSearchItem } from "./linked-display";
-import { refOf, prRef, bareRef } from "./forge";
+import { prRef, bareRef } from "./forge";
 
 /**
  * Home's omnibox search (1.3.0-beta.2). Pure and client-side: the index is built once per model change and every
@@ -93,7 +94,7 @@ export function search(index: SearchIndex, query: string, now = Date.now(), limi
   return all.sort((a, b) => Number(a.group === "archived") - Number(b.group === "archived") || byScore(a, b)).slice(0, limit);
 }
 
-/** The quiet "Showing results for" line (shared/layout-swap.mjs): only when a converted query finds more. */
+/** The quiet "Showing results for" line (shared/layout-swap/): only when a converted query finds more. */
 export { layoutHint };
 
 /** Reuse the workspace matcher for agent-tool filters too. */
@@ -242,17 +243,20 @@ export function homeSearchDocs(input: { model: HomeModel; paseo: PaseoWorkspaceL
   const tracked = new Map(input.tracked.map(w => [w.id, w]));
   const agentsBy = new Map<string, string[]>();
   for (const a of input.agents ?? []) if (a.workspaceId && a.title) agentsBy.set(a.workspaceId, [...agentsBy.get(a.workspaceId) ?? [], a.title]);
-  const workspaceFields = (id: string | null, w: Pick<Workspace | ArchivedListWorkspace, "prs"> | undefined): SearchDoc["fields"] => {
+  const workspaceFields = (id: string | null, w: Pick<Workspace | ArchivedListWorkspace, "prs"> & { settledPrs?: readonly SettledPr[] } | undefined): SearchDoc["fields"] => {
     if (!id) return [];
     const p = paseo.get(id);
     const out: SearchDoc["fields"] = [];
     if (p?.branch) out.push({ field: "branch", text: p.branch });
     const prs = new Map<string, string>();
     if (p?.pr) prs.set(String(p.pr.number ?? p.pr.title), `${p.pr.number ? `${bareRef(p.pr.number)} ` : ""}${p.pr.title}`);
-    for (const pr of w?.prs ?? []) prs.set(String(pr.number), `${prRef(pr.key)}${pr.snapshot?.title ? ` ${pr.snapshot.title}` : ""}`);
+    // The settled PRs the list carries only in search form (shared/lite-list.ts) are found by number and title too.
+    const every = [...w?.prs ?? [], ...w?.settledPrs ?? []];
+    // By key: two repositories' #24 are two PRs (by number, the later one hid the other, and which one depended on order).
+    for (const pr of every) { prs.delete(String(pr.number)); prs.set(pr.key, `${prRef(pr.key)}${pr.snapshot?.title ? ` ${pr.snapshot.title}` : ""}`); }
     for (const text of prs.values()) out.push({ field: "pr", text });
     // Stack names are usually the branch.
-    for (const stack of new Set((w?.prs ?? []).map(pr => pr.stack))) if (stack && stack !== p?.branch && !stack.startsWith("PR #")) out.push({ field: "branch", text: stack });
+    for (const stack of new Set(every.map(pr => pr.stack))) if (stack && stack !== p?.branch && !stack.startsWith("PR #")) out.push({ field: "branch", text: stack });
     for (const title of new Set(agentsBy.get(id) ?? [])) out.push({ field: "agent", text: title });
     for (const text of new Set((input.linked?.[id] ?? []).map(linkedSearchText))) if (text) out.push({ field: "linked", text });
     return out;

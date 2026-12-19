@@ -22,6 +22,15 @@ export const pendingFor = (category: string | null) => pending && pending.entry.
 export const clearPending = (p: { entry: SettingEntry; at: number }) => { if (pending === p) pending = null; };
 export const isPending = (p: { entry: SettingEntry; at: number }) => pending === p;
 
+/**
+ * Open settings at one setting by its index id (`SETTINGS_INDEX`), as a search pick does: its category, unfolded,
+ * scrolled to and marked. An id the index doesn't hold opens the category its id starts with.
+ */
+export function openSettingAt(id: string, open: (category: SettingsCategory) => void, unfold: (id: string) => void) {
+  const entry = SETTINGS_INDEX.find(e => e.id === id);
+  if (entry) pickSetting(entry, open, unfold); else open(id.split(".")[0] as SettingsCategory);
+}
+
 /** Open every fold the setting sits in (`unfold`: client/fold.tsx's openFold), remember it for its screen, and switch there. */
 export function pickSetting(entry: SettingEntry, open: (category: SettingsCategory) => void, unfold: (id: string) => void) {
   for (const fold of entry.folds) unfold(fold);

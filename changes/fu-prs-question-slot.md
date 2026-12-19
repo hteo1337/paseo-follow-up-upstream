@@ -1,0 +1,1 @@
+- Opening a PR from a link no longer makes the Pull requests page jump: the PR's pane is its full width from the first frame, and its waiting line already has its place.

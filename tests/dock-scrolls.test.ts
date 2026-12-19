@@ -7,20 +7,15 @@
 // These render the real DockedPane under the native stand-in.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createElement as ce } from "react";
 import { DOCK_SHARE, DOCK_SHARE_TYPING, dockMaxHeight } from "../client/dock";
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
+import { act, create, createElement } from "./support/render";
 
-register("./support/native/hooks.mjs", import.meta.url);
 type Node = { type: unknown; props: Record<string, any>; parent: Node | null; children: unknown[]; findAll(f: (n: Node) => boolean): Node[] };
 type Rendered = { root: Node; unmount(): void };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => Rendered; act: (f: () => Promise<void> | void) => Promise<void> };
 const { View, Pressable, Text } = await import("react-native") as unknown as Record<string, unknown>;
 const { DockedPane } = await import("../client/docked-pane");
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const ROOT = join(import.meta.dirname, "..");
 
 // A fictional long question: its body, three options with consequences, Something else and Send.

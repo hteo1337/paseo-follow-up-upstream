@@ -1,9 +1,10 @@
 import { realPrError } from "./pr-error";
 import { completionCheck, type Task, type Batch as StoredBatch } from "./model";
 import type { ListBatch as Batch, ListPr, ListWorkspace as Workspace } from "./list";
-import { finishedTask } from "./finished";
+import { finishedPr, finishedTask, prState } from "./finished";
 import { recoveryBatch } from "./follow-up";
 import { refOf } from "./forge";
+import { developersPr, reviewAsks } from "./pr-ownership";
 
 /** How long a new batch waits before it goes out on its own, so tasks that land together go in one message. */
 export const SETTLE_MS = 60_000;
@@ -65,6 +66,13 @@ export function backlogOnly(w: Pick<Workspace, "autoSendsBaseline">, b: Pick<Bat
 }
 /** Invariant 203: Auto-send's hourly pace is used; the developer's Send still goes now. */
 export const PACED_REASON = "waits: Auto-send started its repairs for this hour, so a backlog never spends your usage at once";
+/**
+ * a-merged-parent-restacks-at-once (invariant 463): a queued message with a restack (the PR's own parent merged) goes
+ * out once its settle minute passes and the main agent is free. Auto-send's hourly pace (invariant 203) and the turns
+ * at once (invariant 133) count it but never hold it: the developer's merge started it, like a click, and the rest of
+ * the stack can't merge until it's done. 2026-12-14 live: a restack waited 18 minutes for the hour's pace to free up.
+ */
+export const paceExempt = (b: Pick<Batch, "tasks">) => b.tasks.some(t => t.kind === "restack");
 /**
  * Turns Auto-send may start in a rolling hour, across every workspace: three per turn it may run at once
  * (invariant 133's `maxAutoSends`, default 2, so 6). A fresh install's backlog of repairs goes out over hours.
@@ -185,8 +193,8 @@ export function sendDecision(w: Workspace, now: number, o: { settleMs?: number; 
   if (b.refusal && now - Date.parse(b.refusal.at) < settleMs) return wait("follow-up", `didn't send: ${b.refusal.reason} · tries again shortly`, iso(Date.parse(b.refusal.at) + settleMs));
   const due = Date.parse(b.createdAt) + settleMs;
   if (now < due) return { send: false, waitingOn: null, reason: SETTLE_REASON, eta: iso(due), canSendNow };
-  if (w.sendWait === "limit" && !b.automatic) return wait("follow-up", LIMIT_REASON);
-  if (w.sendWait === "paced" && !b.automatic) return wait("follow-up", PACED_REASON);
+  if (w.sendWait === "limit" && !b.automatic && !paceExempt(b)) return wait("follow-up", LIMIT_REASON);
+  if (w.sendWait === "paced" && !b.automatic && !paceExempt(b)) return wait("follow-up", PACED_REASON);
   return { send: true, waitingOn: null, reason: "going out now", eta: iso(now), canSendNow };
 }
 
@@ -288,19 +296,18 @@ function conditionKnown(w: Pick<Workspace, "prs">, t: Pick<Task, "kind" | "targe
   return !pr || !!pr.snapshot?.complete && !realPrError(pr.error);
 }
 
-/** A PR Follow-up repairs: GitHub answered in full and it is open and not a draft (server/tasks.ts tasksFor). */
-export const repairable = (pr: Pick<ListPr, "snapshot" | "error">) => !!pr.snapshot?.complete && !realPrError(pr.error) && pr.snapshot.state === "OPEN" && !pr.snapshot.draft;
 /**
- * The review asks for something: open threads, or a change request the PR hasn't answered yet. A change request with
- * no open thread is answered once the head moved past the commit its review was on (invariant 305,
- * an-answered-change-request-is-handled): GitHub keeps CHANGES_REQUESTED until the reviewer reviews again, which a bot
- * may never do. Unknown is not off: a snapshot without the review's commit still asks.
+ * A PR Follow-up repairs: GitHub answered in full, it is open and not a draft, and it is the developer's own
+ * (invariant 381, `developersPr`): someone else's PR is never repair work for an agent, whoever can push to it.
+ * server/tasks.ts tasksFor and taskGone both read this one check.
  */
-export const reviewAsks = (s: Pick<NonNullable<ListPr["snapshot"]>, "threads" | "reviewDecision"> & Partial<Pick<NonNullable<ListPr["snapshot"]>, "head" | "changesRequested">>) =>
-  !!s.threads?.length || s.reviewDecision === "CHANGES_REQUESTED" && !pushedSinceReview(s);
-/** The head is a commit after the one the newest change request reviewed (invariant 305). */
-export const pushedSinceReview = (s: Partial<Pick<NonNullable<ListPr["snapshot"]>, "head" | "changesRequested">>) =>
-  !!s.changesRequested?.commit && !!s.head && s.head !== s.changesRequested.commit;
+export const repairable = (pr: Pick<ListPr, "snapshot" | "error">) => !!pr.snapshot?.complete && !realPrError(pr.error) && pr.snapshot.state === "OPEN" && !pr.snapshot.draft && developersPr(pr.snapshot);
+/**
+ * The review asks for something (shared/pr-ownership.ts): an open thread that is the agent's to fix, or a change
+ * request the developer hasn't answered (invariants 305 and 383). GitHub keeps CHANGES_REQUESTED until the reviewer
+ * reviews again, which a bot may never do. Unknown is not off: a snapshot without the review's commit still asks.
+ */
+export { reviewAsks, pushedSinceReview, threadsToFix } from "./pr-ownership";
 /**
  * A change request with no open thread (the review task carries no `parts`): the agent's acknowledged answer to it
  * settles it for good, since GitHub shows nothing an agent could move until a newer review, which is a new fingerprint
@@ -347,9 +354,9 @@ export function stillApplies(w: Pick<Workspace, "prs">, b: Pick<Batch, "tasks">,
 /** Why a stuck batch that stopped mattering settled, in the developer's words ("No longer needed: #1 merged."). */
 export function mootReason(w: Pick<Workspace, "prs">, b: Pick<Batch, "tasks">): string {
   const prs = [...new Set(b.tasks.map(t => t.target))].map(key => w.prs.find(p => p.key === key)).filter(p => !!p);
-  const ended = prs.filter(p => p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED");
+  const ended = prs.filter(finishedPr);
   if (prs.length && ended.length === prs.length && ended.length === new Set(b.tasks.map(t => t.target)).size)
-    return `No longer needed: ${ended.map(p => `${refOf(p.repo, p.number)} ${p.snapshot!.state === "MERGED" ? "merged" : "closed"}`).join(", ")}.`;
+    return `No longer needed: ${ended.map(p => `${refOf(p.repo, p.number)} ${prState(p) === "MERGED" ? "merged" : "closed"}`).join(", ")}.`;
   return "No longer needed: GitHub no longer shows what it asked for.";
 }
 

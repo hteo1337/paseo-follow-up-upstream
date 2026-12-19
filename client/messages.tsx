@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Workspace } from "../shared/model";
 import { controlRpc, sendRpc } from "../shared/contracts";
@@ -13,7 +13,7 @@ import { usePagedList } from "./paged-list";
 import { tint } from "./theme";
 import type { Colors } from "./theme";
 import { RichText } from "./rich-text";
-import { SkeletonText } from "./motion";
+import { SkeletonText, skeletonColor } from "./motion";
 import { useDetailPending } from "./workspace-data";
 
 // The send queue: what Follow-up sends the main agent next, or just sent, and the PR repairs it carries (invariant
@@ -70,7 +70,7 @@ function MessageText({ text: body, highlight, theme }: { text: string; highlight
   // The list copy leaves the message's text out: its lines read in place when the full read lands.
   const reading = useDetailPending() && !body;
   return <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingVertical: 10, gap: 2 }}>
-    {reading ? <SkeletonText lines={4} lineHeight={17} color={c.surface2} widths={["48%", "86%", "78%", "60%"]} label="Loading the message" /> : body.split("\n").map((line, i) => <Text key={i} selectable style={{ fontFamily: "monospace", fontSize: 12, lineHeight: 17, color: c.foreground, borderRadius: 3, ...(highlight && line.endsWith(highlight) ? { backgroundColor: tint(c.accent, c) } : {}) }}>{line}</Text>)}
+    {reading ? <SkeletonText lines={4} lineHeight={17} color={skeletonColor(c)} widths={["48%", "86%", "78%", "60%"]} label="Loading the message" /> : body.split("\n").map((line, i) => <Text key={i} selectable style={{ fontFamily: "monospace", fontSize: 12, lineHeight: 17, color: c.foreground, borderRadius: 3, ...(highlight && line.endsWith(highlight) ? { backgroundColor: tint(c.accent, c) } : {}) }}>{line}</Text>)}
   </View>;
 }
 

@@ -84,7 +84,7 @@ test("a queued message keeps refs in queue.json, sends its images exactly once, 
   t.after(() => queue.stop());
   await queue.load();
   const refs = await store.save([png()]);
-  queue.enqueue({ id: "message:a1:m1", kind: "message", key: "agent:a1", ref: { agentId: "a1" }, messageId: "m1", text: "From the developer via Overseer: see the screenshot", images: refs, priority: "now", state: "queued" });
+  queue.enqueue({ id: "message:a1:m1", kind: "message", key: "agent:a1", ref: { agentId: "a1" }, messageId: "m1", text: "From the developer via the Assistant: see the screenshot", images: refs, priority: "now", state: "queued" });
   await queue.flush();
   const file = queueFileSchema.parse(JSON.parse(await readFile(join(root, QUEUE_FILE), "utf8")));
   assert.deepEqual(file.items[0]!.images, refs, "refs in queue.json");
@@ -149,6 +149,8 @@ test("New's images go with the new agent's first message (agents.create), then t
 test("one rule decides who takes images: built-in providers yes, an unknown one says so by name", () => {
   assert.equal(imageSupport({ provider: "claude/opus" }).ok, true);
   assert.equal(imageSupport({ provider: "codex" }).ok, true);
+  assert.deepEqual(imageSupport({ provider: "antigravity" }), { ok: true, provider: "Antigravity", reason: null });
+  assert.deepEqual(imageSupport({ provider: "antigravity/gemini-2.5-pro" }), { ok: true, provider: "Antigravity", reason: null });
   assert.deepEqual(imageSupport({ provider: "acme-acp", providerLabel: "Acme Agent" }), { ok: false, provider: "Acme Agent", reason: "Acme Agent can't take images; remove them to send." });
   assert.equal(imageSupport({ provider: "acme-acp", capabilities: ["prompt.message", "prompt.image"] }).ok, true, "a host that reports prompt.image is believed");
   assert.equal(imageSupport(null).ok, false);

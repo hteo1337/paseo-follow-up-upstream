@@ -1,13 +1,13 @@
 import { testStore, rm, tempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Session } from "node:inspector/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Inbox, InboxStore, type Directory } from "../server/inbox";
 import { copyOnAccess } from "../server/cow";
 import { BRIEF_ORIGINS_MAX, inboxStateSchema, newEntry, type InboxState } from "../shared/inbox";
 import { pickBrief } from "../shared/brief";
+import { kbPerCall } from "./support/alloc-sample";
 
 // Invariant a-mutation-costs-what-it-changes. 2026-11-14 (2.0.2-beta.0, live turn mix 20,8, inbox 86 entries): the inbox
 // was the worker's top allocator, 160 of ~600 MB per 5 min. Per turn, a turn start and a turn end each drafted the
@@ -62,31 +62,14 @@ async function turn(inbox: Inbox, n: number) {
   await inbox.apply([{ agentId, event: { type: "turn_end", outcome: "completed", quiet: false, done: false, detail: "Finished", delegated: false } as never, brief: (_prev, next) => ({ type: "create", id: `brief:cost-${n}`, turnId: `cost-${n}`, content, flagged: true, seq: next.seq }) }]);
 }
 
-/**
- * KB allocated per call of `work` (V8's sampling heap profiler, garbage included): the median of `rounds` rounds of `n`
- * calls, after a warm-up round. Measured 2026-11-14 (Node 24): a turn 94 KB (main 902), reading three briefs 19 KB
- * (main 66), storing an equal entry 31 KB (main 86). The budgets sit ≥ 1.6× above the branch and below main.
- */
-async function kbPerCall(work: (i: number) => Promise<unknown>, n: number, rounds = 5): Promise<number> {
-  const session = new Session(); session.connect();
-  try {
-    for (let i = 0; i < n; i++) await work(i);
-    const results: number[] = [];
-    for (let r = 0; r < rounds; r++) {
-      await session.post("HeapProfiler.startSampling", { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
-      for (let i = 0; i < n; i++) await work((r + 1) * n + i);
-      const { profile } = await session.post("HeapProfiler.stopSampling");
-      const { samples } = profile as unknown as { samples: { size: number }[] };
-      results.push(samples.reduce((sum, s) => sum + s.size, 0) / n / 1024);
-    }
-    return results.sort((a, b) => a - b)[rounds >> 1]!;
-  } finally { session.disconnect(); }
-}
+// KB per call: tests/support/alloc-sample.ts (V8's sampling heap profiler, the least-noisy of 7 rounds). Measured
+// 2026-11-14 (Node 24): a turn 94 KB (main 902), reading three briefs 19 KB (main 66), storing an equal entry 31 KB
+// (main 86). 2026-12-16, alone / whole file: a one-entry change and its write 81 / 95 KB. The budgets sit ≥ 1.3× above.
 
 test("a-mutation-costs-what-it-changes: 100 turns on a live-sized inbox allocate ≤ 200 KB a turn (main: ~900)", async t => {
   const { inbox, tick } = await setup(t);
   const kb = await kbPerCall(async i => { tick(); await turn(inbox, i); }, 100);
-  assert.ok(kb <= 200, `a turn allocated ${kb.toFixed(0)} KB in the inbox`);
+  assert.ok(kb.kb <= 200, `a turn allocated ${kb} in the inbox`);
   assert.equal((await inbox.store.snapshot()).briefOrigins.length, BRIEF_ORIGINS_MAX, "the turns flagged briefs, and the log stayed at its cap");
 });
 
@@ -96,8 +79,8 @@ test("a-mutation-costs-what-it-changes: a mutation that changes nothing allocate
   const before = await store.snapshot();
   const reads = await kbPerCall(() => store.mutate(s => { for (const id of ["agent-0", "agent-3", "agent-5"]) void s.entries[id]?.brief?.state; }), 100);
   const reassign = await kbPerCall(i => store.mutate(s => { const id = `agent-${i % 86}`; s.entries[id] = JSON.parse(JSON.stringify(s.entries[id])); }), 100);
-  assert.ok(reads <= 50, `reading three briefs allocated ${reads.toFixed(0)} KB (main: ~66)`);
-  assert.ok(reassign <= 50, `storing an equal entry allocated ${reassign.toFixed(0)} KB (main: ~86)`);
+  assert.ok(reads.kb <= 50, `reading three briefs allocated ${reads} (main: ~66)`);
+  assert.ok(reassign.kb <= 50, `storing an equal entry allocated ${reassign} (main: ~86)`);
   assert.equal(await store.snapshot(), before, "a no-op mutation keeps the saved inbox object");
   assert.equal(store.writes, 0, "and writes nothing");
 });
@@ -167,7 +150,7 @@ test("a-mutation-costs-what-it-changes: questionsChanged with nothing due drafts
 // The write: inbox.json is written as parts (writev) from cached bytes per saved (frozen) entry and field, so a write
 // after a one-entry change encodes that entry, not the 133 KB inbox (2.0.2-beta.1 live mix: 26.5 MB of the inbox's 76
 // per 5 min). The file stays byte for byte what JSON.stringify(state) wrote. Measured 2026-11-14 (Node 24, median of 5
-// rounds of 50): a one-entry change and its write 93 KB, main 181; the budget sits ~1.4× from both.
+// rounds of 50): a one-entry change and its write 93 KB, main 181; the budget sits ~1.4× from both (least-noisy round since 12-16).
 
 /** A write-through store (writeMs 0) on the live-sized inbox, so every real change writes inbox.json. */
 async function writingStore(t: { after(fn: () => unknown): void }) {
@@ -203,6 +186,6 @@ test("a-mutation-costs-what-it-changes: a write after a one-entry change allocat
   const { store } = await writingStore(t);
   const before = store.writes;
   const kb = await kbPerCall(i => store.mutate(s => { s.entries[`agent-${i % 86}`]!.lastEventAt = new Date(T0 + (i + 1) * 1000).toISOString(); }), 50);
-  assert.equal(store.writes - before, 50 * 6, "every change wrote inbox.json");
-  assert.ok(kb <= 130, `a one-entry change and its write allocated ${kb.toFixed(0)} KB`);
+  assert.equal(store.writes - before, 50 * 8, "every change wrote inbox.json");
+  assert.ok(kb.kb <= 130, `a one-entry change and its write allocated ${kb}`);
 });

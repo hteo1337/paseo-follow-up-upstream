@@ -11,7 +11,7 @@ register("./support/native/hooks.mjs", import.meta.url);
 const { displayPreferences, DISPLAY_KEYS } = await import("../shared/display");
 const { featuresOff, workspaceText } = await import("../shared/agent-text.mjs");
 const { rowMenu } = await import("../shared/row-menu");
-const display = await import("../client/display");
+const display = await import("../client/display-store");
 const { contributeChat } = await import("../client/chat");
 const { withButtonVisibility } = await import("../client/button-visibility");
 const { FEATURES, featureOn, featureStates, featureToolsOff, featureOfGate } = await import("../shared/features.mjs");
@@ -20,6 +20,9 @@ const { DispatchService } = await import("../server/dispatch");
 const { PARITY, RPC_TOOLS } = await import("../server/agent-parity");
 const { actionTools } = await import("../server/mcp.mjs");
 
+/** Features that start off (Issue triage, invariant 1012): their tools are off until the switch is on. */
+const OFF_FIRST = FEATURES.filter(f => f.default === false);
+const OFF_FIRST_TOOLS = OFF_FIRST.flatMap(f => f.tools);
 const src = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const values = (patch: Record<string, unknown> = {}) => displayPreferences.schema.parse(patch);
 
@@ -31,9 +34,9 @@ test("upgrades keep today's behaviour: every switch reads on when a saved docume
 });
 
 test("Summaries off takes workspace_about from agents: never listed, refused on call, never named in their text", async () => {
-  assert.deepEqual(featuresOff({ enable_summaries: false }), ["workspace_about"]);
-  assert.deepEqual(featuresOff({ enable_summaries: true }), []);
-  assert.deepEqual(featuresOff(null), [], "unknown is on");
+  assert.deepEqual(featuresOff({ enable_summaries: false }), ["workspace_about", ...OFF_FIRST_TOOLS]);
+  assert.deepEqual(featuresOff({ enable_summaries: true }), OFF_FIRST_TOOLS);
+  assert.deepEqual(featuresOff(null), OFF_FIRST_TOOLS, "unknown is on, except a feature that starts off");
   for (const contributor of [false, true]) assert.doesNotMatch(workspaceText({ contributor, workflow: null, clientEntry: "/x", bridge: "/y", off: ["workspace_about"] }), /workspace_about/);
   // The worker writes it into brief.json, which the hook and the stdio bridge read.
   assert.match(await src("index.server.ts"), /enable_summaries: values\.enable_summaries, enable_dispatch: values\.enable_dispatch, enable_compass: values\.enable_compass, pending:/);
@@ -140,9 +143,11 @@ test("every feature has an id, a label, a stored field, gates and a default that
     assert.ok(f.gates.length, `${f.id} gates something`);
     for (const g of f.gates) assert.equal(featureOfGate(g.id)?.id, f.id, `${g.id} is named after its feature`);
     if (f.store === "display") assert.ok(DISPLAY_KEYS.includes(f.field), `${f.field} is a Display field, so set_display and the Display feed carry it`);
-    // Unknown is on: a document saved before the switch existed reads on.
-    assert.equal(featureOn(f.id, {}, "existing"), true, f.id);
-    assert.equal(featureOn(f.id, null, null), true, f.id);
+    // Unknown is on: a document saved before the switch existed reads on. A feature that starts off (Issue triage,
+    // invariant 1012) reads off until the developer turns it on, so an upgrade never starts its reads.
+    assert.equal(featureOn(f.id, {}, "existing"), f.default !== false, f.id);
+    assert.equal(featureOn(f.id, null, null), f.default !== false, f.id);
+    assert.equal(featureOn(f.id, { [f.field]: true }), true, f.id);
     assert.equal(featureOn(f.id, { [f.field]: false }), false, f.id);
   }
   const values = displayPreferences.schema.parse({});
@@ -186,7 +191,7 @@ test("the switches read the stores they always had, and write through one place"
   });
   const heard: string[] = [];
   features.onSet((id, on) => heard.push(`${id}:${on}`));
-  assert.ok((await features.states()).every(f => f.on), "everything on by default");
+  assert.ok((await features.states()).every(f => f.on === !OFF_FIRST.some(o => o.id === f.id)), "everything on by default, except what starts off");
   await features.set("compass", false);
   await features.set("wait", false);
   assert.deepEqual(set, ["display.enable_compass", "agents.enable_wait"]);
@@ -196,19 +201,22 @@ test("the switches read the stores they always had, and write through one place"
   await assert.rejects(features.gate("compass:nothing"), /Unknown feature gate/);
   // A store that can't be read means on (invariant 7).
   const broken = new FeatureSwitches({ display: async () => { throw new Error("down"); }, agents: async () => { throw new Error("down"); }, install: async () => null, writeDisplay: async () => {}, writeAgents: async () => {} });
-  assert.ok((await broken.states()).every(f => f.on));
+  assert.ok((await broken.states()).every(f => f.on === !OFF_FIRST.some(o => o.id === f.id)));
   // Back on restores: the field goes back to true and nothing else changed.
   await features.set("compass", true);
   assert.deepEqual(display, { enable_compass: true });
 });
 
 test("off takes the feature's tools from agents: never offered, refused on call; on gives them back", () => {
-  assert.deepEqual(featureToolsOff({}), []);
+  assert.deepEqual(featureToolsOff({}), OFF_FIRST_TOOLS);
   const off = featuresOff({ enable_dispatch: false, enable_compass: false });
-  for (const tool of ["dispatch", "dispatch_sources", "compass_find", "read_compass", "compass_note", "why_suggested", "sweep_queue"]) assert.ok(off.includes(tool), tool);
+  for (const tool of ["dispatch", "dispatch_sources", "compass_find", "read_compass", "compass_note", "why_suggested"]) assert.ok(off.includes(tool), tool);
+  // Regenerate stays with Compass off: it gates the reads, not the button (zero reads, no model call), and so does its old name.
+  for (const tool of ["regenerate_day", "sweep_queue", "daily_message", "daily_brief"]) assert.ok(!off.includes(tool), tool);
   // Settings stay reachable while off, so the developer (or an agent asked to) can set it up before turning it on.
   for (const tool of ["compass", "set_compass", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "dispatch_records", "dispatch_undo"]) assert.ok(!off.includes(tool), tool);
-  assert.deepEqual(featuresOff({ enable_dispatch: true, enable_compass: true }), []);
+  assert.deepEqual(featuresOff({ enable_dispatch: true, enable_compass: true }), OFF_FIRST_TOOLS);
+  assert.deepEqual(featuresOff({ enable_issues: true }), [], "turned on, a feature that starts off offers its tools");
   for (const f of FEATURES) for (const t of f.tools) assert.ok(actionTools.some(a => a[0] === t), `${t} is a real action`);
 });
 
@@ -259,7 +267,10 @@ test("Dispatch off: nothing starts, nothing is read, a queued dispatch waits; on
 
 test("Compass off: the worker's loop, inputs, notes and Nobody's-on-it rows all ask the switch", async () => {
   const server = await src("index.server.ts");
-  assert.match(server, /if \(await gate\("compass:read"\)\) \{\n\s+if \(linearQueue\) void linearQueue\.tick\(\)/, "the 15 s loop starts no read");
+  // The Assistant's host alone runs the round (one-assistant-on-one-host, invariant 478); the switch is still asked.
+  assert.match(server, /if \((?:oneHost\(\) && )?await gate\("compass:read"\)\) \{\n\s+if \(linearQueue\) round\.push\(linearQueue\.tick\(\)/, "the 15 s loop starts no read");
+  // The day's message builds without sources; its chat read (and so its model call) asks the switch first.
+  assert.match(server, /chat: async since => \{\n(.*\n)?\s+if \(!await gate\("compass:inputs"\)\) return null;/, "the daily message reads no chat");
   assert.match(server, /gate: async id => await gate\("compass:inputs"\) \? briefSources!\.gate\(id\) : \{ on: false \}/, "AI priority reads no input");
   assert.match(server, /if \(!await gate\("compass:show"\)\) return undefined;\n\s+const q = await linearQueue\?\.needs\(\)/, "no Nobody's-on-it row");
   assert.match(server, /check: !!check && await gate\("compass:read"\)/, "opening Settings asks mcpproxy nothing");
@@ -268,8 +279,8 @@ test("Compass off: the worker's loop, inputs, notes and Nobody's-on-it rows all 
   assert.match(server, /Promise\.all\(\[shownPriorities\(\), ranker!\.status\(\)/);
   assert.match(server, /x\.kind === "compass"\) \? \{ \.\.\.p, reason: ""/);
   // The brief pane's Since block and Settings → Compass's line follow the switch.
-  assert.match(await src("client/home.tsx"), /queue=\{deps\.openQueue && compassOn \? <SinceBlock/);
-  assert.match(await src("client/settings.tsx"), /brief: !compassOn \? "Off"/);
+  assert.match(await src("client/overseer-panel.tsx"), /openQueue=\{compassOn \? deps\.openQueue : undefined\}/);
+  assert.match(await src("client/settings.tsx"), /brief: !compassOn \? tr\("settings\.categories\.off"\)/);
   // The panel's Why it matters reads nothing while off.
   assert.match(await src("client/why-it-matters.tsx"), /enabled: on \}\);/);
 });
@@ -282,12 +293,12 @@ test("the features' states carry what each does and what off stops, for Settings
   for (const s of states) { assert.ok(s.does.length > 20 && s.off.startsWith("Off"), s.id); assert.ok(s.off.length <= 240, `${s.id}'s off line fits a settings hint`); }
 });
 
-test("setup asks the big features that spend model usage, through the same switch (invariants 242, 243)", async () => {
+test("setup asks none of the big features; Done offers them, each opening its own Settings spot with its one switch (invariants 242, 435)", async () => {
   const setup = await src("client/onboarding.tsx");
-  const group = setup.slice(setup.indexOf('title="Features"'), setup.indexOf('title="On its own, with your model usage"'));
-  assert.ok(group.includes("SETUP_FEATURES.map"), "the Features group sits above the model-usage group");
-  for (const id of ["dispatch", "compass", "overseer"]) assert.match(setup, new RegExp(`\\{ id: "${id}", hint: "`), `${id} is asked in setup`);
-  assert.match(setup, /const f = useFeature\(id\);[\s\S]{0,200}onChange=\{v => f\.set\(v\)\}/, "each row writes through follow.set-feature");
+  assert.doesNotMatch(setup, /SETUP_FEATURES|useFeature\("(dispatch|compass|overseer)"\)/, "no big-feature switch on a setup page");
+  const more = setup.slice(setup.indexOf("function MoreToTurnOn"), setup.indexOf("function SidebarPicture"));
+  for (const category of ["new", "agents", "brief"]) assert.match(more, new RegExp(`category: "${category}"`), `${category} is offered on Done`);
+  assert.match(more, /onPress=\{onPress\}[\s\S]*open\(r\.category\)/, "each row opens its Settings category, where the one switch lives");
 });
 
 

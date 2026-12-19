@@ -19,12 +19,41 @@ by default; betas need no ask.
 - **No version bump.** Don't bump `package.json` or tag in a feature PR.
 - **Rebase onto main** before opening, and keep the diff focused.
 
+## Merging a PR
+
+CI runs in two steps so Follow-up leaves runners for the owner's other repositories (invariant 963,
+`follow-up-leaves-runner-headroom`):
+
+1. **While a PR is a draft**, each push runs a quick check, `verify (draft, quick)`, and nothing else.
+2. **When the PR is marked ready**, the full `verify` and `release-note` run, and on every later push too.
+3. **Right before merging**, after the PR's last push, add the `ready-to-merge` label. That starts `scale-live`, the
+   third required check. Once a PR has the label, every later push runs `scale-live` again, so add it only once.
+4. **Merge when all three are green**: `verify`, `scale-live` and `release-note`.
+
+Until the label is on, the PR shows `scale-live (waits for ready-to-merge)`, which is skipped and isn't the required
+check, so GitHub keeps the merge button blocked.
+
+**Add the label only after main is merged in and the last push is done.** A label event runs the workflows saved in the
+PR's merge ref (`refs/pull/N/merge`), and GitHub doesn't refresh that ref when `main` moves. Opening the PR page, or
+reading the PR through the API, makes GitHub recompute it. The harness's `merge-at.sh` does this for you: it waits
+until the merge ref is current `main` plus the PR's head, adds the label, and stops with a plain message (exit 7) if
+`scale-live` hasn't started within 5 minutes.
+
+**Merging by hand:** mark the PR ready, wait for `verify` and `release-note`, open the PR page, add `ready-to-merge`,
+check within a few minutes that `scale-live` shows as queued or running (if it doesn't, remove the label, reload the
+page and add it again), and merge once it's green.
+
 ## Cutting a release (the orchestrator's job)
 
 The orchestrator is Tom, or the coordinating agent he runs releases from. Feature agents report their PR to it and
 stop.
 
 1. Start from a clean `main` that has every PR to ship.
+   Main's `scale-drift` must not stand red unconfirmed: `node scripts/scale-probe.mjs --release-check` passes a green
+   one, and treats a red one as suspect until a same-runner paired probe (`.github/workflows/scale-probe.yml`, main
+   against `SCALE_PROBE_BASE`) reads it. Cross-runner level alone clears; a confirmed step, or a probe that can't
+   decide within `PROBE_WAIT_MIN` (45 min; a release runs under a 5300 s timeout), refuses (`SKIP_DRIFT_OK="<why>"` only when the step is understood;
+   confirm-drift-with-a-paired-probe).
 2. **Notes come in two tiers.**
    - **A beta** gets no CHANGELOG section. Its fragments stay in `changes/` for the next stable or rc, and its GitHub
      release shows them as they are.
@@ -32,11 +61,13 @@ stop.
      notes"). Run `npm run release:version` to get the version; a minor or major goes to Tom as an rc with its
      notes (see Permission). After an rc it prints the rc's own version (`2.6.0` once `v2.6.0-rc.N` is tagged and
      `v2.6.0` isn't), never one counted past the section the rc wrote. Features ship in a minor, never a patch, and a minor or patch gets one intro line and
-     at most 6 bullets; a minor may add up to 3 screenshots (image lines, not counted toward its characters).
+     at most 6 bullets; a minor may add up to 3 screenshots (image lines, not counted toward its characters). A minor
+     that carries a lot may instead go by area: one `###` heading per area (at most 9), 1 to 5 bullets each, under 4500
+     characters, up to 6 screenshots under the areas they show (AGENTS.md, "Release notes").
    - **A stable version or an rc is curated.** `npm run release:notes <version>` (`scripts/release-notes.mjs`)
      writes a DRAFT section: the fragments as starting material under a `<!-- DRAFT … -->` line, then a generated
-     "Full changelog since <last stable>" in a collapsed `<details>` block (every fragment, deduplicated and grouped by
-     area), and deletes the fragments. Rewrite the draft into a short section grouped by what a user gets, lead with
+     "All N changes since <last stable>" in a collapsed `<details>` block (every fragment, deduplicated and grouped by
+     area; N counted by the script, never typed, invariant 459), and deletes the fragments. Rewrite the draft into a short section grouped by what a user gets, lead with
      what matters, cut internal fixes, and delete the DRAFT line. `check:notes` (in `verify`, so in the publish
      workflow too) fails while the line is there. A curated section can use `###` headings, paragraphs, images and
      a `---` rule; What's new shows them as written, the first paragraph as the intro and what follows the rule (the
@@ -62,9 +93,19 @@ stop.
      lists, and it cuts what is stale. The README ships in the npm package, so fix it in a PR before the tag.
    - `check:notes` also fails when a stable version or an rc has no section for the version it carries. Never edit a released
      section, except to fix wording.
-3. In the same commit, bump the version in `package.json` and `package-lock.json` together, commit
+3. **For a beta, render every kept scene once** on the VM, before its notes images are picked. Run each scene on its own, so no
+   scene's seed cuts another's (invariant 976), through the VM's `harness-slot` wrapper (`scripts/shots/` holds only kept scenes):
+
+   ```sh
+   names=$(node -e 'import("./scripts/shots/index.mjs").then(async m => console.log((await m.loadScenes()).flatMap(s => s.names).join(" ")))')
+   for n in $names; do harness-slot node scripts/screenshots.mjs --out "shots-beta/$n" --only "$n" || echo "FAILED $n"; done
+   ```
+
+   A failing scene blocks that beta's notes images until it is fixed (the fixture or the scene, never a longer
+   timeout). It does not block merges. This is the only scheduled render: no nightly CI job or VM timer.
+4. In the same commit, bump the version in `package.json` and `package-lock.json` together, commit
    `chore: release paseo-follow-up vX.Y.Z`, and push an immutable `vX.Y.Z` tag. Never move a published tag.
-4. `.github/workflows/publish-npm.yml` runs on the tag. It checks:
+5. `.github/workflows/publish-npm.yml` runs on the tag. It checks:
    - the tag is on `main`, or a stable `vX.Y.Z` is on its own `release/vX.Y.Z` branch (a
      [stable hotfix](#stable-hotfix); prereleases stay main-only), and it matches `package.json`;
    - trusted publishing (OIDC) authorization;
@@ -87,7 +128,7 @@ stop.
      with `node scripts/release-body.mjs <tag>`. This is the GitHub page only: in the app, What's new opens after
      a stable update that brings new release notes, unless the switch is off; betas never do. So every stable
      section, a patch's included, is written for that sheet. `tests/release-body.test.ts` covers the format and that the workflow uses the renderer.
-5. `scripts/publish-npm.mjs` waits up to 45 minutes for matching registry integrity **and** the expected dist-tag.
+6. `scripts/publish-npm.mjs` waits up to 45 minutes for matching registry integrity **and** the expected dist-tag.
    Every probe uses cache revalidation headers and a fresh query key so cached 404s cannot end verification early.
    The publish job allows 90 minutes, leaving the full verification window after its checks. An npm acceptance
    receipt stays accepted even if registry visibility is delayed. A timeout reports `NPM_ACCEPTED_NOT_VISIBLE`,
@@ -165,8 +206,9 @@ harness's `evidence/security/`.
 - **Publishing:** only `publish-npm.yml`'s `publish` job can publish, through npm trusted publishing (no npm token).
   It runs in the `npm-publish` environment, which only `main`, `release/v*` and `v*` tags may deploy to, and npm's
   trusted publisher requires that environment. A workflow run from any other branch can't publish.
-- **Rulesets:** `main` can't be deleted or force-pushed, by anyone. Merging into `main` needs a PR with `verify` and
-  `scale-live` green; repository admins bypass that rule, because the release commit is pushed straight to `main`.
+- **Rulesets:** `main` can't be deleted or force-pushed, by anyone. Merging into `main` needs a PR with `verify`,
+  `scale-live` and `release-note` green (`scale-live` runs once the PR has the `ready-to-merge` label, see
+  [Merging a PR](#merging-a-pr)); repository admins bypass that rule, because the release commit is pushed straight to `main`.
   `v*` tags can't be moved or deleted once pushed, and only admins create them. `release/**` branches can't be
   force-pushed; only admins delete them (after the reconcile PR).
 - **Actions:** GitHub-owned actions only, pinned by full commit SHA (required). The default workflow token is

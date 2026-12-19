@@ -5,10 +5,10 @@ import { attachSent, quiesce } from "./support/queue";
 const sentOf = async (inbox: Inbox, dir: string) => { const sent = await attachSent(inbox, dir); return { get length() { return sent.length; }, map: <T>(f: (m: { text: string; messageId: string }) => T) => sent.map((text, i) => f({ text, messageId: sent.ids[i]! })), at: (i: number) => ({ text: sent[i]!, messageId: sent.ids[i]! }) }; };
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { briefQuestionsEvent, briefStep, collapsedLine, nothingNeededLine, extrasFit, isTight, FALLBACK_ASK, matchOption, pickBrief, prState, validateNeedsYou, type Brief, type BriefContent, type NeedsYouCall, type NeedsYouRecord, type PrState } from "../shared/brief";
+import { briefQuestionsEvent, briefStep, collapsedLine, nothingNeededLine, extrasFit, isTight, FALLBACK_ASK, pickBrief, prState, validateNeedsYou, type Brief, type BriefContent, type NeedsYouCall, type NeedsYouRecord, type PrState } from "../shared/brief";
 import type { Question } from "../shared/questions";
 import { classify, type Sources } from "../server/inbox-classifier";
 import { briefShare, finishIsQuiet, Inbox, type AgentInfo, type Directory, type GuardPause } from "../server/inbox";
@@ -153,9 +153,7 @@ test("§6 the developer's message from anywhere leaves the card open, a bare let
   const b = open();
   assert.equal(briefStep(b, { type: "message", text: "c" }, at(1)).brief, b);
   assert.equal(briefStep(b, { type: "message", text: "One global bucket." }, at(1)).brief, b);
-  assert.equal(matchOption(b, "c")?.letter, "C", "matchOption still reads a letter (for callers that need it)");
   assert.equal(briefStep(b, { type: "message", text: "Let's talk about this first" }, at(1)).brief, b);
-  assert.equal(matchOption(b, "Absolutely"), null);
 });
 test("§6 Read (sign off) collapses to 'Read'; undo reopens it", () => {
   const signed = briefStep(open(), { type: "sign_off" }, at(1)).brief!;
@@ -592,8 +590,9 @@ test("R2: the nudge decision covers called, not called, already nudged, permissi
   process.env.FOLLOW_UP_HOOK_IMPORT = "1";
   // @ts-expect-error plain JS hook, generated into hook-source.ts
   const { shouldNudge } = await import("../server/agent-hook.mjs");
-  const base = { provider: "claude", brief: { enable_inbox: true, enable_brief_nudge: true, pending: [] }, agentId: "a1", contributor: false, recovery: false, subagent: false, stopHookActive: false, turn: { startedAt: 1000, stopped: false }, called: null };
+  const base = { provider: "claude", brief: { enable_inbox: true, enable_brief_nudge: true, pending: [] }, agentId: "a1", contributor: false, recovery: false, subagent: false, stopHookActive: false, turn: { startedAt: 1000, workAt: 1500, stopped: false }, called: null };
   assert.equal(shouldNudge(base), true, "not called");
+  assert.equal(shouldNudge({ ...base, turn: { startedAt: 1000, stopped: false } }), false, "a words-only turn (needs-you-only-after-a-changing-turn)");
   assert.equal(shouldNudge({ ...base, called: { at: 2000 } }), false, "called this turn");
   assert.equal(shouldNudge({ ...base, called: { at: 500 } }), true, "a call from an earlier turn doesn't count");
   assert.equal(shouldNudge({ ...base, turn: { startedAt: 1000, stopped: true } }), false, "already nudged this turn");
@@ -628,6 +627,7 @@ async function hookHome(t: { after: (f: () => Promise<void>) => void }, brief: o
 test("R2: the installed hook nudges an untracked Claude Code root agent once per turn and never loops", async t => {
   const h = await hookHome(t, { enable_inbox: true, enable_brief_nudge: true, pending: [] });
   assert.equal(await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "do it" }), "", "untracked agents get no sidebar instructions");
+  await h.fire({ hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: "notes.txt" } });
   const first = JSON.parse(await h.fire({ hook_event_name: "Stop" }));
   assert.equal(first.decision, undefined, "never a block on Claude (invariant 246)"); assert.equal(stopSaid(first), NEEDS_YOU_NUDGE);
   assert.equal(await h.fire({ hook_event_name: "Stop", stop_hook_active: true }), "", "the continuation stops");
@@ -644,6 +644,7 @@ test("invariant 203: a turn that settled its batch draws no needs_you nudge; an 
   const h = await hookHome(t, { enable_inbox: true, enable_brief_nudge: true, pending: [] });
   await writeFile(join(h.directory, "hook-state", "settled-a1.json"), JSON.stringify({ workspaceId: "w1", at: Date.now() - 60_000, outcome: "completed" }));
   await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "fix the check" });
+  await h.fire({ hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: "check.txt" } });
   assert.equal(stopSaid(await h.fire({ hook_event_name: "Stop" })), NEEDS_YOU_NUDGE, "a settle from an earlier turn isn't this turn's");
   await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "next repair" });
   await writeFile(join(h.directory, "hook-state", "settled-a1.json"), JSON.stringify({ workspaceId: "w1", at: Date.now() + 1, outcome: "completed" }));
@@ -653,6 +654,7 @@ test("one-turn-end-decision: the installed hook nudges an untracked Codex root a
   const h = await hookHome(t, { enable_inbox: true, enable_brief_nudge: true, pending: [] });
   const codex = { FOLLOW_UP_BRIEF: "codex", FOLLOW_UP_PROVIDER: "codex" };
   await h.fire({ hook_event_name: "UserPromptSubmit", prompt: "do it", turn_id: "t1" }, codex);
+  await h.fire({ hook_event_name: "PostToolUse", turn_id: "t1", tool_name: "Bash", tool_input: { command: "touch notes.txt" } }, codex);
   const first = JSON.parse(await h.fire({ hook_event_name: "Stop", turn_id: "t1", stop_hook_active: false, last_assistant_message: "Done." }, codex));
   assert.equal(first.decision, "block", "Codex continues only through a block (invariant 246)"); assert.equal(first.reason, NEEDS_YOU_NUDGE);
   assert.equal(await h.fire({ hook_event_name: "Stop", turn_id: "t1", stop_hook_active: true }, codex), "", "Codex's continuation stops");
@@ -731,6 +733,28 @@ test("F7 (1): an older open flag and its card stay when a later turn says nothin
   assert.deepEqual(after.needs, before.needs, "the decision flag stays");
   assert.equal(after.brief?.id, before.brief?.id, "the decision card isn't replaced");
   await s.done(); await later.done();
+});
+test("needs-you-only-after-a-changing-turn: a words-only turn keeps the still-asking card; a changed one replaces it", async () => {
+  const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call: decision } } });
+  await s.inbox.turnStarted(main, "t1");
+  await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  const before = await s.entry();
+  assert.equal(before.brief?.kind, "decision");
+  // The developer asks a question; the agent answers in words, never nudged to call needs_you: its card still stands.
+  const words = await service([agent({ id: "main", status: "idle" })], { tails: { main: [{ type: "user_message", text: "Why the in-memory cache?" }] } });
+  await words.inbox.store.mutate(st => { st.entries.main = before; });
+  await words.inbox.turnStarted(main, "t2");
+  await words.inbox.turnEnded(main, { kind: "completed" }, "t2");
+  const kept = await words.entry();
+  assert.equal(kept.brief?.id, before.brief?.id, "the decision card isn't replaced by No ask stated");
+  assert.equal(kept.brief?.state, "open");
+  // A turn that changed something and still stated nothing gets the honest fallback, as before.
+  const work = await service([agent({ id: "main", status: "idle" })], { tails: { main: [{ type: "user_message", text: "Switch to Redis." }, { type: "tool_call", callId: "e1", name: "edit" }] } });
+  await work.inbox.store.mutate(st => { st.entries.main = before; });
+  await work.inbox.turnStarted(main, "t3");
+  await work.inbox.turnEnded(main, { kind: "completed" }, "t3");
+  assert.equal((await work.entry()).brief?.source, "none", "a changed turn's silence is news");
+  await s.done(); await words.done(); await work.done();
 });
 test("F7 (2): while Paseo shows the agent running, a plain finish adds nothing", async () => {
   const s = await service([agent({ id: "main", status: "running" })]);
@@ -835,4 +859,33 @@ test("an agent's inbox_act is recorded against each row it touched as that agent
   const ledger = (await s.inbox.store.snapshot()).ledger;
   assert.deepEqual(ledger.filter(l => l.agentId === "main" && l.action).map(l => [l.by, l.action]), [["agent:helper-1", "mute_turn"]]);
   await s.done();
+});
+// no-record-answer-loop (invariant 432). 2026-12-13, an outside report: a turn that stated nothing left the fallback card
+// ("It didn't say what it needs from you"); the developer's next message noted it as `card`; the agent answered with
+// needs_you done, yet its turn end still said "Your card is still open: … record_answer with id \"card\"", and
+// record_answer refused ("no open card"). That bookkeeping turn ended without needs_you, left a new fallback card, and
+// the next message started it again. One rule says which card takes record_answer "card": cardHoldsRow.
+test("invariant 432: a developer message after a turn that stated nothing notes no card to record", async () => {
+  const replied: [string, string[]][] = [];
+  const s = await service([agent({ id: "main" })], { tails: { main: [{ type: "user_message", text: "Unrelated: rename the staging banner" }] } });
+  (s.inbox as unknown as { o: { briefs: { replied(a: string, ids: string[]): Promise<void> } } }).o.briefs.replied = async (a, ids) => { replied.push([a, ids]); };
+  await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  assert.equal((await s.entry()).brief?.source, "none", "the fallback card");
+  await s.inbox.turnStarted(main, "t2");
+  assert.deepEqual(replied.at(-1), ["main", []], "nothing for the agent to record");
+  await assert.rejects(s.inbox.recordReply("main"), /no open card/, "and record_answer agrees there is no card");
+  await s.done();
+});
+test("invariant 432: record_answer \"card\" takes exactly the cards a developer message notes", async () => {
+  for (const [call, takes] of [[{ ask: "Rotate the staging API key", kind: "action" as const }, true], [{ ask: "Nothing needed: the export runs nightly now", kind: "done" as const }, false]] as const) {
+    const replied: [string, string[]][] = [];
+    const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call } }, tails: { main: [{ type: "user_message", text: "Thanks" }] } });
+    (s.inbox as unknown as { o: { briefs: { replied(a: string, ids: string[]): Promise<void> } } }).o.briefs.replied = async (a, ids) => { replied.push([a, ids]); };
+    await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+    await s.inbox.turnStarted(main, "t2");
+    assert.deepEqual(replied.at(-1)?.[1], takes ? ["card"] : [], `${call.kind}: noted`);
+    if (takes) assert.equal((await s.inbox.recordReply("main")).state, "answered");
+    else await assert.rejects(s.inbox.recordReply("main"), /no open card/);
+    await s.done();
+  }
 });

@@ -1,0 +1,1 @@
+- The Pull requests page remembers what you set: its repository and List or Stats tab, PR stats' period and sort, and the activity page's period, across reloads, updates and your other devices.

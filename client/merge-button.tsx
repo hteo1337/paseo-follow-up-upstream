@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { PagedRows } from "./paged-list";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { confirmPrActionRpc, getRpc, preparePrActionRpc } from "../shared/contracts";

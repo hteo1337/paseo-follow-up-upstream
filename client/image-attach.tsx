@@ -7,7 +7,7 @@
 // client has no image picker for plugin fields, so nothing is drawn there and no space is kept.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image, Platform, View, type StyleProp, type ViewStyle } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { text, type Theme } from "./kit";
@@ -17,6 +17,8 @@ import { ImageViewer, refocus, type ViewedImage } from "./image-viewer";
 import { base64Bytes, IMAGE_TYPES, imageRefusal, MAX_IMAGES, imageTargetKey, mb, type ImageSupport, type ImageTarget, type ImageUpload } from "../shared/images";
 import { unsentImages, updateUnsentImages } from "./unsent-images";
 import { keptImages, loadImages, setImages as saveDraftImages } from "./reply-draft";
+import { hoverTitle } from "./hover-title";
+import { useText } from "./i18n";
 
 export const IMAGES_ON = Platform.OS === "web";
 
@@ -263,6 +265,7 @@ export function AttachImageButton({ model, theme, compact = false, labelled = fa
  * before Send.
  */
 export function ImageAttachmentsRow({ model, theme, compact = false }: { model: ImageAttachments; theme: Pick<Theme, "colors">; compact?: boolean }) {
+  const tr = useText();
   const [viewed, setViewed] = useState<{ image: ViewedImage; from: unknown } | null>(null);
   if (!IMAGES_ON) return null;
   const c = theme.colors; const t = text(c, compact);
@@ -280,7 +283,7 @@ export function ImageAttachmentsRow({ model, theme, compact = false }: { model: 
           <Image source={{ uri: i.uri }} accessibilityIgnoresInvertColors resizeMode="cover"
             style={{ width: size, height: size, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface2 }} />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${i.name}`} onPress={() => model.remove(i.id)} hitSlop={compact ? 10 : 6}
+        <Pressable {...hoverTitle(tr("common.remove", { name: i.name }))} accessibilityRole="button" accessibilityLabel={tr("common.remove", { name: i.name })} onPress={() => model.remove(i.id)} hitSlop={compact ? 10 : 6}
           style={(state) => { const { hovered, focused } = state as { hovered?: boolean; focused?: boolean }; return { position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
             backgroundColor: hovered || focused ? c.foreground : withAlpha(c.foreground, 0.85), borderWidth: 1, borderColor: c.surface0 }; }}>
           <Icon name="X" size={12} color={c.surface0} />

@@ -6,9 +6,12 @@
 // /^Started/ text pattern, which the list's "Started from here" (or its parent) also satisfies.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
-const source = readFileSync(new URL("../scripts/screenshots.mjs", import.meta.url), "utf8");
+// The script and every scene file in scripts/shots/ (the `new` scene's dispatches live there).
+const scripts = new URL("../scripts/", import.meta.url);
+const source = ["screenshots.mjs", ...readdirSync(new URL("shots/", scripts)).filter(f => f.endsWith(".mjs")).sort().map(f => `shots/${f}`)]
+  .map(f => readFileSync(new URL(f, scripts), "utf8")).join("\n");
 
 /** The [start, end) spans of every `realSpeed(async () => { … })` body, by brace matching. */
 function realSpeedSpans(text: string): [number, number][] {

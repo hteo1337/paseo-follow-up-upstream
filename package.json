@@ -1,8 +1,8 @@
 {
   "name": "paseo-follow-up",
   "private": false,
-  "version": "2.7.5",
-  "description": "Every agent, one inbox. Follow-up brings what all your coding agents need from you into one ranked list, and follows their work through merge, deploy and after.",
+  "version": "2.9.0-beta.10",
+  "description": "Every agent, one inbox. Follows every workspace your coding agents work in until it's done: one list of what needs you.",
   "type": "module",
   "files": [
     "paseo-plugin.json",
@@ -21,24 +21,28 @@
     "THIRD_PARTY_NOTICES.md",
     "docs/screenshots/follow-up-slide-*.png",
     "scripts/build.mjs",
+    "scripts/atomic-write.mjs",
     "scripts/inline.mjs"
   ],
   "scripts": {
+    "pretypecheck": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test --test-timeout=180000 --import ./tests/hermetic-env.mjs tests/*.test.ts",
     "verify": "npm run typecheck && npm run check:notes && npm test && node --test button-visibility.test.mjs && npm run test:scale && npm run test:native && npm run test:trust",
+    "verify:quick": "npm run typecheck && npm run check:notes && npm test && node --test button-visibility.test.mjs && npm run test:native && npm run test:trust",
     "test:trust": "node scripts/check-trust-bypass.mjs",
     "preview": "node scripts/check-install.mjs --keep",
-    "test:install": "node scripts/check-install.mjs && node scripts/check-wait.mjs && node scripts/check-archived-lookup.mjs",
+    "test:install": "node scripts/check-install.mjs && node scripts/check-wait.mjs && node scripts/check-archived-lookup.mjs && tsx scripts/check-voice-install.mjs",
     "test:move": "tsx scripts/check-move.mjs",
     "test:move:registry": "tsx scripts/check-move.mjs --registry",
+    "test:registry-updates": "tsx scripts/check-registry-updates.mjs",
     "test:github-mode": "node scripts/check-github-mode.mjs",
     "test:no-gh": "node scripts/check-no-gh.mjs && node scripts/check-no-gh.mjs --signed-out",
     "test:native": "node scripts/check-native-tools.mjs --agents 10",
     "prepare": "node scripts/build.mjs",
     "prepack": "node scripts/build-client.mjs",
     "postpack": "node scripts/build-client.mjs --clean",
-    "test:scale": "node scripts/scale-check.mjs --workspaces 140 --awake 5 --idle 90 --realistic --rss-budget realistic --idle-rss-budget realistic --cpu-budget realistic --request-budget 2",
+    "test:scale": "node scripts/scale-check.mjs --young-cap 8 --workspaces 140 --awake 5 --idle 90 --realistic --rss-budget realistic --idle-rss-budget realistic --cpu-budget realistic --request-budget 2",
     "test:scale:live": "node scripts/scale-check.mjs --workspaces 140 --awake 5 --live-sized --busy 180 --cycles 2,120,180 --idle 90 --rss-budget 300 --idle-rss-budget 240 --cpu-budget 3 --request-budget 2 --budgets-report-only",
     "check:notes": "node scripts/release-notes.mjs --check",
     "i18n:export": "tsx scripts/i18n-export.ts",
@@ -51,15 +55,14 @@
     "shots": "node scripts/screenshots.mjs",
     "shots:readme": "sh scripts/readme-shots.sh",
     "shots:gallery": "sh scripts/gallery-shots.sh",
-    "video": "node scripts/demo-video.mjs",
     "video:v2:take": "node scripts/demo-video-v2.mjs",
     "check:paseo-keys": "tsx scripts/check-paseo-keys.ts"
   },
   "devDependencies": {
-    "@babel/core": "7.29.7",
-    "@babel/plugin-transform-block-scoping": "7.29.16",
-    "@getpaseo/client": "0.16.0-beta.1",
-    "@getpaseo/plugin": "0.16.0-beta.1",
+    "@babel/core": "7.29.17",
+    "@babel/plugin-transform-block-scoping": "7.29.17",
+    "@getpaseo/client": "0.21.1",
+    "@getpaseo/plugin": "0.21.1",
     "@tanstack/react-query": "^5.108.2",
     "@types/node": "^24.19.2",
     "@types/react": "~19.2.0",
@@ -70,7 +73,7 @@
     "tsx": "^4.20.0",
     "typescript": "^7.0.2",
     "typescript-5": "npm:typescript@^5.9.3",
-    "zod": "^4.6.7"
+    "zod": "4.6.6"
   },
   "allowScripts": {
     "esbuild": false,
@@ -105,6 +108,14 @@
       ".": "^8.0.0",
       "minimatch": "^11.0.10"
     },
-    "chromium-edge-launcher": "^2.0.1"
+    "chromium-edge-launcher": "^2.0.1",
+    "ws@8.20.0": "8.23.0",
+    "i18next": "26.3.4",
+    "ws@6": "6.2.7",
+    "ws@7": "7.5.14",
+    "zod": "4.6.6"
+  },
+  "dependencies": {
+    "opus-decoder": "0.7.12"
   }
 }

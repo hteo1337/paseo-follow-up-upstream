@@ -1,0 +1,1 @@
+- PR stats: each column now reads as one. The number sits right after its bar, and the extra room goes between columns, so a short number no longer looks like it belongs to the next column.

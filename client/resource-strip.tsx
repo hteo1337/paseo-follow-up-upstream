@@ -18,7 +18,7 @@ const KIND_WORDS: Record<LinkedKind, [string, string]> = {
 const kindWords = (kind: LinkedKind, n: number) => `${n} ${KIND_WORDS[kind][n === 1 ? 0 : 1]}`;
 
 /**
- * The resources strip (invariant 349), the old view's references line on every board: "Spec ↗" opens the spec, then one
+ * The resources strip (invariant 651), the old view's references line on every board: "Spec ↗" opens the spec, then one
  * mark and count per source kind. A kind with one item opens it; with more, a short list (name and key) whose rows
  * open each item, and a Resources link to the whole section. One line: kinds that don't fit fold into "+N", which opens
  * the section. The fold is `resourceStrip`'s, fitted to the row's measured width.

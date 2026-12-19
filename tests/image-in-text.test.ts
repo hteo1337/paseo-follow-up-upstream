@@ -8,12 +8,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { register } from "node:module";
-import { createElement as ce } from "react";
 import { hasImage, imagesAsWords, markdownPlain, parseInline, parseMarkdown } from "../shared/markdown";
 import { attachmentImagePath, NOT_AN_ATTACHMENT } from "../shared/images";
 import { readAttachmentImage } from "../server/image-store";
 import { rm } from "./support/store-temp-dir";
+import { act, create, createElement } from "./support/render";
 
 const HASH = "a".repeat(64);
 // Paseo's own forms (packages/server/src/server/agent/providers/provider-image-output.test.ts).
@@ -155,16 +154,9 @@ test("follow.attachment-image is wired: a contract, a handler, a parity exemptio
   assert.match(await src("server/agent-parity.ts"), /"follow.attachment-image": \{ exempt:/);
 });
 
-// ---------- RichText, under the phone's rules ----------
-
-register("./support/native/hooks.mjs", import.meta.url);
-const createElement = (type: unknown, props: unknown, ...kids: unknown[]) => ce(type as never, props as never, ...(kids as never[]));
-type Node = { type: unknown; props: Record<string, unknown>; children: (Node | string)[] };
-const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; toJSON(): unknown }; act: (f: () => Promise<void>) => Promise<void> };
 const { RichText } = await import("../client/rich-text");
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
 const colors = new Proxy({}, { get: () => "#888888" }) as never;
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 async function render(text: string, props: Record<string, unknown> = {}) {
   let r: ReturnType<typeof create> | undefined; let error: unknown = null;

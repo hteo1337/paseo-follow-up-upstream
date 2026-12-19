@@ -115,8 +115,9 @@ function reaches(root: string, entry: string): Set<string> {
 test("invariant 303: the toast layer, Follow-up's own React root outside Paseo's providers, never reaches a host hook that needs them", () => {
   // Every Paseo surface sits inside PluginInstallationProvider (client/composers.ts cites where); the toast layer is
   // mounted with AppRegistry on its own root, so the composers hook there would throw on every render.
+  // useText is safe here: it uses plain React stores, with no Paseo provider hook (docs/translations.md).
   const root = new URL("..", import.meta.url).pathname;
   const files = reaches(root, "client/toasts.tsx");
   assert.ok(files.has("client/toast-store.ts"), "the walk follows imports");
-  for (const hostOnly of ["client/composers.ts", "client/put-in-chat.ts", "client/chat-seen.tsx", "client/i18n.tsx"]) assert.ok(!files.has(hostOnly), `client/toasts.tsx reaches ${hostOnly}`);
+  for (const hostOnly of ["client/composers.ts", "client/put-in-chat.ts", "client/chat-seen.tsx"]) assert.ok(!files.has(hostOnly), `client/toasts.tsx reaches ${hostOnly}`);
 });

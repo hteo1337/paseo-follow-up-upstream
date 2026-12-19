@@ -1,0 +1,1 @@
+- Opening a workspace that tracks hundreds of pull requests no longer uses up your GitHub limit: merged pull requests aren't read again, closed ones are only checked for a reopen, and open ones still update at once.

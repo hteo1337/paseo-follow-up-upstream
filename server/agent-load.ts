@@ -4,7 +4,7 @@ import { messageSender } from "../shared/message-sender";
 import { startsTurn } from "./turn-timeline";
 import { isTurnEndItem } from "./turn-end";
 
-export { backgroundCount, isLive, isLoaded, liveStatus, LIVE_STATUSES, type LoadSignals } from "../shared/agent-load";
+export { backgroundCount, isLive, isLoaded, liveStatus, waitingCount, workspaceBusy, LIVE_STATUSES, type LoadSignals } from "../shared/agent-load";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 
 export const DAY_MS = 86_400_000;

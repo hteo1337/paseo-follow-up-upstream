@@ -74,7 +74,7 @@ test("on a provider with no guard Compass reads nothing at all and says why in o
     assert.equal(t.mcp.calls.filter(c => c.sub === "tool-read").length, 0, "no conversation was read");
     assert.equal(t.model.prompts.length, 0, "no model call");
     assert.equal(r!.ok, false);
-    assert.match(r!.error!, /^Compass is paused on Gemini\. It reads other people's messages, so it runs only where Follow-up can keep the agent read-only\./);
+    assert.match(r!.error!, /^Reading your sources is paused on Gemini\. It reads other people's messages, so it runs only where Follow-up can keep the agent read-only\./);
     assert.equal((await t.compass.view()).blocked, r!.error);
   } finally { await rm(t.dir, { recursive: true, force: true }); }
 });
@@ -171,4 +171,15 @@ test("temp-dir cleanup waits for an active background read and its queued read",
     if (cleanup) await cleanup;
     else await rm(t.dir, { recursive: true, force: true });
   }
+});
+
+test("every-background-job-reports-its-outcome (invariant 440): a Compass tick returns the read it ran, and null when none was due", async () => {
+  const t = await setup();
+  try {
+    await t.compass.set(DANA_SOURCE, "developer");
+    await t.compass.read("manual");
+    const ran = await t.compass.tick();
+    assert.ok(ran && typeof ran.ok === "boolean" && typeof ran.at === "string", "the morning read's outcome, for the job register");
+    assert.equal(await t.compass.tick(), null, "nothing due: no outcome to record");
+  } finally { await rm(t.dir, { recursive: true, force: true }); }
 });

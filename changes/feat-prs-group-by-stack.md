@@ -1,0 +1,2 @@
+- The Pull requests page can group by stack: each stack is one card with its progress, what holds it and one Merge, the next PR to merge at the bottom and merged ones folded away.
+- Without grouping, every PR in a stack shows it at a glance: a rail joins it to the rest of its stack, and its place says which stack on hover.

@@ -1,0 +1,2 @@
+- Needs you shows each ask as its own item: a question's card shows only that question, never another ask's words beside it.
+- An agent can no longer bundle two asks into one Needs-you line; anything else you must do gets its own card with its own Done.

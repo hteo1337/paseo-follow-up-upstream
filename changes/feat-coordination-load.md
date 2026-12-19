@@ -1,0 +1,1 @@
+- When other agents' reports keep the main agent busy, its line in the workspace view says so ("20 messages in the last hour · 14 from agents") and the agent gets one tip to hand areas to coordinators.

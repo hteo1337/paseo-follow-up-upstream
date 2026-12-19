@@ -1,0 +1,1 @@
+- An agent made the main agent mid-session can now tell you what it needs, and Follow-up never asks an agent to use a tool its session doesn't have.

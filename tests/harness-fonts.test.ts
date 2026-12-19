@@ -35,5 +35,8 @@ test("screenshots.mjs refuses to render on a browser that can't show weight", ()
   // Every browser launches through scripts/harness-browser.mjs (invariant 214).
   const launch = source.indexOf("browser = await launchBrowser(chromium, ");
   assert.ok(launch > 0);
-  assert.match(source.slice(launch, launch + 600), /await fontWeightProblem\(browser\)[\s\S]*throw new Error\(fontProblem\)/);
+  // The window starts where the launch statement ends, so a longer launch line (more flags) never hides the check.
+  const end = source.indexOf(";\n", launch);
+  assert.ok(end > launch, "the launch statement ends");
+  assert.match(source.slice(end, end + 400), /await fontWeightProblem\(browser\)[\s\S]*throw new Error\(fontProblem\)/);
 });

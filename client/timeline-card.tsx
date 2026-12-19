@@ -62,6 +62,7 @@ export function TimelineCard({ theme, compact, glyph, dot = null, title, titleRi
     {onPress
       ? <Pressable {...role} accessibilityLabel={label} accessibilityHint={hint} onPress={onPress}
           style={state => ({ ...frame, backgroundColor: fill(state) })}>{body}</Pressable>
-      : <View accessible accessibilityLabel={label} style={{ ...frame, backgroundColor: c.surface1 }}>{body}</View>}
+      // Grouped into one element only without children: a card holding controls keeps them reachable on their own.
+      : <View accessible={!children} accessibilityLabel={children ? undefined : label} style={{ ...frame, backgroundColor: c.surface1 }}>{body}</View>}
   </View>;
 }

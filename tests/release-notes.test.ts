@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VersionsStore, demoOverride, describeSelf, readPackage } from "../server/release-notes";
-import { LEGACY_BASELINE, RECENT_UPDATE_MS, recentNotes, recentUpdate, releaseNotesViewSchema, whatsNew, type ReleaseNote } from "../shared/changelog";
+import { LEGACY_BASELINE, RECENT_UPDATE_MS, recentUpdate, releaseNotesViewSchema, whatsNew, type ReleaseNote } from "../shared/changelog";
 
 const dir = () => mkdtemp(join(tmpdir(), "follow-up-versions-"));
 
@@ -78,8 +78,6 @@ test("recent: Home's Updated line lasts three days after a real update", () => {
   assert.equal(recentUpdate({ version: "1.4.0-beta.22", notes, previous: "1.4.0-beta.21", updatedAt: 0 }, RECENT_UPDATE_MS), false);
   assert.equal(recentUpdate({ version: "1.4.0-beta.22", notes, previous: null, updatedAt: 0 }, 1), false, "fresh install");
   assert.equal(recentUpdate({ version: "1.4.0-beta.22", notes, previous: "1.4.0-beta.21", updatedAt: null }, 1), false);
-  assert.deepEqual(recentNotes({ version: "1.4.0-beta.22", previous: "1.4.0-beta.20", notes }).map(n => n.version), ["1.4.0-beta.22", "1.4.0-beta.21"]);
-  assert.deepEqual(recentNotes({ version: "1.4.0-beta.22", previous: null, notes }).map(n => n.version), ["1.4.0-beta.22"], "no baseline: this version's own notes");
 });
 
 test("demo override: only with FOLLOW_UP_UPDATES_DEMO=1, relative times become absolute", async () => {

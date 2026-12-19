@@ -1,0 +1,1 @@
+- Recording into a setting of a feature that's off (like the Sources notes) no longer looks greyed out: the settings show at full strength while you dictate or type there.

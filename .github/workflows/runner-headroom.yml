@@ -1,0 +1,47 @@
+name: Runner headroom
+
+# follow-up-leaves-runner-headroom: Follow-up's CI shares the account's 20 concurrent jobs with every other repository of
+# its owner. The workflows cap Follow-up at about half of them (tests/runner-headroom.test.ts); this watch says when that
+# isn't enough: a job in another of the owner's repositories queued over 15 minutes opens (or updates) one issue labelled
+# runner-headroom here, which notifies the owner, and closes it once nothing waits. scripts/runner-headroom.mjs reads only
+# public data: one repository list, then the queued and in-progress runs of repositories pushed in the last 60 days (GitHub turns scheduled workflows off after 60 idle days).
+# 2026-12-16 17:33Z: Follow-up held 15 runners and 36 queued runs, and another repository's fix waited about an hour.
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+# Read-only everywhere but the one issue it keeps.
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+# One watch at a time; a late tick replaces the one still queued.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    # follow-up-leaves-runner-headroom: the seconds-long checks (release-note, the runner-headroom watch) share one slot,
+    # so Follow-up never holds more than its ten long-job slots plus this one (tests/runner-headroom.test.ts).
+    concurrency:
+      group: follow-up-short-runner
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/runner-headroom.mjs
+          sparse-checkout-cone-mode: false
+      # Plain node, no npm ci: the script uses only node's built-ins and fetch.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/runner-headroom.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

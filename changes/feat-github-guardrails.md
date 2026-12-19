@@ -1,0 +1,3 @@
+- Follow-up counts every GitHub request it makes, by what made it, and warns when one of its reads uses more than a fifth of an hourly limit. Agents' own gh commands are counted too, by name only.
+- When a GitHub limit runs low, your clicks go first, then agents' tools, and background reads wait.
+- Repeated GitHub reads ask whether anything changed, and an unchanged answer costs nothing.

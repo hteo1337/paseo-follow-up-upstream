@@ -11,6 +11,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { harness, spawnDaemon, waitUntil } from "./harness.mjs";
 import { harnessEnv, harnessConfig, STUBBED_TOOLS } from "./harness-env.mjs";
 
+import { linkRuntimeDeps } from "./plugin-deps.mjs";
 /**
  * Follow-up on a host without the GitHub CLI (invariant 110, `works-without-github`). Boots an isolated daemon whose
  * PATH has no `gh` at all (`--signed-out`: a `gh` that answers every call like a signed-out CLI and logs each spawn),
@@ -51,6 +52,7 @@ try {
   await writeFile(join(home, "config.json"), JSON.stringify(harnessConfig({ port, webUi: true })));
   const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 60000 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
+  await linkRuntimeDeps(plugin);
   await writeFile(join(fixture, "paseo-plugin.json"), JSON.stringify({ id: "followup-fixture", requirements: { paseo: ">=0.11.0" } }));
   await writeFile(join(fixture, "index.server.ts"), await readFile("scripts/fixture-provider.ts", "utf8"));
   const env = harnessEnv(root, { home, strip: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ACCOUNT_MAP"], set: {

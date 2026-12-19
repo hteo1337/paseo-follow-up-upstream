@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useSettings } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentSettingsRpc, setAgentSettingRpc } from "../shared/contracts";
 import { displayPreferences, rankerEnabled } from "../shared/display";
 import { useOnboarding } from "./onboarding-read";
 import { ROLE_DEFAULTS, ROLE_INFO, SAME_LABEL, hasSame, isJobRole, modelName, providerName, type AgentRole, type AgentSettingsView, type CatalogProvider, type SavedRole } from "../shared/agent-settings";
-import { NO_PROMPT_MODE, jobRow, jobsHeader, preselect as toPreselect, recommendedEntry, type JobRowModel } from "../shared/job-rows";
+import { NO_PROMPT_MODE, READING_PROVIDERS as READING, jobRow, jobsHeader, loadingHeader, preselect as toPreselect, recommendedEntry, type JobRowModel } from "../shared/job-rows";
 import { Button, Chip, Switch, errorText, text, type Theme } from "./kit";
-import { Spinner } from "./motion";
+import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
 import { useFeatures } from "./features";
 import { featureOn, type FeatureId } from "../shared/features.mjs";
 
@@ -37,7 +38,7 @@ export function useAgentSettings() {
       cache.setQueryData(agentSettingsKey, value);
       void cache.invalidateQueries({ queryKey: ["follow-up", "about"] });
       const r = value.roles.find(x => x.role === input.role);
-      if (r && !input.quiet) toast.show(input.role === "overseer" ? `Overseer: ${r.summary}. Restart it from Home to switch.` : `${ROLE_INFO[input.role].title}: ${r.summary}`, { variant: "success" });
+      if (r && !input.quiet) toast.show(input.role === "overseer" ? `Assistant: ${r.summary}. Restart it from Home to switch.` : `${ROLE_INFO[input.role].title}: ${r.summary}`, { variant: "success" });
     },
     onError: error => toast.error(errorText(error)),
   });
@@ -91,7 +92,7 @@ export function JobRows({ theme, compact, order, extra, preselect = false, brief
         await change.mutateAsync({ role: row.role, entry: recommendedEntry(roles[i], row.rec), quiet: true });
         if (row.role === "overseer") overseer = true;
       }
-      toast.show(overseer ? "Using the recommended models. A running Overseer switches when you restart it from Home." : "Using the recommended models.", { variant: "success" });
+      toast.show(overseer ? "Using the recommended models. A running Assistant switches when you restart it from Home." : "Using the recommended models.", { variant: "success" });
     } catch { /* the mutation's toast says why */ } finally { setBulk(false); }
   };
 
@@ -105,8 +106,9 @@ export function JobRows({ theme, compact, order, extra, preselect = false, brief
   return <View>
     <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 8 : 12, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flex: compact ? undefined : 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {header.text === "Reading your providers…" && <Spinner color={c.foregroundMuted} size={14} />}
-        <Text accessibilityRole={header.tone === "warning" ? "alert" : undefined} style={[t.meta, header.tone === "warning" ? { color: c.statusWarning } : null]}>{header.text}</Text>
+        {/* Still reading the catalog: the line's shape, never the words "Reading…" (invariant 819); a reader hears them. */}
+        {loadingHeader(header) ? <View style={{ flex: 1 }}><AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={["38%"]} label={header.text} /></AfterDelay></View>
+          : <Text accessibilityRole={header.tone === "warning" ? "alert" : undefined} style={[t.meta, header.tone === "warning" ? { color: c.statusWarning } : null]}>{header.text}</Text>}
       </View>
       {action}
     </View>
@@ -148,7 +150,7 @@ export function JobRow({ row, r, catalog, loading, theme, compact, busy, open, o
           // Nothing here can run it: the state as plain text, not a picker that opens onto choices that can't run it.
           ? <Text style={[t.body, { color: c.foregroundMuted, minHeight: compact ? 44 : 32, textAlignVertical: "center", paddingVertical: compact ? 12 : 6 }]}>{row.pick}</Text>
           : loading
-          ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32 }}><Spinner color={c.foregroundMuted} size={14} /><Text style={t.meta}>Reading your providers…</Text></View>
+          ? <View accessible accessibilityLabel={READING} style={{ minHeight: compact ? 44 : 32, justifyContent: "center" }}><AfterDelay><Skeleton width={compact ? 200 : 220} height={compact ? 44 : 32} radius={8} color={skeletonColor(c)} /></AfterDelay></View>
           : <Pressable accessibilityRole="button" accessibilityLabel={`${row.title} model: ${row.pick}. Change`} accessibilityState={{ expanded: open, disabled: busy }} aria-expanded={open}
               disabled={busy && !open} onPress={onToggle}
               style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32, maxWidth: "100%", paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: pressed ? c.surface2 : c.surface0 })}>
@@ -193,16 +195,16 @@ export function JobLine({ row, r, catalog, loading, theme, compact, busy, open, 
   const off = enabled === false;
   const use = row.rec && !row.recommended ? () => save(recommendedEntry(r, row.rec!)) : null;
   const warning = row.notice?.tone === "warning" ? row.notice : null;
-  const pick = loading ? "Reading your providers…" : row.blocked ? row.pick : `${row.pick}${row.recommended ? " · Recommended" : ""}`;
+  const pick = loading ? "" : row.blocked ? row.pick : `${row.pick}${row.recommended ? " · Recommended" : ""}`;
   const toggle = enabled !== undefined && <Switch theme={theme} compact={compact} label={row.blocked ? "Unavailable" : enabled ? "On" : "Off"} accessibilityLabel={row.title} hint={row.blocked ? row.notice?.text : undefined} value={enabled} disabled={!onEnable} onChange={v => onEnable?.(v)} />;
   const change = !loading && !row.blocked && <Pressable accessibilityRole="button" accessibilityLabel={`${row.title} model: ${row.pick}. Change`} accessibilityState={{ expanded: open, disabled: busy }} aria-expanded={open}
     disabled={busy && !open} onPress={onToggle} hitSlop={compact ? 12 : 8} style={{ minHeight: compact ? 32 : 24, justifyContent: "center" }}>
     <Text style={[t.label, { fontSize: 13, textDecorationLine: "underline" }]}>{open ? "Done" : "Change"}</Text>
   </Pressable>;
   const model = <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1, minWidth: 0, opacity: off ? 0.6 : 1 }}>
-    {loading && <Spinner color={c.foregroundMuted} size={12} />}
     {/* Wraps, never cut: "Recommended" is what this line is for (Q161), and a provider's name can be long. */}
-    <Text numberOfLines={2} style={[t.meta, { flex: 1 }]}>{pick}</Text>
+    {loading ? <View style={{ flex: 1 }}><AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={["46%"]} label={READING} /></AfterDelay></View>
+      : <Text numberOfLines={2} style={[t.meta, { flex: 1 }]}>{pick}</Text>}
     {change}
   </View>;
   return <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.border, paddingHorizontal: compact ? 14 : 16, paddingVertical: compact ? 6 : 12, gap: compact ? 0 : 6 }}>
@@ -233,7 +235,8 @@ export function RolePickers({ r, catalog, busy, save }: { r: RoleView; catalog: 
   const usable = catalog.filter(p => p.available);
   const current = catalog.find(p => p.id === r.provider);
   const base: SavedRole = { provider: r.provider, model: r.model, thinking: r.thinking, ...(jobs ? {} : { mode: r.mode }), ...(hasSame(role) ? { same: r.same } : {}),
-    ...(jobs ? { dailyCap: r.dailyCap ?? undefined, maxPromptChars: r.maxPromptChars ?? undefined } : {}), ...(role === "ranker" ? { cadenceMinutes: r.cadenceMinutes ?? undefined } : {}) };
+    ...(jobs ? { dailyCap: r.dailyCap ?? undefined, maxPromptChars: r.maxPromptChars ?? undefined } : {}), ...(role === "ranker" ? { cadenceMinutes: r.cadenceMinutes ?? undefined } : {}),
+    ...(role === "about" ? { renameWords: r.renameWords ?? undefined, renameChars: r.renameChars ?? undefined } : {}) };
   const set = (patch: SavedRole) => save({ ...base, ...patch });
   const providerLabel = providerName(r.provider, current?.label);
   const providerOptions = [

@@ -1,9 +1,11 @@
 import { realPrError } from "./pr-error";
 import { z } from "zod";
 import type { ListPr as Pr } from "./list";
+import { parsePrKey, refOf } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
- * Who "Add reviewers" asks, per repository, set by the developer in Settings → Reviewers or remembered from the
+ * Who "Add reviewers" asks, per repository, set by the developer in Settings → Pull requests → Reviewer lists or remembered from the
  * picker. A login is a GitHub user (`octocat`) or a team as `org/team-slug`. Nothing is hardcoded: a repository
  * with no list falls back to the default list (DEFAULT_LIST), and with neither the button opens the picker.
  */
@@ -16,21 +18,21 @@ export const reviewerLoginFits = (login: string, gitlab: boolean) => gitlab ? GI
 /** A repository whose reviewers are set here: GitHub's `owner/name` or a GitLab project (suggestions stay GitHub-only). */
 export { REPO } from "./forge";
 export const MAX_REVIEWERS = 15;
-/** The default list's name in Settings → Reviewers: whole words, as the Repositories fold under it says them (P3-21). */
+/** The default list's name in Settings → Pull requests → Reviewer lists: whole words, as the Repositories fold under it says them (P3-21). */
 export const DEFAULT_LIST = "Default for every repository";
 
-export const reviewerLoginSchema = z.string().trim().max(255).refine(v => USER_LOGIN.test(v) || TEAM_SLUG.test(v) || GITLAB_USER.test(v), "A reviewer is a GitHub login, an org/team slug or a GitLab username.");
-export const reviewerEntrySchema = z.object({ login: reviewerLoginSchema, name: z.string().trim().max(80).nullish().transform(v => v || null) });
+export const reviewerLoginSchema = lazySchema(() => z.string().trim().max(255).refine(v => USER_LOGIN.test(v) || TEAM_SLUG.test(v) || GITLAB_USER.test(v), "A reviewer is a GitHub login, an org/team slug or a GitLab username."));
+export const reviewerEntrySchema = lazySchema(() => z.object({ login: reviewerLoginSchema, name: z.string().trim().max(80).nullish().transform(v => v || null) }));
 export type ReviewerEntry = z.infer<typeof reviewerEntrySchema>;
-export const reviewerListSchema = z.array(reviewerEntrySchema).max(MAX_REVIEWERS);
-export const reviewerConfigSchema = z.object({
+export const reviewerListSchema = lazySchema(() => z.array(reviewerEntrySchema).max(MAX_REVIEWERS));
+export const reviewerConfigSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** Keyed by lower-case owner/repo. An empty list is the same as none: the default applies. */
   repos: z.record(z.string(), reviewerListSchema),
   defaults: reviewerListSchema,
   /** Set once the one-time seed from earlier reviewer requests has run, so it never runs again. */
   migratedAt: z.string().nullable(),
-});
+}));
 export type ReviewerConfig = z.infer<typeof reviewerConfigSchema>;
 export const emptyReviewerConfig = (): ReviewerConfig => ({ version: 1, repos: {}, defaults: [], migratedAt: null });
 
@@ -60,10 +62,10 @@ export function resolveReviewers(config: ReviewerConfig, repo: string): { review
  * The add-reviewers ask, said one way on every surface (Follow-up's reviewers brief, the Needs-you item, the Home row):
  * "Add reviewers to #240: Ravi" with someone to suggest, else `fallback`. Invariant one-reviewers-ask-per-pr.
  */
-export const reviewersAsk = (ref: string, names: readonly string[], fallback: string): string =>
-  names.length ? `Add reviewers to ${ref}: ${names.join(" and ")}` : fallback;
-/** Who Follow-up suggests for a PR: the repository's (or default) reviewers, minus its author. */
-export const suggestedReviewers = (repo: string, author: string | null | undefined): string[] => withoutAuthor(configuredReviewers(repo), author).map(reviewerLabel);
+export const reviewersAsk = (ref: string, names: readonly string[], fallback: string, from?: string | null): string =>
+  names.length ? `Add reviewers to ${ref}: ${names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}${from ? `, ${from}` : ""}` : fallback;
+/** Who Follow-up suggests for a PR: the saved (or default) reviewers, else who was last asked there, minus its author. */
+export const suggestedReviewers = (repo: string, author: string | null | undefined): string[] => askedFor(repo, author).reviewers.map(reviewerLabel);
 
 /** The PR author can't review their own PR; a team is never the author. */
 export function withoutAuthor(list: readonly ReviewerEntry[], author: string | null | undefined): ReviewerEntry[] {
@@ -83,6 +85,15 @@ export function allAssigned(logins: readonly string[], assigned: { requested: st
 }
 
 /**
+ * Whether this login's review request is already open (a person in `requested`, a team in `teams` by slug or org/slug).
+ * A finished review is no open request: asking again is a new request, and only new requests are what Undo takes back.
+ */
+export function alreadyAsked(login: string, assigned: { requested: string[]; teams: string[] }): boolean {
+  const l = login.replace(/^@/, "");
+  return isTeam(l) ? assigned.teams.some(t => sameLogin(t.replace(/^@/, ""), l.split("/")[1]!) || sameLogin(t.replace(/^@/, ""), l)) : assigned.requested.some(x => sameLogin(x, l));
+}
+
+/**
  * The config this process last loaded. The server sets it on load and on every save; the client sets it from
  * `follow.reviewers-config`. Shared code (Needs you, briefs) reads it through `configuredReviewers`.
  */
@@ -92,6 +103,61 @@ export function setReviewerConfig(config: ReviewerConfig): void { current = conf
 export function reviewerConfig(): ReviewerConfig { return current; }
 export function onReviewerConfig(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function configuredReviewers(repo: string): ReviewerEntry[] { return resolveReviewers(current, repo).reviewers; }
+
+/**
+ * Who Follow-up last asked per repository (lower-case owner/name): who, when (ms) and on which PR (invariant 395). The
+ * worker keeps it from its recorded requests and the Pull requests page's own PRs; the client gets it with the reviewer
+ * settings. Add reviewers' third source after the saved list and the default, so Home and the page name the same people.
+ */
+export type AskedRecord = { logins: string[]; at: number; key?: string };
+/** At most this many people from a recent request: the click asks a review, not a crowd. */
+export const RECENT_MAX = 3;
+let asked: Record<string, AskedRecord> = {};
+export function setLastAsked(record: Record<string, AskedRecord>): void { asked = { ...record }; for (const l of listeners) l(); }
+export function lastAsked(): Record<string, AskedRecord> { return asked; }
+/** Records a request on a repository, unless a newer one is already there. True when it changed the record. */
+export function noteAsked(repo: string, logins: readonly string[], at: number, key?: string): boolean {
+  const k = repoKey(repo); const was = asked[k];
+  if (!logins.length || (was && was.at >= at)) return false;
+  asked = { ...asked, [k]: { logins: logins.slice(0, MAX_REVIEWERS), at, ...(key ? { key } : {}) } };
+  return true;
+}
+/** Merges a record in, newest per repository wins. True when anything changed. */
+export function mergeAsked(record: Readonly<Record<string, AskedRecord>>): boolean {
+  let changed = false;
+  for (const [repo, r] of Object.entries(record)) changed = noteAsked(repo, r.logins, r.at, r.key) || changed;
+  if (changed) for (const l of listeners) l();
+  return changed;
+}
+export type AskedSource = ReviewerSource | "recent";
+/** Where Add reviewers' people came from, in the row's words: "saved for this repository", "asked on #3095". */
+export function askedFrom(source: AskedSource, key?: string): string | null {
+  if (source === "repo") return "saved for this repository";
+  if (source === "default") return "your default reviewers";
+  if (source === "none") return null;
+  const lab = key ? parsePrKey(key) : null;
+  return lab ? `asked on ${refOf(lab.repo, lab.number)}` : "asked last time";
+}
+/**
+ * Whom Add reviewers asks on a PR with nobody yet, on every surface (invariant 395): the repository's saved list, the
+ * default, then who was last asked there (at most RECENT_MAX), each minus the author. `key`: the PR a recent pick came from.
+ */
+export function askedFor(repo: string, author: string | null | undefined, config: ReviewerConfig = current, record: Readonly<Record<string, AskedRecord>> = asked): { reviewers: ReviewerEntry[]; source: AskedSource; key?: string } {
+  const saved = resolveReviewers(config, repo);
+  if (saved.source !== "none") return { reviewers: withoutAuthor(saved.reviewers, author), source: saved.source };
+  const r = record[repoKey(repo)];
+  const recent = r ? withoutAuthor(r.logins.map(login => ({ login, name: null })), author).slice(0, RECENT_MAX) : [];
+  return recent.length ? { reviewers: recent, source: "recent", ...(r!.key ? { key: r!.key } : {}) } : { reviewers: [], source: "none" };
+}
+
+/**
+ * Whom the reviewer picker starts with, checked: the repository's saved (or default) list, else whom Follow-up suggests
+ * (`askedFor`, or the Pull requests page's `reviewerPreset`). One picker on every surface (the page's Reviewers, the
+ * panel's PR sheet), so both open on the same people (pr-page-offers-what-the-panels-offer).
+ */
+export function pickerStart(saved: readonly ReviewerEntry[], suggested: readonly ReviewerEntry[] | undefined): ReviewerEntry[] {
+  return saved.length ? [...saved] : [...suggested ?? []];
+}
 
 export function noReviewers(pr: Pr): boolean {
   const s = pr.snapshot;

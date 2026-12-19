@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { getRpc } from "../shared/contracts";
 import type { LiveStore } from "./live";
 import { useToast } from "@getpaseo/plugin/client/ui";

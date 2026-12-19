@@ -1,5 +1,6 @@
 import type { State, Workspace } from "../shared/model";
 import { diffEntry, listEntry, splitReadStamps, type EntryPatch, type ListEntry, type ReadStamps } from "../shared/list";
+import { LIST_FINGERPRINT } from "../shared/list-fingerprint";
 
 /** A patch is sent instead of the whole entry only when it is at most this share of the entry's bytes. */
 export const PATCH_MAX_SHARE = 0.5;
@@ -90,9 +91,9 @@ export class ListCache {
    */
   /** The list revision `state` is at: what follow.get names, so a client can tell its read from a newer list copy (invariant 290). */
   revisionAt(state: State): number { this.update(state); return this.revision; }
-  answer(state: State, since?: number, opts: { patch?: boolean } = {}): { revision: number; since?: number; full: boolean; workspaces: ListEntry[]; patches?: EntryPatch[]; removed: string[]; reads: Record<string, ReadStamps>; stampsOnly: boolean } {
+  answer(state: State, since?: number, opts: { patch?: boolean } = {}): { revision: number; since?: number; full: boolean; workspaces: ListEntry[]; patches?: EntryPatch[]; removed: string[]; reads: Record<string, ReadStamps>; stampsOnly: boolean; fingerprint: string } {
     this.update(state);
-    if (since === undefined || since > this.revision || since < this.floor) return { revision: this.revision, full: true, workspaces: this.current, removed: [], reads: Object.fromEntries(this.stamps), stampsOnly: false };
+    if (since === undefined || since > this.revision || since < this.floor) return { revision: this.revision, full: true, workspaces: this.current, removed: [], reads: Object.fromEntries(this.stamps), stampsOnly: false, fingerprint: LIST_FINGERPRINT };
     const changed = this.current.filter(w => (this.changedAt.get(w.id) ?? 0) > since);
     // A client that asks for patches and holds the previous version gets what moved inside it, not the whole entry.
     const patches = opts.patch ? changed.flatMap(w => { const p = this.patchFor(w.id, since); return p ? [p] : []; }) : [];
@@ -104,7 +105,7 @@ export class ListCache {
     const ids = new Set(workspaces.map(w => w.id));
     const reads = Object.fromEntries([...this.stamps].filter(([id]) => ids.has(id) || (this.stampsAt.get(id) ?? 0) > since));
     // `since`: the copy this diff applies to (a-delta-feed-heals-itself): a client holding an older one reads whole.
-    return { revision: this.revision, since, full: false, workspaces, ...(opts.patch ? { patches } : {}), removed, reads, stampsOnly: !changed.length && !removed.length && Object.keys(reads).length > 0 };
+    return { revision: this.revision, since, full: false, workspaces, ...(opts.patch ? { patches } : {}), removed, reads, stampsOnly: !changed.length && !removed.length && Object.keys(reads).length > 0, fingerprint: LIST_FINGERPRINT };
   }
   /** The patch from the version a client held at `since` to the current one, or null (no such version kept, or the patch isn't smaller). */
   private patchFor(id: string, since: number): EntryPatch | null {

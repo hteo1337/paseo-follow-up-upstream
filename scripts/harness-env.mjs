@@ -46,7 +46,15 @@ export const STUBBED_TOOLS = ["mcpproxy", "gh", "gt", "gcloud", "claude", "codex
 export const PROVIDER_TOOLS = { claude: "claude", codex: "codex" };
 /** The tools a run stubs: all of STUBBED_TOOLS but the `real` ones. One list for the stubs and the providers. */
 export const stubbedTools = (real = []) => STUBBED_TOOLS.filter(t => !real.includes(t));
-export const HARNESS_DEFAULTS = { PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", FOLLOW_UP_GITHUB_API: "http://127.0.0.1:9" };
+/**
+ * 2026-12-16 (`harness-never-launches-a-session-bus`): a harness process with no DBUS_SESSION_BUS_ADDRESS, on a
+ * headless host, made a Go CLI on godbus (gh's keyring lookup) run plain `dbus-launch`. Each run left an orphaned
+ * dbus-daemon and gnome-keyring-daemon, each holding inotify instances, until the user's 128 were gone and fs.watch
+ * failed with EMFILE machine-wide. "disabled:" is an address no D-Bus client can connect to or autolaunch from, so a
+ * keyring lookup fails at once, and a harness never reaches the developer's own session bus or keyring either.
+ */
+export const NO_SESSION_BUS = "disabled:";
+export const HARNESS_DEFAULTS = { PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", FOLLOW_UP_GITHUB_API: "http://127.0.0.1:9", FOLLOW_UP_AVATAR_BASE: "http://127.0.0.1:9/avatars", DBUS_SESSION_BUS_ADDRESS: NO_SESSION_BUS };
 /** The host name every harness process reports (os.hostname(), HOSTNAME, Paseo's host label). */
 export const HARNESS_HOST = "dev-box";
 const HOSTNAME_PRELOAD = join(dirname(fileURLToPath(import.meta.url)), "harness-hostname.cjs");
@@ -88,11 +96,11 @@ export function harnessEnv(root, { home = join(root, "home"), paseoHome = home, 
  */
 /** `listen` replaces the TCP address (a socket path: daemon-clients-reach-every-listener); `port` is used otherwise. */
 /** `cors` lists browser origins the daemon accepts besides its own (a page another harness daemon serves). */
-export function harnessConfig({ port, listen = null, mcp = false, webUi = false, real = [], providers = {}, extra = {}, cors = null }) {
+export function harnessConfig({ port, listen = null, mcp = false, webUi = false, real = [], providers = {}, extra = {}, cors = null, tools = null }) {
   const off = stubbedTools(real).filter(t => t in PROVIDER_TOOLS).map(t => [PROVIDER_TOOLS[t], { enabled: false }]);
   return {
     pluginsEnabled: true,
-    daemon: { listen: listen ?? `127.0.0.1:${port}`, relay: { enabled: false }, mcp: mcp ? { enabled: true, injectIntoAgents: true } : { enabled: false }, browserTools: { enabled: false }, ...(cors ? { cors: { allowedOrigins: cors } } : {}) },
+    daemon: { listen: listen ?? `127.0.0.1:${port}`, relay: { enabled: false }, mcp: mcp ? { enabled: true, injectIntoAgents: true } : { enabled: false }, browserTools: { enabled: false }, ...(cors ? { cors: { allowedOrigins: cors } } : {}), ...(tools ? { tools } : {}) },
     ...(webUi ? { features: { webUi: { enabled: true } } } : {}),
     agents: { providers: { ...providers, ...Object.fromEntries(off) } },
     ...extra,

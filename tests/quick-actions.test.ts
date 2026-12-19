@@ -364,3 +364,14 @@ test("the Undo shortcut works on non-Latin layouts through e.code, and only ther
     assert.equal(undoShortcut(key({ key: "z", code: "KeyY" }), false), true, "QWERTZ: the letter z is z wherever it sits"); assert.equal(undone, 4);
   } finally { for (const t of toastsNow()) dismissToast(t.id); }
 });
+
+test("Ctrl+Z recognizes a translated Undo by its stable action kind", async () => {
+  const { pushToast, undoShortcut, toastsNow, dismissToast } = await store();
+  let undone = 0;
+  const id = pushToast("info", "Pending", [{ kind: "undo", label: "Annuler", onPress: () => { undone++; } }], { durationMs: 60_000 });
+  try {
+    assert.equal(undoShortcut({ key: "z", code: "KeyZ", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, target: null }, false), true);
+    assert.equal(undone, 1);
+    assert.ok(!toastsNow().some(t => t.id === id));
+  } finally { dismissToast(id); }
+});

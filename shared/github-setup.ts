@@ -27,6 +27,8 @@ export function githubOffText(off: GithubOff, what: string | null): string {
 }
 
 /** What the GitHub integration adds, for setup and the Pull requests card. */
+/** docs/data-access.md on GitHub: what Follow-up reads and writes, and where it keeps its data (Settings → General). */
+export const DATA_ACCESS_URL = "https://github.com/tomgrin10/paseo-follow-up/blob/main/docs/data-access.md";
 export const GITHUB_ADDS = "PR status, review threads and failed checks as repairs, merge, reviewers, Wait for checks, deploy checks and PR stats";
 
 /** The Pull requests card's line while GitHub is off (the same slot as the budget's line, githubWaitLine). */

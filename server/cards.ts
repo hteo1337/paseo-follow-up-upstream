@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir, realpath, rm, stat, writeFile } from "node
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sniffImageType } from "../shared/images";
 import {
-  CARD_LIMITS, MEDIA_EXTENSIONS, cardAsInput, cardsFileSchema, changedRows, capRefusal, emptyCardsFile, isVideo, mediaPaths, recommendColumn, recommendRow, showInputSchema, workspaceCardsSchema,
+  CARD_LIMITS, MEDIA_EXTENSIONS, cardAsInput, cardsFileSchema, changedRows, capRefusal, emptyCardsFile, isVideo, recommendColumn, recommendRow, showInputSchema, workspaceCardsSchema,
   type Block, type BlockInput, type Card, type CardsFile, type MediaRef, type MediaSource, type MediaType, type ShowInput, type WorkspaceCards,
 } from "../shared/cards";
 import { JsonFileStore } from "./json-file-store";
@@ -202,7 +202,7 @@ export class Cards {
     return { id: card.id, shown: true, blocks: card.blocks.length, bytes: own, notes };
   }
 
-  /** Removes a card (the agent's `remove`, the developer's ⋯ Remove). It stays restorable for `undoMs`. */
+  /** Removes a card (the agent's `remove`, the developer's ... Remove). It stays restorable for `undoMs`. */
   async remove(workspaceId: string, id: string): Promise<boolean> {
     const at = new Date(this.now());
     const gone = await this.store.mutate(file => {

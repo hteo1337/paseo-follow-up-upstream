@@ -1,0 +1,1 @@
+- A PR link's hover preview now opens beside the chat or panel the link sits in when there's room, instead of covering what you're reading; it opens below or above as before when the side has less room.

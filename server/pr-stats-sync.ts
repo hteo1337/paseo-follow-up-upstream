@@ -1,4 +1,5 @@
 import { FLAG, PAGE_COMMENTS, PAGE_REVIEWS, PAGE_TIMELINE, parseStatsRecord, STATS_PAGE_MIN, STATS_PAGE_SIZE, withAllReviews, type StatsRecord } from "../shared/pr-stats-records";
+import { withGithub } from "./github-usage";
 import { githubOffText, isGithubOff } from "../shared/github-setup";
 import type { GithubApi } from "./github-api";
 import type { GateReason, RateLimit, ReadOrigin, StatsGate } from "./pr-stats-gate";
@@ -94,7 +95,7 @@ export class StatsSync {
         let answer;
         try {
           answer = await this.o.gate.run(repo.split("/")[0]!, async () => {
-            const body = await this.o.api.graphql(repo, statsPageQuery(size, after !== null), { owner: repo.split("/")[0]!, name: repo.split("/")[1]!, ...(after !== null ? { after } : {}) });
+            const body = await withGithub({ path: "pr-stats" }, () => this.o.api.graphql(repo, statsPageQuery(size, after !== null), { owner: repo.split("/")[0]!, name: repo.split("/")[1]!, ...(after !== null ? { after } : {}) }));
             return { value: body, rate: body?.data?.rateLimit as RateLimit | undefined };
           }, { origin: o.origin });
         } catch (error) {
@@ -187,7 +188,7 @@ export class StatsSync {
       let answer;
       try {
         answer = await this.o.gate.run(repo.split("/")[0]!, async () => {
-          const body = await this.o.api.graphql(repo, statsReviewsQuery(batch), { owner: repo.split("/")[0]!, name: repo.split("/")[1]! });
+          const body = await withGithub({ path: "pr-stats" }, () => this.o.api.graphql(repo, statsReviewsQuery(batch), { owner: repo.split("/")[0]!, name: repo.split("/")[1]! }));
           return { value: body, rate: body?.data?.rateLimit as RateLimit | undefined };
         }, { origin });
       } catch (error) { this.fail(stats, error, result); return; }

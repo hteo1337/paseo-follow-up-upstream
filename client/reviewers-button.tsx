@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRoutedRpc as useRpc } from "./fleet";
 import { useQueryClient } from "@tanstack/react-query";
 import { requestReviewersRpc } from "../shared/contracts";
 import { workspaceKey } from "./keys";

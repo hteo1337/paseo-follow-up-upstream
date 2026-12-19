@@ -91,7 +91,7 @@ test("search matches name, branch, PR number and title, Linear keys, agents and 
   assert.equal(keys("chore/billing")[0], "ws:billing", "branch");
   assert.equal(keys("saml adapter")[0], "ws:billing", "a subagent's title");
   assert.deepEqual(keys("ledger"), ["ws:ramp"], "project");
-  assert.deepEqual(keys("vant"), ["ws:globex"], "prefix");
+  assert.deepEqual(keys("glob"), ["ws:globex"], "prefix");
   assert.deepEqual(keys("zzz"), []);
   assert.deepEqual(keys("   "), []);
 });
@@ -102,7 +102,7 @@ test("search ranks the name above branch and PR above the ask, keeps archived la
   assert.ok(order.indexOf("ws:ramp") < order.indexOf("ws:billing"), "branch beats the goal");
   assert.equal(order.at(-1), "ws:gone", "archived at the bottom");
   assert.equal(keys("otka scim")[0], "ws:okta", "swapped letters");
-  assert.equal(keys("vamta")[0], "ws:globex", "one substitution");
+  assert.equal(keys("glovex")[0], "ws:globex", "one substitution");
   assert.equal(withinOneEdit("okta", "otka"), true); assert.equal(withinOneEdit("okta", "orca"), false);
   assert.equal(tokenMatch("ok", "okta") > tokenMatch("okt", "lookta"), true);
 });

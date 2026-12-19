@@ -1,48 +1,39 @@
-import { MERGE_QUEUED_STATUSES as QUEUED, checksState, mergeQueued } from "./pr-status";
+import { MERGE_QUEUED_STATUSES as QUEUED, checksState } from "./pr-status";
 export { mergeQueued } from "./pr-status";
 import { sendItems } from "./send-words";
 import { githubOffLine } from "./github-setup";
 import { batchView, doneCheckLine, FINISH_LINE, perSnapshot, stuckLine, unconfirmedRefs } from "./status";
 import { deliveryStatus } from "./queue";
 import { sentence } from "./errors";
-import { blockedOnDeveloper, completionCheck, liveWorkingTask, statusKnown, summary, type Task, type Status } from "./model";
+import { completionCheck, liveWorkingTask, quotaHold, statusKnown, summary, type Task, type Status } from "./model";
+import { finishedPr, prState } from "./finished";
 import type { ListBatch as Batch, ListPr as Pr, ListWorkspace as Workspace } from "./list";
-import { BASELINE_REASON, backlogOnly, MAIN_CLOSED_FINISH, MAIN_CLOSED_SEND, STALE_REASON, MAIN_WAIT, NO_PROGRESS_CAP, QUIET_WAIT, holdsQueue, mainWait, personPart, reviewAsks, stuckBatch } from "./send-decision";
+import { BASELINE_REASON, backlogOnly, MAIN_CLOSED_FINISH, MAIN_CLOSED_SEND, STALE_REASON, MAIN_WAIT, NO_PROGRESS_CAP, QUIET_WAIT, holdsQueue, mainWait, personPart, repairable, reviewAsks, stuckBatch } from "./send-decision";
 import { mainClosed } from "./main-closed";
 import { waitingOn, workingLine } from "./task-status";
 import { owedTask } from "./task-view";
 import { taskDue } from "./task-due";
-import { clockLabel, pendingAt } from "./task-trigger";
+import { clockLabel } from "./task-trigger";
+import { pendingAt } from "./task-due";
 import { followUpObligations, recoveryBatch } from "./follow-up";
 import { orderedStacks, prLink, settledForDisplay, type PrLink } from "./presentation";
-import { downstackScan, forgeName, githubApproved, graphiteReady, forgeMerges, mergeBlockers, prActionBlocks, realPrError } from "./pr-actions";
-import { configuredReviewers, noReviewers, reviewersAsk, suggestedReviewers } from "./reviewers";
+import { downstackScan, forgeName, graphiteReady, forgeMerges, mergeBlockers, prActionBlocks, realPrError } from "./pr-actions";
+import { groupNeeds, waitingItems, waitsOnOthers } from "./needs-group";
+import { askedFor, askedFrom, noReviewers, reviewerLabel, reviewersAsk } from "./reviewers";
 import { developerMerges, maintainersWait, whoMerges } from "./pr-workflow";
 import { isOpen as questionOpen, questionState, type QuestionState } from "./questions";
 import { isOutsideId, outsideQuestions, runOpen } from "./outside-run";
 import { flagFate, sectionOf, type InboxRow } from "./inbox";
-import { alertLive, alertNeedKey, alertOrder, type Alert } from "./alerts";
+import { alertLive, alertNeedKey, alertOrder, type Alert, type AlertField } from "./alerts";
 import { fixHandled, shownTone } from "./overview-waits";
-import { numberOfKey, refOf, prRef, changeNoun, refsIn, hasRef, dropRepoFromRefs } from "./forge";
-
-/** One colour language for the stack bar, rail nodes and overview bars. */
-export type PrTone = "merged" | "approved" | "danger" | "warning" | "pending" | "draft" | "closed" | "unknown";
-
-export function prTone(pr: Pr): PrTone {
-  const s = pr.snapshot;
-  if (!s?.complete) return "unknown";
-  if (s.state === "MERGED") return "merged";
-  if (s.state === "CLOSED") return "closed";
-  if (s.conflict || s.failedChecks?.length) return "danger";
-  if (s.threads?.length || s.reviewDecision === "CHANGES_REQUESTED" || s.otherFailedChecks?.length) return "warning";
-  if (s.draft) return "draft";
-  return s.reviewDecision === "APPROVED" ? "approved" : "pending";
-}
+import { refOf, prRef, changeNoun, refsIn, hasRef, dropRepoFromRefs } from "./forge";
+import { type PrTone, prTone } from "./pr-tone";
 
 /** PRs that still need repairs from the agent: conflicts, required checks or review feedback. */
 export function needsRepair(pr: Pr): boolean {
   const s = pr.snapshot;
-  return !realPrError(pr.error) && !!s?.complete && s.state === "OPEN" && !s.draft && (s.conflict || !!s.failedChecks?.length || reviewAsks(s));
+  // repairable: the one ownership check (invariant 381), so someone else's PR never reads as the agent's to fix.
+  return repairable(pr) && !!s && (s.conflict || !!s.failedChecks?.length || reviewAsks(s));
 }
 
 /**
@@ -84,8 +75,8 @@ export function stackBar(w: Workspace, now = Date.now()): { segments: Segment[];
   const shown = (active.length ? active : stacks).flatMap(s => stackOrder(s.prs));
   return {
     segments: shown.map(p => ({ key: p.key, number: p.number, stack: p.stack, tone: shownTone(p, w, now) })),
-    merged: shown.filter(p => p.snapshot?.state === "MERGED").length,
-    closed: shown.filter(p => p.snapshot?.state === "CLOSED").length,
+    merged: shown.filter(p => prState(p) === "MERGED").length,
+    closed: shown.filter(p => prState(p) === "CLOSED").length,
     total: shown.length,
   };
 }
@@ -146,7 +137,6 @@ export function quietFold<P extends Pr>(prs: readonly P[], isOpen: (key: string)
 }
 
 const pendingSends = (w: Workspace) => w.batches.filter(b => !recoveryBatch(b) && b.state === "pending");
-const openBatches = (w: Workspace) => w.batches.filter(b => !recoveryBatch(b) && holdsQueue(b));
 
 /** Snapshot-only merge readiness. Pr controls add the browser's live "merging" read on top. */
 export function mergeReady(pr: Pr, w: Pick<Workspace, "prActions">, now = Date.now()): boolean {
@@ -205,13 +195,20 @@ type NeedItemBase =
    * plugin wrote them, and at most one button that runs the plugin's own RPC (`label`; null: none). `failed`: the
    * button's last failure, shown on the row until the plugin clears the item.
    */
-  | { kind: "alert"; key: string; source: string; alertKey: string; severity: "warning" | "critical"; label: string | null; failed: string | null; agentId: string | null; title: string; detail: string }
+  | { kind: "alert"; key: string; source: string; alertKey: string; severity: "warning" | "critical"; label: string | null; failed: string | null; agentId: string | null; title: string; detail: string;
+      /** The button opens the link its plugin answers; `field`: one input on the row (shared/alerts.ts). */
+      opens?: "link"; field?: AlertField }
   | { kind: "answer"; key: string; questionId: string; title: string; detail: string }
   | { kind: "check"; key: string; actionId: string; title: string; detail: string }
   /** A forward or report to an agent that didn't go out (Workspace.undelivered): Retry or Cancel its queue item. */
   | { kind: "message"; key: string; itemId: string; title: string; detail: string }
   | { kind: "merge"; key: string; prKey: string; number: number; title: string; detail: string }
-  | { kind: "reviewers"; key: string; prKey: string; number: number; /** Whom Follow-up suggests (reviewerLabel). */ suggested: string[]; title: string; detail: string };
+  | { kind: "reviewers"; key: string; prKey: string; number: number; /** Whom Follow-up suggests (reviewerLabel). */ suggested: string[]; title: string; detail: string }
+  /**
+   * Alike items folded into one row (alike-asks-are-one-row, shared/needs-group.ts): `of` is their kind, `members` each
+   * one, still actionable alone. Its one action does all of them.
+   */
+  | { kind: "group"; key: string; of: NeedItemBase["kind"]; members: NeedItem[]; title: string; detail: string };
 /**
  * Every Needs-you item that is about one PR carries `pr`: the row's one-click open of it, and what an agent hands the
  * developer (invariant a-row-that-names-a-pr-opens-it-in-one-click).
@@ -342,11 +339,11 @@ export function workspaceNeeds(w: Workspace, rows: readonly InboxRow[], now = Da
 /**
  * Whether a PR asks the developer to add reviewers. The one predicate for Needs you's reviewers item and the inbox's
  * "Add reviewers" flag (server/inbox.ts followUpEvents), so the two never disagree: an open, non-draft PR with no
- * reviewers, in a repository someone is set up to review, that the agent doesn't merge itself, with no reviewer
+ * reviewers, in a repository someone is set up to review (a saved list, or people asked there before: invariant 395), that the agent doesn't merge itself, with no reviewer
  * request or merge already in flight. Status invariant reviewers-ask-agrees.
  */
 export function asksForReviewers(pr: Pr, w: Pick<Workspace, "prActions">): boolean {
-  return developerMerges(pr) && noReviewers(pr) && !pr.snapshot!.draft && configuredReviewers(pr.repo).length > 0 && !w.prActions.some(a => prActionBlocks(a, [pr.key]));
+  return developerMerges(pr) && noReviewers(pr) && !pr.snapshot!.draft && askedFor(pr.repo, null).reviewers.length > 0 && !w.prActions.some(a => prActionBlocks(a, [pr.key]));
 }
 
 /**
@@ -377,6 +374,8 @@ export function dismissPrint(i: NeedItem, w: Workspace): string {
     case "check": return `${i.actionId}|${i.detail}`;
     case "message": { const m = (w.undelivered ?? []).find(m => m.id === i.itemId); return `${i.itemId}|${m?.state ?? ""}`; }
     case "merge": case "reviewers": return `${i.prKey}|${w.prs.find(p => p.key === i.prKey)?.snapshot?.head ?? ""}`;
+    // A group is dismissed member by member (its x removes each), so its print is theirs.
+    case "group": return i.members.map(m => dismissPrint(m, w)).join("\u0000");
   }
 }
 /** The developer dismissed this item and it hasn't changed since (dismissPrint). */
@@ -399,8 +398,19 @@ export const allNeeds = (w: Workspace, now = Date.now()): NeedItem[] => [...allN
 /** What needs the developer, most urgent first, without what they dismissed. Answered once per store snapshot and clock reading (perSnapshot); each caller gets its own array. */
 const needsYouOnce = perSnapshot((w: Workspace, now: number) => {
   const all = allNeedsOnce(w, now);
-  return w.dismissed?.length ? all.filter(i => !isDismissedNeed(w, i.key, dismissPrint(i, w))) : all;
+  // alike-asks-are-one-row: alike items fold into one row, and items waiting on others leave the list (waitingOnOthers).
+  return groupNeeds(liveNeeds(w, all));
 });
+const liveNeeds = (w: Workspace, all: readonly NeedItem[]) => w.dismissed?.length ? all.filter(i => !isDismissedNeed(w, i.key, dismissPrint(i, w))) : [...all];
+/**
+ * Every live item one by one: not dismissed, not grouped, waiting-on-others included. For checks about single items
+ * (the status invariants); surfaces and counts read `needsYou`.
+ */
+export const liveNeedItems = (w: Workspace, now = Date.now()): NeedItem[] => liveNeeds(w, allNeedsOnce(w, now));
+/** `needsYou` before grouping: what a surface holds in place (a clicked row) before it groups (groupNeeds). */
+export const ungroupedNeeds = (w: Workspace, now = Date.now()): NeedItem[] => liveNeedItems(w, now).filter(i => !waitsOnOthers(i));
+/** What waits on someone else (a reviewer, another person): the quiet "N waiting on others" line, never counted. */
+export const waitingOnOthers = (w: Workspace, now = Date.now()): NeedItem[] => waitingItems(liveNeeds(w, allNeedsOnce(w, now)));
 export const needsYou = (w: Workspace, now = Date.now()): NeedItem[] => [...needsYouOnce(w, now)];
 /**
  * The send that waits on the developer and can go now (invariant 317, a-send-that-waits-on-you-has-its-send): the one
@@ -412,9 +422,12 @@ export const sendAsk = (items: readonly NeedItem[]): Extract<NeedItem, { kind: "
 /** A workspace's live alerts (shared/alerts.ts), critical first, then the oldest. */
 export const liveAlerts = (w: Pick<Workspace, "alerts">, now: number): Alert[] => (w.alerts ?? []).filter(a => alertLive(a, now)).sort(alertOrder);
 const alertItem = (a: Alert): NeedItem => ({ kind: "alert", key: alertNeedKey(a), source: a.source, alertKey: a.key, severity: a.severity, label: a.action?.label ?? null,
-  failed: a.failed ? `Didn't work: ${a.failed.text}` : null, agentId: a.agentId, title: a.title, detail: a.detail ?? "" });
+  failed: a.failed ? `Didn't work: ${a.failed.text}` : null, agentId: a.agentId, title: a.title, detail: a.detail ?? "",
+  ...(a.action?.opens ? { opens: a.action.opens } : {}), ...(a.action?.field ? { field: a.action.field } : {}) });
+/** A workspace whose Needs you is shown: tracked and not archived. Every other one lists nothing, on purpose. */
+export const needsYouShown = (w: Pick<Workspace, "enable_tracking" | "archived">): boolean => !!w.enable_tracking && !w.archived;
 function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
-  if (!w.enable_tracking || w.archived) return [];
+  if (!needsYouShown(w)) return [];
   const items: NeedItem[] = [];
   // Follow-up's own questions, then an open outside run's asks ("Progress Q1"): one list, one answer flow. An ask
   // answered in its owner's UI is on its way there and counts nowhere (outsideAskOpen).
@@ -428,7 +441,7 @@ function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
   // Another plugin's urgent item comes next: the machine or a guard needs a person before work can move.
   const alerts = liveAlerts(w, now);
   for (const a of alerts.filter(a => a.severity === "critical")) items.push(alertItem(a));
-  if (w.hold) items.push({ kind: "hold", key: "hold", title: "Follow-up is paused", detail: w.hold });
+  if (w.hold && !quotaHold(w)) items.push({ kind: "hold", key: "hold", title: "Follow-up is paused", detail: w.hold });
   // A batch whose review changed, went away or was sent again (Batch.movedOn) isn't stuck: it never shows as failing.
   for (const b of w.batches.filter(b => !recoveryBatch(b) && stuckBatch(b) && !(w.completion && completionCheck(b)))) {
     items.push({ kind: "retry", key: `retry:${b.id}`, batchId: b.id, exhausted: b.attempts >= 3,
@@ -510,7 +523,7 @@ function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
     if (canMerge(pr) && stackReady(pr)) items.push({ kind: "merge", key: `merge:${pr.key}`, prKey: pr.key, number: pr.number, pr: prLink(pr), title: forgeMerges(pr.snapshot) && pr.snapshot!.reviewDecision !== "APPROVED" ? `${refOf(pr.repo, pr.number)} is ready to merge` : `${refOf(pr.repo, pr.number)} is approved`, detail: pr.snapshot!.title });
     // One ask per PR (one-reviewers-ask-per-pr): it names whom Follow-up suggests, so Follow-up's own reviewers brief
     // folds into it (shared/needs-block.ts) instead of drawing a second ask for the same PR.
-    else if (asksForReviewers(pr, w)) { const suggested = suggestedReviewers(pr.repo, pr.snapshot!.reviewers?.author); items.push({ kind: "reviewers", key: `reviewers:${pr.key}`, prKey: pr.key, number: pr.number, pr: prLink(pr), suggested, title: reviewersAsk(refOf(pr.repo, pr.number), suggested, `${refOf(pr.repo, pr.number)} has no reviewers`), detail: pr.snapshot!.title }); }
+    else if (asksForReviewers(pr, w)) { const pick = askedFor(pr.repo, pr.snapshot!.reviewers?.author); const suggested = pick.reviewers.map(reviewerLabel); items.push({ kind: "reviewers", key: `reviewers:${pr.key}`, prKey: pr.key, number: pr.number, pr: prLink(pr), suggested, title: reviewersAsk(refOf(pr.repo, pr.number), suggested, `${refOf(pr.repo, pr.number)} has no reviewers`, pick.source === "recent" ? askedFrom(pick.source, pick.key) : null), detail: pr.snapshot!.title }); }
   }
   // One Merge per stack: the topmost ready PR's Merge names and merges the PRs under it ("Merge 3 PRs"), so a ready PR
   // under it isn't a second ask for the same decision. Merging only a lower one stays in its PR sheet.
@@ -534,6 +547,7 @@ function holdReason(p: Pr): string {
   if (s.failedChecks?.length) return "checks failed";
   if (checksState(s) === "running") return "checks running";
   if (checksState(s) === "not-started") return "checks not started";
+  if (checksState(s) === "cancelled") return "a check cancelled";
   if (s.draft) return "a draft";
   if (s.threads?.length) return "open threads";
   if (s.reviewDecision !== "APPROVED") return "not approved yet";
@@ -598,7 +612,7 @@ export function headline(w: Workspace, now = Date.now(), needs?: number): Headli
   const short = changeNoun(w.prs.map(p => p.repo)).short;
   if (state.status === "done") {
     const unconfirmed = w.completion?.unconfirmed ?? [];
-    const closed = w.prs.filter(p => p.snapshot?.state === "CLOSED").length, shipped = w.prs.length - closed;
+    const closed = w.prs.filter(p => prState(p) === "CLOSED").length, shipped = w.prs.length - closed;
     const done = (verb: string) => `Done · ${shipped || !closed ? `${plural(shipped, short)} ${verb}${closed ? `, ${closed} closed` : ""}` : `${plural(closed, short)} closed`}`;
     return unconfirmed.length ? [{ text: done("merged"), tone: "success" }, { text: `deploy unconfirmed for ${unconfirmedRefs(unconfirmed)}`, tone: "warning" }, ...needPart(needs ?? 0)]
       : [{ text: done("shipped"), tone: "success" }, ...needPart(needs ?? 0)];
@@ -651,21 +665,22 @@ export function liveLine(w: Workspace, now = Date.now()): { icon: LiveIcon; text
   // PR is still in review). Stale says so: the agent was told twice and didn't answer.
   const owed = owedTask(w, now);
   if (owed) return { icon: "waiting", text: `${owed.stale ? "Stale" : "Due"}: ${owed.o.title}`, since: null };
-  const working = followUpObligations(w).find(o => o.status === "working");
+  // A task moved to another host is finished here (finishedTask): never this line.
+  const working = followUpObligations(w).find(o => o.status === "working" && !o.movedTo);
   if (working) return { icon: "waiting", text: `${working.title} · ${workingLine(working, w.taskAgents ?? {}).text}`, since: null };
   // A wait the agent declared (a waiting task: a release, a reload window, a detached job) says what it waits on. The
   // waiting icon, Home's Waiting group and the brief's "Waiting on others" already say it waits, so the line doesn't.
   // With what moves it ("· after #232 merges"), so the line never reads as if that task were happening now.
   // A wait with its own check-back time names the time (the soonest one): "Registry publish · checks back 12:15".
-  const timed = followUpObligations(w).filter(o => o.status === "waiting" && o.enable_follow_up && pendingAt(o.trigger)).sort((a, b) => a.trigger!.at!.localeCompare(b.trigger!.at!))[0];
+  const timed = followUpObligations(w).filter(o => o.status === "waiting" && !o.movedTo && o.enable_follow_up && pendingAt(o.trigger)).sort((a, b) => a.trigger!.at!.localeCompare(b.trigger!.at!))[0];
   // A running agent recorded on it comes first (waitingOn, a-waiting-task-names-its-blocker).
   const named = (o: typeof timed, moves: string | null) => { const on = waitingOn(o!, w, w.taskAgents ?? {}, moves)?.text ?? moves; return { icon: "waiting" as const, text: on ? `${o!.title} · ${on[0].toLowerCase()}${on.slice(1)}` : o!.title, since: null }; };
   if (timed) return named(timed, `Checks back ${clockLabel(timed.trigger!.at!, now)}`);
-  const waiting = followUpObligations(w).find(o => o.status === "waiting");
+  const waiting = followUpObligations(w).find(o => o.status === "waiting" && !o.movedTo);
   if (waiting) { const d = taskDue(waiting, w, now); return named(waiting, d && !d.due && !titleSaysTrigger(waiting.title, d.label) ? d.label : null); }
   // GitHub off (works-without-github): nothing is retrying and the statuses below are from before, so the line says
   // why, in the Pull requests card's words (githubOffLine), never "retrying".
-  if (w.githubOff && w.prs.some(p => p.snapshot?.state !== "MERGED" && p.snapshot?.state !== "CLOSED")) return { icon: "waiting", text: githubOffLine(w.githubOff)!.title, since: null };
+  if (w.githubOff && w.prs.some(p => !finishedPr(p))) return { icon: "waiting", text: githubOffLine(w.githubOff)!.title, since: null };
   if (w.prs.some(p => !statusKnown(p))) return { icon: "alert", text: "Some PR status is unavailable · retrying", since: null };
   // The worst open PR first (a-pr-summary-says-the-worst): failing checks before running ones, never the reverse.
   const failing = w.prs.filter(p => p.snapshot?.state === "OPEN" && p.snapshot.failedChecks?.length);
@@ -673,6 +688,17 @@ export function liveLine(w: Workspace, now = Date.now()): { icon: LiveIcon; text
   if (failing.length) return { icon: "failing", text: failing.length === 1 ? `Checks failed on ${refOf(failing[0]!.repo, failing[0]!.number)}` : `Checks failed on ${failing.length} ${changeNoun(failing.map(p => p.repo)).shorts}`, since: null };
   if (w.prs.some(p => p.snapshot?.state === "OPEN" && checksState(p.snapshot) === "running")) return { icon: "waiting", text: "Checks are running", since: null };
   const open = w.prs.filter(p => p.snapshot?.state === "OPEN");
+  // Every open PR is a draft: it is not waiting on review or merges yet.
+  if (open.length && open.every(p => p.snapshot?.draft)) {
+    if (open.length === 1) {
+      const p = open[0]!;
+      const checks = checksState(p.snapshot!);
+      const detail = checks === "passed" ? "checks passed" : null;
+      const ref = refOf(p.repo, p.number);
+      return { icon: "waiting", text: detail ? `${ref} is a draft · ${detail}` : `${ref} is a draft`, since: null };
+    }
+    return { icon: "waiting", text: `${open.length} draft ${changeNoun(open.map(p => p.repo)).shorts}`, since: null };
+  }
   // Every open PR is one only its repository's maintainers can merge: say who it waits on (a-pr-you-cant-merge-never-asks-you).
   if (open.length && open.every(p => whoMerges(p) === "maintainers")) return { icon: "waiting", text: maintainersWait(open.map(p => p.repo)), since: null };
   if (open.length) return { icon: "waiting", text: "Waiting on review and merges", since: null };

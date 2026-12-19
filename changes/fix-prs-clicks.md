@@ -1,0 +1,2 @@
+- Clicks on the Pull requests page's rows can no longer be refused for good after the computer's clock jumps: the "list just changed under the pointer" check now uses a clock that only moves forward.
+- On a phone, a PR waiting on others offers Auto-merge in its row menu.

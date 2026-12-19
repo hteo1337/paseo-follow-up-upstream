@@ -1,0 +1,3 @@
+- Today's brief shows the sources it was built from as logos on its date line. A source that failed or needs a sign-in shows in red or amber, and tapping it says why and how to fix it.
+- The Assistant's panel has a one-line row of the sources it can read now, with what isn't live and a Connect button.
+- Every item in the brief shows what it is based on (the issue, pull request or message, and when), and one click opens it.

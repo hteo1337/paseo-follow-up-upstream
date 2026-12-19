@@ -53,7 +53,9 @@ test("merge delays use the last selected mergedAt, never title parsing, and wait
   w.prs[1].snapshot!.mergedAt = null; assert.equal(taskSchedule(w.obligations[0], w, clock + 100 * day).ready, false);
   w.prs[1].snapshot!.mergedAt = "invalid"; assert.equal(taskSchedule(w.obligations[0], w, clock + 100 * day).ready, false);
   w.prs[1].snapshot!.state = "CLOSED"; w.prs[1].disposition = "Superseded";
-  w.obligations[0].trigger!.delayDays = 0; assert.equal(taskSchedule(w.obligations[0], w, clock).ready, false);
+  // closed-prs-are-settled: a closed dependency never reads as a merge, and never leaves the task waiting on it either.
+  w.obligations[0].trigger!.delayDays = 0; assert.deepEqual(taskSchedule(w.obligations[0], w, clock), { ready: true, dueAt: null, label: "#2 closed unmerged", closed: true });
+  assert.match(tasksFor(w, clock).find(t => t.kind === "obligation")!.title, /closed unmerged, so it never merges: decide whether the task still applies/);
 });
 test("deployment delays persist their first verified clock across polls and storage; a seen deployment stays latched without fresh evidence", async t => {
   const w = workspace({ prs: [pr()], obligations: [obligation({ afterPrs: ["example/app#1"], trigger: { event: "deploy", delayDays: 14 } })] });

@@ -25,15 +25,15 @@ test("the Summary keeps its internal ids: role about, its RPC and tool names", a
   const mcp = await readFile(resolve("server/mcp.mjs"), "utf8");
   assert.match(mcp, /\["workspace_about", "Read a workspace's Summary/);
   const about = await readFile(resolve("client/about.tsx"), "utf8");
-  assert.match(about, />Summary<\/Text>/);
+  assert.match(about, /tr\("app\.about\.summary2"\)/);
 });
 
 test("Set up Follow-up again says where setup stands and resumes one in progress", () => {
-  assert.deepEqual(setupEntry({ status: "done", step: "setup" }), { label: "Set up Follow-up again", hint: "Recheck GitHub and your agents, or change what Follow-up does on its own and in your chats.", line: "Finished. Run it again any time", action: "Open setup", resume: false });
+  assert.deepEqual(setupEntry({ status: "done", step: "choose" }), { label: "Set up Follow-up again", hint: "Recheck GitHub and your agents, or change what Follow-up does on its own.", line: "Finished. Run it again any time", action: "Open setup", resume: false });
   assert.equal(setupEntry({ status: "skipped", step: "intro" }).line, "Skipped. About two minutes");
   assert.equal(setupEntry({ status: "idle", step: "intro" }).resume, false);
   assert.equal(setupEntry(undefined).label, "Set up Follow-up again", "loading still shows the entry");
-  const active = setupEntry({ status: "active", step: "setup" });
+  const active = setupEntry({ status: "active", step: "choose" });
   assert.deepEqual([active.label, active.action, active.resume, active.line], ["Continue setup", "Continue", true, "In progress"]);
 });
 
@@ -47,7 +47,7 @@ test("Set up Follow-up again leads General, the first Settings category and the 
   assert.doesNotMatch(general, /<Disclosure/);
   const updates = await readFile(resolve("client/updates.tsx"), "utf8");
   assert.match(updates, /"whats-new": \{ title: "What's new"/); assert.match(updates, /label="Release notes"[^>]*actionLabel="See all"/);
-  assert.match(settings, /category === "general" \? <GeneralCategory theme=\{theme\} compact=\{compact\} setup=\{setup\} openReport=\{openReport\} \/>/);
+  assert.match(settings, /category === "general" \? <GeneralCategory theme=\{theme\} compact=\{compact\} setup=\{setup\} openReport=\{openReport\}[^>]*\/>/);
   const client = await readFile(resolve("index.client.tsx"), "utf8");
   assert.match(client, /id: "follow-up-setup"/);
   assert.match(client, /resume \? Promise\.resolve\(\) : client\.rpc\(setOnboardingRpc, \{ action: "restart" \}\)/);

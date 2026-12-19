@@ -2,6 +2,7 @@ import { z } from "zod";
 import { noReviewers, repoKey } from "./reviewers";
 import type { Pr } from "./model";
 import { parsePrKey, repoOfKey } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * How a repository ships PRs. "auto" picks Graphite only where Graphite is actually set up (the CLI on PATH, its
@@ -11,8 +12,8 @@ import { parsePrKey, repoOfKey } from "./forge";
 export const PR_WORKFLOWS = ["auto", "graphite", "github"] as const;
 export type PrWorkflowSetting = typeof PR_WORKFLOWS[number];
 export type PrWorkflow = Exclude<PrWorkflowSetting, "auto">;
-export const prWorkflowSettingSchema = z.enum(PR_WORKFLOWS);
-export const prWorkflowSchema = z.enum(["graphite", "github"]);
+export const prWorkflowSettingSchema = lazySchema(() => z.enum(PR_WORKFLOWS));
+export const prWorkflowSchema = lazySchema(() => z.enum(["graphite", "github"]));
 
 /** The same plain words Settings and onboarding show. The github hint never mentions Graphite. */
 export const PR_WORKFLOW_LABELS: Record<PrWorkflowSetting, { label: string; hint: string }> = {
@@ -24,7 +25,7 @@ export const workflowName = (w: PrWorkflow) => w === "graphite" ? "Graphite" : "
 
 export const MERGE_METHODS = ["squash", "merge", "rebase"] as const;
 export type MergeMethod = typeof MERGE_METHODS[number];
-export const mergeMethodSchema = z.enum(MERGE_METHODS);
+export const mergeMethodSchema = lazySchema(() => z.enum(MERGE_METHODS));
 export const MERGE_METHOD_SHORT: Record<MergeMethod, string> = { squash: "Squash", merge: "Merge commit", rebase: "Rebase" };
 export const MERGE_METHOD_LABELS: Record<MergeMethod, string> = { squash: "Squash and merge", merge: "Merge commit", rebase: "Rebase and merge" };
 
@@ -32,10 +33,10 @@ export const MERGE_METHOD_LABELS: Record<MergeMethod, string> = { squash: "Squas
  * How agents address review comments: Follow-up's built-in steps (read unresolved threads with gh, fix, push, reply
  * and resolve), or a named skill or slash command such as `/fix-pr`.
  */
-export const reviewFixSchema = z.discriminatedUnion("kind", [
+export const reviewFixSchema = lazySchema(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("builtin") }),
   z.object({ kind: z.literal("command"), command: z.string().trim().regex(/^\/?[\w:.-]{1,80}$/, "Use a skill or command name such as /fix-pr.") }),
-]);
+]));
 export type ReviewFix = z.infer<typeof reviewFixSchema>;
 export const BUILTIN_REVIEW_FIX: ReviewFix = { kind: "builtin" };
 export const commandName = (fix: ReviewFix): string | null => fix.kind === "command" ? (fix.command.startsWith("/") ? fix.command : `/${fix.command}`) : null;
@@ -49,7 +50,7 @@ export const commandName = (fix: ReviewFix): string | null => fix.kind === "comm
  */
 export const REVIEW_COMMENTS = ["reply", "fix", "off"] as const;
 export type ReviewComments = typeof REVIEW_COMMENTS[number];
-export const reviewCommentsSchema = z.enum(REVIEW_COMMENTS);
+export const reviewCommentsSchema = lazySchema(() => z.enum(REVIEW_COMMENTS));
 export const REVIEW_COMMENTS_LABELS: Record<ReviewComments, { label: string; hint: string }> = {
   reply: { label: "Fix and reply", hint: "Agents fix, push, then answer and close the threads they addressed on GitHub." },
   fix: { label: "Fix only", hint: "Agents push the fix. People write every GitHub comment and close threads." },
@@ -66,7 +67,7 @@ export { FIX_ONLY_LINE } from "./agent-text.mjs";
  */
 export const REVIEW_MODES = ["team", "none"] as const;
 export type ReviewMode = typeof REVIEW_MODES[number];
-export const reviewModeSchema = z.enum(REVIEW_MODES);
+export const reviewModeSchema = lazySchema(() => z.enum(REVIEW_MODES));
 /** One sentence per mode, said the same way everywhere: Settings, its menu and the undo bar. */
 export const REVIEW_MODE_LABELS: Record<ReviewMode, { label: string; hint: string }> = {
   team: { label: "Team review", hint: "Follow-up asks you to add reviewers and to merge." },
@@ -78,21 +79,21 @@ export const REVIEW_MODE_LABELS: Record<ReviewMode, { label: string; hint: strin
  * an agent sets it with set_pr_workflow. A repository without one has no deploy check.
  */
 const word = /^[a-z][a-z0-9-]*[a-z0-9]$/;
-export const deployConfigSchema = z.strictObject({
+export const deployConfigSchema = lazySchema(() => z.strictObject({
   /** The GCP project the production services run in. */
   gcpProject: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "A GCP project ID, such as acme-prod."),
   /** The label every production service carries, as key=value (gcloud --filter metadata.labels.<key>=<value>). */
   serviceLabel: z.string().regex(/^[a-z][a-z0-9_-]*=[a-z0-9_-]+$/, "A label as key=value, such as rollout-group=app."),
-  /** Service names are <servicePrefix><role>-…; every role must have a ready service. */
+  /** Service names are <servicePrefix><role>-...; every role must have a ready service. */
   servicePrefix: z.string().regex(/^[a-z][a-z0-9-]*-$/, "A service name prefix ending in a hyphen, such as acme-service-app-."),
   roles: z.array(z.string().regex(word)).min(1).max(20),
-  /** Artifact Registry host and repository path: <registry>/<imagePath>/<image>@sha256:… */
+  /** Artifact Registry host and repository path: <registry>/<imagePath>/<image>@sha256:... */
   registry: z.string().regex(/^[a-z0-9-]+-docker\.pkg\.dev$/, "An Artifact Registry host, such as us-central1-docker.pkg.dev."),
   imagePath: z.string().regex(/^[a-z][a-z0-9-]*\/[a-z][a-z0-9_-]*$/, "project/repository, such as acme-prod/acme-docker."),
   images: z.array(z.string().regex(word)).min(1).max(20),
   /** An env var the image bakes its commit into, besides the OCI revision label and GIT_SHA. */
   buildShaEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
-});
+}));
 export type DeployConfig = z.infer<typeof deployConfigSchema>;
 
 /** What the machine and the repository say, gathered without running gt. */
@@ -229,5 +230,15 @@ export const reviewFixLabel = (fix: ReviewFix) => fix.kind === "builtin" ? "Buil
 /** What an agent's instructions depend on: the workspace's workflow and its review-fix command (null: built-in). */
 /** What an agent is told it ships with: the repository's workflow, or "gitlab" for a GitLab project (agent-facing only; glab, never gh). */
 export type AgentMode = PrWorkflow | "gitlab";
-export type AgentWorkflow = { mode: AgentMode; reviewFix: string | null; noReview?: boolean; /** Absent: "reply". */ reviewComments?: ReviewComments };
+/**
+ * `noReview`: every repository the workspace touches is No review. `noReviewRepos`: only some are (#796, invariant 818):
+ * the agent text names them, so each repository keeps its own merge rule. `elsewhere`: the workspace's other
+ * repositories whose workflow or review command differs from `mode`/`reviewFix`, named with their own. Both absent when
+ * one rule covers every repository, so scopes.json and the hook text stay what they were.
+ */
+export type AgentWorkflow = {
+  mode: AgentMode; reviewFix: string | null; noReview?: boolean; noReviewRepos?: string[];
+  elsewhere?: { repo: string; mode: AgentMode; reviewFix: string | null }[];
+  /** Absent: "reply". */ reviewComments?: ReviewComments;
+};
 

@@ -1,8 +1,10 @@
+import { NAME_FROM_MAX } from "./workspace-name";
 import { z } from "zod";
 import { imageRefSchema, imageUploadsSchema, MAX_IMAGES } from "./images";
 import { classifyLink, linearKey, teamOf } from "./linked";
 import type { LinearIssue, LinearList } from "./linear-issues";
-import { forgeOf, githubRepoOf, parsePrKey, refOf, prRef, bareRef } from "./forge";
+import { forgeOf, githubRepoOf, parsePrKey, prRef, bareRef } from "./forge";
+import { lazySchema } from "./lazy-schema";
 
 /**
  * New (internally "dispatch"): start a workspace from a Linear issue, a link or a sentence (docs/dispatch.md).
@@ -36,8 +38,6 @@ export const LEARN_MIN = 2;
 export const LEARN_SHARE = 0.7;
 export const TITLE_MAX = 60;
 export const BRANCH_MAX = 50;
-/** An agent's plan from `dispatch`'s dry run is good for this long. */
-export const PLAN_TTL_MS = 10 * 60_000;
 /** The Linear list New shows; the reader itself isn't capped (shared/linear-issues.ts). */
 export const LIST_SHOWN = 25;
 
@@ -57,21 +57,21 @@ export type BuiltinId = typeof BUILTIN_IDS[number];
 /** "issue": anything that isn't a pull request (a Linear issue, a GitHub issue, a link, typed text). */
 export const APPLIES = ["issue", "pr"] as const;
 
-const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use lower-case letters, digits and dashes.");
-export const actionAgentSchema = z.strictObject({
+const slug = lazySchema(() => z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use lower-case letters, digits and dashes."));
+export const actionAgentSchema = lazySchema(() => z.strictObject({
   provider: z.string().trim().min(1).max(60).optional(),
   model: z.string().trim().min(1).max(120).optional(),
   mode: z.string().trim().min(1).max(60).optional(),
   thinking: z.string().trim().min(1).max(60).optional(),
-});
+}));
 export type ActionAgent = z.infer<typeof actionAgentSchema>;
-export const dispatchActionSchema = z.strictObject({
+export const dispatchActionSchema = lazySchema(() => z.strictObject({
   id: slug,
   name: z.string().trim().min(1).max(24),
   icon: z.enum(ACTION_ICONS),
   description: z.string().trim().max(80),
   instructions: z.string().min(1).max(INSTRUCTIONS_MAX),
-  /** null: New's default agent (Settings → Agents). */
+  /** null: New's default agent (Settings -> Agents). */
   agent: actionAgentSchema.nullable(),
   workspace: z.enum(["worktree", "local"]),
   branch: z.enum(["source-or-title", "title"]),
@@ -81,13 +81,17 @@ export const dispatchActionSchema = z.strictObject({
   builtin: z.enum(BUILTIN_IDS).optional(),
   /** Who last wrote it: "developer" or "agent:<id>"; absent for an untouched built-in. */
   by: z.string().max(220).optional(),
-});
+}));
 export type DispatchAction = z.infer<typeof dispatchActionSchema>;
 
-const builtin = (a: Omit<DispatchAction, "builtin" | "by" | "agent" | "hidden" | "appliesTo" | "branch"> & Partial<Pick<DispatchAction, "hidden" | "appliesTo" | "branch">>): DispatchAction =>
-  dispatchActionSchema.parse({ agent: null, hidden: false, appliesTo: ["issue"], branch: "source-or-title", ...a, builtin: a.id });
+/** What `dispatchActionSchema.parse` returns for a built-in, keys in the schema's order, written out so importing builds
+ * no schema (invariant 894; a test parses each one and checks it is unchanged). */
+const builtin = (a: Omit<DispatchAction, "builtin" | "by" | "agent" | "hidden" | "appliesTo" | "branch"> & Partial<Pick<DispatchAction, "hidden" | "appliesTo" | "branch">>): DispatchAction => ({
+  id: a.id, name: a.name, icon: a.icon, description: a.description, instructions: a.instructions, agent: null, workspace: a.workspace,
+  branch: a.branch ?? "source-or-title", follow: a.follow, appliesTo: a.appliesTo ?? ["issue"], hidden: a.hidden ?? false, builtin: a.id as DispatchAction["builtin"],
+});
 
-/** The built-in set, in order. The first visible one is ↵, the second ⌥↵. Nothing here names a team, repo or person. */
+/** The built-in set, in order. The first visible one is Enter, the second Option+Enter. Nothing here names a team, repo or person. */
 export const BUILTIN_ACTIONS: readonly DispatchAction[] = [
   builtin({ id: "pr", name: "Create PR", icon: "git-pull-request", description: "Build it and open a PR",
     instructions: "Work on {key} “{title}” ({url}).\nRead {key} yourself, all of it: comments, attachments, linked docs and threads.\nBuild it and open a PR from {branch} against {base} in {repo}; register it with Follow-up.\n\n{why}\n\n{words}",
@@ -134,7 +138,7 @@ export function effectiveActions(saved: readonly DispatchAction[] | null): Dispa
   const ids = new Set(saved.map(a => a.id));
   return [...saved.map(currentBuiltin), ...BUILTIN_ACTIONS.filter(a => !ids.has(a.id) && !(a.builtin && saved.some(s => s.builtin === a.builtin)))];
 }
-/** The actions a source offers, visible ones first in list order: the first is ↵, the second ⌥↵. */
+/** The actions a source offers, visible ones first in list order: the first is Enter, the second Option+Enter. */
 export function actionsFor(actions: readonly DispatchAction[], kind: SourceKind): DispatchAction[] {
   const applies = kind === "pr" ? "pr" : "issue";
   return actions.filter(a => !a.hidden && a.appliesTo.includes(applies));
@@ -154,7 +158,7 @@ export function validateAction(raw: unknown): { ok: true; action: DispatchAction
   return { ok: true, action: parsed.data };
 }
 
-/** `text` cut to at most `max` UTF-8 bytes at a character boundary, with "…" when cut. */
+/** `text` cut to at most `max` UTF-8 bytes at a character boundary, with "..." when cut. */
 export function clipBytes(text: string, max: number): string {
   if (utf8Length(text) <= max) return text;
   let out = "", used = 0;
@@ -175,7 +179,7 @@ const TEXT_VALUES = ["title", "words", "body", "why"] as const;
 const NAMES_WORK = ["title", "key", "url", "words", "body"] as const;
 /** From this many characters a value is a link or a sentence, said once (a-prompt-says-each-thing-once). */
 const LONG_VALUE = 24;
-const flatText = (s: string) => s.replace(/\s+/g, " ").replace(/…$/, "").trim().toLowerCase();
+const flatText = (s: string) => s.replace(/\s+/g, " ").replace(/\u2026$/, "").trim().toLowerCase();
 /**
  * a-prompt-says-each-thing-once (invariant 117): a text placeholder whose value another placeholder in the same
  * template already holds in full (typed words' title is their first sentence; a Linear description may open with its
@@ -193,7 +197,7 @@ export function repeatedValues(used: readonly string[], value: (name: string) =>
 /**
  * The agent's first message: the action's template with each placeholder filled (`{body}` clipped to BODY_MAX_BYTES),
  * plus the developer's note. An empty placeholder renders as nothing; a line whose every placeholder is empty is
- * dropped, and what an empty value leaves behind (`()`, `“”`, doubled spaces) is tidied. Unknown placeholders are left
+ * dropped, and what an empty value leaves behind (`()`, `""`, doubled spaces) is tidied. Unknown placeholders are left
  * as written (saving refuses them, `validateAction`). One function for the preview, the dry run and the dispatch.
  */
 export function renderAction(action: Pick<DispatchAction, "instructions">, values: RenderValues, note?: string | null): string {
@@ -222,10 +226,10 @@ export function renderAction(action: Pick<DispatchAction, "instructions">, value
     const names = [...line.matchAll(/\{([^{}\s]{1,40})\}/g)].map(m => m[1]);
     const known = names.filter(n => (PLACEHOLDERS as readonly string[]).includes(n));
     // A line about text said in full further down (a-prompt-says-each-thing-once) and nothing else points at it
-    // instead: `Work on “{title}”` for typed words becomes "Work on the task below".
+    // instead: `Work on "{title}"` for typed words becomes "Work on the task below".
     // A key or a link on the line already names the work; only without one does the line need the pointer.
     const pointer = known.some(n => repeated.has(n)) && known.every(n => repeated.has(n) || !(NAMES_WORK as readonly string[]).includes(n) || !raw(n));
-    const rendered = line.replace(/(“|")?\{([^{}\s]{1,40})\}(”|")?/g, (whole, open: string | undefined, name: string, close: string | undefined) => {
+    const rendered = line.replace(/(\u201c|")?\{([^{}\s]{1,40})\}(\u201d|")?/g, (whole, open: string | undefined, name: string, close: string | undefined) => {
       if (pointer && repeated.has(name)) return "the task below";
       const v = value(name);
       if (v === null) return whole;
@@ -233,10 +237,10 @@ export function renderAction(action: Pick<DispatchAction, "instructions">, value
       return w === "it" ? "it" : `${open ?? ""}${w}${close ?? ""}`;
     });
     for (const k of onLine) said.add(k);
-    // A line whose every placeholder is empty is about a value this source doesn't have: "Read {key} yourself…"
+    // A line whose every placeholder is empty is about a value this source doesn't have: "Read {key} yourself..."
     // goes for typed words, which have no key.
     if (!pointer && names.length > 0 && known.length === names.length && known.every(n => !value(n))) continue;
-    lines.push(rendered.replace(/\(\s*\)|“\s*”|"\s*"/g, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trimEnd());
+    lines.push(rendered.replace(/\(\s*\)|\u201c\s*\u201d|"\s*"/g, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trimEnd());
   }
   let text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const n = note?.trim();
@@ -255,7 +259,7 @@ export function textHash(text: string): string {
 export const SOURCE_KINDS = ["linear", "issue", "pr", "link", "text"] as const;
 export type SourceKind = typeof SOURCE_KINDS[number];
 /** What a dispatch starts from. `team` is a Linear team key; `repo` is owner/name when the source names it. */
-export const dispatchSourceSchema = z.object({
+export const dispatchSourceSchema = lazySchema(() => z.object({
   kind: z.enum(SOURCE_KINDS),
   key: z.string().max(300).nullable(),
   title: z.string().max(500),
@@ -269,7 +273,7 @@ export const dispatchSourceSchema = z.object({
   state: z.string().max(100).nullable(),
   /** False when the source couldn't be read (Linear down): the agent gets the key and link and reads it itself. */
   read: z.boolean(),
-});
+}));
 export type DispatchSource = z.infer<typeof dispatchSourceSchema>;
 export const KIND_WORD: Record<SourceKind, string> = { linear: "Linear issue", issue: "GitHub issue", pr: "pull request", link: "link", text: "your words" };
 
@@ -333,7 +337,7 @@ export function cutAtWord(slug: string, max: number): string {
 }
 /**
  * The branch: Linear's own branch name when the action allows it and Linear gave one, else `<key>-<title slug>`;
- * at most BRANCH_MAX characters. A name already taken gets `-2`, `-3`… (`taken` holds the repo's branch names).
+ * at most BRANCH_MAX characters. A name already taken gets `-2`, `-3`... (`taken` holds the repo's branch names).
  */
 export function branchFor(source: Pick<DispatchSource, "kind" | "key" | "title" | "branchHint" | "number">, rule: DispatchAction["branch"], taken: Iterable<string> = []): string {
   const hint = rule === "source-or-title" && source.branchHint && /^[\w./-]{1,200}$/.test(source.branchHint) ? source.branchHint.slice(0, 200) : null;
@@ -371,9 +375,9 @@ export type WhereInput = {
   projects: readonly WhereProject[];
   /** The developer's or an agent's explicit choice for this dispatch. */
   picked?: string | null;
-  /** Team key → project id (Settings → New work, or saved by a pick in the ambiguous picker). */
+  /** Team key -> project id (Settings -> New work, or saved by a pick in the ambiguous picker). */
   rules: Readonly<Record<string, string>>;
-  /** Team key → project id → workspaces with that team's issue linked. */
+  /** Team key -> project id -> workspaces with that team's issue linked. */
   learned: Readonly<Record<string, Readonly<Record<string, number>>>>;
   lastProjectId: string | null;
   /** The project the source's live workspace is in: a source already being worked on goes where that work is. */
@@ -402,7 +406,9 @@ export function resolveWhere(input: WhereInput): Where {
   const at = (p: WhereProject, how: WhereHow, reason: string, guess = false): Where => ({ projectId: p.id, projectName: p.name, how, reason, guess, candidates: [] });
   const ambiguous = (reason: string): Where => ({ projectId: null, projectName: null, how: "ambiguous", reason, guess: false, candidates: candidates() });
   if (input.picked) {
-    const p = byId.get(input.picked);
+    // A pick names a project by id; a dispatch queued on another host (invariant 505) can only know its name.
+    const want = input.picked.toLowerCase();
+    const p = byId.get(input.picked) ?? input.projects.find(x => x.name.toLowerCase() === want);
     return p ? at(p, "picked", "Your pick") : ambiguous("That project isn't in Paseo any more. Pick another.");
   }
   const { source } = input;
@@ -493,15 +499,15 @@ export function projectsNamed(text: string, projects: readonly WhereProject[]): 
 }
 
 /**
- * What `resolveWhere`'s learned step reads: team → project → workspaces that took that team's issues. A workspace counts
+ * What `resolveWhere`'s learned step reads: team -> project -> workspaces that took that team's issues. A workspace counts
  * once per team, from its linked Linear items and from the keys its own record names (goal, title, PR titles and
  * branches, `workspaceRefs`), so it counts from the moment it names an issue. D-P3-4 (2026-11-29): counting only the
  * linked items, which the linked loop confirms 90 s after start and every 10 min after, flipped a row from "which
- * project?" to "→ app" mid-session with nothing on screen changed. A key Linear rejected never counts.
+ * project?" to "-> app" mid-session with nothing on screen changed. A key Linear rejected never counts.
  */
 export function learnedTeams(input: {
-  /** Workspace id → its linked Linear keys. */ linked: Iterable<readonly [string, readonly string[]]>;
-  /** Workspace id → the raw references its record names (`workspaceRefs(w).map(r => r.raw)`). */ records: Iterable<readonly [string, readonly string[]]>;
+  /** Workspace id -> its linked Linear keys. */ linked: Iterable<readonly [string, readonly string[]]>;
+  /** Workspace id -> the raw references its record names (`workspaceRefs(w).map(r => r.raw)`). */ records: Iterable<readonly [string, readonly string[]]>;
   projectOf: (workspaceId: string) => string | null | undefined;
   rejected?: Readonly<Record<string, unknown>>;
 }): Record<string, Record<string, number>> {
@@ -524,9 +530,8 @@ export const baseReason = (saved: boolean, detected: boolean) => saved ? "Saved 
 // ---------- records and the file ----------
 
 export const DISPATCH_STATES = ["queued", "creating", "starting", "created", "failed", "undone", "cancelled"] as const;
-export type DispatchState = typeof DISPATCH_STATES[number];
 /** One dispatch, from the click to the agent's first message (dispatch.json). Home's row and the dialog read it. */
-export const dispatchRecordSchema = z.object({
+export const dispatchRecordSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
   at: z.string().max(40),
   /** "developer" or "agent:<id>". */
@@ -541,6 +546,8 @@ export const dispatchRecordSchema = z.object({
   branch: z.string().max(200).nullable(),
   prNumber: z.number().int().positive().nullable(),
   title: z.string().max(200),
+  /** The developer's words Paseo names the workspace from (invariant 458); null: `title` is the name. */
+  nameFrom: z.string().max(NAME_FROM_MAX).nullish(),
   agentLabel: z.string().max(200),
   /** The dispatch's own agent pick (the Agent chip), kept so a queued retry starts the same agent. */
   agent: actionAgentSchema.nullable().default(null),
@@ -560,21 +567,21 @@ export const dispatchRecordSchema = z.object({
   attempts: z.number().int().min(0),
   nextTryAt: z.string().max(40).nullable(),
   undoUntil: z.string().max(40).nullable(),
-});
+}));
 export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;
 
-export const dispatchFileSchema = z.object({
+export const dispatchFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** null: the built-ins, untouched. */
   actions: z.array(dispatchActionSchema).max(ACTIONS_MAX).nullable(),
-  /** Linear team key → project id. */
+  /** Linear team key -> project id. */
   rules: z.record(z.string().max(30), z.string().max(200)),
-  /** Project id → base branch. */
+  /** Project id -> base branch. */
   bases: z.record(z.string().max(200), z.string().max(200)),
   noTeam: z.enum(["last", "ask"]),
   lastProjectId: z.string().max(200).nullable(),
   records: z.record(z.string().max(80), dispatchRecordSchema),
-});
+}));
 export type DispatchFile = z.infer<typeof dispatchFileSchema>;
 export const emptyDispatchFile = (): DispatchFile => ({ version: 1, actions: null, rules: {}, bases: {}, noTeam: "last", lastProjectId: null, records: {} });
 
@@ -597,7 +604,7 @@ export type SourceRoute = { project: string | null; guess: boolean; existing: Ex
 export type DispatchPlan = {
   source: DispatchSource;
   action: { id: string; name: string } | null;
-  /** The actions this source offers, in order: the first is ↵, the second ⌥↵. */
+  /** The actions this source offers, in order: the first is Enter, the second Option+Enter. */
   actions: { id: string; name: string; icon: string; description: string }[];
   where: Where;
   base: { name: string; reason: string } | null;
@@ -608,7 +615,7 @@ export type DispatchPlan = {
   takesWorktree: boolean;
   agent: string;
   /** The agent as resolved (provider, model, mode, thinking) and whether it is the default, for the Agent chip. */
-  agentPick: { picked: ActionAgent | null; isDefault: boolean };
+  agentPick: { picked: ActionAgent | null; isDefault: boolean; /** This dispatch's own pick as checked (ids, invariant 369): what its record keeps. */ own?: ActionAgent };
   instructions: string;
   hash: string;
   existing: ExistingWorkspace | null;
@@ -629,7 +636,7 @@ export type CompassPick = { key: string; title: string; url: string | null; reas
 // ---------- RPC inputs (shared/contracts.ts, the agent tools) ----------
 
 /** One dispatch's inputs: a source and what the developer changed in the dialog (everything else is resolved). */
-export const dispatchInputSchema = z.strictObject({
+export const dispatchInputSchema = lazySchema(() => z.strictObject({
   source: z.string().max(20_000),
   actionId: z.string().trim().min(1).max(40).optional(),
   projectId: z.string().trim().min(1).max(200).optional(),
@@ -642,17 +649,17 @@ export const dispatchInputSchema = z.strictObject({
   agent: actionAgentSchema.optional(),
   /** Pasted images (shared/images.ts): they go with the new agent's first message. */
   images: imageUploadsSchema.optional(),
-});
-export const actionChangeSchema = z.discriminatedUnion("op", [
+}));
+export const actionChangeSchema = lazySchema(() => z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("upsert"), action: dispatchActionSchema.omit({ by: true, builtin: true }) }),
   z.strictObject({ op: z.literal("move"), id: z.string().min(1).max(40), to: z.number().int().min(0).max(100) }),
   z.strictObject({ op: z.literal("hide"), id: z.string().min(1).max(40), hidden: z.boolean() }),
   z.strictObject({ op: z.literal("reset"), id: z.string().min(1).max(40) }),
   z.strictObject({ op: z.literal("delete"), id: z.string().min(1).max(40) }),
   z.strictObject({ op: z.literal("reset-all") }),
-]);
-export const settingsChangeSchema = z.strictObject({
+]));
+export const settingsChangeSchema = lazySchema(() => z.strictObject({
   rules: z.record(z.string().trim().min(1).max(30), z.string().max(200).nullable()).optional(),
   bases: z.record(z.string().min(1).max(200), z.string().max(200).nullable()).optional(),
   noTeam: z.enum(["last", "ask"]).optional(),
-});
+}));

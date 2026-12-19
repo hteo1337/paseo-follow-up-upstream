@@ -16,7 +16,7 @@ test("the desktop row draws its chips through one rail, never loose beside the l
   const s = await src();
   const row = block(s, "const Row = memo(");
   const desktop = row.slice(row.indexOf("</View> : <View style={{ flex: 1"));
-  assert.match(desktop, /<ChipRail s=\{rail\} c=\{c\} dim=\{older\} reserve=\{rowReserve\(\{[^}]*\}\)\} \/>/);
+  assert.match(desktop, /<ChipRail s=\{rail\} c=\{c\} dim=\{older\} reserve=\{rowReserve\(\{[^}]*\}, scale\)\} \/>/);
   assert.doesNotMatch(desktop, /<BadgeView|<PrChipView/, "a chip outside the rail can't yield");
 });
 
@@ -33,7 +33,7 @@ test("nothing runs onto the time: the rail keeps \"+N\" whole and the title give
   assert.match(rail, /`max\(\$\{more\}px, \$\{held\} \+ \$\{6 \+ more\}px\)`/, "beside its red chips' hold, and never less than the count (invariant 344)");
   assert.match(rail, /minWidth: least,/);
   const row = block(all, "const Row = memo(");
-  const title = row.match(/<Text numberOfLines=\{1\} style=\{\{ flexShrink: sendNow \? 1 : 0, minWidth: titleFloor\(titleText\), maxWidth: Platform\.OS === "web" \? titleMaxCss\(titleText, /);
+  const title = row.match(/<Text numberOfLines=\{1\} style=\{\{ flexShrink: sendNow \? 1 : 0, minWidth: titleFloor\(titleText, scale\), maxWidth: Platform\.OS === "web" \? titleMaxCss\(titleText, /);
   // 2026-12-04, 1440: a token shrink 0.001 drew "+3" over the time (factors summing below 1 absorb only that share);
   // a factor of 100 still lost the title a pixel to its line ("acme-split-shipme…"). It never shrinks: its max-width
   // is the room the rest of the row leaves.
@@ -43,11 +43,11 @@ test("nothing runs onto the time: the rail keeps \"+N\" whole and the title give
   assert.match(all, /<RunningMark s=\{s\} c=\{c\} size=\{12\} lineHeight=\{16\} tight reserve=\{rowReserve\(\{ title: titleText, word: [^}]+, mark: null,/, "the wide mark knows what the rest of its row needs");
   // 2026-12-04, lists of 400 px and less: a fixed 160 px line floor beside the word, the mark and "+N" left the title to
   // absorb everything ("S…", blank titles) and still ran onto the time. The floor gives way once the row lacks room.
-  assert.match(row, /minWidth: Platform.OS === "web" \? lineFloorCss\(lineText\(s, hit\), rowReserve\(\{ title: titleText, word: [^}]+, mark: [^}]+, rail: [^}]+, sendNow: [^}]+\}\)\)/);
+  assert.match(row, /minWidth: Platform.OS === "web" \? lineFloorCss\(lineText\(s, hit\), rowReserve\(\{ title: titleText, word: [^}]+, mark: [^}]+, rail: [^}]+, sendNow: [^}]+\}, scale\), scale\)/);
   // 320 px list (2026-12-04): "Permission · 1 running +1" ran "+1" over "1h": the row's minimums (title 80, word, mark
   // 57, "+N", gaps) were 247 px in 226. The wide mark's words give way last of all, down to its spinner.
   const mark = block(all, "function RunningMark(");
-  assert.match(mark, /flexShrink: web \? 1 : 0, minWidth: web \? markFloorCss\(text, size, reserve\)/, "a wide row's running mark gives way, down to its spinner, only once the row lacks room");
+  assert.match(mark, /flexShrink: web \? 1 : 0, minWidth: web \? markFloorCss\(text, scaleSize\(size, ratio\), reserve\)/, "a wide row's running mark gives way, down to its spinner, only once the row lacks room");
   assert.equal(markFloorCss("2 running", 12, 200), "min(104px, max(24px, 100% - 200px))", "whole while the row has room, else down to the spinner");
   assert.equal(lineFloorCss("x".repeat(200), 290), "min(160px, max(0px, 100% - 290px))");
   assert.equal(titleFloor("Search filters for the saved views"), TITLE_KEEPS, "a long title keeps 80 px");
@@ -88,8 +88,10 @@ test("a squeezed line shows words or nothing, and the running mark's words show 
   const s = await src();
   const row = block(s, "const Row = memo(");
   const line = row.slice(row.indexOf('testID="follow-up-row-line"'), row.indexOf("<RunningMark"));
-  assert.match(line, /flexWrap: "wrap"[^}]*height: 16, overflow: "hidden"/, "the line is one line high and wraps what doesn't fit out of sight");
-  assert.match(line, /<View style=\{\{ width: 0, height: 16 \}\} \/>\s*<Text (?:ref=\{lineRef as never\} )?numberOfLines=\{1\} style=\{\{ flexGrow: 1, flexShrink: 1, flexBasis: LINE_SHOWS, minWidth: LINE_SHOWS/, "its words need LINE_SHOWS beside a zero-width spacer, or wrap away");
+  // One line high at the type scale's size (invariant 479): 16 at Paseo's default.
+  assert.match(row, /const lineBox = scaleSize\(16, scale\);/);
+  assert.match(line, /flexWrap: "wrap"[^}]*height: lineBox, overflow: "hidden"/, "the line is one line high and wraps what doesn't fit out of sight");
+  assert.match(line, /<View style=\{\{ width: 0, height: lineBox \}\} \/>\s*<Text (?:ref=\{lineRef as never\} )?numberOfLines=\{1\} style=\{\{ flexGrow: 1, flexShrink: 1, flexBasis: LINE_SHOWS, minWidth: LINE_SHOWS/, "its words need LINE_SHOWS beside a zero-width spacer, or wrap away");
   const mark = block(s, "function RunningMark(");
   assert.match(mark, /web \? \{ flexWrap: "wrap"[^}]*overflow: "hidden"/);
   assert.match(mark, /testID="follow-up-row-running-text" numberOfLines=\{1\} style=\{\{ flexShrink: web \? 0 : 1/, "the count never ellipsizes on the web");
@@ -114,6 +116,6 @@ test("an update's Read pill is in the row's reserve: the title and line give way
   assert.ok(READ_PX >= pill, `READ_PX (${READ_PX}) covers the pill, its margin and the gap (${pill})`);
   // Both floors on the row read the pill: the title's room and the line's (and the running mark's) reserve.
   const row = block(await src(), "const Row = memo(");
-  assert.match(row, /titleMaxCss\(titleText, titleRoom\(\{[^}]*read: !!readChip \}\)\)/, "the title's room leaves the pill");
-  assert.equal((row.match(/rowReserve\(\{[^}]*read: !!readChip \}\)/g) ?? []).length, 3, "the line's floor, the running mark's reserve and the rail's hold leave the pill");
+  assert.match(row, /titleMaxCss\(titleText, titleRoom\(\{[^}]*read: !!readChip \}, scale\), scale\)/, "the title's room leaves the pill");
+  assert.equal((row.match(/rowReserve\(\{[^}]*read: !!readChip \}, scale\)/g) ?? []).length, 3, "the line's floor, the running mark's reserve and the rail's hold leave the pill");
 });
