@@ -34,7 +34,9 @@ test("follow-up-leaves-runner-headroom: every PR job that holds a runner for min
     assert.ok(job, `${file} has job ${id}`);
     const group = jobGroup(job.body);
     assert.ok(group, `${file} ${id}: job-level concurrency with queue: max`);
-    assert.ok(group.includes(`format('follow-up-pr-runner-{0}', ${SLOT})`), `${file} ${id}: a PR run takes a follow-up-pr-runner slot`);
+    // pr-jobs-take-the-freest-lane: the lane job's pick, else the run number's slot.
+    assert.ok(group.includes(`format('follow-up-pr-runner-{0}', needs.lane.outputs.lane || (${SLOT}))`), `${file} ${id}: a PR run takes a follow-up-pr-runner slot`);
+    assert.match(job.body, /^ {4}needs: lane$/m, `${file} ${id}: needs the lane job`);
     assert.match(group, /\|\| format\('[\w-]+-\{0\}', github\.run_id\) \}\}$/, `${file} ${id}: a push run takes no PR slot`);
   }
   // The slot comes from the run number's last digit: ten digits over four slots (three, three, two and the two left).
@@ -81,6 +83,8 @@ test("follow-up-leaves-runner-headroom: Follow-up's jobs at once stay at half th
     for (const job of jobs(wf(file))) assert.equal(jobGroup(job.body), "follow-up-short-runner", `${file} ${job.id}: the shared short slot`);
   }
   assert.equal(jobGroup(jobs(wf("ci.yml")).find(j => j.id === "gate")!.body), "follow-up-short-runner", "ci.yml gate: the shared short slot");
+  // pr-jobs-take-the-freest-lane: the lane pickers are seconds long, in the same shared short slot.
+  for (const file of ["ci.yml", "scale-live.yml"]) assert.equal(jobGroup(jobs(wf(file)).find(j => j.id === "lane")!.body), "follow-up-short-runner", `${file} lane: the shared short slot`);
   const SHORT_SLOTS = 1;
   assert.ok(PR_SLOTS + PAIRED_SLOTS + PROBE_SLOTS + push + publish <= CAP, `${PR_SLOTS} + ${PAIRED_SLOTS} + ${PROBE_SLOTS} + ${push} + ${publish} long jobs at once, at most ${CAP}`);
   // Follow-up runs only Linux jobs, so the rest of the account (at least 9 of 20) stays free for other repositories, macOS included.
@@ -184,7 +188,7 @@ test("follow-up-leaves-runner-headroom: an open alert stays open while a reposit
 });
 
 
-test("follow-up-leaves-runner-headroom: a burst of pushes spreads over all four slots", () => {
+test("follow-up-leaves-runner-headroom: the fallback slot spreads a burst of pushes over all four slots", () => {
   // 2026-12-17: slots came from the run id, and a push's CI and Scale live runs (consecutive ids across workflows) kept
   // landing on the same residue: nine jobs queued in one slot while three slots sat idle. The run number counts up per
   // workflow, so ten pushes to ready PRs put each workflow's ten runs two to a slot, whatever ids GitHub hands out.

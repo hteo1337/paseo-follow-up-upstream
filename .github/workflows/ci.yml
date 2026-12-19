@@ -33,6 +33,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # pr-jobs-take-the-freest-lane: picks the PR runner lane with the least work left for the tests job (scripts/runner-lane.mjs).
+  # Seconds long, in the shared short slot, so Follow-up's cap is unchanged (follow-up-leaves-runner-headroom); one picker
+  # at a time also means each sees the lane the one before it took. Any error takes the run number's lane, as before.
+  lane:
+    name: runner lane
+    if: github.event_name == 'pull_request'
+    concurrency:
+      group: follow-up-short-runner
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lane: ${{ steps.pick.outputs.lane }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/runner-lane.mjs
+          sparse-checkout-cone-mode: false
+      # The runner image's node: the script uses only node's built-ins and fetch, and a failure falls back to the run
+      # number's lane (the group's `||`), never fails the run.
+      - id: pick
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/runner-lane.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # The next picker reads this run's lane from this step's name (the jobs API has no concurrency group).
+      - name: runner lane ${{ steps.pick.outputs.lane }}
+        env:
+          LANE: ${{ steps.pick.outputs.lane }}
+        run: echo "lane $LANE"
+
   tests:
     # follow-up-leaves-runner-headroom: a draft runs the quick verify (typecheck, notes, unit tests, native and trust
     # checks; no test:scale, no test:install); the full one runs on ready_for_review and every push after it.
@@ -40,13 +76,17 @@ jobs:
     # ("verify"), which waits for this job and the same-runner round.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'tests (draft, quick)' || 'tests' }}
     # One of Follow-up's four PR runner slots (a FIFO queue each), so PR CI never holds more than half the account's
-    # 20 concurrent jobs. Expressions have no arithmetic, so the run number's last digit picks the slot. It counts up by
-    # one per run of this workflow, so runs round-robin over the four. (The run id didn't: on 2026-12-17 a push's CI and
-    # Scale live runs kept landing on the same residue, nine jobs piled into one slot and three slots sat idle.)
+    # 20 concurrent jobs. The lane job picks the slot with the least work left (pr-jobs-take-the-freest-lane); when it
+    # names none, the run number's last digit does, as before (it counts up by one per run, so runs round-robin; the run
+    # id didn't, 2026-12-17). 2026-12-19: a fixed slot kept a draft's quick tests waiting an hour in lane b while lanes
+    # c and d sat idle.
+    needs: lane
+    # The lane job is skipped on a push; a skipped need would skip this job too.
+    if: ${{ !cancelled() }}
     # The slot is held only for the tests (~20 to 30 min): the same-runner round runs in its own job and pool
     # (round-leaves-the-pr-slot). Push runs take no slot (their workflow-level group already holds one per branch).
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('follow-up-pr-runner-{0}', (endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '8')) && 'a' || (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '9')) && 'b' || (endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '6')) && 'c' || 'd') || format('ci-tests-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && format('follow-up-pr-runner-{0}', needs.lane.outputs.lane || ((endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '8')) && 'a' || (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '9')) && 'b' || (endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '6')) && 'c' || 'd')) || format('ci-tests-{0}', github.run_id) }}
       queue: max
     env:
       QUICK: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}

@@ -35,12 +35,52 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge'))) }}
 
 jobs:
+  # pr-jobs-take-the-freest-lane: picks the PR runner lane with the least work left for scale-live (scripts/runner-lane.mjs).
+  # Seconds long, in the shared short slot, so Follow-up's cap is unchanged (follow-up-leaves-runner-headroom); one picker
+  # at a time also means each sees the lane the one before it took. Any error takes the run number's lane, as before.
+  lane:
+    name: runner lane
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge')
+    concurrency:
+      group: follow-up-short-runner
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lane: ${{ steps.pick.outputs.lane }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/runner-lane.mjs
+          sparse-checkout-cone-mode: false
+      # The runner image's node: the script uses only node's built-ins and fetch, and a failure falls back to the run
+      # number's lane (the group's `||`), never fails the run.
+      - id: pick
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/runner-lane.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # The next picker reads this run's lane from this step's name (the jobs API has no concurrency group).
+      - name: runner lane ${{ steps.pick.outputs.lane }}
+        env:
+          LANE: ${{ steps.pick.outputs.lane }}
+        run: echo "lane $LANE"
+
   live:
     name: ${{ (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge'))) && 'scale-live' || 'scale-live (waits for ready-to-merge)' }}
-    if: (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge')))
-    # One of Follow-up's four PR runner slots, shared with ci.yml's verify (follow-up-leaves-runner-headroom).
+    needs: lane
+    # Runs only when scale-live should; `!cancelled()` because the lane job is skipped on a push and a skipped need
+    # would skip this job too.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'ready-to-merge') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-merge'))) }}
+    # One of Follow-up's four PR runner slots, shared with ci.yml's verify (follow-up-leaves-runner-headroom); the lane
+    # job picks the one with the least work left (pr-jobs-take-the-freest-lane), else the run number's.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('follow-up-pr-runner-{0}', (endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '8')) && 'a' || (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '9')) && 'b' || (endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '6')) && 'c' || 'd') || format('scale-live-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && format('follow-up-pr-runner-{0}', needs.lane.outputs.lane || ((endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '8')) && 'a' || (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '9')) && 'b' || (endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '6')) && 'c' || 'd')) || format('scale-live-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-latest
     # About twice a normal run (~21 min, 2026-12-06): a hung test fails in minutes, not after GitHub's 6 h.

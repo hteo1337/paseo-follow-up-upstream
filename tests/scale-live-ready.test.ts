@@ -22,9 +22,11 @@ test("scale-live-waits-for-ready: a draft runs the quick verify, ready_for_revie
   assert.ok(!jobs(ci).some(j => j.id === "scale-live" || j.name === "scale-live"), "ci.yml has no scale-live job");
   assert.deepEqual(prTypes(live), ["opened", "synchronize", "reopened", "ready_for_review", "labeled"], "the ready-to-merge label starts it");
   assert.match(live, /^  push:\n(?:\s*#.*\n)*\s+branches: \[main, "release\/\*\*"\]/m, "main and release pushes still run it");
-  const [job] = jobs(live);
-  assert.equal(jobs(live).length, 1);
-  assert.equal(job.cond, LIVE_RUNS, "runs on pushes, and on a PR only when it is ready and labelled ready-to-merge");
+  const job = jobs(live).find(j => j.id === "live")!;
+  // The live job and the lane job that picks its runner lane (pr-jobs-take-the-freest-lane), nothing else.
+  assert.deepEqual(jobs(live).map(j => j.id), ["lane", "live"]);
+  // !cancelled(): the lane job is skipped on a push, and a skipped need would skip scale-live there.
+  assert.equal(job.cond, `\${{ !cancelled() && ${LIVE_RUNS} }}`, "runs on pushes, and on a PR only when it is ready and labelled ready-to-merge");
   assert.match(live, /^\s+- run: npm run test:scale:live$/m);
 });
 
@@ -40,7 +42,7 @@ test("scale-live-waits-for-ready: nothing skipped ever reports under a required 
       assert.ok(!REQUIRED.includes(literal ?? ""), `${file}: conditional job "${j.id}" is named ${literal}`);
     }
   }
-  const [job] = jobs(live);
+  const job = jobs(live).find(j => j.id === "live")!;
   // Whenever it is skipped its name is not the required one; when it runs, it is.
   assert.equal(job.name, `\${{ ${LIVE_RUNS} && 'scale-live' || 'scale-live (waits for ready-to-merge)' }}`);
   const [rn] = jobs(note);
@@ -51,7 +53,9 @@ test("scale-live-waits-for-ready: nothing skipped ever reports under a required 
   const verify = jobs(ci).find(j => j.id === "gate");
   assert.equal(verify?.cond, "${{ !cancelled() }}");
   assert.equal(verify?.name, "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'verify (draft, quick)' || 'verify' }}");
-  assert.equal(jobs(ci).find(j => j.id === "tests")?.cond, null, "the tests always run");
+  // The tests always run unless the run was cancelled: the lane job they need is skipped on a push
+  // (pr-jobs-take-the-freest-lane), and a skipped need would skip them without !cancelled().
+  assert.equal(jobs(ci).find(j => j.id === "tests")?.cond, "${{ !cancelled() }}", "the tests always run");
 });
 
 // The ready-time run must not cancel a verify still running on the same head: its concurrency group is its own.
